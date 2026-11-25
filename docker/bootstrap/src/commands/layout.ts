@@ -1,6 +1,6 @@
 import { coreDatabaseUrl } from "../license/core-db.js";
 import { openLayoutDb, type LayoutDb } from "../layout/core-db.js";
-import { readRecord, resolveRecordPath, writeRecord, type LayoutRecord } from "../layout/record.js";
+import { readRecord, resolveRecordPath, writeRecord, type LayoutRecord, type RecordFs } from "../layout/record.js";
 import { kyoubeDir } from "./license.js";
 
 export const LAYOUT_INTERVAL_MS = 60_000;
@@ -20,11 +20,13 @@ export interface LayoutDeps {
   sleep: (ms: number) => Promise<void>;
   /** Ends `--watch` after this many passes; tests only. */
   maxPasses?: number;
+  /** The record's file system calls; tests only. */
+  recordFs?: RecordFs;
 }
 
 export type LayoutPass =
   | { status: "waiting" }
-  | { status: "done"; recorded: number; changed: number };
+  | { status: "done"; recorded: number; changed: number; warning?: string };
 
 /**
  * One pass: every person not yet in the record is put on Classic (when they are not already) and
@@ -39,7 +41,7 @@ export type LayoutPass =
  * meantime the next pass would put them back. A failure before the record is written rolls the rows
  * back, so nothing is half done.
  */
-export async function layoutPass(db: LayoutDb, recordFile: string, now: Date): Promise<LayoutPass> {
+export async function layoutPass(db: LayoutDb, recordFile: string, now: Date, fs?: RecordFs): Promise<LayoutPass> {
   return db.transaction(async (tx): Promise<LayoutPass> => {
     if (!(await tx.ready())) return { status: "waiting" };
     // Read under the lock, so a pass that waited for another one sees what it recorded.
@@ -49,8 +51,8 @@ export async function layoutPass(db: LayoutDb, recordFile: string, now: Date): P
     const changed = await tx.setClassic(fresh);
     const next: LayoutRecord = { version: 1, handled: { ...record.handled } };
     for (const id of fresh) next.handled[id] = now.toISOString();
-    await writeRecord(recordFile, next);
-    return { status: "done", recorded: fresh.length, changed: changed.length };
+    const warning = await writeRecord(recordFile, next, fs);
+    return { status: "done", recorded: fresh.length, changed: changed.length, ...(warning ? { warning } : {}) };
   });
 }
 
@@ -90,10 +92,13 @@ export async function runLayout(
   }
   if (flags.watch === true) {
     let lastError: string | null = null;
+    let lastWarning: string | null = null;
     for (let pass = 1; deps.maxPasses === undefined || pass <= deps.maxPasses; pass += 1) {
       try {
-        const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now());
+        const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now(), deps.recordFs);
         if (result.status === "done" && result.changed > 0) deps.log(changedLine(result.changed));
+        if (result.status === "done" && result.warning && result.warning !== lastWarning) deps.log(`kyoube: layout: ${result.warning}`);
+        if (result.status === "done" && result.warning) lastWarning = result.warning;
         lastError = null;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -107,7 +112,8 @@ export async function runLayout(
   }
 
   try {
-    const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now());
+    const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now(), deps.recordFs);
+    if (result.status === "done" && result.warning) deps.log(`kyoube: layout: ${result.warning}`);
     if (result.status === "waiting") deps.log("kyoube: layout: the core's database is not set up yet; nothing done");
     else if (result.changed > 0) deps.log(changedLine(result.changed));
     return 0;

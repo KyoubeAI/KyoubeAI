@@ -57,9 +57,12 @@ const realFs: RecordFs = { mkdir, open, rename };
 /**
  * Written to a temporary file, synced to disk, renamed into place, and the directory synced, so
  * neither a crash nor a power loss leaves half a file, an empty one or the old one after a commit
- * that relied on the new one.
+ * that relied on the new one. A temporary file that cannot be written or synced fails the write
+ * before anything is renamed or committed. The directory sync comes after the rename, is only a
+ * durability nicety, and some file systems refuse it: its failure is returned as a warning, never
+ * thrown, because the record is by then in place and the pass must go on to its commit.
  */
-export async function writeRecord(file: string, record: LayoutRecord, fs: RecordFs = realFs): Promise<void> {
+export async function writeRecord(file: string, record: LayoutRecord, fs: RecordFs = realFs): Promise<string | null> {
   const dir = path.dirname(file);
   await fs.mkdir(dir, { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
@@ -76,10 +79,15 @@ export async function writeRecord(file: string, record: LayoutRecord, fs: Record
     await rm(temporary, { force: true });
     throw error;
   }
-  const dirHandle = await fs.open(dir, "r");
   try {
-    await dirHandle.sync();
-  } finally {
-    await dirHandle.close();
+    const dirHandle = await fs.open(dir, "r");
+    try {
+      await dirHandle.sync();
+    } finally {
+      await dirHandle.close();
+    }
+  } catch (error) {
+    return `the layout record is written but could not be synced to disk on this file system (${error instanceof Error ? error.message : String(error)})`;
   }
+  return null;
 }

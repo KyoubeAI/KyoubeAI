@@ -185,6 +185,52 @@ describe("the record file", () => {
   });
 });
 
+describe("a file system that cannot sync", () => {
+  /** Real files, with `sync` failing for the directory, or for the temp file. */
+  async function failingFs(which: "dir" | "file") {
+    const real = await import("node:fs/promises");
+    return {
+      mkdir: real.mkdir,
+      rename: real.rename,
+      open: async (target: string, flags: string, mode?: number) => {
+        const handle = await real.open(target, flags, mode);
+        const isTemp = target.endsWith(".tmp");
+        return {
+          writeFile: (data: string) => handle.writeFile(data),
+          sync: async () => {
+            if ((which === "file") === isTemp) throw Object.assign(new Error("ENOTSUP: not supported"), { code: "ENOTSUP" });
+            await handle.sync();
+          },
+          close: () => handle.close(),
+        };
+      },
+    };
+  }
+  const logs = () => lines;
+
+  it("still records, commits and moves the person when only the directory cannot be synced, and says so once", async () => {
+    const core = new FakeCore(["a"]);
+    const fs = await failingFs("dir");
+    const run = (maxPasses: number) => runLayout({ watch: true }, {}, {
+      dir: async () => dir, openDb: () => core, now: () => NOW, log: (line) => logs().push(line), sleep: async () => { core.users.push(`n${core.users.length}`); }, recordFs: fs, maxPasses,
+    });
+    await run(3);
+    expect(core.rows.get("a")?.classic).toBe(true);
+    expect(await recorded()).toEqual(["a", "n1", "n2"]);
+    expect(lines.filter((l) => l.includes("could not be synced"))).toEqual(["kyoube: layout: the layout record is written but could not be synced to disk on this file system (ENOTSUP: not supported)"]);
+    expect(lines.filter((l) => l.includes("put "))).toHaveLength(3);
+  });
+
+  it("fails the pass, records nobody, changes no row and leaves no temp file when the file itself cannot be synced", async () => {
+    const core = new FakeCore(["a"]);
+    await expect(layoutPass(core, file, NOW, await failingFs("file"))).rejects.toThrow("ENOTSUP");
+    await expect(readFile(file, "utf8")).rejects.toThrow();
+    expect(core.rows.size).toBe(0);
+    const { readdir } = await import("node:fs/promises");
+    expect(await readdir(dir)).toEqual([]);
+  });
+});
+
 describe("kyoube layout", () => {
   function deps(db: LayoutDb, extra: Partial<LayoutDeps> = {}): Partial<LayoutDeps> {
     return { dir: async () => dir, openDb: () => db, now: () => NOW, log: (line) => lines.push(line), sleep: async () => {}, ...extra };

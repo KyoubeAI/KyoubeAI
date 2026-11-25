@@ -383,6 +383,8 @@ changes someone and nothing otherwise.
   volume come from different backups), people handled since that backup count as new: the pass sets
   them to Classic once more, including anyone who chose Coordinator after the backup. Restore the
   database and the home volume from the same backup, or turn the setting off first.
+- **A file system that cannot sync a directory** (some network and bind mounts): the pass still works
+  and logs once that the record could not be synced to disk there.
 - **No audit entry.** The change is written straight to the core's database, not through its API, so
   it does not appear on the Audit page.
 
