@@ -163,14 +163,26 @@ as `PAP-17`, answers "not found", the same answer as for one that does not exist
 restricted person gets the core's error state instead: Activity, Approvals, Costs, Execution
 workspaces, Timeline, status cards and run telemetry. The agent-action audit and the tool audit are
 refused too, though operators hold both: they show hidden tasks' titles, comment excerpts and
-tool-call summaries. So are four lists that any member, viewers included, could read before: the
-Artifacts page (every task's agent documents, work products and attachments, with the task's title),
-the tool action requests (each with its task and its full arguments), a tool connection's activity
-(each tool call's summaries and its task's title) and a pipeline case's linked tasks. The Apps review
-queue ("Ask first") is built on those action requests, so a restricted person cannot allow or decline
-a tool action there, including one for their own task. Approvals are the same: a restricted person
-sees none and cannot decide one, including one on their own task. Anyone who needs these should be in
-a group that sees everything.
+tool-call summaries.
+
+Some lists that any member, viewers included, could read before are refused too:
+- the Artifacts page and an agent's artifacts list (every task's agent documents, work products and
+  attachments, with the task's title);
+- the tool action requests (each with its task and its full arguments);
+- a tool connection's activity (each tool call's summaries and its task's title);
+- every case and pipeline case page, and a pipeline's list of cases (linked tasks' titles, rows and
+  output previews). The core's Cases are an experimental feature, off by default.
+
+The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
+allow or decline a tool action there, including one for their own task. They can still do so from
+their own task's thread.
+
+A run's panel of tool decisions answers "Run not found" when a task the run worked for is hidden from
+the person, and opens as before for runs of tasks they may see.
+
+Approvals are refused the same way: a restricted person sees none and cannot decide one, including
+one on their own task. Anyone who needs these should be in a group that sees everything.
+
 Decision queues do not refuse: they show only the items whose task the person may see, and agents'
 error alerts.
 
@@ -201,12 +213,20 @@ decision module in the image does not load, operators and viewers are refused th
 writes: projects, tasks, comments and the two audits. Owners, admins and instance admins keep their
 access. A refused state is read again at the next two-second check, so it heals as soon as the file is
 back. A decision module that does not load (a broken image; the build checks it) is one of two cases
-that reach owners too: until the image is fixed, live updates are stripped for everyone, every page
-or action on one task or project answers "not found" to every person, and the four lists under "What
-refuses" are refused to every person. `kyoube doctor` shows it. The other is a database error while
-checking one task or project, or one of those four lists, whose company is need-to-know (or, when the
-error leaves its company unknown, on an instance where any company is): that page or action is
-refused to everyone, owners included, with "try again in a moment", until the check succeeds again.
+that reach owners too. Until the image is fixed:
+- live updates are stripped for everyone;
+- every page or action on one task or project, and every run's panel of tool decisions, answers
+  "not found" to every person;
+- the lists that refuse (listed under "What refuses") are refused to every person, along with every
+  change made under them.
+
+`kyoube doctor` shows it.
+
+The other case is a database error while checking one of these, in a company that is need-to-know:
+one task or project, a run's tasks, or one of those lists. When the error leaves the company
+unknown, it is enough that any company on the instance is need-to-know. That page or action (for a
+list or a run's panel, only reading it) is refused to everyone, owners included, with "try again in a
+moment", until the check succeeds again.
 
 **Never set the shadow variables.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
 `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW` make the core only log an agent run that reaches past what
@@ -232,10 +252,15 @@ know about:
   attachment or work-product id (deleting an attachment, changing or deleting a work product) check
   only that the person is in the company. Those ids appear only on the hidden task's own pages. The
   same goes for reading one email delivery by its publication id: the core checks only agents there,
-  so a person who learns the id can read the record of that one email. And for a tool action request
-  addressed by its id: an operator who has the id of a hidden task's request can allow or decline it,
-  and see it with its arguments, or make a trust rule from it. Those ids appear only in the list of
-  action requests, which a restricted person is refused, and on the hidden task's own thread.
+  so a person who learns the id can read the record of that one email.
+- Approving, declining or making a trust rule from a tool action request still checks only
+  membership. A person who holds the id of a hidden task's request can act on it and read its
+  arguments. Such an id still reaches a restricted person in the trust rules and tool policies lists,
+  where a trust rule made from a request names it. `SECURITY.md` lists the other places checked.
+- Until core 2026.1117.0 removes pipelines, two company pipeline lists still name linked tasks: the
+  cases needing attention, and the case events. Any member who opens a pipeline case's conversation
+  also gets its task. If none exists yet, they get a new one that carries the case's output previews,
+  hidden linked tasks' included.
 - Task identifiers are sequential (`PREFIX-17`), and hidden task ids reach a restricted person in live
   updates and in a visible task's parent and ancestor links. They cannot be used to open anything: the
   task and project routes answer "not found".
@@ -337,7 +362,8 @@ live-events socket and in its company search. Three, `visibility-create-check`,
 plan routes ask the same decision when a person creates a task without naming an assignee, which the
 core otherwise does not check. One, `visibility-route-gate`, puts the decision in front of every route
 addressed by a task or project id or task identifier, many of which check only that the person is in
-the company, and in front of four company-wide lists that show hidden tasks' content to any member.
+the company, in front of the company-wide lists that show hidden tasks' content to any member, and in
+front of a run's tool decisions.
 The core's own private tasks hide a single task or project from everyone not named on it, but the
 core has no rule that hides by group, so without these patches everyone in a company sees all of its
 open tasks and projects. On core 2026.1023.0 the live-events patch filters what the core's

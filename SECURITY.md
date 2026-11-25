@@ -389,19 +389,42 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     looks an id up however the UUID is spelt (upper case, in braces, hyphens moved or left out), since
     the core passes a ref it cannot resolve on to its handlers and Postgres reads every such spelling
     as the same row; identifiers and project shortnames are looked up as the core resolves them.
-    The same gate stands in front of four company-wide reads that check only company membership and
-    show hidden tasks' content: `GET /companies/:companyId/artifacts` (the agent documents, work
-    products and attachments of every task, with the task's title and project name),
-    `GET /companies/:companyId/tools/action-requests` (tool action requests, pending ones or resolved
-    ones through `?status=`, each with its task id, its preview and its full arguments),
-    `GET /tool-connections/:connectionId/activity` (a connection's latest tool calls with their
-    argument, request and result summaries and each task's title; the connection named by id or by
-    uid) and `GET /cases/:caseId/issue-links` (the whole rows of a pipeline case's linked tasks).
+    The same gate stands in front of company-wide reads that check only company membership and show
+    hidden tasks' content:
+    - `GET /companies/:companyId/artifacts`: the agent documents, work products and attachments of
+      every task, with the task's title and project name. Both the Artifacts page and an agent's
+      artifacts list read it.
+    - `GET /companies/:companyId/tools/action-requests`: tool action requests (pending ones, or
+      resolved ones through `?status=`), each with its task id, its preview and its full arguments.
+    - `GET /tool-connections/:connectionId/activity`: a connection's latest tool calls, with their
+      argument, request and result summaries and each task's title. The connection can be named by
+      id or by uid. The gate reads the ref as the core does: by id when it passes the core's UUID
+      test, as a uid otherwise. A uid is unique only within a company, so the gate refuses when any
+      company with that uid restricts the person.
+    - every read under `/cases/:caseId`, of a case or of a pipeline case:
+      - the case itself, with its linked tasks' identifiers and titles, or its task in progress;
+      - its outputs and context pack, with linked tasks' document and work product previews;
+      - its children, its linked tasks' whole rows, its events and its documents.
+
+      The core's Cases (`routes/cases.js`) are an experimental feature, off by default.
+    - `GET /pipelines/:pipelineId/cases`: each case with its in-progress linked task's title.
+
     There the gate asks the decision for company scope in the company the path names, or in the
-    connection's or the case's company, and answers a person it refuses with the core's own 403 for
-    a company-wide page. It judges only reads there: the core's writes under those paths (making a
-    trust rule from an action request; linking a task to a pipeline case or unlinking it, which the
-    core checks with `issue:mutate` on the task) keep the core's own checks.
+    connection's, the case's or the pipeline's company. It answers a person it refuses with the
+    core's own 403 for a company-wide page.
+
+    In front of `GET /companies/:companyId/tools/runs/:runId/decisions` (a run's tool calls with
+    their argument and result summaries, and their action requests with their full arguments; the
+    run panel reads it), the gate asks the decision about each task the run worked for, as it does
+    for a task. Those tasks are the one the run is bound to, and every task its tool calls were made
+    for. A person refused any of them gets the core's own 404 for a run it does not find
+    (`Run not found`), so the refusal reads as a missing run. A run of no task, or of another company
+    than the path's, goes on to the core.
+
+    The gate judges only reads on these paths. The core's writes under them keep the core's own
+    checks: making a trust rule from an action request; the writes to a case or a pipeline case
+    (linking or unlinking a task, which the core checks with `issue:mutate` on the task; claims,
+    transitions, documents and the rest); and taking a case into a pipeline.
 
   Eight entries in all, in `docker/core-patches/patches.mjs`. The decision module is
   `/opt/kyoube/visibility/decide.mjs`, built from `packages/visibility`. What none of them covers is
@@ -419,23 +442,30 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   actions to operators and viewers and finds nothing in search for them. Owners, admins and instance admins keep their
   access, so a broken policy cannot lock out the people who fix it. A closed state is re-read at the
   next two-second check. No index at all means the feature was never turned on, which is open.
-- **A failed check in the route gate reaches owners too.** When the gate's lookup of a task, a
-  project, a tool connection or a pipeline case, or the decision on it, throws (a database error,
-  say), the gate cannot tell whether the person may see it, so it answers `503` to every person,
-  owners and admins included, for as long as the failure lasts; on the four company-wide reads above,
-  only to a read. It does so where need-to-know may be on: for a failed decision, when the company it
-  was about is need-to-know or its policy cannot be read; for a failed lookup, which leaves the
-  company unknown, when any company on the instance is need-to-know or the index cannot be read.
+- **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
+  run's tasks, a tool connection, a case, a pipeline case or a pipeline, then asks the decision about
+  it. When either throws (a database error, say), the gate cannot tell whether the person may see
+  it. It then answers `503` to every person, owners and admins included, for as long as the failure
+  lasts. On the company-wide reads and a run's tool decisions above, it does this only for a read.
+  It does so only where need-to-know may be on:
+  - for a failed decision, when the company it was about is need-to-know or its policy cannot be
+    read;
+  - for a failed lookup, which leaves the company unknown, when any company on the instance is
+    need-to-know or the index cannot be read.
+
   Where it can tell need-to-know is off (no index, or the company or every company open), the
   request goes on to the core's route as before. Agents are not gated, so they never get this answer.
-- **A module that does not load reaches owners too.** The image checks at build that the module loads,
-  so this needs a broken image. Until the image is fixed, every live-events socket carries stripped
-  events, owners' and admins' included, every task and project route the gate covers answers 404 to
-  every person, owners and admins included, and every request under the four company-wide reads'
-  paths, writes included, answers 403 to every person (agents are not gated). `kyoube doctor` shows
-  it, with the module, the eight patches (by marker count: one in `authorization.js`, one in
-  `live-events-ws.js`, five in `routes/issues.js`, one in `app.js`), the policy files, and the home
-  directory.
+- **A module that does not load reaches owners too.** The image checks at build that the module
+  loads, so this needs a broken image. Until the image is fixed:
+  - every live-events socket carries stripped events, owners' and admins' included;
+  - every task and project route the gate covers answers 404 to every person, owners and admins
+    included;
+  - every request under the company-wide reads' paths answers 403 to every person, writes included;
+  - every request for a run's tool decisions answers 404 to every person.
+
+  Agents are not gated. `kyoube doctor` shows it, with the module, the eight patches (by marker
+  count: one in `authorization.js`, one in `live-events-ws.js`, five in `routes/issues.js`, one in
+  `app.js`), the policy files, and the home directory.
 - **Shadow mode must stay off.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
   `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW` turn the core's responsible-user check into a log line.
   With either set on a need-to-know instance, an agent run reaches past what the person it works for
@@ -452,13 +482,28 @@ What is not covered:
 - **Residual: a few write routes addressed by an attachment or work-product id check only company
   membership.** `DELETE /attachments/:id` and `PATCH`/`DELETE /work-products/:id` are not addressed by
   a task, so the gate does not see them. Those ids are UUIDs that only the hidden task's own pages
-  show. Reading an attachment's content goes through the decision. The same holds for a tool action
-  request: `POST /tool-gateway/action-requests/:id/approve` and `/decline`, and
-  `POST /companies/:companyId/tools/action-requests/:id/trust-rule`, check only that the person is a
-  member who is not a viewer, so an operator who has the id of a hidden task's request can allow,
-  decline or make a trust rule from it, and the approve and decline answers carry the request with
-  its arguments. Those ids are UUIDs shown only in the list of action requests, which is refused to a
-  restricted person, and on the hidden task's own thread.
+  show. Reading an attachment's content goes through the decision.
+- **Residual: a tool action request is acted on by its id.** Approving, declining or making a trust
+  rule from a tool action request still checks only membership, so a person who holds the id of a
+  hidden task's request can act on it and read its arguments. The routes are
+  `POST /tool-gateway/action-requests/:id/approve` and `/decline`, and
+  `POST /companies/:companyId/tools/action-requests/:id/trust-rule`. They check only that the
+  person is a member who is not a viewer. The approve and decline answers carry the request with
+  its arguments, and approving one that has run also returns the call's result summary.
+
+  Such an id still reaches a restricted person in one place: the trust rules and tool policies
+  lists (`GET /companies/:companyId/tools/trust-rules` and `/tools/policies`, any member). A trust
+  rule made from a request names it in `config.trustRule.sourceActionRequestId` and, unless its
+  maker wrote their own, in its description.
+
+  These sources were checked and carry no such id for a restricted person:
+  - the list of action requests, a connection's activity and the tool audit (refused);
+  - a run's tool decisions (refused when a task the run worked for is hidden from them);
+  - the hidden task's thread (the route gate answers 404);
+  - approvals, the activity log and run transcripts (refused as company-wide pages);
+  - live events (theirs carry no activity details, and no payload for other event types);
+  - notifications (the core's delivery queues are internal, and KyoubeAI's notify plugin sends
+    nothing about tool actions).
 - **Residual: an email sent from a hidden task can be read by its publication id.**
   `GET /companies/:companyId/email/deliveries/:publicationId` is addressed by the publication, not
   the task, so the gate does not see it, and the core's own read check there only runs for agents; a
@@ -492,15 +537,41 @@ What is not covered:
   person rather than being hidden. The agent-action audit (`audit:view_agent_actions`) and the tool
   audit (`tools:view_audit`) are refused to them too (the core answers 403), though operators hold
   both by default: one lists agent actions with the task's title and a comment excerpt, the other
-  every tool call's argument and result summaries. So are four reads any member, viewers included,
-  could make before (the route gate answers 403): the Artifacts page, which lists every task's agent
-  documents, work products and attachments with the task's title; the tool action requests, each
-  with its task and its full arguments; a tool connection's activity, with each tool call's summaries
-  and its task's title; and a pipeline case's linked tasks, whole. The Apps review queue ("Ask
-  first") reads those action requests, so a restricted person cannot allow or decline a tool action
-  there, including one for their own task. Decision queues are not refused: the core lists and counts
-  a queue's items only where the person may read the item's source, so a restricted person sees those
-  of tasks they may see and agents' error alerts.
+  every tool call's argument and result summaries.
+
+  The route gate answers 403 on reads that any member, viewers included, could make before:
+  - the Artifacts page and an agent's artifacts list, which list every task's agent documents, work
+    products and attachments with the task's title;
+  - the tool action requests, each with its task and its full arguments;
+  - a tool connection's activity, with each tool call's summaries and its task's title;
+  - every case page and pipeline case page, and a pipeline's list of cases. These show linked
+    tasks' titles, rows and output previews. The core's Cases are experimental and off by default,
+    and pipelines are gone from core 2026.1117.0.
+
+  The Apps review queue ("Ask first") reads those action requests, so a restricted person cannot
+  allow or decline a tool action there, including one for their own task. They can still act on
+  their own task's request from that task's thread, which carries its id.
+
+  A run's tool decisions (the run panel) answer `Run not found` when a task the run worked for is
+  hidden from them, and open as before for runs of tasks they may see.
+
+  Decision queues are not refused: the core lists and counts a queue's items only where the person
+  may read the item's source. A restricted person sees the items of tasks they may see, and agents'
+  error alerts.
+- **Residual: two company pipeline reads name linked tasks, and opening a case's conversation copies
+  their outputs.** Pipelines are gone from core 2026.1117.0. Until then, three routes still reach a
+  restricted person:
+  - `GET /companies/:companyId/pipelines-attention` lists the cases needing attention, each with its
+    in-progress linked task's identifier and title;
+  - `GET /companies/:companyId/case-events` lists automation events with their task's identifier,
+    title and status;
+  - `POST /cases/:caseId/open-conversation`, which any member may call, returns the linked task the
+    case already talks in (its conversation task, or the task that produced it), whole. When there
+    is none, it opens a new one whose description carries the case's output summaries, hidden linked
+    tasks' document and work product previews included, and the person who opened it can read it.
+
+  The two reads are under `/companies/:companyId/`, not under a case or a pipeline. The last is a
+  write, which the route gate passes on.
 - **Residual: agents are visible.** A restricted person sees every agent by name, role and status.
 - **Residual: a person can reach hidden work through an agent with shell access.** An agent's shell
   reaches every project folder and the database, so a restricted person who can give such an agent a
