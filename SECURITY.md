@@ -868,15 +868,15 @@ folder, and `kyoube doctor` warns for each project configured that way.
 
 What this does not cover: the rule protects the places named above, not the whole file system. A
 person who may edit a project can still point its folder at any other folder the server's user can
-read or write, and the Files tab then opens it to everyone the role settings admit. That includes another project's
-configured folder when it is not under `<home>/instances`: in a need-to-know company, a hidden
-project's own folder outside the instance folder is not protected from a restricted person who may
-edit another project. So who may edit projects matters, and `readRoles` should be no wider than the
-people trusted with whatever a project's folder can reach. The check is made on each action against the
-folder as it is at that moment; a link put in place of one of the folder's parents in the instant
-between that last check and the action's own reads and writes is not caught. Agents that run in a project's folder are not
-confined by this rule at all: it protects people browsing, not the agent runtime (see
-[Trust zones](#trust-zones)).
+read or write, and the Files tab then opens it to everyone the role settings admit. That includes
+another project's configured folder when it is not under `<home>/instances`: in a need-to-know
+company, a hidden project's own folder outside the instance folder is not protected from a
+restricted person who may edit another project. So who may edit projects matters, and `readRoles`
+should be no wider than the people trusted with whatever a project's folder can reach. The check is
+made on each action against the folder as it is at that moment; a link put in place of the folder or
+one of its parents in the instant between that last check and the action's own reads and writes is
+not caught. Agents that run in a project's folder are not confined by this rule at all: it protects
+people browsing, not the agent runtime (see [Trust zones](#trust-zones)).
 
 **Limits.** The editor opens files up to `maxEditableKb` (1 MiB by default; larger files are download-
 only, never truncated — a truncated file that was then saved would be a destroyed file), a single upload
