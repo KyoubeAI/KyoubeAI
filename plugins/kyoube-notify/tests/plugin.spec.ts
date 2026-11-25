@@ -130,6 +130,24 @@ describe("task status", () => {
   });
 });
 
+describe("task status when the core sends no previous status", () => {
+  for (const status of ["blocked", "done"] as const) {
+    it(`tells once about a move into ${status} made by a core path that sends no _previous`, async () => {
+      const { harness, subscribe, pushes, emit } = await setup();
+      const owner = await subscribe("owner");
+      const base = { entityType: "issue", entityId: ISSUE, actorType: "agent" as const, actorId: AGENT };
+      // Seen in progress through an event that does carry _previous: nothing to say, but it is remembered.
+      await emit("issue.updated", base, { _previous: { status: "todo" } });
+      expect(pushes()).toHaveLength(0);
+      harness.seed({ issues: [{ id: ISSUE, companyId: COMPANY, identifier: "ACM-1", title: "Launch post", status, createdByUserId: "owner", assigneeUserId: "operator" } as never] });
+      await emit("issue.updated", base, {});
+      expect(pushes().map((p) => p.endpoint)).toEqual([owner.subscription.endpoint]);
+      await emit("issue.updated", base, {});
+      expect(pushes()).toHaveLength(1);
+    });
+  }
+});
+
 describe("opt-ins", () => {
   it("sends one failure per agent per 30 minutes to owners and admins who asked for them", async () => {
     const { harness, subscribe, pushes, emit } = await setup();

@@ -90,20 +90,6 @@ describe("NotifyStore", () => {
     expect(results.flat()).toEqual(["q1"]);
   });
 
-  it("forgets a task's status once it leaves done and blocked, but still reports the one stored before", async () => {
-    const { store, harness } = setup();
-    const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "issue-status:t1" };
-    expect(await store.swapStatus("t1", "done")).toBeNull();
-    expect(harness.getState(key)).toBe("done");
-    expect(await store.swapStatus("t1", "in_progress")).toBe("done");
-    expect(harness.getState(key)).toBeUndefined();
-    // A status that was never terminal is never stored.
-    expect(await store.swapStatus("t1", "todo")).toBeNull();
-    expect(harness.getState(key)).toBeUndefined();
-    expect(await store.swapStatus("t1", "blocked")).toBeNull();
-    expect(harness.getState(key)).toBe("blocked");
-  });
-
   it("keeps a task's seen questions under one key and prunes the ones no longer open on each check", async () => {
     const { store, harness } = setup();
     const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "seen-questions:t1" };

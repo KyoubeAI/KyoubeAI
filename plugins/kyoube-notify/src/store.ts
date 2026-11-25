@@ -181,19 +181,15 @@ export class NotifyStore {
   }
 
   /**
-   * Stores the task's status and returns the one stored before (null if none), atomically. Only
-   * `done` and `blocked` are kept: they are the two statuses that notify, so a task that moves on
-   * to anything else has its entry deleted and the store holds one key per task *in* those two.
+   * Stores the task's status and returns the one stored before (null if none), atomically. Every
+   * status is kept: the core does not always say what a task came from, and this stored value is
+   * then the only record of it.
    */
   async swapStatus(issueId: string, status: string): Promise<string | null> {
     const key = this.key(`issue-status:${issueId}`);
     return this.exclusive(key.stateKey, async () => {
       const value = await this.state.get(key);
-      if (status === "done" || status === "blocked") {
-        if (value !== status) await this.state.set(key, status);
-      } else if (value !== undefined && value !== null) {
-        await this.state.delete(key);
-      }
+      if (value !== status) await this.state.set(key, status);
       return typeof value === "string" ? value : null;
     });
   }

@@ -177,9 +177,10 @@ export class Notifier {
     if (!issue) return;
     const reported = str(((event.payload ?? {}) as { _previous?: { status?: unknown } })._previous?.status);
     const stored = await this.deps.store.swapStatus(issue.id, issue.status);
-    // Trusting the stored status over `_previous` (when it equals the current one) can miss a transition
-    // that happened while the plugin was down; accepted to avoid duplicate notices.
-    // Already seen in this status (a second event for the same change): nothing new to say.
+    // The core does not always send `_previous` (its recovery and status-decision paths do not), so the
+    // stored status stands in for it. Equal to the current one means this status was already seen (a second
+    // event for the same change): nothing new to say, even when `_previous` differs; that can miss a
+    // transition made while the plugin was down, which is accepted to avoid duplicate notices.
     const previous = stored === issue.status ? issue.status : (reported ?? stored);
     const kind = statusTransition(issue.status, previous);
     if (!kind) return;
