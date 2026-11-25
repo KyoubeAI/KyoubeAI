@@ -154,11 +154,12 @@ the core's own order for it (tasks as the search ranks them, the others most rec
 A match the person may see that is not among those is not found by search, however well it matches.
 Hidden matches change what search finds only when one kind has more matches than that: they can push
 a visible match out of reach, and when past 101 work products that match is a work product, its file
-can then show up as an attachment instead. Lists and links still reach what search does not find. Live updates carry
-only a type and ids for a restricted person, enough for the screen to know what to refresh. Anything
-addressed by one task or project follows it too: opening, changing or deleting a hidden task or
-project, or its documents, comments, work products and the rest, by its id or by an identifier such
-as `PAP-17`, answers "not found", the same answer as for one that does not exist.
+can then show up as an attachment instead. Lists and links still reach what search does not find.
+Live updates carry only a type and ids for a restricted person (and a run's status or an activity's
+action name), enough for the screen to know what to refresh. Anything addressed by one task or
+project follows it too: opening, changing or deleting a hidden task or project, or its documents,
+comments, work products and the rest, by its id or by an identifier such as `PAP-17`, answers "not
+found", the same answer as for one that does not exist.
 
 **What refuses.** Some pages and answers are company-wide and cannot be cut down per person, so a
 restricted person gets the core's error state instead: Activity, Approvals, Costs, Execution

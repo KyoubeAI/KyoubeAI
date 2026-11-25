@@ -370,7 +370,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   intersection carries it to agent runs: an agent working for a restricted person is held to what
   that person may see. Seven more standing patches cover what the decision does not reach:
   - the live-events socket (`visibility-live-events`, which cuts every event for a restricted person
-    down to its type and ids; from core 2026.1023.0 it runs on what the core's own privacy check
+    down to its type and ids, with an activity's action name and a run's or agent's status kept (see
+    below); from core 2026.1023.0 it runs on what the core's own privacy check
     already lets through, because that check passes plugin events whole and run events in full);
   - company search (`visibility-search-scope` and `visibility-search-filter`). For a restricted
     person the core's search runs once, from its first match, with a limit that has it read each kind
@@ -413,14 +414,14 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       The core's Cases (`routes/cases.js`) are an experimental feature, off by default.
     - `GET /pipelines/:pipelineId/cases`: each case with its in-progress linked task's title.
 
+    There the gate asks the decision for company scope in the company the path names, or in the
+    connection's, the case's or the pipeline's company. It answers a person it refuses with the
+    core's own 403 for a company-wide page.
+
     The company's lists of cases and of pipeline cases waiting for review
     (`GET /companies/:companyId/cases` and `/review-cases`) are not gated: they carry the cases' own
     rows (title, summary and fields; a review case also its pipeline and stage) and no linked task's
     content.
-
-    There the gate asks the decision for company scope in the company the path names, or in the
-    connection's, the case's or the pipeline's company. It answers a person it refuses with the
-    core's own 403 for a company-wide page.
 
     In front of `GET /companies/:companyId/tools/runs/:runId/decisions` (a run's tool calls with
     their argument and result summaries, and their action requests with their full arguments; the
