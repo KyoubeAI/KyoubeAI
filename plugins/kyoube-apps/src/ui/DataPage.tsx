@@ -7,6 +7,7 @@ import { ensurePhoneStyles } from "./phone.js";
 import { button, CellInput, emptyFieldDraft, FieldEditor, fieldDraftToSpec, input, RowForm, type FieldDraft } from "./forms.js";
 
 const PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 250;
 type Row = Record<string, unknown>;
 
 export function DataPage({ context }: PluginPageProps) {
@@ -99,13 +100,21 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
   // joined string, not the `textFields` array, so equal names compare equal
   // across renders even though `textFields` itself is a fresh array).
   const textFieldNames = textFields.map((field) => field.name).join(",");
-  const where = useMemo(() => {
+  // The host refetches a read on `JSON.stringify(params, Object.keys(params).sort())`, which drops
+  // every key that is not also a top-level name, so `where`'s own keys never reach it: a new search
+  // would be the same request. `q` carries the search at the top level for that; the worker ignores it.
+  // It settles 250 ms after the last keystroke, so typing is one request, not one per letter.
+  const [q, setQ] = useState("");
+  useEffect(() => {
     const trimmed = search.trim();
-    return trimmed && textFields.length > 0 ? { or: textFields.map((field) => ({ field: field.name, op: "contains", value: trimmed })) } : undefined;
-  }, [search, textFieldNames]);
+    if (trimmed === q) return;
+    const timer = setTimeout(() => { setQ(trimmed); setPage(0); }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search, q]);
+  const where = useMemo(() => (q && textFields.length > 0 ? { or: textFields.map((field) => ({ field: field.name, op: "contains", value: q })) } : undefined), [q, textFieldNames]);
   const rowsParams = useMemo(
-    () => ({ companyId, userId: props.userId, table: table.name, where, limit: PAGE_SIZE, offset: page * PAGE_SIZE, orderBy: [{ field: "created_at", direction: "desc" }] }),
-    [companyId, props.userId, table.name, where, page],
+    () => ({ companyId, userId: props.userId, table: table.name, q, where, limit: PAGE_SIZE, offset: page * PAGE_SIZE, orderBy: [{ field: "created_at", direction: "desc" }] }),
+    [companyId, props.userId, table.name, q, where, page],
   );
   const rows = usePluginData<{ rows: Row[] }>("data.rows", rowsParams);
   const aiFields = table.fields.filter((field) => field.options.decision);
@@ -122,8 +131,8 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
   const [aiDraft, setAiDraft] = useState<AiColumnDraft | null>(null);
   const [changing, setChanging] = useState<{ rowId: string; field: string; value: string } | null>(null);
   const countParams = useMemo(
-    () => ({ companyId, userId: props.userId, table: table.name, where }),
-    [companyId, props.userId, table.name, where],
+    () => ({ companyId, userId: props.userId, table: table.name, q, where }),
+    [companyId, props.userId, table.name, q, where],
   );
   const count = usePluginData<{ count: number }>("data.count", countParams);
   const insert = usePluginAction("data.insert");
@@ -142,7 +151,7 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">{table.displayName}</h2>
         <span className="text-xs text-foreground/60">{total} rows</span>
-        <input className={input} placeholder="Search…" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} />
+        <input className={input} placeholder="Search…" value={search} onChange={(event) => setSearch(event.target.value)} />
         <span className="flex-1" />
         {props.canWrite && <button type="button" className={button} onClick={() => setAdding(true)}>+ Row</button>}
         {props.canSchema && <button type="button" className={button} onClick={() => setFieldDraft(emptyFieldDraft())}>+ Field</button>}
