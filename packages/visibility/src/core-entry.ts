@@ -6,6 +6,7 @@
 // minute, because the core patches only catch a failure to import this file.
 
 import { CLOSED, HIDDEN, isCoveredAction, isRestricted, MAX_ANCESTORS, projectVisible, taskVisible, type Denial, type Person, type TaskFacts } from "./decide.js";
+import { lowerCased } from "./ids.js";
 import { stripLiveEvent } from "./live-events.js";
 import { createPolicyReader, type PolicyReader } from "./loader.js";
 import type { CompanyPolicy } from "./policy.js";
@@ -113,14 +114,6 @@ function reportFailure(error: unknown): void {
 
 function nonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value !== "";
-}
-
-/**
- * A company id as the database and the policy files spell it. The core may hand over one from a
- * request in another case, which Postgres reads as the same company.
- */
-function lowerCased<T>(companyId: T): T {
-  return (typeof companyId === "string" ? companyId.toLowerCase() : companyId) as T;
 }
 
 /** The core passes null for a field it has no value for. */

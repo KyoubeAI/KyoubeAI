@@ -70,6 +70,14 @@ describe("writePolicyFiles", () => {
   });
 });
 
+describe("the loader's dependencies", () => {
+  it("imports no route code: the plugins' policy loader and the core's gate share id helpers from one neutral module", async () => {
+    const imports = async (file: string) => [...(await readFile(new URL(`../src/${file}`, import.meta.url), "utf8")).matchAll(/^import .* from "(\.\/[^"]+)";$/gm)].map((match) => match[1]);
+    expect(await imports("loader.ts")).not.toContain("./route-gate.js");
+    for (const file of ["loader.ts", "route-gate.ts", "core-entry.ts"]) expect(await imports(file), file).toContain("./ids.js");
+  });
+});
+
 describe("createPolicyReader", () => {
   it("says whether any company may be need-to-know: not without an index or with every company open, and yes when the index cannot be read", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "vis-"));

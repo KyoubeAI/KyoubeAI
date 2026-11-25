@@ -10,6 +10,9 @@
 // decide.mjs, so no dependencies.
 
 import { CLOSED, HIDDEN } from "./decide.js";
+import { toCanonicalUuid } from "./ids.js";
+
+export { toCanonicalUuid };
 
 export type GateKind = "issue" | "project";
 
@@ -74,24 +77,9 @@ type Outcome = "next" | "hidden" | "unavailable";
 
 const VISIBILITY_REASONS = new Set<string>([HIDDEN.reason, CLOSED.reason]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HEX32_RE = /^[0-9a-f]{32}$/i;
 
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
-}
-
-/**
- * The canonical spelling (lower case, 8-4-4-4-12) of a ref that is a UUID however it is written:
- * upper case, in braces, with its hyphens elsewhere or none. Postgres reads every one of those as
- * the same UUID, so a core route that hands the ref to the database finds that row. Null for
- * anything else, a task identifier such as `PAP-17` included.
- */
-export function toCanonicalUuid(ref: string): string | null {
-  if (typeof ref !== "string") return null;
-  const hex = ref.replace(/[{}-]/g, "");
-  if (!HEX32_RE.test(hex)) return null;
-  const lower = hex.toLowerCase();
-  return `${lower.slice(0, 8)}-${lower.slice(8, 12)}-${lower.slice(12, 16)}-${lower.slice(16, 20)}-${lower.slice(20)}`;
 }
 
 function text(value: unknown): string | null {

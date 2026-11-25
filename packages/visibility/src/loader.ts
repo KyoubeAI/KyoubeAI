@@ -3,8 +3,8 @@
 
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { PolicyState } from "./decide.js";
+import { lowerCased, toCanonicalUuid } from "./ids.js";
 import { parseCompanyPolicy, parseIndex, policyPaths, type CompanyPolicy, type VisibilityIndex } from "./policy.js";
-import { toCanonicalUuid } from "./route-gate.js";
 
 /** The two file operations the reader needs; a test can count or fake them. */
 export interface PolicyFs {
@@ -22,11 +22,6 @@ function closed(reason: string): PolicyState {
 
 function isMissing(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === "ENOENT";
-}
-
-/** The policy files key a company by its id as the database spells it, in lower case. */
-function lowerCased(companyId: string): string {
-  return typeof companyId === "string" ? companyId.toLowerCase() : companyId;
 }
 
 /**
