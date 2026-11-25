@@ -192,16 +192,41 @@ export function parseAntigravityJsonl(stdout: string, stderr = ""): ParsedAntigr
   };
 }
 
+/**
+ * The text the CLI itself wrote to say what went wrong: stderr, stdout lines that are not JSON,
+ * and the `error` of the final result event. Everything else in the JSON stream is the agent's
+ * own words or a tool's output (a log, a test run) and says nothing about the CLI's state.
+ */
+function cliDiagnosticText(stdout: string, stderr: string): string {
+  const parts: string[] = [stderr];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = asObject(JSON.parse(trimmed));
+        if (asString(parsed.event) === "result") {
+          const error = asString(asObject(parsed.result).error).trim();
+          if (error) parts.push(error);
+        }
+        continue;
+      } catch {
+        // Not JSON after all: it is a plain line.
+      }
+    }
+    parts.push(rawLine);
+  }
+  return parts.join("\n");
+}
+
 export function isAntigravitySessionUnrecoverableError(stdout: string, stderr: string): boolean {
-  const combined = `${stdout}\n${stderr}`;
   return /conversation.*not found|unknown conversation|failed to (load|resume) conversation|invalid conversation|no such conversation/i.test(
-    combined,
+    cliDiagnosticText(stdout, stderr),
   );
 }
 
 export function detectAntigravityAuthRequired(stdout: string, stderr: string): boolean {
-  const combined = `${stdout}\n${stderr}`;
   return /not logged in|authentication required|run [`'"]?agy login|oauth token.*expired|unauthenticated|invalid credentials/i.test(
-    combined,
+    cliDiagnosticText(stdout, stderr),
   );
 }

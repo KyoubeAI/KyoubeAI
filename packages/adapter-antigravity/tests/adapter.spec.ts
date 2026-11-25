@@ -655,6 +655,51 @@ describe("execute & testEnvironment", () => {
     }
   });
 
+  it("does not read the agent's own output as a stale conversation or a missing sign-in", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-agentout-"));
+    const fakeBin = path.join(tmp, "fake-agy.sh");
+    await writeFile(
+      fakeBin,
+      [
+        "#!/usr/bin/env bash",
+        "printf 'x\\n' >> \"$(dirname \"$0\")/calls.txt\"",
+        "cat > /dev/null",
+        "echo '{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"keep-conv\",\"step_index\":1,\"step_type\":\"agent_response\",\"text_delta\":\"the log says conversation not found and a tool replied unauthenticated\"}}'",
+        "echo '{\"event\":\"result\",\"result\":{\"conversation_id\":\"keep-conv\",\"status\":\"ERROR\",\"response\":\"conversation not found, unauthenticated\",\"error\":\"the tests failed\"}}'",
+        "exit 1",
+      ].join("\n"),
+    );
+    await chmod(fakeBin, 0o755);
+    const res = await execute({
+      runId: "run-out",
+      agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+      runtime: { sessionId: "keep-conv", sessionParams: { sessionId: "keep-conv" }, sessionDisplayId: null, taskKey: null },
+      config: { command: fakeBin, cwd: tmp, env: { HOME: tmp } },
+      context: {},
+      onLog: async () => {},
+    });
+    expect((await readFile(path.join(tmp, "calls.txt"), "utf8")).trim().split("\n")).toHaveLength(1);
+    expect(res.sessionId).toBe("keep-conv");
+    expect(res.clearSession).toBe(false);
+    expect(res.errorCode).toBeNull();
+    expect(res.errorMessage).toBe("the tests failed");
+  });
+
+  it("still detects stderr, plain stdout lines and the result event's error", () => {
+    const result = (error: string) => JSON.stringify({ event: "result", result: { status: "ERROR", error } });
+    expect(isAntigravitySessionUnrecoverableError("", "Error: conversation x not found")).toBe(true);
+    expect(isAntigravitySessionUnrecoverableError("Error: no such conversation\n", "")).toBe(true);
+    expect(isAntigravitySessionUnrecoverableError(result("conversation x not found"), "")).toBe(true);
+    expect(detectAntigravityAuthRequired(result("authentication failed: unauthenticated"), "")).toBe(true);
+    expect(detectAntigravityAuthRequired("Not logged in\n", "")).toBe(true);
+    expect(
+      detectAntigravityAuthRequired(
+        JSON.stringify({ event: "step_update", step_update: { text_delta: "unauthenticated" } }),
+        "",
+      ),
+    ).toBe(false);
+  });
+
   it("builds wake prompt with issue details and runtime env notes", () => {
     const prompt = buildPrompt(
       {
