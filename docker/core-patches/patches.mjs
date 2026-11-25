@@ -175,7 +175,11 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * description, membership only), so a hidden run answers its not-found first. A secret's usage
  * (`secret_usage` at /secrets/:id/usage, reads only, routes/secrets.js:870-879: every binding of the
  * secret with its target's label, a project's name, a routine's title or an agent's name, for any
- * member), refused by the secret's company.
+ * member), refused by the secret's company. Previewing or installing a catalogue team
+ * (`company_write` at /companies/:companyId/teams/catalog, routes/teams-catalog.js:74-93: the import
+ * preview reads every project of the company, hidden ones included, and names the one whose slug a
+ * bundled team's project collides with, its id and name, services/company-portability.js:4456-4493);
+ * the catalogue and the installed list stay open.
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -232,6 +236,7 @@ export const ROUTE_GATE_PATHS = [
   ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
   ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
   ["secret_usage", "/secrets/:kyoubeRef/usage"],
+  ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
 ];
 
 /**

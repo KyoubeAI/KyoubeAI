@@ -584,6 +584,12 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       browse-project` and `…/skills/scan-projects`, `routes/company-skills.js`), which list any
       project's workspace files, a hidden project's included, to whoever may import skills. The rest
       of the Skills page keeps the core's checks (the 403 for company-wide settings);
+    - previewing or installing a team from the catalogue
+      (`POST /companies/:companyId/teams/catalog/:catalogId/preview` and `…/install`,
+      `routes/teams-catalog.js`), whose import preview reads every project of the company and names
+      the one a bundled team's project would collide with, its id and name, a hidden one's included.
+      Only these are refused (the 403 for company-wide settings); the catalogue and the list of
+      installed teams stay open;
     - agents' secret proposals (`/companies/:companyId/secret-proposals`, `routes/secrets.js`): the
       list, each with its justification, origin task and run, which the core shows to any member, and
       approving or rejecting one (the 403 for a company-wide page, or for company-wide settings);
@@ -607,7 +613,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     `/decisions/:decisionId`, `/feedback-traces/:traceId`, one skill test run, the decision-queue
     routes and the features refused whole above (a secret's usage, a read, aside), where it judges
     every method, and only writes under a run's runtime
-    requests, on the email send and the skills browse and scan above, and on four more. The first is
+    requests, on the email send, the skills browse and scan and the catalogue team preview and install
+    above, and on four more. The first is
     changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
@@ -661,8 +668,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   status card, an agent or a secret, then asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read; on a run's runtime requests, the email send, the skills browse and scan, the
-  observability export, the company export and the import into the path's company only for a change;
+  for a read; on a run's runtime requests, the email send, the skills browse and scan, the catalogue
+  team preview and install, the observability export, the company export and the import into the path's company only for a change;
   and under a chat endpoint, one decision, a decision-queue item, a feedback trace, a skill test run
   or a feature refused whole for every request (a secret's usage only for a read).
   It does so only where need-to-know may be on:
@@ -862,6 +869,7 @@ What is not covered:
   - sending email from a task, their own tasks included;
   - on the Skills page, browsing project folders and scanning project workspaces for skills, their
     own projects included;
+  - installing a team from the catalogue, and previewing the install;
   - agents' secret proposals: the list and approving or rejecting one, their own tasks' included;
   - where a secret is used (its usage), which names the projects, routines and agents it is bound
     to, hidden ones included;
@@ -911,7 +919,15 @@ What is not covered:
   (`PREFIX-17`), so they can be counted and guessed, and hidden task ids arrive in live-event payloads
   and in a visible task's parent and ancestor links. The route gate is what stops their use: a route
   addressed by a hidden task or project answers the core's 404, the same answer as for one that does
-  not exist.
+  not exist. These answers carry the ids of hidden tasks or runs and nothing else of them: a
+  secret's access events (`GET /secrets/:secretId/access-events`, each read of the secret with the
+  task and run it was read for), an environment's leases (`GET /environments/:environmentId/leases`
+  and `GET /environment-leases/:leaseId`, each with its company, task and run, which the core shows
+  any member of any company), the built-in agents' states (`GET /companies/:companyId/built-in-agents`
+  and `…/:key/status`, with the id and identifier of the task that holds an agent's pending update)
+  and a Muse qualification's evidence
+  (`GET /companies/:companyId/agents/:agentId/muse-binding/qualification`, its assignment samples
+  with their run and task ids).
 - **Residual: an execution workspace's write routes are not gated.** An operator who has the id of
   the execution workspace of a task hidden from them can start or stop its services, run a runtime
   command, reconcile its branch, hand off a login or patch it through `/execution-workspaces/:id/…`,

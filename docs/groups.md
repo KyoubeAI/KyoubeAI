@@ -214,6 +214,9 @@ Some lists that any member, viewers included, could read before are refused too:
   it, checking only membership);
 - on the Skills page, browsing project folders and scanning project workspaces for skills, their own
   projects included (the core lists any project's files there);
+- installing a team from the catalogue, and previewing the install (the preview names the company's
+  projects a bundled team's projects would collide with, hidden ones included). The catalogue and
+  the list of installed teams stay;
 - agents' secret proposals (each names the task it came from): the list and approving or rejecting
   one, their own tasks' included;
 - where a secret is used (its usage), which names the projects, routines and agents it is bound to,

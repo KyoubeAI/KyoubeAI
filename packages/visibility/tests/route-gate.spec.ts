@@ -672,6 +672,26 @@ describe("routeGate on the company-wide reads", () => {
     ]);
   });
 
+  it("company_write: refuses a restricted person previewing or installing a catalogue team, and leaves the catalogue and the installed list alone", async () => {
+    // Core 2026.1117.0, routes/teams-catalog.js:74-93: the preview (membership only) and the install
+    // (agents:create) run the company import preview, which reads every project of the company and names
+    // the one a bundled team's project slug collides with, its id and name
+    // (services/company-portability.js:4456-4493), hidden projects included.
+    const spec = KINDS.find(({ kind }) => kind === "company_write")!;
+    for (const at of ["preview", "install"]) {
+      const restricted = wideGate(spec, { answer: restrictedIn(C) });
+      expect(await restricted.send(C, { method: "POST", path: `/team-1/${at}`, baseUrl: `/api/companies/${C}/teams/catalog` }), at).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(await wideGate(spec, { answer: allowed }).send(C, { method: "POST", path: `/team-1/${at}` }), at).toEqual({ sent: [], nexts: 1 });
+    }
+    const reader = wideGate(spec, { answer: restrictedIn(C) });
+    expect(await reader.send(C, { method: "GET", path: "/installed", baseUrl: `/api/companies/${C}/teams/catalog` })).toEqual({ sent: [], nexts: 1 });
+    expect(reader.asked).toEqual([]);
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/teams"))).toEqual([
+      ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
+    ]);
+  });
+
   it("company_write: refuses a restricted person every change to company-wide observability export, and leaves its settings page and everyone else alone", async () => {
     // Core 2026.1117.0, routes/agent-observability.js: PUT and DELETE /companies/:companyId/observability
     // and POST …/observability/test, authorised by canManageAiConnections (connections:configure, which
@@ -690,6 +710,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
       ["company_write", "/companies/:kyoubeCompanyId/secret-proposals"],
       ["company_write", "/companies/:kyoubeCompanyId/accounting"],
+      ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
