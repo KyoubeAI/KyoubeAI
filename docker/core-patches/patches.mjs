@@ -9,7 +9,7 @@
  * that no longer has the bug — or that changed the code's shape — fails the
  * build with the patch's id, which is the cue to remove (or redo) it.
  *
- * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector and the New task dialog's files message)
+ * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message and who may delete a company)
  * carries `standing: "<what it is for>"` in place of `upstream` and is never
  * deleted. When a core release moves the code it anchors on, the build fails
  * the same way, and the fix is to redo the entry for that core.
@@ -765,6 +765,37 @@ export const PATCHES = [
       '(error) => { console.error("[kyoube] ask-level check unavailable", error); ' +
       `throw unprocessable(${JSON.stringify(ASK_MESSAGES.checkFailed)}, { code: "kyoube_ask_check_failed" }); });` +
       "$3",
+    expect: 1,
+  },
+  // ── Company deletion: company administrators only (standing: never deleted) ──
+  // SECURITY.md, "Who can delete a company". The core's DELETE /api/companies/:companyId
+  // (routes/companies.js:1183-1193 in 2026.1117.0, :1174-1184 in 2026.1023.0) checks only
+  // assertCompanyAccess and assertBoard, so any member but a viewer, an operator included, can delete
+  // a whole company: svc.remove (services/company-deletion.js) terminates its agents and deletes every
+  // row of it, with no way back but a database restore. This entry makes the route ask what the core
+  // asks before it lets a person administer a company's members and policies: an instance admin (or
+  // the local board), or the `users:manage_permissions` grant through the core's own decision
+  // (access.canUser), which by default only owners hold (services/company-member-roles.js). It is the
+  // check of the skill policy and the Inbox agent policy (routes/company-skill-policy.js:39-56,
+  // routes/inbox-agent-policy.js:16-34) and the grant member and role changes ask
+  // (routes/access.js:2329-2346, :3469-3608). It runs after the core's own checks, so a viewer and an
+  // agent are refused as before, and it calls no KyoubeAI code: it holds without the licence or the
+  // visibility module. The core's PAPERCLIP_ENABLE_COMPANY_DELETION switch is not enforced here (the
+  // core reports it in /api/health only). When the anchor stops matching, redo the entry.
+  {
+    id: "company-delete-owner-only",
+    title: "company deletion: only a company administrator (users:manage_permissions) or an instance admin may delete a company",
+    standing: "KyoubeAI role boundaries: only company administrators delete a company",
+    files: ["server/dist/routes/companies.js"],
+    // The handler's own statements, from the route to the service call, occur once in companies.js
+    // (2026.1117.0 and 2026.1023.0). The check goes between assertBoard and svc.remove; once patched, the
+    // marker follows assertBoard, so a second apply matches nothing.
+    pattern: /(\n( *)router\.delete\("\/:companyId", async \(req, res\) => \{\n *const companyId = req\.params\.companyId;\n *assertCompanyAccess\(req, companyId\);\n( *)assertBoard\(req\);\n)(?! *\/\* kyoube-company-delete)( *const company = await svc\.remove\(companyId\);)/g,
+    replacement:
+      "$1$3/* kyoube-company-delete (SECURITY.md) */ " +
+      'if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || await access.canUser(companyId, req.actor.userId, "users:manage_permissions"))) ' +
+      'throw forbidden("Company deletion requires company administration authority", { code: "company_delete_admin_required", remediation: "Ask a company owner or an instance admin to delete the company." });\n' +
+      "$4",
     expect: 1,
   },
   // ── Work-object visibility: need-to-know companies (standing: never deleted) ──

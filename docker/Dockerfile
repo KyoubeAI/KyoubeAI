@@ -197,6 +197,13 @@ RUN test "$(grep -c 'kyoube-visibility' /app/server/dist/services/authorization.
  && node --check dist/routes/attention.js \
  && node --check dist/routes/companies.js
 
+# Company deletion (a standing core patch above) asks for the users:manage_permissions grant
+# (owners by default) or an instance admin before the core deletes a company. Check its marker is
+# in the served company routes once and that they still parse. Without it any member but a viewer
+# can delete a company.
+RUN test "$(grep -c 'kyoube-company-delete' /app/server/dist/routes/companies.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/companies.js
+
 # ---------------------------------------------------------------------------
 # KyoubeAI theme ("Studio"): brand tokens, a skin aimed only at stable hooks
 # (route links, ARIA labels, and the data-kyoube-* markers the Studio plugin

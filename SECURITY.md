@@ -58,9 +58,10 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
    one of these patches is in scope here. The standing patches for licensing, user groups, agent
-   questions and assistant connections are described in their own sections ([Groups](#groups),
-   [Assistant connections](#assistant-connections), and `docs/licensing.md` for the user limit), and a
-   flaw in any of them is in scope too.
+   questions, assistant connections and company deletion are described in their own sections
+   ([Groups](#groups), [Assistant connections](#assistant-connections),
+   [Who can delete a company](#who-can-delete-a-company), and `docs/licensing.md` for the user
+   limit), and a flaw in any of them is in scope too.
 2. **Kyoube plugins — trusted code.** `kyoube.terminal`, `kyoube.apps` and `kyoube.files` are first-party
    code, reviewed and shipped with the image, running as core plugin workers. The apps plugin holds its
    **own** database credential — the `kyoube` Postgres login role (`LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT`,
@@ -76,6 +77,24 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    origin and a restrictive Content-Security-Policy, and every data call it makes is re-authorised
    under the identity of the person *viewing* the app, never the app's own. See [Apps](#apps) below for
    exactly what that sandbox does and does not cover.
+
+## Who can delete a company
+
+Deleting a company (**Delete Organization** on the Organizations page,
+`DELETE /api/companies/:companyId`) terminates its agents and removes everything in it: tasks,
+comments, documents, projects, agents, secrets, memberships, costs and the activity log. Only
+restoring a database backup (`scripts/restore.sh`, which takes the whole instance back to that
+backup) brings it back. The core lets any member but a viewer do it. KyoubeAI's standing core patch
+`company-delete-owner-only` refuses it with a 403 (`company_delete_admin_required`) unless the person
+is an instance admin or holds `users:manage_permissions` in that company. That is the grant the core
+asks before a person manages members, roles and the skill and Inbox agent policies, and by default
+only owners hold it, so an owner who gives it to someone lets them delete the company too. Agents
+were already refused (the route is board-only). The page still offers Delete Organization to
+operators and admins; when the route refuses them, the confirmation stays on screen and nothing
+says why. The core's `PAPERCLIP_ENABLE_COMPANY_DELETION` setting is not enforced: the core only
+reports it in its health answer, and it is off by default outside local mode, so enforcing it would
+take deletion away from owners too. Archiving a company and changing its settings stay open to any
+member but a viewer, as in the core; an archived company can be restored.
 
 ## Terminal
 
