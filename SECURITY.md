@@ -711,6 +711,17 @@ What is not covered:
     every other event type has no payload);
   - notifications (the core's delivery queues are internal, and KyoubeAI's notify plugin sends
     nothing about tool actions).
+- **Residual: a member can mint a tool session for an active run.** `POST /tool-gateway/sessions`
+  (`routes/tool-gateway.js`) takes a company, an agent and a run in its body and checks only that the
+  person is a member of the company; the core then checks that the run is the agent's, is in that
+  company and is still active (`services/tool-gateway.js`, `resolveRunContext`). The answer is a
+  session token with which the person can list and call that run's tools (`GET /tool-gateway/tools`,
+  `POST /tool-gateway/tools/call`) in the run's task context. The UI never calls it; the core's own
+  MCP guide has a board API key mint one for demos and debugging, and agents mint their own. Run ids
+  reach a restricted person through live events (a run's status event keeps its run, task and agent
+  ids). A restricted member who knows the id of an active run of a hidden task can mint a session for
+  it and call that run's tools. Closing it needs the body's run judged in the handler (a new patch),
+  or refusing the route to anyone restricted in any company; neither is in place.
 - **Residual: an email sent from a hidden task can be read by its publication id.**
   `GET /companies/:companyId/email/deliveries/:publicationId` is addressed by the publication, not
   the task, so the gate does not see it, and the core's own read check there only runs for agents; a

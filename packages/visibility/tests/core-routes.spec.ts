@@ -75,8 +75,6 @@ const OPEN_FINDINGS = [
   "GET /plugins/:pluginId/bridge/stream/:channel",
   "POST /plugins/:pluginId/data/:key",
   "POST /plugins/tools/execute",
-  // tool-gateway.js: a tool session for any run
-  "POST /tool-gateway/sessions",
 ];
 
 /** A pathless `use` is listed at its router's mount path, so several files can serve `USE /`: the file is part of the key. */
