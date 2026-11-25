@@ -104,7 +104,8 @@ if [[ -f "$SRC/MANIFEST" ]]; then
   BACKUP_VER="$(env_get "$SRC/MANIFEST" kyoubeai_version)"
   IMAGE_VER="$(container_env "$APP_CID" KYOUBE_VERSION)"
   rc=0; version_newer "$BACKUP_VER" "$IMAGE_VER" || rc=$?
-  # Data from 1.19.0 on cannot be read by an image older than that: the skill packages left the database.
+  # On data from 1.19.0 on, an older image finds the skill versions that did not come with the core without their
+  # files: the core moved those files out of the database.
   FLOOR_NOTE=""
   if below_floor "$IMAGE_VER" && data_past_floor "$SRC"; then FLOOR_NOTE=" $KYOUBE_FLOOR_WHY (the skill contents are in the core's file storage, which the older image does not open)."; fi
   case "$rc" in
