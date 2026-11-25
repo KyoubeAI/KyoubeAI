@@ -1020,20 +1020,25 @@ What is not covered:
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write
   into a hidden place, not read it. A person may also move a task they can see into a hidden project, or
   under a hidden parent, through `PATCH /issues/:id`, because the mutate check judges the task alone.
-- **Residual: an app's tasks are filtered by the plugin, with gaps.** `kyoube.tasks.list` and
-  `kyoube.tasks.get` in an app (the `apps.task_list` and `apps.task_get` actions of `kyoube.apps`,
-  which `kyoube.tasks.watch` polls), and the assistant tools `apps_task_list` and `apps_task_get`,
-  answer a restricted person only the tasks the core's rule lets them read (they made it, are assigned
-  it or answer for it, its project is in one of their groups, or the same holds for a task above it;
-  an app's task starts with no project), decided from the policy files the core reads. A task they
-  may not read answers the same `not_found` as an id no task has. The list is the newest 50 of the
-  tasks they may read, chosen from every task the app started, so it takes longer the more tasks are
-  hidden from them. If the policy or their role cannot be read they get no task; owners and admins
-  still get every task. Left open: as in Files and notify, the check knows company roles only (an
-  instance admin whose company role is operator or viewer is restricted here) and reads them from a
-  30-second cache; a start refused because "this app already has 25 open tasks" counts tasks hidden
-  from the person; and cancelling the id of a hidden task answers `forbidden`, not `not_found`, so it
-  tells that the id exists.
+- **Residual: an app's tasks are filtered by the plugin, with gaps.** `kyoube.tasks.list`,
+  `kyoube.tasks.get` and `kyoube.tasks.cancel` in an app (the `apps.task_list`, `apps.task_get` and
+  `apps.task_cancel` actions of `kyoube.apps`; `kyoube.tasks.watch` polls `apps.task_get`), and the
+  assistant tools `apps_task_list`, `apps_task_get` and `apps_task_cancel`, answer a restricted person
+  only about the tasks the core's rule lets them read (they made it, are assigned it, answer for it or
+  talk in it, its project is in one of their groups, or the same holds for a task above it; an app's
+  task starts with no project), decided from the policy files the core reads. A task they may not
+  read answers the same `not_found` as an id no task has, and so does one whose reading could not be
+  decided because the host failed to read it or a task above it. Cancelling a task they may read but
+  did not start stays `forbidden`. The list is the newest 50 of the tasks they may read, chosen from
+  every task the app started, so it takes longer the more tasks are hidden from them. When their
+  company's policy cannot be read, everyone but owners and admins is answered `provider_unavailable`,
+  to try again (the assistant sees its generic internal error); when their role cannot be read in a
+  need-to-know company, everyone is, owners and admins too. Either way the answer is the same for
+  every id and comes before any task is looked up. Left open: as in Files and notify, the check knows
+  company roles only (an instance admin whose company role is operator or viewer is restricted here)
+  and reads them from a 30-second cache. And the "this app already has 25 open tasks" refusal counts
+  everyone's open tasks, so a person who may start tasks from an app can learn how many open tasks
+  others have there: a count up to 25, never content, and each probe is a real, audited task.
 - **Residual: a third-party plugin decides what its routes answer.** A plugin installed from outside
   KyoubeAI that reads tasks through the host and answers them to a person shows a restricted person
   hidden tasks unless it checks the policy itself. Install only plugins you trust with every task.
