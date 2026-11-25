@@ -458,7 +458,8 @@ describe("filterSearchResults", () => {
     return JSON.parse(await readFile(new URL(`./fixtures/core-search-scores-${version}.json`, import.meta.url), "utf8"));
   }
   const NO_COUNTS = { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 };
-  const NO_FACETS = { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} };
+  // Core 2026.1117.0's empty facets (services/company-search.js emptyFilterOptionCounts), displayStatus new among them.
+  const NO_FACETS = { status: {}, displayStatus: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} };
 
   it("answers alike when only hidden matches differ, though each kind is cut to its own cap in its own order", async () => {
     // The visible task vt and its artifact vx, the best match but the oldest artifact, behind 10 or
@@ -629,14 +630,15 @@ describe("filterSearchResults", () => {
     expect(calls).toBeLessThanOrEqual(5 + 8);
   });
   it("answers from an allow-list: the request it was asked, and counts and facets from the answer's own results", async () => {
-    const visible = task("r", 10, 0, { status: "todo", priority: "high", assigneeUserId: "ann", projectId: "p1" });
-    const core = coreSearch([visible, ...many("x", 2, (id, i) => task(id, 5, i, { status: "done", projectId: "p-hidden" }))]);
+    // Core 2026.1117.0 gives each task its display status too, and counts it as a facet of its own.
+    const visible = task("r", 10, 0, { status: "todo", displayStatus: "in_queue", priority: "high", assigneeUserId: "ann", projectId: "p1" });
+    const core = coreSearch([visible, ...many("x", 2, (id, i) => task(id, 5, i, { status: "done", displayStatus: "done", projectId: "p-hidden" }))]);
     const fetchCandidates = async () => ({ ...(await core.fetchCandidates()), internal: "never copied" });
     expect(await filterSearchResults({ companyId: C, request: { ...request(0, 20), status: ["todo"] }, fetchCandidates, decide: allowing(["r"]) })).toEqual({
       query: "Q  x", normalizedQuery: "q x", scope: "all", sort: "relevance", limit: 20, offset: 0,
       results: [visible],
       countsByType: { issue: 1, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
-      filterOptionCounts: { status: { todo: 1 }, priority: { high: 1 }, assigneeAgentId: {}, assigneeUserId: { ann: 1 }, projectId: { p1: 1 }, labelId: {}, updatedWithin: {} },
+      filterOptionCounts: { status: { todo: 1 }, displayStatus: { in_queue: 1 }, priority: { high: 1 }, assigneeAgentId: {}, assigneeUserId: { ann: 1 }, projectId: { p1: 1 }, labelId: {}, updatedWithin: {} },
       zeroResults: null,
       hasMore: false,
     });

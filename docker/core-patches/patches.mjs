@@ -111,11 +111,11 @@ export const ROUTE_GATE_FALLBACK = {
 /**
  * The limit `visibility-search-filter` reads a restricted person's search candidates with, from the
  * core's first match, in one search. The search service does not validate (the route does), and in
- * 2026.1023.0 (services/company-search.js) it reads each kind of match to min(251, offset + limit + 1)
- * rows in that kind's own order (COMPANY_SEARCH_BRANCH_FETCH_LIMIT, :10 and :456-460; tasks :566,
- * agents :795, projects :811), artifacts to 100 at most (COMPANY_ARTIFACTS_MAX_LIMIT,
- * packages/shared/dist/validators/artifact.js:3; :904), merges them (:987) and keeps
- * [offset, offset + limit) (:1013). At offset 0 a limit of 3 x 251 + 100 reads every kind to its cap
+ * 2026.1117.0, as in 2026.1023.0 (services/company-search.js), it reads each kind of match to
+ * min(251, offset + limit + 1) rows in that kind's own order (COMPANY_SEARCH_BRANCH_FETCH_LIMIT, :12
+ * and :471-475; tasks :583, agents :829, projects :845), artifacts to 100 at most
+ * (COMPANY_ARTIFACTS_MAX_LIMIT, packages/shared/dist/validators/artifact.js:3; :938), merges them
+ * (:1021) and keeps [offset, offset + limit) (:1047). At offset 0 a limit of 3 x 251 + 100 reads every kind to its cap
  * and cuts nothing after the merge, so the set is the same whatever page the person asked for; a
  * visible match beyond its kind's cap is not found (SECURITY.md and docs/groups.md say so). Exported
  * for the tests.
@@ -660,7 +660,7 @@ export const PATCHES = [
       // Without the module nothing is found, and only the request is echoed, its query normalized as
       // the core does (services/task-search.js:11); no search is made.
       '(error) => { console.error("[kyoube] visibility module unavailable", error); return { query: query.q, normalizedQuery: String(query.q ?? "").slice(0, 200).trim().replace(/\\s+/g, " ").toLowerCase(), scope: query.scope, sort: query.sort, limit: query.limit, offset: query.offset, results: [], ' +
-      "countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 }, filterOptionCounts: { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} }, zeroResults: null, hasMore: false }; }) : result);",
+      "countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 }, filterOptionCounts: { status: {}, displayStatus: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} }, zeroResults: null, hasMore: false }; }) : result);",
     expect: 1,
   },
   {

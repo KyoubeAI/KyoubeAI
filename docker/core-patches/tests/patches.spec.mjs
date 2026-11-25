@@ -1760,7 +1760,8 @@ describe("visibility patches", () => {
       query: "Big  Plan", normalizedQuery: "big plan", scope: "all", sort: "relevance", limit: 20, offset: 0,
       results: [],
       countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
-      filterOptionCounts: { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} },
+      // Core 2026.1117.0's empty facets (services/company-search.js emptyFilterOptionCounts), displayStatus new among them.
+      filterOptionCounts: { status: {}, displayStatus: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} },
       zeroResults: null,
       hasMore: false,
     });

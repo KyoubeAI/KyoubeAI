@@ -33,8 +33,8 @@ export type SearchResult = {
   [key: string]: unknown;
 };
 
-/** The facets of the core's search answer (services/company-search.js emptyFilterOptionCounts). */
-export const FILTER_FACETS = ["status", "priority", "assigneeAgentId", "assigneeUserId", "projectId", "labelId", "updatedWithin"] as const;
+/** The facets of the core's search answer (services/company-search.js emptyFilterOptionCounts; displayStatus from 2026.1117.0). */
+export const FILTER_FACETS = ["status", "displayStatus", "priority", "assigneeAgentId", "assigneeUserId", "projectId", "labelId", "updatedWithin"] as const;
 /** The types the core counts (services/company-search.js emptySearchCounts). */
 export const SEARCH_TYPES = ["issue", "comment", "document", "artifact", "agent", "project"] as const;
 /** The person's validated search request, as the core's route hands it on (`q`, `scope`, `sort`, `limit`, `offset` and its filters). */
@@ -66,7 +66,7 @@ export function searchAnswer(echo: Record<string, unknown>, results: SearchResul
   for (const item of results) {
     countsByType[item.type] = (countsByType[item.type] ?? 0) + 1;
     if (item.type !== "issue" || typeof item.issue !== "object" || item.issue === null) continue;
-    for (const facet of ["status", "priority", "assigneeAgentId", "assigneeUserId", "projectId"] as const) {
+    for (const facet of ["status", "displayStatus", "priority", "assigneeAgentId", "assigneeUserId", "projectId"] as const) {
       const value = item.issue[facet];
       if (typeof value === "string" && value !== "") filterOptionCounts[facet]![value] = (filterOptionCounts[facet]![value] ?? 0) + 1;
     }
@@ -75,15 +75,15 @@ export function searchAnswer(echo: Record<string, unknown>, results: SearchResul
 }
 
 /**
- * The lowest score of a task the core's search found as typed. In 2026.1023.0 a task row scores
- * (services/task-search.js:54-73, taskSearchScore) a band of 8000 to 2000 when every word of the
- * query is in it as typed (the lowest, `token_coverage = n`, :66), and 1000 when it is there only
- * through the typo-tolerant fallback (`fuzzy_title`, :67), plus at most 10 for each of
- * COMPANY_SEARCH_MAX_TOKENS (8) whole title words, 30 and 10 (:70-72): at most 1120. The core's own
- * test on 2000 (services/company-search.js:367, `score >= 3000 || score < 2000`) is not this cut: it
- * puts fuzzy rows with the direct matches to choose whether a result opens the task or the comment or
- * document it matched in. The core's fallback runs only when no task at all matches as typed, hidden
- * ones and their comments and documents included (task-search.js:176-184), so a fuzzy row tells
+ * The lowest score of a task the core's search found as typed. In 2026.1117.0, as in 2026.1023.0, a
+ * task row scores (services/task-search.js:55-75, taskSearchScore) a band of 8000 to 2000 when every word of the
+ * query is in it as typed (the lowest, `token_coverage = n`, :67), and 1000 when it is there only
+ * through the typo-tolerant fallback (`fuzzy_title`, :68), plus at most 10 for each of
+ * COMPANY_SEARCH_MAX_TOKENS (8) whole title words, 30 and 10 (:71-73): at most 1120. The core's own
+ * test on 2000 (services/company-search.js:355 and :381, `score >= 3000 || score < 2000`) is not this
+ * cut: it puts fuzzy rows with the direct matches to choose whether a result opens the task or the
+ * comment or document it matched in. The core's fallback runs only when no task at all matches as
+ * typed, hidden ones and their comments and documents included (task-search.js:177-186), so a fuzzy row tells
  * whether hidden content has the word; a restricted person's search leaves them out.
  * tests/fixtures/core-search-scores-<core version>.json records the bands for the pinned core.
  */
