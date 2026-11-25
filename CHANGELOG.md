@@ -4,6 +4,109 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.18.3 - 2026-11-25
+
+A patch release on core 2026.1023.0: defect fixes in Apps, Files, need-to-know, the terminal,
+notifications, Antigravity agents, backups and updates.
+
+### Upgrading
+
+- **A string sent to a `json` field is now stored as a string.** 1.18.2 parsed it as JSON, so an app
+  that sends `JSON.stringify(x)` stored the parsed value. It now stores the text. Send the value itself
+  instead. Arrays and plain strings can now be stored in a `json` field, and `"123"` stays a string.
+  Check apps that write `json` fields before you update.
+- **Reload KyoubeAI after the update.** Every UI asset is renamed on each release, so a browser never
+  mixes old and new code. A tab left open fails to load new pages until it is reloaded.
+- **Backups are private to their user.** Backup directories are mode 700 and files 600. Run backup and
+  restore as the same user. An off-site copy job that reads backups as another user needs access.
+- **The update after this one stops the app while it backs up.** From 1.18.3, `update.sh` stops the app
+  for the pre-update backup and starts it again, also when the update is interrupted. The 1.18.2 to
+  1.18.3 update still runs 1.18.2's script.
+- **Starts are given longer.** Install and update wait up to 600 seconds (was 300) and the
+  healthcheck's start period is 600 seconds (was 180). Both follow `KYOUBE_START_TIMEOUT`, which the
+  scripts read from `.env`; set it there, not only in the shell. A start that really fails is reported
+  later than before.
+- **Need-to-know answers 503 when its check cannot run.** On an instance with a need-to-know company,
+  if the database fails while the route gate checks, the gated routes answer 503 to everyone, owners
+  included. Before, the request went through.
+- **Files refuses more project folders.** A project folder that is not a plain absolute path, is the
+  home folder or above it, is a hidden folder of the home, is under `/app`, `/opt/kyoube`, `/proc`,
+  `/sys`, `/dev`, `/etc` or `/run`, or is in the core's instance folder outside that project's own
+  managed folder is refused. That includes an agent's home workspace and another project's managed
+  checkout. Folder names are compared without regard to letter case. `kyoube doctor` lists each one
+  under `project folders`.
+- **Files saves replace the file.** A save puts a new file in place of the old one, so hard links and
+  open handles keep the old content, and the folder must be writable by the server. Names starting
+  `.kyoube-save-` are reserved, and a save removes regular files with that prefix older than an hour
+  from its folder. If two people save the same file at once, one is told of the conflict.
+- **Antigravity agents run in the workspace the core chose**, as the other local adapters do, not in the
+  agent's configured folder. The saved conversation is dropped once, on the first run after the update.
+- Known gaps that remain are written in [SECURITY.md](SECURITY.md).
+
+### Changed
+
+- **Need-to-know covers more.** Restricted people no longer get the agent-action audit and the tool
+  audit, the Artifacts page and an agent's artifact list, the "Ask first" review queue list (they can
+  still act from their own task), a tool connection's activity, case and pipeline-case pages, the
+  pipelines Review queue, its attention list and case events, or a run's tool decisions when the run
+  worked for a task hidden from them. Their search leaves out typo-tolerant ("fuzzy") task matches,
+  finds visible matches beyond the core's first page, and stops at 250 matches per kind (100
+  artifacts).
+- A person is no longer refused a task they have just created, and a hidden task named by its id in
+  another spelling (upper case, braces, no hyphens) answers not found.
+- **`kyoube doctor` checks more.** `plugins` fails when a plugin the image ships is missing or behind.
+  It warns instead while the plugin watcher is still at work, which is the case just after an update.
+  New lines `server entry` and `project folders`. Calls to the core and its database time out
+  (30 seconds, 300 for a plugin install or upgrade) instead of hanging.
+- A backup carries a `MANIFEST` with the KyoubeAI version, the core version and the UTC time.
+  `restore.sh` refuses a backup newer than the image unless you pass `--force-version`, and warns about
+  an older backup that has no manifest.
+- `scripts/dev-db.sh` listens on 127.0.0.1 only.
+- Plugin versions: `kyoube.apps` 0.16.1, `kyoube.files` 0.5.1, `kyoube.notify` 0.2.1,
+  `kyoube.studio` 0.7.2, `kyoube.terminal` 0.2.6, `kyoube.agent-rules` 0.3.3.
+
+### Fixed
+
+- **Apps data.** A broken `sql_select`, an impossible date and an out-of-range integer answer `invalid`
+  with the database's message, not a server error. Changing a field's choices to an empty list answers
+  `invalid` as well. Rows no longer carry `_trash_*` keys of removed fields. An agent's bulk change that
+  the write would refuse no longer raises an approval card first. A changed field's choices are checked
+  as a new field's are. Deleting the last row of the last Data page shows the previous page.
+- **Apps pages.** Searching a Data table works past the first character. Switching company with a
+  KyoubeAI page open starts the page over. Publish and Roll back wait for an edited draft to be saved,
+  typed edits survive a reload, and a double click on Insert, Save draft, Create table, Add field or
+  the Groups save sends one request. Saving a draft no longer restarts the running app.
+- **Files.** The editor keeps what you typed when a background reload answers late, says when the open
+  file was deleted and offers to save it as new, and keeps CRLF line endings. A file the server may not
+  change answers forbidden and a full disk answers limit, without the server path. A name of more than
+  255 bytes is refused up front. A save, upload, move or delete that happened is reported as done even
+  when the activity log cannot take its line.
+- **Terminal.** Keystrokes arrive in order on a slow link. A shell is closed, and the open fails, when
+  its audit line cannot be written. A shell that ignores the hang-up is killed after 2 seconds. A user
+  refused again and again fills the activity log with one line a minute.
+- **Notifications.** An error shows its message, not `[object Object]`. The plugin's saved state stops
+  growing. A question that fails to send no longer hides the others, a move into blocked or done is
+  announced again when the core sends no previous status, and a question still open at the update is not
+  announced a second time.
+- **Antigravity agents.** The agent's process no longer inherits the server's database and auth
+  variables, and run records no longer carry inherited environment. Passwords in URLs are masked,
+  including ones with an `@` or a slash, and a very long task description no longer stalls the server
+  while it is masked. A run killed by a signal is reported as failed. A failed run is judged signed-out
+  or stale from the CLI's own messages only. Text split inside a multi-byte character is kept whole.
+  Starting a run never removes a skill link.
+- **Studio and agent rules.** A running agent whose task you cannot see shows as working. The agent
+  profile keeps an open Assign form when you flip a switch, an owner or admin is recognised whatever the
+  letter case of the role, and two ask-level changes made at once both persist. Turning the manager rule
+  off while a group restricts a manager hands that protection to the group.
+- **CLI.** `kyoube setup` installs the plugins with the key it just issued. A plugin whose upgrade is
+  still waiting is looked at again, and a one-shot `ensure-plugins` exits non-zero when one never
+  settles.
+- **Install and update.** The database password reaches `psql` through the environment, and
+  `update.sh` retries the image download. Interrupting an update while it backs up stops the backup
+  before the app is started again. When both the backup and the start fail, the update says the backup
+  failed and how to start the stopped app. `install.sh` writes "1 minute" correctly for 60 to 119
+  seconds.
+
 ## 1.18.2 - 2026-11-24
 
 ### Fixed
