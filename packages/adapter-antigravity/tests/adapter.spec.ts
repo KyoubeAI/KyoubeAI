@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ADAPTER_LABEL,
   ADAPTER_TYPE,
@@ -17,6 +17,7 @@ import {
   listSkills,
   parseAntigravityJsonl,
   parseModelsOutput,
+  runChildProcess,
   resolveModelId,
   sessionCodec,
   syncSkills,
@@ -586,6 +587,72 @@ describe("execute & testEnvironment", () => {
     expect(metas[0]?.env).toHaveProperty("PAPERCLIP_AGENT_ID", "a1");
     // The URL keeps its scheme, user and host so the line stays useful.
     expect(metas[0]?.env?.SOME_SERVICE).toMatch(/^postgres:\/\/u:.+@h\/db$/);
+  });
+
+  it("reports a run the system killed with a signal as failed", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-signal-"));
+    const fakeBin = path.join(tmp, "fake-agy.sh");
+    await writeFile(fakeBin, ["#!/usr/bin/env bash", "cat > /dev/null", "kill -KILL $$"].join("\n"));
+    await chmod(fakeBin, 0o755);
+    const res = await execute({
+      runId: "run-sig",
+      agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+      runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+      config: { command: fakeBin, cwd: tmp, env: { HOME: tmp } },
+      context: {},
+      onLog: async () => {},
+    });
+    expect(res.exitCode).toBeNull();
+    expect(res.signal).toBe("SIGKILL");
+    expect(res.errorMessage).toContain("terminated by SIGKILL");
+  });
+
+  it("keeps the conversation when a run times out", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-timeout-"));
+    const fakeBin = path.join(tmp, "fake-agy.sh");
+    await writeFile(
+      fakeBin,
+      [
+        "#!/usr/bin/env bash",
+        "cat > /dev/null",
+        "echo '{\"event\":\"init\",\"conversation_id\":\"slow-conv\",\"init\":{}}'",
+        "sleep 30",
+      ].join("\n"),
+    );
+    await chmod(fakeBin, 0o755);
+    const res = await execute({
+      runId: "run-to",
+      agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+      runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+      config: { command: fakeBin, cwd: tmp, timeoutSec: 1, graceSec: 1, env: { HOME: tmp } },
+      context: {},
+      onLog: async () => {},
+    });
+    expect(res.timedOut).toBe(true);
+    expect(res.sessionId).toBe("slow-conv");
+    expect(res.sessionParams).toMatchObject({ sessionId: "slow-conv", cwd: tmp });
+  });
+
+  it("leaves no kill timer behind when a run is stopped twice", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const controller = new AbortController();
+      const done = runChildProcess("sleep", ["30"], {
+        cwd: os.tmpdir(),
+        env: { PATH: process.env.PATH ?? "" },
+        timeoutSec: 1,
+        graceSec: 5,
+        signal: controller.signal,
+        onLog: async () => {},
+      });
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(1000);
+      const result = await done;
+      expect(result.timedOut).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("builds wake prompt with issue details and runtime env notes", () => {

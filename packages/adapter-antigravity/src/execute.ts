@@ -429,6 +429,8 @@ export async function runChildProcess(
     let killTimer: ReturnType<typeof setTimeout> | null = null;
 
     const terminate = () => {
+      // A second stop (the timeout after an abort, say) must not orphan the first kill timer.
+      if (killTimer) return;
       signalProcessGroup(child, processGroupId, "SIGTERM");
       killTimer = setTimeout(
         () => {
@@ -811,37 +813,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const hasApiKey = Boolean(env.GEMINI_API_KEY || env.GOOGLE_API_KEY);
   const authRequired = detectAntigravityAuthRequired(proc.stdout, proc.stderr);
 
-  if (proc.timedOut) {
-    return {
-      exitCode: proc.exitCode,
-      signal: proc.signal,
-      timedOut: true,
-      errorMessage: `Timed out after ${timeoutSec}s`,
-      errorCode: authRequired ? "antigravity_auth_required" : null,
-      provider: inferProviderFromModel(model),
-      biller: "google",
-      model,
-      billingType: hasApiKey ? "api" : "subscription",
-      clearSession: clearedStaleSession && !resolvedSessionId,
-    };
-  }
-
-  const failed =
-    (proc.exitCode ?? 0) !== 0 ||
-    Boolean(parsed.status && parsed.status !== "SUCCESS" && parsed.status !== "DONE");
-  const errorMessage = !failed
-    ? null
-    : authRequired
-      ? `Antigravity CLI is not signed in. ${SIGN_IN_HINT}`
-      : parsed.errorMessage || `Antigravity CLI exited with code ${proc.exitCode ?? -1}`;
-
-  return {
-    exitCode: proc.exitCode,
-    signal: proc.signal,
-    timedOut: false,
-    errorMessage,
-    errorCode: failed && authRequired ? "antigravity_auth_required" : null,
-    usage: parsed.usage,
+  const sessionFields = {
     sessionId: resolvedSessionId,
     sessionParams:
       persistSession && resolvedSessionId
@@ -852,6 +824,45 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           }
         : null,
     sessionDisplayId: resolvedSessionId ? resolvedSessionId.slice(0, 16) : null,
+  };
+
+  if (proc.timedOut) {
+    return {
+      exitCode: proc.exitCode,
+      signal: proc.signal,
+      timedOut: true,
+      errorMessage: `Timed out after ${timeoutSec}s`,
+      errorCode: authRequired ? "antigravity_auth_required" : null,
+      ...sessionFields,
+      provider: inferProviderFromModel(model),
+      biller: "google",
+      model,
+      billingType: hasApiKey ? "api" : "subscription",
+      clearSession: clearedStaleSession && !resolvedSessionId,
+    };
+  }
+
+  const failed =
+    (proc.exitCode ?? 0) !== 0 ||
+    proc.signal !== null ||
+    Boolean(parsed.status && parsed.status !== "SUCCESS" && parsed.status !== "DONE");
+  const errorMessage = !failed
+    ? null
+    : authRequired
+      ? `Antigravity CLI is not signed in. ${SIGN_IN_HINT}`
+      : parsed.errorMessage ||
+        (proc.signal
+          ? `Antigravity CLI was terminated by ${proc.signal}`
+          : `Antigravity CLI exited with code ${proc.exitCode ?? -1}`);
+
+  return {
+    exitCode: proc.exitCode,
+    signal: proc.signal,
+    timedOut: false,
+    errorMessage,
+    errorCode: failed && authRequired ? "antigravity_auth_required" : null,
+    usage: parsed.usage,
+    ...sessionFields,
     provider: inferProviderFromModel(model),
     biller: "google",
     model,
