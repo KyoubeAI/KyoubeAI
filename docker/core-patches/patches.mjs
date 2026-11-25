@@ -79,12 +79,18 @@ export const ROUTE_GATE_PATHS = [
 ];
 
 /**
- * The page `visibility-search-filter` asks the core's search for: the largest its search validator
- * allows (COMPANY_SEARCH_MAX_LIMIT, packages/shared/dist/validators/search.js:8 in 2026.1023.0). The
- * filter reads at most five, so a restricted search looks through the first 250 matches
- * (SECURITY.md and docs/groups.md say so). Exported for the tests.
+ * The limit `visibility-search-filter` reads a restricted person's search candidates with, from the
+ * core's first match, in one search. The search service does not validate (the route does), and in
+ * 2026.1023.0 (services/company-search.js) it reads each kind of match to min(251, offset + limit + 1)
+ * rows in that kind's own order (COMPANY_SEARCH_BRANCH_FETCH_LIMIT, :10 and :456-460; tasks :566,
+ * agents :795, projects :811), artifacts to 100 at most (COMPANY_ARTIFACTS_MAX_LIMIT,
+ * packages/shared/dist/validators/artifact.js:3; :904), merges them (:987) and keeps
+ * [offset, offset + limit) (:1013). At offset 0 a limit of 3 x 251 + 100 reads every kind to its cap
+ * and cuts nothing after the merge, so the set is the same whatever page the person asked for; a
+ * visible match beyond its kind's cap is not found (SECURITY.md and docs/groups.md say so). Exported
+ * for the tests.
  */
-export const VISIBILITY_SEARCH_PAGE = 50;
+export const VISIBILITY_SEARCH_CANDIDATES = 853;
 
 /**
  * The core's public MCP tools (2026.1023.0), without the `paperclip_` prefix: every `name:
@@ -631,24 +637,26 @@ export const PATCHES = [
     // `const result = await getSearchService().search(companyId, query, { issueReadCondition, projectReadCondition })`
     // followed by `res.json(result);` occurs once in routes/issues.js (2026.1023.0), at the end of
     // the company search route (search/extract calls `.extract(...)`). The core's own read
-    // conditions already leave out private tasks and projects; ours goes further for need-to-know. A denied company scope reaches it only for
-    // a visibility denial (visibility-search-scope), and only then is the result filtered. The
-    // filter answers from the matches the person may see alone: it reads the core's matches from
-    // the first through `fetchPage`, the same search at another offset and at the core's largest
-    // page (VISIBILITY_SEARCH_PAGE), and of `result` keeps only the request it echoes;
-    // `getSearchService`, `query`, `db`, `req` and the two read-condition helpers are in scope
-    // there. The service itself does not validate, so the patch's limit stands. Once patched,
-    // `res.json(` is followed by the marker, so a second apply matches nothing.
-    pattern: /(\n( *)const result = await getSearchService\(\)\.search\(companyId, query, \{\n *issueReadCondition: await issueReadSqlCondition\(db, req\.actor\),\n *projectReadCondition: await projectReadSqlCondition\(db, req\.actor\),\n *\}\);\n *)res\.json\(result\);/g,
+    // conditions already leave out private tasks and projects; ours goes further for need-to-know. A
+    // denied company scope reaches it only for a visibility denial (visibility-search-scope), and only
+    // then does the patch take over: it skips the core's search for the page asked and hands the
+    // filter `fetchCandidates`, one search for the same request from the core's first match at
+    // VISIBILITY_SEARCH_CANDIDATES with the same read conditions, and `query`, the request it answers.
+    // Everyone else gets the core's search and answer as before. `getSearchService`, `query`, `db`,
+    // `req`, `access`, `companyScopeDecision` and the two read-condition helpers are in scope there.
+    // The service itself does not validate, so the patch's limit stands. Once patched, `const result
+    // =` is followed by the condition, so a second apply matches nothing.
+    pattern: /(\n( *))(const result = )(await getSearchService\(\)\.search\(companyId, query, (\{\n *issueReadCondition: await issueReadSqlCondition\(db, req\.actor\),\n *projectReadCondition: await projectReadSqlCondition\(db, req\.actor\),\n *\})\);\n *)res\.json\(result\);/g,
     replacement:
-      "$1/* kyoube-visibility (docs/groups.md) */ res.json(" +
-      'companyScopeDecision.reason === "deny_kyoube_visibility" ? await import("/opt/kyoube/visibility/decide.mjs").then(' +
-      "(m) => m.filterSearchResults({ companyId, result, " +
-      `fetchPage: async (offset) => getSearchService().search(companyId, { ...query, offset, limit: ${VISIBILITY_SEARCH_PAGE} }, { issueReadCondition: await issueReadSqlCondition(db, req.actor), projectReadCondition: await projectReadSqlCondition(db, req.actor) }), ` +
+      '$1/* kyoube-visibility (docs/groups.md) */ const kyoubeSearchFiltered = companyScopeDecision.reason === "deny_kyoube_visibility";' +
+      "$1$3kyoubeSearchFiltered ? null : $4res.json(" +
+      'kyoubeSearchFiltered ? await import("/opt/kyoube/visibility/decide.mjs").then(' +
+      "(m) => m.filterSearchResults({ companyId, request: query, " +
+      `fetchCandidates: async () => getSearchService().search(companyId, { ...query, offset: 0, limit: ${VISIBILITY_SEARCH_CANDIDATES} }, $5), ` +
       "decide: (action, resource) => access.decide({ actor: req.actor, action, resource }) }), " +
-      // Without the module nothing is found, and nothing of the core's answer is passed on but the
-      // request it echoes: its counts, facets, zero-results hint and paging cover hidden matches.
-      '(error) => { console.error("[kyoube] visibility module unavailable", error); return { query: result.query, normalizedQuery: result.normalizedQuery, scope: result.scope, sort: result.sort, limit: result.limit, offset: result.offset, results: [], ' +
+      // Without the module nothing is found, and only the request is echoed, its query normalized as
+      // the core does (services/task-search.js:11); no search is made.
+      '(error) => { console.error("[kyoube] visibility module unavailable", error); return { query: query.q, normalizedQuery: String(query.q ?? "").slice(0, 200).trim().replace(/\\s+/g, " ").toLowerCase(), scope: query.scope, sort: query.sort, limit: query.limit, offset: query.offset, results: [], ' +
       "countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 }, filterOptionCounts: { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} }, zeroResults: null, hasMore: false }; }) : result);",
     expect: 1,
   },

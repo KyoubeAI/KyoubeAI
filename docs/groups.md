@@ -143,9 +143,12 @@ never restricted, and a broken policy never locks them out.
 - Agents, by name, role and status.
 
 Search and the live updates the screen subscribes to follow the same rule. Search finds only what the
-person may see, and its counts, pages and "more" cover only that, so they say nothing about hidden
-matches. It looks through the first 250 matches the core ranks for the query; a task the person may
-see that ranks below that many is not found by search, though lists and links still reach it. Live
+person may see, and its counts, pages and "more" are worked out from those matches alone. It reads a
+fixed number of matches of each kind for a query: the first 251 tasks, agents and projects and the
+first 100 artifacts, each kind in the core's own order for it (tasks as the search ranks them, the
+others most recently changed first). A match the person may see that is not among those is not found
+by search, however well it matches, so hidden matches can still push it out of reach at that bound;
+lists and links still reach it. Live
 updates carry only a type and ids for a restricted person, enough for the screen to know what to
 refresh. Anything addressed by one task or
 project follows it too: opening, changing or deleting a hidden task or project, or its documents,

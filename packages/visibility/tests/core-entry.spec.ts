@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp } from "node:fs/promises";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
@@ -218,114 +218,143 @@ describe("liveEventFilter", () => {
 });
 
 describe("filterSearchResults", () => {
-  /** The page the patch asks the core for (its largest), and how many the filter reads at most. */
-  const PAGE = 50;
-  const MAX_PAGES = 5;
-  type Row = { id: string; type: string; title?: string; issue?: Record<string, unknown>; artifact?: { issueId?: string | null } | null };
-  const row = (id: string, issue: Record<string, unknown> = {}): Row => ({ id, type: "issue", title: id, issue: { id, status: "todo", priority: "medium", assigneeAgentId: null, assigneeUserId: null, projectId: null, ...issue } });
-  const hiddenRows = (tag: string, count: number): Row[] => Array.from({ length: count }, (_, i) => row(`h-${tag}-${i}`, { status: "done", priority: "high", assigneeUserId: "bob", projectId: "p-hidden" }));
+  /** The limit the patch reads the candidates with (VISIBILITY_SEARCH_CANDIDATES in docker/core-patches/patches.mjs). */
+  let CANDIDATES = 0;
+  beforeAll(async () => {
+    const patches = await readFile(new URL("../../../docker/core-patches/patches.mjs", import.meta.url), "utf8");
+    CANDIDATES = Number(/^export const VISIBILITY_SEARCH_CANDIDATES = (\d+);$/m.exec(patches)?.[1]);
+    if (!(CANDIDATES > 0)) throw new Error("no VISIBILITY_SEARCH_CANDIDATES in docker/core-patches/patches.mjs");
+  });
+  /** The pinned core's per-kind caps: COMPANY_SEARCH_BRANCH_FETCH_LIMIT, and COMPANY_ARTIFACTS_MAX_LIMIT for artifacts. */
+  const BRANCH_CAP = 251;
+  const ARTIFACT_CAP = 100;
+  type Kind = "issue" | "artifact" | "agent" | "project";
+  type Match = { id: string; type: Kind; score: number; updatedAt: string; title?: string; issue?: Record<string, unknown>; artifact?: { issueId?: string | null } | null };
+  const at = (minute: number) => new Date(Date.UTC(2026, 0, 1) + minute * 60_000).toISOString();
+  const task = (id: string, score: number, minute: number, issue: Record<string, unknown> = {}): Match => ({ id, type: "issue", score, updatedAt: at(minute), title: id, issue: { id, status: "todo", priority: "medium", assigneeAgentId: null, assigneeUserId: null, projectId: null, ...issue } });
+  const artifact = (id: string, issueId: string, score: number, minute: number): Match => ({ id, type: "artifact", score, updatedAt: at(minute), artifact: { issueId } });
+  const project = (id: string, score: number, minute: number): Match => ({ id, type: "project", score, updatedAt: at(minute) });
+  const agent = (id: string, score: number, minute: number): Match => ({ id, type: "agent", score, updatedAt: at(minute) });
+  const many = (prefix: string, count: number, make: (id: string, i: number) => Match): Match[] => Array.from({ length: count }, (_, i) => make(`${prefix}${String(i).padStart(3, "0")}`, i));
+  /** The core's merged order for the default sort (compareSearchResults "relevance"), and the newest-first order of artifacts, agents and projects. */
+  const byRank = (l: Match, r: Match) => r.score - l.score || r.updatedAt.localeCompare(l.updatedAt) || r.id.localeCompare(l.id);
+  const byDate = (l: Match, r: Match) => r.updatedAt.localeCompare(l.updatedAt) || r.id.localeCompare(l.id);
   /**
-   * The core's search over `rows`, in its order: its answer to the person's request (with its own
-   * figures over every match, hidden ones included) and its raw pages of PAGE from any offset,
-   * recording each offset the filter asks for.
+   * The core's company search over `world`, as 2026.1023.0 runs it (services/company-search.js): each
+   * kind is cut to min(251, offset + limit + 1) in its own order (tasks by rank, the others newest
+   * first, artifacts to 100 at most), the kinds are merged by rank, and [offset, offset + limit) of
+   * the merged list is answered. Its counts, facets and hint cover every match, hidden ones included.
+   * `fetchCandidates` is the read the patch hands the filter, recorded.
    */
-  function coreSearch(rows: Row[], request: { offset?: number; limit?: number } = { offset: 0, limit: 20 }) {
-    const figures = {
-      countsByType: { issue: rows.length, comment: 3, document: 1, artifact: 0, agent: 0, project: 0 },
-      filterOptionCounts: { status: { done: rows.length }, priority: {}, assigneeAgentId: {}, assigneeUserId: { bob: rows.length }, projectId: { "p-hidden": rows.length }, labelId: { l1: 2 }, updatedWithin: { "7d": rows.length } },
-      zeroResults: { unfilteredTotal: rows.length, loosenSuggestions: [] },
+  function coreSearch(world: Match[]) {
+    const reads: Array<{ offset: number; limit: number }> = [];
+    const search = ({ offset, limit }: { offset: number; limit: number }) => {
+      const fetchLimit = Math.min(BRANCH_CAP, offset + limit + 1);
+      const kind = (type: Kind, order: (l: Match, r: Match) => number, cap: number) => world.filter((m) => m.type === type).sort(order).slice(0, cap);
+      const merged = [...kind("issue", byRank, fetchLimit), ...kind("artifact", byDate, Math.min(fetchLimit, ARTIFACT_CAP)), ...kind("agent", byDate, fetchLimit), ...kind("project", byDate, fetchLimit)].sort(byRank);
+      return {
+        query: "Q  x", normalizedQuery: "q x", scope: "all", sort: "relevance", limit, offset,
+        results: merged.slice(offset, offset + limit),
+        countsByType: { issue: world.filter((m) => m.type === "issue").length, comment: 3, document: 1, artifact: world.filter((m) => m.type === "artifact").length, agent: 0, project: 0 },
+        filterOptionCounts: { status: { done: world.length }, priority: {}, assigneeAgentId: {}, assigneeUserId: { bob: world.length }, projectId: { "p-hidden": world.length }, labelId: { l1: 2 }, updatedWithin: { "7d": world.length } },
+        zeroResults: { unfilteredTotal: world.length, loosenSuggestions: [] },
+        hasMore: merged.length > offset + limit,
+      };
     };
-    const answer = (offset: number, limit: number) => ({
-      query: "q", normalizedQuery: "q", scope: "all", sort: "relevance", limit, offset,
-      results: rows.slice(offset, offset + limit), ...figures, hasMore: rows.length > offset + limit,
-    });
-    const fetched: number[] = [];
-    const result: Record<string, unknown> = { ...answer(request.offset ?? 0, request.limit ?? 20) };
-    if (request.offset === undefined) delete result.offset;
-    if (request.limit === undefined) delete result.limit;
-    return { result: result as ReturnType<typeof answer>, fetched, fetchPage: async (offset: number) => { fetched.push(offset); return answer(offset, PAGE); } };
+    const fetchCandidates = async () => {
+      reads.push({ offset: 0, limit: CANDIDATES });
+      return search({ offset: 0, limit: CANDIDATES });
+    };
+    return { reads, search, fetchCandidates };
   }
+  /** The person's validated request, as the core's route hands it on. */
+  const request = (offset: unknown = 0, limit: unknown = 20): Record<string, unknown> => ({ q: "Q  x", scope: "all", sort: "relevance", limit, offset });
+  /** Tasks and projects by id; an artifact follows its task, and every agent is visible. */
   const allowing = (ids: string[]) => async (_action: string, resource: Record<string, unknown>) => ({ allowed: ids.includes(String(resource.issueId ?? resource.projectId)) });
-  const run = (rows: Row[], visibleIds: string[], request?: { offset?: number; limit?: number }) => {
-    const search = coreSearch(rows, request);
-    return filterSearchResults({ companyId: C, result: search.result, fetchPage: search.fetchPage, decide: allowing(visibleIds) }).then((answer) => ({ answer, fetched: search.fetched }));
+  const run = async (world: Match[], visibleIds: string[], req: Record<string, unknown> = request()) => {
+    const core = coreSearch(world);
+    const answer = await filterSearchResults({ companyId: C, request: req, fetchCandidates: core.fetchCandidates, decide: allowing(visibleIds) });
+    return { answer, reads: core.reads };
   };
   const ids = (answer: { results: Array<{ id: string }> }) => answer.results.map((r) => r.id);
+  const NO_COUNTS = { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 };
+  const NO_FACETS = { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} };
 
-  it("answers alike for two searches with the same visible matches and different hidden ones", async () => {
-    const visible = Array.from({ length: 15 }, (_, i) => row(`v${i}`, { projectId: "p1", assigneeUserId: i % 2 === 0 ? "ann" : null }));
-    const visibleIds = visible.map((r) => r.id);
-    // A hidden match after every visible one (30 matches), against 100 hidden matches first and the
-    // visible ones behind gaps of 0 to 9 more (178 matches): both within the five-page bound.
-    const fewHidden = visible.flatMap((r, i) => [r, ...hiddenRows(`a${i}`, 1)]);
-    const manyHidden = [...hiddenRows("b", 100), ...visible.flatMap((r, i) => [...hiddenRows(`b${i}`, (i % 4) * 3), r])];
-    expect(manyHidden.length).toBeLessThanOrEqual(PAGE * MAX_PAGES);
+  it("answers alike when only hidden matches differ, though each kind is cut to its own cap in its own order", async () => {
+    // The visible task vt and its artifact vx, the best match but the oldest artifact, behind 10 or
+    // 60 newer hidden artifacts: both within the artifact cap of 100.
+    const world = (hiddenArtifacts: number) => [task("vt", 500, 0), artifact("vx", "vt", 3000, 1), ...many("hx", hiddenArtifacts, (id, i) => artifact(id, "ht", 100, 1000 + i))];
+    const [ten, sixty] = await Promise.all([run(world(10), ["vt"]), run(world(60), ["vt"])]);
+    expect(ids(ten.answer)).toEqual(["vx", "vt"]);
+    expect(sixty.answer).toEqual(ten.answer);
+  });
+  it("answers alike for any page when only hidden matches of any kind differ, within each kind's cap", async () => {
+    // 15 visible tasks, two artifacts of visible tasks, a visible project and an agent, all scores
+    // distinct. Against a few hidden matches of each kind, or many: 100 hidden tasks ranked above
+    // every visible one and gaps of 0 to 9 between them, 90 newer hidden artifacts and 200 newer hidden
+    // projects ranked above, each kind still within its cap.
+    const visibleTasks = Array.from({ length: 15 }, (_, i) => task(`v${String(i).padStart(2, "0")}`, 1000 - i * 10, i, { projectId: "p1", assigneeUserId: i % 2 === 0 ? "ann" : null }));
+    const visible = [...visibleTasks, artifact("va", "v03", 975, 2), artifact("vb", "v11", 905, 3), project("p1", 935, 4), agent("ag", 945, 5)];
+    const visibleIds = [...visibleTasks.map((m) => m.id), "p1"];
+    const expected = [...visible].sort(byRank).map((m) => m.id);
+    const fewHidden = [
+      ...visible,
+      ...visibleTasks.map((m, i) => task(`h-a${i}`, m.score - 5, 100 + i, { status: "done", projectId: "p-hidden" })),
+      ...many("hxa", 5, (id, i) => artifact(id, "ht", 100, 500 + i)),
+      ...many("hpa", 2, (id, i) => project(id, 50, 500 + i)),
+    ];
+    const manyHidden = [
+      ...visible,
+      ...many("htop", 100, (id, i) => task(id, 2000 + i, 200 + i, { status: "done", projectId: "p-hidden" })),
+      ...visibleTasks.flatMap((m, i) => many(`hgap${i}-`, (i % 4) * 3, (id, n) => task(id, m.score - 1 - n * 0.1, 300 + n))),
+      ...many("hxb", 90, (id, i) => artifact(id, "ht", 3000 + i, 1000 + i)),
+      ...many("hpb", 200, (id, i) => project(id, 1500 + i, 1000 + i)),
+    ];
+    expect(manyHidden.filter((m) => m.type === "issue").length).toBeLessThanOrEqual(BRANCH_CAP);
+    expect(manyHidden.filter((m) => m.type === "artifact").length).toBeLessThanOrEqual(ARTIFACT_CAP);
+    expect(manyHidden.filter((m) => m.type === "project").length).toBeLessThanOrEqual(BRANCH_CAP);
     for (const limit of [1, 2, 20]) {
       for (let offset = 0; offset <= 12; offset += 1) {
-        const [few, many] = await Promise.all([run(fewHidden, visibleIds, { offset, limit }), run(manyHidden, visibleIds, { offset, limit })]);
-        expect(many.answer, `limit ${limit}, offset ${offset}`).toEqual(few.answer);
-        expect(ids(few.answer), `limit ${limit}, offset ${offset}`).toEqual(visibleIds.slice(offset, offset + limit));
-        expect(few.answer.hasMore, `limit ${limit}, offset ${offset}`).toBe(offset + limit < visibleIds.length);
+        const [few, lots] = await Promise.all([run(fewHidden, visibleIds, request(offset, limit)), run(manyHidden, visibleIds, request(offset, limit))]);
+        expect(lots.answer, `limit ${limit}, offset ${offset}`).toEqual(few.answer);
+        expect(ids(few.answer), `limit ${limit}, offset ${offset}`).toEqual(expected.slice(offset, offset + limit));
+        expect(few.answer.hasMore, `limit ${limit}, offset ${offset}`).toBe(offset + limit < expected.length);
       }
     }
   });
-  it("counts the offset in matches the person may see", async () => {
-    // 10 visible matches scattered among 150 hidden ones, over four raw pages.
-    const at = [5, 20, 33, 50, 71, 90, 104, 120, 141, 159];
-    const rows = hiddenRows("x", 160).map((r, i) => (at.includes(i) ? row(`v${at.indexOf(i)}`) : r));
-    const visibleIds = at.map((_, n) => `v${n}`);
-    const middle = await run(rows, visibleIds, { offset: 3, limit: 2 });
+  it("reads the candidates once per search, from the first match, whatever page is asked for", async () => {
+    const world = [task("vt", 10, 0), ...many("ht", 300, (id, i) => task(id, 20, i + 1))];
+    for (const [offset, limit] of [[0, 1], [0, 50], [200, 50], [3, 20]] as const) {
+      const { reads } = await run(world, ["vt"], request(offset, limit));
+      expect(reads, `offset ${offset}, limit ${limit}`).toEqual([{ offset: 0, limit: CANDIDATES }]);
+    }
+    const failing = coreSearch(world);
+    await filterSearchResults({ companyId: C, request: request(), fetchCandidates: failing.fetchCandidates, decide: async () => { throw new Error("db down"); } });
+    expect(failing.reads).toHaveLength(1);
+  });
+  it("does not find a visible match beyond its kind's cap in the core's order for that kind (the documented residual)", async () => {
+    // The visible task's artifact is the best match but the oldest: with 99 newer hidden artifacts it
+    // is the 100th artifact and is found; 100 push it past the artifact cap and it is not.
+    const artifacts = (hiddenArtifacts: number) => [task("vt", 500, 0), artifact("vx", "vt", 3000, 1), ...many("hx", hiddenArtifacts, (id, i) => artifact(id, "ht", 100, 1000 + i))];
+    expect(ids((await run(artifacts(99), ["vt"])).answer)).toEqual(["vx", "vt"]);
+    expect(ids((await run(artifacts(100), ["vt"])).answer)).toEqual(["vt"]);
+    // Tasks: 250 hidden tasks ranked above leave the visible one the 251st and it is found; 251 push it out.
+    const tasks = (hiddenTasks: number) => [task("vt", 1, 0), ...many("ht", hiddenTasks, (id, i) => task(id, 10, i + 1))];
+    expect(ids((await run(tasks(250), ["vt"])).answer)).toEqual(["vt"]);
+    expect((await run(tasks(251), ["vt"])).answer).toMatchObject({ results: [], hasMore: false });
+  });
+  it("counts the offset in matches the person may see, and says there is more only when more of those are left", async () => {
+    // 10 visible tasks scattered among 150 hidden ones.
+    const spots = [5, 20, 33, 50, 71, 90, 104, 120, 141, 159];
+    const world = Array.from({ length: 160 }, (_, i) => task(spots.includes(i) ? `v${spots.indexOf(i)}` : `h${i}`, 1000 - i, 0));
+    const visibleIds = spots.map((_, n) => `v${n}`);
+    const middle = await run(world, visibleIds, request(3, 2));
     expect(ids(middle.answer)).toEqual(["v3", "v4"]);
     expect(middle.answer).toMatchObject({ offset: 3, limit: 2, hasMore: true });
-    const last = await run(rows, visibleIds, { offset: 8, limit: 2 });
+    const last = await run(world, visibleIds, request(8, 2));
     expect(ids(last.answer)).toEqual(["v8", "v9"]);
     expect(last.answer.hasMore).toBe(false);
-  });
-  it("finds visible matches beyond the first raw page, reading the core's pages from its first match", async () => {
-    // 200 matches; the 10 the person may see are matches 150-159, on the fourth raw page.
-    const rows = hiddenRows("x", 200).map((r, i) => (i >= 150 && i < 160 ? row(`v${i - 150}`) : r));
-    const visibleIds = Array.from({ length: 10 }, (_, i) => `v${i}`);
-    const { answer, fetched } = await run(rows, visibleIds, { offset: 0, limit: 20 });
-    expect(ids(answer)).toEqual(visibleIds);
-    expect(answer.countsByType).toMatchObject({ issue: 10 });
-    expect(answer.hasMore).toBe(false);
-    expect(fetched).toEqual([0, 50, 100, 150]);
-  });
-  it("reads at most five raw pages: what ranks below them is not found, and there is no more to say", async () => {
-    const rows = hiddenRows("x", 400).map((r, i) => (i >= 260 && i < 270 ? row(`v${i - 260}`) : r));
-    const visibleIds = Array.from({ length: 10 }, (_, i) => `v${i}`);
-    const { answer, fetched } = await run(rows, visibleIds, { offset: 0, limit: 20 });
-    expect(answer.results).toEqual([]);
-    expect(answer.hasMore).toBe(false);
-    expect(fetched).toEqual([0, 50, 100, 150, 200]);
-    // Every page holds what the person may see: still five pages at most, and the 250th is the last.
-    const open = hiddenRows("y", 1000);
-    const everything = open.map((r) => r.id);
-    for (const [offset, limit] of [[0, 1], [0, 50], [199, 50], [200, 50], [12, 20]] as const) {
-      const search = await run(open, everything, { offset, limit });
-      expect(search.fetched.length, `offset ${offset}, limit ${limit}`).toBeLessThanOrEqual(MAX_PAGES);
-      expect(ids(search.answer), `offset ${offset}, limit ${limit}`).toEqual(everything.slice(offset, Math.min(offset + limit, PAGE * MAX_PAGES)));
-      expect(search.answer.hasMore, `offset ${offset}, limit ${limit}`).toBe(offset + limit < PAGE * MAX_PAGES);
-    }
-    // Nothing visible at all: five pages, then nothing.
-    const none = await run(open, [], { offset: 0, limit: 1 });
-    expect(none.fetched).toEqual([0, 50, 100, 150, 200]);
-    expect(none.answer).toMatchObject({ results: [], hasMore: false });
-  });
-  it("stops reading once it has one more visible match than the page needs", async () => {
-    const rows = Array.from({ length: 300 }, (_, i) => row(`v${i}`));
-    const { answer, fetched } = await run(rows, rows.map((r) => r.id), { offset: 30, limit: 20 });
-    expect(ids(answer)).toEqual(rows.slice(30, 50).map((r) => r.id));
-    expect(answer.hasMore).toBe(true);
-    expect(fetched).toEqual([0, 50]);
-  });
-  it("lists a match only once when it moves between raw pages", async () => {
-    const page = (offset: number, list: string[], hasMore: boolean) => ({ query: "q", limit: PAGE, offset, results: list.map((id) => ({ id, type: "issue" })), hasMore });
-    const result = { query: "q", limit: 2, offset: 0, results: [], hasMore: true };
-    const fetchPage = async (offset: number) => (offset === 0 ? page(0, ["t1", "t2"], true) : page(offset, ["t2", "t3"], false));
-    const answer = await filterSearchResults({ companyId: C, result, fetchPage, decide: allowing(["t2", "t3"]) });
-    expect(ids(answer)).toEqual(["t2", "t3"]);
-    expect(answer.hasMore).toBe(false);
+    expect((await run(world, visibleIds, request(10, 2))).answer).toMatchObject({ results: [], hasMore: false });
   });
   it("keeps visible tasks and projects, artifacts of visible tasks, every agent, and recounts", async () => {
     const allowed = new Set(["issue:read:r", "project:read:p1"]);
@@ -336,20 +365,19 @@ describe("filterSearchResults", () => {
       { id: "art1", type: "artifact", artifact: { issueId: "r" } }, { id: "art2", type: "artifact", artifact: { issueId: "h" } }, { id: "art3", type: "artifact", artifact: null },
       { id: "a1", type: "agent" }, { id: "x", type: "unknown" },
     ];
-    const result = { query: "q", limit: 20, offset: 0, results, countsByType: { issue: 2, project: 2, artifact: 3, agent: 1 }, hasMore: false };
-    const filtered = await filterSearchResults({ companyId: C, result, fetchPage: async () => result, decide });
+    const candidates = { query: "q", normalizedQuery: "q", limit: CANDIDATES, offset: 0, results, countsByType: { issue: 2, project: 2, artifact: 3, agent: 1 }, hasMore: false };
+    const filtered = await filterSearchResults({ companyId: C, request: { q: "q", limit: 20, offset: 0 }, fetchCandidates: async () => candidates, decide });
     expect(ids(filtered)).toEqual(["r", "p1", "art1", "a1"]);
     expect(filtered.countsByType).toEqual({ issue: 1, comment: 0, document: 0, project: 1, artifact: 1, agent: 1 });
     expect(filtered.query).toBe("q");
     expect(calls.filter((c) => c === "issue:read:r")).toHaveLength(1); // memoised across the task and its artifact
   });
-  it("answers from an allow-list: the request fields, and counts and facets from the answer's own results", async () => {
-    const visible = row("r", { status: "todo", priority: "high", assigneeUserId: "ann", projectId: "p1" });
-    const rows = [visible, ...hiddenRows("x", 2)];
-    const search = coreSearch(rows, { offset: 0, limit: 20 });
-    const result = { ...search.result, internal: "never copied" };
-    expect(await filterSearchResults({ companyId: C, result, fetchPage: search.fetchPage, decide: allowing(["r"]) })).toEqual({
-      query: "q", normalizedQuery: "q", scope: "all", sort: "relevance", limit: 20, offset: 0,
+  it("answers from an allow-list: the request it was asked, and counts and facets from the answer's own results", async () => {
+    const visible = task("r", 10, 0, { status: "todo", priority: "high", assigneeUserId: "ann", projectId: "p1" });
+    const core = coreSearch([visible, ...many("x", 2, (id, i) => task(id, 5, i, { status: "done", projectId: "p-hidden" }))]);
+    const fetchCandidates = async () => ({ ...(await core.fetchCandidates()), internal: "never copied" });
+    expect(await filterSearchResults({ companyId: C, request: { ...request(0, 20), status: ["todo"] }, fetchCandidates, decide: allowing(["r"]) })).toEqual({
+      query: "Q  x", normalizedQuery: "q x", scope: "all", sort: "relevance", limit: 20, offset: 0,
       results: [visible],
       countsByType: { issue: 1, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
       filterOptionCounts: { status: { todo: 1 }, priority: { high: 1 }, assigneeAgentId: {}, assigneeUserId: { ann: 1 }, projectId: { p1: 1 }, labelId: {}, updatedWithin: {} },
@@ -358,24 +386,27 @@ describe("filterSearchResults", () => {
     });
   });
   it("finds nothing, and reads nothing, for a request without a whole-number offset and limit", async () => {
-    for (const request of [{ limit: 20 }, { offset: 0 }, { offset: -1, limit: 20 }, { offset: 0, limit: 0 }, { offset: 1.5, limit: 20 }]) {
-      const { answer, fetched } = await run([row("v0")], ["v0"], request);
-      expect(answer.results, JSON.stringify(request)).toEqual([]);
+    for (const req of [{ q: "x", limit: 20 }, { q: "x", offset: 0 }, request(-1, 20), request(0, 0), request(1.5, 20), request("0", 20)]) {
+      const { answer, reads } = await run([task("v0", 1, 0)], ["v0"], req);
+      expect(answer.results, JSON.stringify(req)).toEqual([]);
       expect(answer.hasMore).toBe(false);
-      expect(fetched).toEqual([]);
+      expect(reads).toEqual([]);
     }
   });
-  it("never throws: a failing decision or a failing page returns no results at all, and no counts", async () => {
-    const result = { query: "q", limit: 20, offset: 0, results: [{ id: "a1", type: "agent" }, { id: "r", type: "issue" }], countsByType: { agent: 1, issue: 1 }, filterOptionCounts: { projectId: { p2: 3 } }, hasMore: true };
-    const nothing = {
-      query: "q", limit: 20, offset: 0, results: [],
-      countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
-      filterOptionCounts: { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} },
-      zeroResults: null, hasMore: false,
-    };
+  it("finds nothing when the candidate read says there is more, since a cut set is no longer one consistent set", async () => {
+    const core = coreSearch([task("vt", 1, 0)]);
+    const fetchCandidates = async () => ({ ...(await core.fetchCandidates()), hasMore: true });
+    const answer = await filterSearchResults({ companyId: C, request: request(), fetchCandidates, decide: allowing(["vt"]) });
+    expect(answer).toEqual({ query: "Q  x", normalizedQuery: "q x", scope: "all", sort: "relevance", limit: 20, offset: 0, results: [], countsByType: NO_COUNTS, filterOptionCounts: NO_FACETS, zeroResults: null, hasMore: false });
+    expect(console.error).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.any(Error));
+  });
+  it("never throws: a failing decision or a failing read finds nothing, echoing only the request", async () => {
+    const nothing = { query: "Q  x", normalizedQuery: "q x", scope: "all", sort: "relevance", limit: 20, offset: 0, results: [], countsByType: NO_COUNTS, filterOptionCounts: NO_FACETS, zeroResults: null, hasMore: false };
     const failing = async (): Promise<never> => { throw new Error("db down"); };
-    expect(await filterSearchResults({ companyId: C, result, fetchPage: async () => result, decide: failing })).toEqual(nothing);
-    expect(await filterSearchResults({ companyId: C, result, fetchPage: failing, decide: async () => ({ allowed: true }) })).toEqual(nothing);
+    const core = coreSearch([agent("a1", 1, 0), task("r", 2, 0)]);
+    expect(await filterSearchResults({ companyId: C, request: request(), fetchCandidates: core.fetchCandidates, decide: failing })).toEqual(nothing);
+    expect(await filterSearchResults({ companyId: C, request: request(), fetchCandidates: failing, decide: async () => ({ allowed: true }) })).toEqual(nothing);
+    expect(await filterSearchResults({ companyId: C, request: request(), fetchCandidates: async () => null as never, decide: async () => ({ allowed: true }) })).toEqual(nothing);
     expect(console.error).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.any(Error));
   });
 });

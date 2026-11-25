@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MESSAGES as ASK_MESSAGES } from "../ask-level.mjs";
 import { applyPatches, applyToText, countMatches, coreVersionHint, expandGlob } from "../lib.mjs";
-import { CORE_VERSION, PATCHES, ROUTE_GATE_PATHS, SKIP_HARNESS_LABEL, VISIBILITY_SEARCH_PAGE } from "../patches.mjs";
+import { CORE_VERSION, PATCHES, ROUTE_GATE_PATHS, SKIP_HARNESS_LABEL, VISIBILITY_SEARCH_CANDIDATES } from "../patches.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APPLY = path.join(HERE, "..", "apply.mjs");
@@ -1506,13 +1506,16 @@ function fakeResponse() {
 /**
  * Runs both search routes, with both search patches applied, as the core would:
  * access.decide answers company_scope:read with `scope` and issue:read for the
- * task "visible" only, the search service finds "visible" and "hidden" on its
- * first page and nothing on the next, and the module path points at a stand-in
- * filterSearchResults that reads two raw pages through fetchPage and asks
- * access.decide about each task (or at no file, with `moduleMissing`). Returns
- * the response, every decision and every search asked for, and the actor the
- * route was called with.
+ * task "visible" only, the search service finds "visible" and "hidden", and the
+ * module path points at a stand-in filterSearchResults that reads the candidates
+ * through fetchCandidates, asks access.decide about each task and answers with
+ * the request it was handed (or at no file, with `moduleMissing`). Returns the
+ * response, every decision and every search asked for, and the actor the route
+ * was called with.
  */
+/** A person's search request as the core's validator hands it on (packages/shared/dist/validators/search.js). */
+const SEARCH_REQUEST = { q: "Big  Plan", scope: "all", sort: "relevance", limit: 20, offset: 0 };
+
 async function runPatchedSearch({ scope, route = "/companies/:companyId/search", moduleMissing = false }) {
   const stamp = `${process.pid}-${Math.random().toString(36).slice(2)}`;
   const moduleFile = path.join(HERE, `.visibility-under-test-${stamp}.mjs`);
@@ -1522,12 +1525,11 @@ async function runPatchedSearch({ scope, route = "/companies/:companyId/search",
     .replace(VISIBILITY_MODULE, pathToFileURL(moduleFile).href);
   if (!moduleMissing) {
     await writeFile(moduleFile,
-      "export async function filterSearchResults({ companyId, result, fetchPage, decide }) {\n" +
-      "  const first = await fetchPage(0);\n" +
-      "  const next = await fetchPage(first.results.length);\n" +
+      "export async function filterSearchResults({ companyId, request, fetchCandidates, decide }) {\n" +
+      "  const candidates = await fetchCandidates();\n" +
       "  const results = [];\n" +
-      '  for (const item of [...first.results, ...next.results]) if ((await decide("issue:read", { type: "issue", companyId, issueId: item.id })).allowed) results.push(item);\n' +
-      "  return { ...result, results, countsByType: { issue: results.length } };\n" +
+      '  for (const item of candidates.results) if ((await decide("issue:read", { type: "issue", companyId, issueId: item.id })).allowed) results.push(item);\n' +
+      "  return { request, results, countsByType: { issue: results.length } };\n" +
       "}\n");
   }
   // As runPatchedHook does: the patched routes go through a real module.
@@ -1556,7 +1558,7 @@ async function runPatchedSearch({ scope, route = "/companies/:companyId/search",
     const service = {
       search: async (companyId, query, conditions) => {
         searches.push([companyId, query, conditions]);
-        return query.offset ? { ...found, offset: query.offset, limit: query.limit, results: [], hasMore: false } : found;
+        return found;
       },
       extract: async () => found,
     };
@@ -1566,7 +1568,7 @@ async function runPatchedSearch({ scope, route = "/companies/:companyId/search",
     register({ get: (at, handler) => handlers.set(at, handler) }, access, () => {}, schema, schema, limiter, () => "actor", () => service, {}, issueRead, projectRead);
     const actor = { type: "board", userId: "u1" };
     const res = fakeResponse();
-    await handlers.get(route)({ params: { companyId: "c1" }, query: { q: "x" }, actor }, res);
+    await handlers.get(route)({ params: { companyId: "c1" }, query: SEARCH_REQUEST, actor }, res);
     return { res, decisions, searches, actor };
   } finally {
     await rm(routesFile, { force: true });
@@ -1735,13 +1737,29 @@ describe("visibility patches", () => {
     // The extract route refuses as before.
     expect(scoped).toContain("        if (!companyScopeDecision.allowed) {\n            res.status(403).json({\n                error: \"Company search is outside this actor's authorization boundary\",\n            });\n            return;\n        }\n        const parsedQuery = companySearchExtractQuerySchema.safeParse(req.query);\n");
     const filtered = applyToText(SEARCH_RESULT_2026_1023_0, byId("visibility-search-filter")).text;
+    // A visibility denial skips the core's own search: its one search is the candidate read.
     expect(filtered).toContain(
-      "filterSearchResults({ companyId, result, " +
-        "fetchPage: async (offset) => getSearchService().search(companyId, { ...query, offset, limit: 50 }, { issueReadCondition: await issueReadSqlCondition(db, req.actor), projectReadCondition: await projectReadSqlCondition(db, req.actor) }), " +
+      '        /* kyoube-visibility (docs/groups.md) */ const kyoubeSearchFiltered = companyScopeDecision.reason === "deny_kyoube_visibility";\n' +
+        "        const result = kyoubeSearchFiltered ? null : await getSearchService().search(companyId, query, {\n" +
+        "            issueReadCondition: await issueReadSqlCondition(db, req.actor),\n" +
+        "            projectReadCondition: await projectReadSqlCondition(db, req.actor),\n" +
+        "        });\n" +
+        "        res.json(kyoubeSearchFiltered ? await import(",
+    );
+    expect(filtered).toContain(
+      "filterSearchResults({ companyId, request: query, " +
+        "fetchCandidates: async () => getSearchService().search(companyId, { ...query, offset: 0, limit: 853 }, {\n" +
+        "            issueReadCondition: await issueReadSqlCondition(db, req.actor),\n" +
+        "            projectReadCondition: await projectReadSqlCondition(db, req.actor),\n" +
+        "        }), " +
         "decide: (action, resource) => access.decide({ actor: req.actor, action, resource }) })",
     );
     expect(filtered).toContain("results: [], countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 }, filterOptionCounts: {");
+    expect(filtered).toContain(" : result);\n");
     expect(filtered).not.toContain("...result");
+    expect(filtered.match(/kyoube-visibility/g)).toHaveLength(1);
+    // Applied twice, it changes nothing.
+    expect(applyToText(filtered, byId("visibility-search-filter")).text).toBe(filtered);
     // The extract route answers as before.
     expect(filtered).toContain("const result = await getSearchService().extract(companyId, parsedQuery.data, {\n            issueReadCondition: await issueReadSqlCondition(db, req.actor),\n        });\n        res.json(result);\n");
   });
@@ -1750,29 +1768,35 @@ describe("visibility patches", () => {
     expect(open.res.statusCode).toBe(200);
     expect(open.res.body.results.map((item) => item.id)).toEqual(["visible", "hidden"]);
     expect(open.decisions.map((decision) => decision.action)).toEqual(["company_scope:read"]);
-    expect(open.searches).toHaveLength(1);
+    // An unrestricted person gets the core's own search, once, and no candidate read.
+    const conditions = { issueReadCondition: { issueReadFor: "u1" }, projectReadCondition: { projectReadFor: "u1" } };
+    expect(open.searches).toEqual([["c1", SEARCH_REQUEST, conditions]]);
     for (const reason of ["deny_company_boundary", "deny_kyoube_visibility_unavailable"]) {
       const refused = await runPatchedSearch({ scope: { allowed: false, reason } });
       expect(refused.res).toMatchObject({ statusCode: 403, sent: true, headers: {}, body: { error: "Company search is outside this actor's authorization boundary" } });
     }
     const hidden = await runPatchedSearch({ scope: { allowed: false, reason: "deny_kyoube_visibility" } });
     expect(hidden.res.statusCode).toBe(200);
-    // What the module answers goes out as it is (here the stand-in's recount).
-    expect(hidden.res.body).toMatchObject({ results: [{ id: "visible", type: "issue" }], countsByType: { issue: 1 } });
+    // What the module answers goes out as it is (here the stand-in's recount, and the request it was handed).
+    expect(hidden.res.body).toEqual({ request: SEARCH_REQUEST, results: [{ id: "visible", type: "issue" }], countsByType: { issue: 1 } });
     expect(hidden.decisions.slice(1).map(({ actor, action, resource }) => [actor, action, resource.issueId])).toEqual([[hidden.actor, "issue:read", "visible"], [hidden.actor, "issue:read", "hidden"]]);
-    // The raw pages are the core's own search, from its first match, at its largest page (50, its
-    // validator's maximum limit), with the person's read conditions.
-    const conditions = { issueReadCondition: { issueReadFor: "u1" }, projectReadCondition: { projectReadFor: "u1" } };
-    expect(hidden.searches).toEqual([["c1", { q: "x" }, conditions], ["c1", { q: "x", offset: 0, limit: 50 }, conditions], ["c1", { q: "x", offset: 2, limit: 50 }, conditions]]);
-    expect(VISIBILITY_SEARCH_PAGE).toBe(50);
+    // One search in all: the candidate read, the core's own search for the same request from its first
+    // match at VISIBILITY_SEARCH_CANDIDATES, with the person's read conditions. The core's own search
+    // for the page asked is not made.
+    expect(hidden.searches).toEqual([["c1", { ...SEARCH_REQUEST, offset: 0, limit: VISIBILITY_SEARCH_CANDIDATES }, conditions]]);
+    // 251 tasks, agents and projects and 100 artifacts at most (services/company-search.js and
+    // validators/artifact.js in 2026.1023.0), so nothing is cut after the merge.
+    expect(VISIBILITY_SEARCH_CANDIDATES).toBe(3 * 251 + 100);
   });
   it("the patched search route finds nothing when the module cannot be loaded, and extract stays refused", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const missing = await runPatchedSearch({ scope: { allowed: false, reason: "deny_kyoube_visibility" }, moduleMissing: true });
     expect(missing.res.statusCode).toBe(200);
-    // Only the request the core echoes survives: no counts, facets, hint or next page of hidden matches.
+    // Only the request is echoed, normalized as the core does: no counts, facets, hint or next page,
+    // and no search at all.
+    expect(missing.searches).toEqual([]);
     expect(missing.res.body).toEqual({
-      query: "x", normalizedQuery: "x", scope: "all", sort: "relevance", limit: 20, offset: 0,
+      query: "Big  Plan", normalizedQuery: "big plan", scope: "all", sort: "relevance", limit: 20, offset: 0,
       results: [],
       countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
       filterOptionCounts: { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} },

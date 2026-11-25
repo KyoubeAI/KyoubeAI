@@ -37,19 +37,30 @@ export type SearchResult = {
 export const FILTER_FACETS = ["status", "priority", "assigneeAgentId", "assigneeUserId", "projectId", "labelId", "updatedWithin"] as const;
 /** The types the core counts (services/company-search.js emptySearchCounts). */
 export const SEARCH_TYPES = ["issue", "comment", "document", "artifact", "agent", "project"] as const;
-/** The fields of the core's search answer that describe the request, not what it found. */
-const SEARCH_REQUEST_KEYS = ["query", "normalizedQuery", "scope", "sort", "limit", "offset"] as const;
+/** The person's validated search request, as the core's route hands it on (`q`, `scope`, `sort`, `limit`, `offset` and its filters). */
+export type SearchRequest = Record<string, unknown>;
 
 /**
- * A search answer built only from `results`, which are already the person's: the request fields
- * copied, every count recomputed from the kept items (the facets from the kept tasks' own fields;
- * labels and recency are not on an item, so they stay empty) and no zero-results hint, since the
- * core's figures count every match, hidden ones included. `hasMore` is the caller's, worked out
- * from matches the person may see.
+ * What the core's answer echoes of the request (services/company-search.js): the query, its
+ * normalized form, scope, sort, limit and offset, taken from the person's own request; the normalized
+ * form from the core's candidate answer when there is one, and otherwise worked out as the core does
+ * (services/task-search.js:11 in 2026.1023.0: the first 200 characters, trimmed, spaces collapsed,
+ * lower case).
  */
-export function searchAnswer(result: SearchResult, results: SearchResult["results"], hasMore = false): SearchResult {
-  const answer: Record<string, unknown> = {};
-  for (const key of SEARCH_REQUEST_KEYS) if (Object.hasOwn(result ?? {}, key)) answer[key] = result[key];
+function requestEcho(request: SearchRequest, candidates: SearchResult | null): Record<string, unknown> {
+  const q = request?.q;
+  const normalizedQuery = typeof candidates?.normalizedQuery === "string" ? candidates.normalizedQuery : typeof q === "string" ? q.slice(0, 200).trim().replace(/\s+/g, " ").toLowerCase() : "";
+  return { query: q, normalizedQuery, scope: request?.scope, sort: request?.sort, limit: request?.limit, offset: request?.offset };
+}
+
+/**
+ * A search answer built only from `results`, which are already the person's: the request it echoes,
+ * every count recomputed from the kept items (the facets from the kept tasks' own fields; labels and
+ * recency are not on an item, so they stay empty) and no zero-results hint, since the core's figures
+ * count every match, hidden ones included. `hasMore` is the caller's, worked out from matches the
+ * person may see.
+ */
+export function searchAnswer(echo: Record<string, unknown>, results: SearchResult["results"], hasMore = false): SearchResult {
   const countsByType: Record<string, number> = Object.fromEntries(SEARCH_TYPES.map((type) => [type, 0]));
   const filterOptionCounts: Record<string, Record<string, number>> = Object.fromEntries(FILTER_FACETS.map((facet) => [facet, {}]));
   for (const item of results) {
@@ -60,14 +71,8 @@ export function searchAnswer(result: SearchResult, results: SearchResult["result
       if (typeof value === "string" && value !== "") filterOptionCounts[facet]![value] = (filterOptionCounts[facet]![value] ?? 0) + 1;
     }
   }
-  return { ...answer, results, countsByType, filterOptionCounts, zeroResults: null, hasMore };
+  return { ...echo, results, countsByType, filterOptionCounts, zeroResults: null, hasMore };
 }
-
-/**
- * How many of the core's pages one restricted search reads. The patch asks for the core's largest
- * page (50 in 2026.1023.0), so a restricted search looks through the first 250 matches.
- */
-const MAX_SEARCH_PAGES = 5;
 
 function pageNumber(value: unknown, min: number): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= min ? value : null;
@@ -282,20 +287,29 @@ export function liveEventFilter(input: { companyId: string; userId: string; look
 }
 
 /**
- * Search for a restricted person, answered from the matches they may see and nothing else, so two
- * searches whose visible matches are the same answer alike however many hidden ones lie between
- * them. Of `result`, the core's answer to the request, only the request it echoes is used (query,
- * normalizedQuery, scope, sort, limit, offset). `offset` and `limit` count matches the person may
- * see: the core's matches are read from its first, in its order, a page at a time through
- * `fetchPage(rawOffset)`, each through the core's own decision, until `offset + limit + 1` visible
- * ones are found, the core has no more, or MAX_SEARCH_PAGES pages are read. `hasMore` is true
- * exactly when more than `offset + limit` were found; the page bound adds nothing to it. Counts
- * and facets are recounted from the answer's own results. A failure anywhere, or a request without
- * a whole-number offset and a positive limit, finds nothing.
+ * Search for a restricted person, answered from one consistent set of candidates. `fetchCandidates`
+ * is the core's search for the same request from its first match, with a limit that keeps every
+ * candidate (VISIBILITY_SEARCH_CANDIDATES in docker/core-patches/patches.mjs): the core reads each kind
+ * of match to its own cap in that kind's own order and cuts nothing after merging them, so the set does
+ * not depend on the page asked for. It is called once, and only for a request with a whole-number
+ * offset and a positive limit. Every candidate goes through the core's own decision; the visible
+ * ones, in the core's merged order, are the person's matches: the answer is matches
+ * [offset, offset + limit) of them, `hasMore` says whether more than offset + limit are visible, and
+ * counts and facets are recounted from the answer's own results. Of the core's answer only the
+ * normalized query is used; the rest of the request is echoed from `request`. A visible match beyond
+ * its kind's cap is not a candidate and is not found (SECURITY.md). A candidate answer that says there
+ * is more was cut after the merge and is no longer one consistent set, so it finds nothing, as does any
+ * failure.
  */
-export async function filterSearchResults(input: { companyId: string; result: SearchResult; fetchPage: (offset: number) => Promise<SearchResult>; decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }> }): Promise<SearchResult> {
-  const { companyId, result, fetchPage, decide } = input;
+export async function filterSearchResults(input: { companyId: string; request: SearchRequest; fetchCandidates: () => Promise<SearchResult>; decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }> }): Promise<SearchResult> {
+  const { companyId, request, fetchCandidates, decide } = input;
   try {
+    const limit = pageNumber(request?.limit, 1);
+    const offset = pageNumber(request?.offset, 0);
+    if (limit === null || offset === null) return searchAnswer(requestEcho(request, null), []);
+    const candidates = await fetchCandidates();
+    if (!Array.isArray(candidates?.results)) throw new Error("the core's search answered without results");
+    if (candidates.hasMore !== false) throw new Error("the core's search cut its candidates after merging them");
     const decisions = new Map<string, Promise<boolean>>();
     const allowed = (action: string, id: unknown, resource: (id: string) => Record<string, unknown>): Promise<boolean> => {
       if (!nonEmptyString(id)) return Promise.resolve(false);
@@ -308,52 +322,30 @@ export async function filterSearchResults(input: { companyId: string; result: Se
       return decision;
     };
     const issue = (issueId: string) => ({ type: "issue", companyId, issueId });
-    const visibleOf = async (results: SearchResult["results"]) => {
-      const keep = await Promise.all(
-        results.map((item) => {
-          switch (item.type) {
-            case "issue":
-              return allowed("issue:read", item.id, issue);
-            case "project":
-              return allowed("project:read", item.id, (projectId) => ({ type: "project", companyId, projectId }));
-            case "artifact":
-              return allowed("issue:read", item.artifact?.issueId, issue);
-            case "agent":
-              return true;
-            default:
-              return false;
-          }
-        }),
-      );
-      return results.filter((_, index) => keep[index] === true);
-    };
-    const limit = pageNumber(result.limit, 1);
-    const offset = pageNumber(result.offset, 0);
-    if (limit === null || offset === null) return searchAnswer(result, []);
-    const wanted = offset + limit + 1;
-    const visible: SearchResult["results"] = [];
-    const listed = new Set<string>();
-    let rawOffset = 0;
-    for (let read = 0; read < MAX_SEARCH_PAGES && visible.length < wanted; read += 1) {
-      const page = await fetchPage(rawOffset);
-      const rows = Array.isArray(page?.results) ? page.results : [];
-      for (const item of await visibleOf(rows)) {
-        // The core's pages are separate queries, so a match can move from one to the next.
-        const key = `${item.type}:${String(item.id)}`;
-        if (listed.has(key)) continue;
-        listed.add(key);
-        visible.push(item);
-      }
-      if (page?.hasMore !== true || rows.length === 0) break;
-      rawOffset += rows.length;
-    }
-    return searchAnswer(result, visible.slice(offset, offset + limit), visible.length > offset + limit);
+    const keep = await Promise.all(
+      candidates.results.map((item) => {
+        switch (item?.type) {
+          case "issue":
+            return allowed("issue:read", item.id, issue);
+          case "project":
+            return allowed("project:read", item.id, (projectId) => ({ type: "project", companyId, projectId }));
+          case "artifact":
+            return allowed("issue:read", item.artifact?.issueId, issue);
+          case "agent":
+            return true;
+          default:
+            return false;
+        }
+      }),
+    );
+    const visible = candidates.results.filter((_, index) => keep[index] === true);
+    return searchAnswer(requestEcho(request, candidates), visible.slice(offset, offset + limit), visible.length > offset + limit);
   } catch (error) {
     reportFailure(error);
     try {
-      return searchAnswer(result, []);
+      return searchAnswer(requestEcho(request, null), []);
     } catch {
-      return searchAnswer({ results: [] }, []);
+      return searchAnswer({}, []);
     }
   }
 }
