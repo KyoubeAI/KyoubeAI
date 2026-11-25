@@ -64,9 +64,24 @@ function cfgStringArray(value: unknown): string[] | undefined {
     : undefined;
 }
 
-function appendWithCap(prev: string, chunk: string, cap = MAX_CAPTURE_BYTES): string {
-  const combined = prev + chunk;
-  return combined.length > cap ? combined.slice(combined.length - cap) : combined;
+/** Keeps the last `cap` characters written to it, joining once when read. */
+function createCappedCollector(cap = MAX_CAPTURE_BYTES) {
+  const chunks: string[] = [];
+  let length = 0;
+  return {
+    push(chunk: string) {
+      chunks.push(chunk);
+      length += chunk.length;
+      // Whole chunks that can no longer be part of the last `cap` characters go.
+      while (chunks.length > 1 && length - chunks[0]!.length >= cap) {
+        length -= chunks.shift()!.length;
+      }
+    },
+    text(): string {
+      const joined = chunks.join("");
+      return joined.length > cap ? joined.slice(joined.length - cap) : joined;
+    },
+  };
 }
 
 export function redactEnvForLogs(env: Record<string, string>): Record<string, string> {
@@ -423,8 +438,11 @@ export async function runChildProcess(
     }
 
     let timedOut = false;
-    let stdout = "";
-    let stderr = "";
+    const stdoutCapture = createCappedCollector();
+    const stderrCapture = createCappedCollector();
+    // Decoding in the stream keeps a character split across two chunks whole.
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
     let logChain = Promise.resolve();
     let killTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -461,13 +479,13 @@ export async function runChildProcess(
 
     child.stdout?.on("data", (chunk: unknown) => {
       const text = String(chunk);
-      stdout = appendWithCap(stdout, text);
+      stdoutCapture.push(text);
       logChain = logChain.then(() => opts.onLog("stdout", text)).catch(() => {});
     });
 
     child.stderr?.on("data", (chunk: unknown) => {
       const text = String(chunk);
-      stderr = appendWithCap(stderr, text);
+      stderrCapture.push(text);
       logChain = logChain.then(() => opts.onLog("stderr", text)).catch(() => {});
     });
 
@@ -492,8 +510,8 @@ export async function runChildProcess(
           exitCode: code,
           signal: sig,
           timedOut,
-          stdout,
-          stderr,
+          stdout: stdoutCapture.text(),
+          stderr: stderrCapture.text(),
           pid: child.pid ?? null,
           startedAt,
         });

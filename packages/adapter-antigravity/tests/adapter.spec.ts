@@ -700,6 +700,35 @@ describe("execute & testEnvironment", () => {
     ).toBe(false);
   });
 
+  it("keeps a multi-byte character that arrives split across two chunks", async () => {
+    const script = [
+      "const b = Buffer.from('caf\u00e9 \u65e5\u672c', 'utf8');",
+      "const cut = b.indexOf(0xc3) + 1;",
+      "const w = (s, buf) => new Promise((r) => s.write(buf, r));",
+      "(async () => {",
+      "  await w(process.stdout, b.subarray(0, cut));",
+      "  await new Promise((r) => setTimeout(r, 50));",
+      "  await w(process.stdout, b.subarray(cut));",
+      "  await w(process.stderr, b.subarray(0, cut));",
+      "  await new Promise((r) => setTimeout(r, 50));",
+      "  await w(process.stderr, b.subarray(cut));",
+      "})();",
+    ].join("\n");
+    const logged: string[] = [];
+    const result = await runChildProcess(process.execPath, ["-e", script], {
+      cwd: os.tmpdir(),
+      env: { PATH: process.env.PATH ?? "" },
+      timeoutSec: 20,
+      graceSec: 1,
+      onLog: async (_stream, chunk) => {
+        logged.push(chunk);
+      },
+    });
+    expect(result.stdout).toBe("caf\u00e9 \u65e5\u672c");
+    expect(result.stderr).toBe("caf\u00e9 \u65e5\u672c");
+    expect(logged.join("")).not.toContain("\ufffd");
+  });
+
   it("builds wake prompt with issue details and runtime env notes", () => {
     const prompt = buildPrompt(
       {
