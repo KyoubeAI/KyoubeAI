@@ -2263,7 +2263,7 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write"]);
   });
 
   // The paths after the five task and project prefixes, each with the params its gate reads.
@@ -2275,6 +2275,7 @@ describe("visibility route gate patch", () => {
     ["case", "/cases/:kyoubeRef", { kyoubeRef: T }],
     ["chat_endpoint", "/chat-endpoints/:kyoubeRef", { kyoubeRef: T }],
     ["company", "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding", { kyoubeCompanyId: "c1", kyoubeAgentRef: T }],
+    ["company_write", "/companies/:kyoubeCompanyId/observability", { kyoubeCompanyId: "c1" }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
@@ -2290,7 +2291,7 @@ describe("visibility route gate patch", () => {
     for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company"]);
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });
@@ -2306,6 +2307,7 @@ describe("visibility route gate patch", () => {
         tool_run: [404, "Run not found"],
         case: [403, "Case is outside this actor's authorization boundary"],
         chat_endpoint: [403, "Chat endpoint is outside this actor's authorization boundary"],
+        company_write: [403, "Company-wide settings are outside this actor's authorization boundary"],
       };
       for (const [kind, at, params] of WIDE_PATHS) {
         // The fallback answers without looking at the method: a write is refused as a read is.

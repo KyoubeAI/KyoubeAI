@@ -84,7 +84,12 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * /companies/:id/agents/:agentId/grok-binding (routes/grok-bot.js:52, new in 2026.1117.0), which checks
  * only membership and shows the Grok agent's current task's identifier and title, refused to a
  * restricted person (its writes, pairing, the routine, verify, retry, stop, recover and removal, keep
- * the core's own checks). Core
+ * the core's own checks). One entry judges writes instead (`company_write`): PUT and DELETE
+ * /companies/:id/observability and POST …/observability/test (routes/agent-observability.js:26-35,
+ * new in 2026.1117.0), the company-wide OTLP export of every agent run with its prompt, response and
+ * tool-content capture flags, which operators may change by default (canManageAiConnections:
+ * connections:configure, tools:manage_connections), refused to a restricted person; the GET there
+ * returns the configuration only and stays open. Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
  * /pipelines/:id/cases) are served by nothing and their entries are gone. Exported for the tests.
@@ -102,6 +107,7 @@ export const ROUTE_GATE_PATHS = [
   ["case", "/cases/:kyoubeRef"],
   ["chat_endpoint", "/chat-endpoints/:kyoubeRef"],
   ["company", "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding"],
+  ["company_write", "/companies/:kyoubeCompanyId/observability"],
 ];
 
 /**
@@ -118,6 +124,7 @@ export const ROUTE_GATE_FALLBACK = {
   tool_run: { status: 404, error: "Run not found" },
   case: { status: 403, error: "Case is outside this actor's authorization boundary" },
   chat_endpoint: { status: 403, error: "Chat endpoint is outside this actor's authorization boundary" },
+  company_write: { status: 403, error: "Company-wide settings are outside this actor's authorization boundary" },
 };
 
 /**

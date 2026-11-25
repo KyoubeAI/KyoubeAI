@@ -253,15 +253,17 @@ describe("routeGate on the company-wide reads", () => {
   /**
    * Each kind the gate refuses as company scope: the params its ref arrives in, fake lookups that
    * resolve a ref to its companies over `rows` (recording each call; none where the path names the
-   * company), how a row of company `companyId` is named, and the core's 403 for a refused person.
+   * company), how a row of company `companyId` is named, the core's 403 for a refused person, and the
+   * method a request is sent with unless a test says otherwise (one the kind judges).
    */
-  const KINDS: Array<{ kind: string; params: (ref: string) => Record<string, string>; lookups: (rows: Rows, calls: Calls) => Record<string, unknown>; named: (companyId: string) => { ref: string; rows: Rows }; refused: string }> = [
+  const KINDS: Array<{ kind: string; params: (ref: string) => Record<string, string>; lookups: (rows: Rows, calls: Calls) => Record<string, unknown>; named: (companyId: string) => { ref: string; rows: Rows }; refused: string; method: string }> = [
     {
       kind: "company",
       params: (ref) => ({ kyoubeCompanyId: ref }),
       lookups: () => ({}),
       named: (companyId) => ({ ref: companyId, rows: {} }),
       refused: "Company scope is outside this actor's authorization boundary",
+      method: "GET",
     },
     {
       kind: "tool_connection",
@@ -269,6 +271,7 @@ describe("routeGate on the company-wide reads", () => {
       lookups: (rows, calls) => ({ toolConnectionCompanies: async (ref: string) => { calls.push(["tool_connection", ref]); return rows[ref] ?? []; } }),
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Tool connection activity is outside this actor's authorization boundary",
+      method: "GET",
     },
     {
       kind: "case",
@@ -276,6 +279,7 @@ describe("routeGate on the company-wide reads", () => {
       lookups: (rows, calls) => ({ caseCompanies: async (ref: string) => { calls.push(["case", ref]); return rows[ref] ?? []; } }),
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Case is outside this actor's authorization boundary",
+      method: "GET",
     },
     {
       kind: "chat_endpoint",
@@ -283,8 +287,20 @@ describe("routeGate on the company-wide reads", () => {
       lookups: (rows, calls) => ({ chatEndpointCompanies: async (ref: string) => { calls.push(["chat_endpoint", ref]); return rows[ref] ?? []; } }),
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Chat endpoint is outside this actor's authorization boundary",
+      method: "GET",
+    },
+    {
+      // A company-wide setting a restricted person may not change: it judges writes, never reads.
+      kind: "company_write",
+      params: (ref) => ({ kyoubeCompanyId: ref }),
+      lookups: () => ({}),
+      named: (companyId) => ({ ref: companyId, rows: {} }),
+      refused: "Company-wide settings are outside this actor's authorization boundary",
+      method: "PUT",
     },
   ];
+  /** Kinds whose path names the company itself, so they need no lookup. */
+  const LOOKED_UP = KINDS.filter(({ kind }) => kind !== "company" && kind !== "company_write");
   type Kind = (typeof KINDS)[number];
 
   const allowed = () => ({ allowed: true, reason: "allow_company_member" });
@@ -308,10 +324,10 @@ describe("routeGate on the company-wide reads", () => {
       ...(options.lookupFails ? Object.fromEntries(Object.keys(lookups).map((name) => [name, async (ref: string) => { calls.push([spec.kind, ref]); throw new Error("db down"); }])) : lookups),
       ...(options.needToKnow ? { needToKnow: async (companyId: string | null) => { policyAsked.push(companyId); return options.needToKnow!(companyId); } } : {}),
     });
-    /** A board actor's GET of the kind's path naming `ref`, unless `req` says otherwise. */
+    /** A board actor's request of the kind's path naming `ref`, with the kind's method, unless `req` says otherwise. */
     const send = async (ref: string | undefined, req: Record<string, unknown> = {}) => {
       const { res, next, sent } = exchange();
-      await gate(spec.kind as never, { actor: person, method: "GET", params: ref === undefined ? {} : spec.params(ref), query: {}, ...req } as never, res, next);
+      await gate(spec.kind as never, { actor: person, method: spec.method, params: ref === undefined ? {} : spec.params(ref), query: {}, ...req } as never, res, next);
       return { sent, nexts: next.mock.calls.length };
     };
     return { send, asked, calls, policyAsked };
@@ -328,8 +344,8 @@ describe("routeGate on the company-wide reads", () => {
           expect(await made.send(ref), reason).toEqual({ sent: refused, nexts: 0 });
           // The core's own question for a company-wide page (routes/activity.js assertCompanyScopeReadAllowed).
           expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
-          // The company kind reads its company from the path: no lookup at all.
-          expect(made.calls).toEqual(spec.kind === "company" ? [] : [[spec.kind, ref]]);
+          // The company kinds read their company from the path: no lookup at all.
+          expect(made.calls).toEqual(LOOKED_UP.includes(spec) ? [[spec.kind, ref]] : []);
         }
       });
 
@@ -364,16 +380,19 @@ describe("routeGate on the company-wide reads", () => {
         expect(await made.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
       });
 
-      it("judges only reads: a write under the path goes on to the core's own checks, without a lookup or a decision", async () => {
+      it(spec.kind === "company_write" ? "judges only writes: a read under the path goes on to the core's own checks, without a decision" : "judges only reads: a write under the path goes on to the core's own checks, without a lookup or a decision", async () => {
         const { ref, rows } = spec.named(C);
         const made = wideGate(spec, { rows, answer: restrictedIn(C) });
-        for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "post"]) {
-          expect(await made.send(ref, { method }), method).toEqual({ sent: [], nexts: 1 });
+        const writes = ["POST", "PUT", "PATCH", "DELETE", "post"];
+        // HEAD runs a GET route's handler; a request without a method is read as the core reads it, as a GET.
+        const reads = ["GET", "HEAD", "get", undefined];
+        const [passed, judged] = spec.kind === "company_write" ? [[...reads, "OPTIONS"], writes] : [[...writes, "OPTIONS"], reads];
+        for (const method of passed) {
+          expect(await made.send(ref, { method }), String(method)).toEqual({ sent: [], nexts: 1 });
         }
         expect(made.calls).toEqual([]);
         expect(made.asked).toEqual([]);
-        // HEAD runs a GET route's handler; a request without a method is read as the core reads it, as a GET.
-        for (const method of ["GET", "HEAD", "get", undefined]) {
+        for (const method of judged) {
           expect(await made.send(ref, { method }), String(method)).toEqual({ sent: refused, nexts: 0 });
         }
       });
@@ -396,7 +415,7 @@ describe("routeGate on the company-wide reads", () => {
   }
 
   it("answers 503 when a tool connection's, a case's or a chat endpoint's lookup fails where any company may be need-to-know or the policy cannot be read, and goes on where none is", async () => {
-    for (const spec of KINDS.filter(({ kind }) => kind !== "company")) {
+    for (const spec of LOOKED_UP) {
       const { ref } = spec.named(C);
       const cases: Array<[() => Promise<boolean>, unknown]> = [
         [async () => true, { sent: [UNAVAILABLE], nexts: 0 }],
@@ -475,13 +494,34 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["case", "chat_endpoint", "company", "issue", "project", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["case", "chat_endpoint", "company", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["case", "chat_endpoint", "company", "company_write", "issue", "project", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["case", "chat_endpoint", "company", "company_write", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "findIssues", "findProjects", "runTasks", "toolConnectionCompanies"]);
     // The paths the removed entries named are mounted by nothing.
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /pipeline|case-events/.test(at))).toEqual([]);
+  });
+
+  it("company_write: refuses a restricted person every change to company-wide observability export, and leaves its settings page and everyone else alone", async () => {
+    // Core 2026.1117.0, routes/agent-observability.js: PUT and DELETE /companies/:companyId/observability
+    // and POST …/observability/test, authorised by canManageAiConnections (connections:configure, which
+    // operators hold by default); GET returns the configuration only.
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "company_write")).toEqual([["company_write", "/companies/:kyoubeCompanyId/observability"]]);
+    const spec = KINDS.find(({ kind }) => kind === "company_write")!;
+    const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
+    for (const [method, rest] of [["PUT", "/"], ["DELETE", "/"], ["POST", "/test"]]) {
+      const restricted = wideGate(spec, { answer: restrictedIn(C) });
+      expect(await restricted.send(C, under(method!, rest!)), `${method} ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(restricted.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+      // An unrestricted operator, and anyone in an open company (the decision allows company scope).
+      expect(await wideGate(spec, { answer: allowed }).send(C, under(method!, rest!)), `${method} ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
+      expect(await wideGate(spec, { answer: restrictedIn(D) }).send(C, under(method!, rest!)), `${method} ${rest}, restricted elsewhere`).toEqual({ sent: [], nexts: 1 });
+    }
+    const reading = wideGate(spec, { answer: restrictedIn(C) });
+    expect(await reading.send(C, under("GET", "/"))).toEqual({ sent: [], nexts: 1 });
+    expect(reading.asked).toEqual([]);
   });
 
   // visibility-route-gate mounts the chat endpoint gate with api.use at /chat-endpoints/:kyoubeRef, which
@@ -526,7 +566,7 @@ describe("routeGate on the company-wide reads", () => {
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
     const lookups = coreLookups({ db, tables, ops: { eq: (column: unknown, value: unknown) => ({ eq: [column, value] }) } });
-    for (const spec of KINDS.filter(({ kind }) => kind !== "company")) {
+    for (const spec of LOOKED_UP) {
       const gate = routeGate({ decide: async (input: { action: string; resource: Record<string, unknown> }) => restrictedIn(C)(input) as never, ...lookups });
       for (const spelling of [ROW, ...respell(ROW)]) {
         const { res, next, sent } = exchange();
@@ -559,7 +599,7 @@ describe("routeGate on the company-wide reads", () => {
         const { ref, rows } = spec.named(companyId);
         const gate = routeGate({ decide, findIssues: async () => [], findProjects: async () => [], ...spec.lookups(rows, []) });
         const { res, next, sent } = exchange();
-        await gate(spec.kind as never, { actor: { type: "board", userId }, method: "GET", params: spec.params(ref), query: {} } as never, res, next);
+        await gate(spec.kind as never, { actor: { type: "board", userId }, method: spec.method, params: spec.params(ref), query: {} } as never, res, next);
         expect(next.mock.calls.length === 1 ? "next" : sent, `${spec.kind} ${userId} in ${companyId === C ? "C" : "D"}`).toEqual(expected === "next" ? "next" : [{ status: 403, body: { error: spec.refused } }]);
       }
     }

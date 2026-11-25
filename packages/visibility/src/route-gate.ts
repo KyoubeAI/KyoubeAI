@@ -24,10 +24,13 @@ export { toCanonicalUuid };
  * connection (GET /tool-connections/:id/activity), a case (every GET under /cases/:id,
  * routes/cases.js and routes/case-handoffs.js) or a chat endpoint (every GET under
  * /chat-endpoints/:id, routes/chat-channels.js, which checks only connections:read, a grant every
- * member holds). Core 2026.1117.0 has no pipeline routes, so the pipeline case and pipeline kinds of
- * 1.18.3 are gone.
+ * member holds). One kind judges writes instead: `company_write`, a company-wide setting named by the
+ * path that a restricted person may not change (PUT and DELETE /companies/:id/observability and POST
+ * …/observability/test, routes/agent-observability.js, new in 2026.1117.0: the company's OTLP export
+ * of every agent run, prompts, responses and tool content included). Core 2026.1117.0 has no pipeline
+ * routes, so the pipeline case and pipeline kinds of 1.18.3 are gone.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint";
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write";
 
 /** `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks. */
 export type GateKind = "issue" | "project" | "tool_run" | CompanyWideKind;
@@ -114,10 +117,13 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   tool_connection: { error: "Tool connection activity is outside this actor's authorization boundary" },
   case: { error: "Case is outside this actor's authorization boundary" },
   chat_endpoint: { error: "Chat endpoint is outside this actor's authorization boundary" },
+  company_write: { error: "Company-wide settings are outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+/** The methods that change something; OPTIONS (CORS preflight) does neither. */
+const WRITES: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**
  * The methods the gate judges, by kind; a kind not listed (a task, a project) is judged on every
@@ -136,6 +142,7 @@ const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   tool_run: READS,
   case: READS,
   chat_endpoint: READS,
+  company_write: WRITES,
 };
 
 /**
@@ -228,7 +235,8 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
         action: "project:read",
         resource: { type: "project", companyId: project.companyId, projectId: project.id },
       }));
-    case "company": {
+    case "company":
+    case "company_write": {
       // The company is the path's; a ref that is not a UUID names none the core can serve.
       const companyId = toCanonicalUuid(ref);
       return companyId === null ? [] : [companyScope(companyId)];
@@ -258,7 +266,7 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
 
 /** What the core's decision says of every row the ref names, for this board actor. */
 async function judge(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Promise<Outcome> {
-  const ref = text(kind === "company" ? req.params?.kyoubeCompanyId : req.params?.kyoubeRef);
+  const ref = text(kind === "company" || kind === "company_write" ? req.params?.kyoubeCompanyId : req.params?.kyoubeRef);
   if (ref === null) return "next";
   let asks: Ask[];
   try {
