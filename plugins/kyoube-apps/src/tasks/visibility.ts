@@ -68,8 +68,10 @@ export function createTaskVisibility(deps: TaskVisibilityDeps): TaskVisibility {
 
   return {
     async audience(companyId, viewer) {
-      // Need-to-know judges people: an agent (and the plugin itself) reads every task, as before.
-      if (viewer.kind !== "user") return ALL;
+      // Need-to-know judges people: an agent reads every task, as before. Any other kind of caller
+      // (no handler passes one) sees nothing, so a new caller cannot skip the check by its kind.
+      if (viewer.kind === "agent") return ALL;
+      if (viewer.kind !== "user") return NONE;
       let state: PolicyState;
       try {
         state = await deps.reader.read(companyId);

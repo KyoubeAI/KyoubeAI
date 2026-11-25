@@ -90,10 +90,20 @@ describe("who need-to-know holds back from an app's tasks", () => {
     expect(roleCalls).toEqual([]);
   });
 
-  it("agents and the plugin itself are never held back: need-to-know judges people", async () => {
+  it("agents are never held back: need-to-know judges people", async () => {
     await writeNeedToKnow();
     expect(await visibility().audience(COMPANY, { kind: "agent", id: "agent-1", runId: "run-1" })).toEqual({ sees: "all" });
-    expect(await visibility().audience(COMPANY, { kind: "system", id: null })).toEqual({ sees: "all" });
+    expect(await visibility().audience(OPEN_COMPANY, { kind: "agent", id: "agent-1", runId: "run-1" })).toEqual({ sees: "all" });
+    expect(roleCalls).toEqual([]);
+  });
+
+  it("any other kind of caller (no handler passes one today) sees nothing, in every company, so a new caller cannot skip the check", async () => {
+    await writeNeedToKnow();
+    for (const company of [COMPANY, OPEN_COMPANY]) {
+      expect(await visibility().audience(company, { kind: "system", id: null })).toEqual({ sees: "none" });
+      expect(await visibility().audience(company, { kind: "system", id: "owner-1" })).toEqual({ sees: "none" });
+      expect(await visibility().audience(company, { kind: "robot", id: "owner-1" } as unknown as DataActor)).toEqual({ sees: "none" });
+    }
     expect(roleCalls).toEqual([]);
   });
 
