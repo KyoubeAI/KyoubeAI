@@ -58,6 +58,24 @@ describe("SchemaService", () => {
     expect(await columns("deals")).not.toContain("stage");
   });
 
+  it("holds changed choices to a new field's limits: none empty, at most 120 characters each, at most 200", async () => {
+    await schema.createTable(scope, { name: "tickets", fields: [{ name: "stage", kind: "select", options: { choices: ["open", "closed"] } }] }, by);
+    const cases: Array<[string, string[]]> = [
+      ["an empty choice", ["open", ""]],
+      ["a blank choice", ["open", "   "]],
+      ["a 121-character choice", ["open", "x".repeat(121)]],
+      ["201 choices", Array.from({ length: 201 }, (_, index) => `c${index}`)],
+    ];
+    for (const [what, choices] of cases) {
+      await expect(schema.updateField(scope, "tickets", "stage", { choices }), what).rejects.toMatchObject({ code: "invalid" });
+    }
+    expect((await schema.getTable(scope, "tickets")).fields[0]!.options.choices).toEqual(["open", "closed"]);
+    // The limits themselves are fine, and a choice is trimmed as it is when the field is made.
+    const most = Array.from({ length: 198 }, (_, index) => `c${index}`);
+    const updated = await schema.updateField(scope, "tickets", "stage", { choices: [" open ", "x".repeat(120), ...most] });
+    expect(updated.fields[0]!.options.choices).toEqual(["open", "x".repeat(120), ...most]);
+  });
+
   it("renames tables, creates indexes, soft-drops, and purges trash", async () => {
     await schema.createTable(scope, { name: "tmp", fields: [{ name: "a", kind: "integer" }] }, by);
     const renamed = await schema.renameTable(scope, "tmp", "tmp2");

@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient } from "../db/company-scope.js";
 import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError } from "./errors.js";
-import { aiColumnChoices, choicesConstraint, choicesConstraintName, columnDefinition, isAiColumn, normalizeAiColumn, normalizeFieldSpec, type FieldSpec } from "./field-kinds.js";
+import { aiColumnChoices, choicesConstraint, choicesConstraintName, columnDefinition, isAiColumn, normalizeAiColumn, normalizeChoices, normalizeFieldSpec, type FieldSpec } from "./field-kinds.js";
 import type { FieldTypeMap } from "./filter.js";
 import { assertIdentifier, quoteIdent, SYSTEM_COLUMNS } from "./identifiers.js";
 
@@ -192,7 +192,7 @@ export class SchemaService {
     } else if (patch.decision !== undefined) {
       throw new DataError("invalid", `only an AI column has a question; add a new AI column instead of changing "${name}"`);
     }
-    let options = patch.choices ? { ...current.options, choices: [...new Set(patch.choices)] } : current.options;
+    let options = patch.choices ? { ...current.options, choices: normalizeChoices(patch.choices) } : current.options;
     if (patch.decision !== undefined) {
       const decision = normalizeAiColumn(name, current.kind, false, undefined, patch.decision);
       const choices = aiColumnChoices(decision.question);

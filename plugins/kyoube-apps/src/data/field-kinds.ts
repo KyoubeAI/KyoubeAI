@@ -28,6 +28,9 @@ export interface FieldSpec {
   options: FieldOptions;
 }
 
+/** A select field's choices, as a new field takes them and as a change to its choices takes them. */
+const choicesSchema = z.array(z.string().trim().min(1).max(120)).max(200);
+
 const fieldSchema = z.object({
   name: z.string(),
   displayName: z.string().trim().min(1).max(120).optional(),
@@ -35,11 +38,18 @@ const fieldSchema = z.object({
   kind: z.enum(FIELD_KINDS),
   required: z.boolean().optional(),
   options: z.object({
-    choices: z.array(z.string().trim().min(1).max(120)).max(200).optional(),
+    choices: choicesSchema.optional(),
     relationTable: z.string().optional(),
     decision: z.unknown().optional(),
   }).optional(),
 });
+
+/** New choices for an existing select field, checked as a new field's are: trimmed, none empty, at most 120 characters each and 200 in all. */
+export function normalizeChoices(raw: unknown): string[] {
+  const parsed = choicesSchema.safeParse(raw);
+  if (!parsed.success) throw new DataError("invalid", `invalid choices: ${parsed.error.issues.map((issue) => `${["choices", ...issue.path].join(".")} ${issue.message}`).join("; ")}`);
+  return [...new Set(parsed.data)];
+}
 
 const aiColumnSchema = z.object({
   question: z.unknown(),
