@@ -96,6 +96,19 @@ describe("kyoube.terminal actions", () => {
     expect(harness.activity.some((entry) => entry.message.includes("denied"))).toBe(true);
   });
 
+  it("refuses every call of a denied user but writes one activity entry per minute for them", async () => {
+    let now = 1_000_000;
+    const { act, harness } = await setup({}, { now: () => now });
+    for (let i = 0; i < 100; i++) await expect(act("terminal.list", {}, MEMBER)).rejects.toThrow("forbidden");
+    expect(harness.activity.filter((entry) => entry.message.includes("denied"))).toHaveLength(1);
+    // Another user is logged on their own, and the same user again once the minute has passed.
+    await expect(act("terminal.list", {}, { type: "user" as const, userId: "nobody" })).rejects.toThrow("forbidden");
+    expect(harness.activity.filter((entry) => entry.message.includes("denied"))).toHaveLength(2);
+    now += 60_000;
+    await expect(act("terminal.list", {}, MEMBER)).rejects.toThrow("forbidden");
+    expect(harness.activity.filter((entry) => entry.message.includes("denied"))).toHaveLength(3);
+  });
+
   it("denies a system (unattributed) actor with forbidden and audits it", async () => {
     const { harness } = await setup();
     // No actor at all: the host defaults the actor type to `system`, which has no board user.

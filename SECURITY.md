@@ -131,7 +131,8 @@ server-host subscription sign-in is unavailable; an API key, or a harness's own 
 Terminal, still works. A private instance behaves the same either way. Any other value is used as the
 host id itself, and a `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` set directly in a compose override wins.
 
-Every session open and close, and every access denial, is recorded in the company's activity
+Every session open and close, and an access denial (at most one line per user and kind per minute,
+so a page polling a forbidden action cannot flood the log; every call is still refused), is recorded in the company's activity
 log — **keystrokes and terminal output are never logged**, only that a session existed and who opened
 it. If the line for an open cannot be written, the new shell is closed and the open fails, so no shell exists
 without its audit entry. Every terminal action (`open`, `attach`, `wait`, `input`, `resize`, `close`, `list`, `kill`) re-derives the

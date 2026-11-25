@@ -1,6 +1,7 @@
 import { definePlugin, type PaperclipPlugin, type PluginContext } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import { RoleResolver } from "./auth.js";
+import { DenialLogLimiter } from "./denial-log.js";
 import { TerminalError } from "./errors.js";
 import type { KyoubeRuntimeConfig } from "./kyoube-config.js";
 import { PLUGIN_ID } from "./manifest.js";
@@ -115,6 +116,7 @@ export function createTerminalPlugin(deps: TerminalPluginDeps): PaperclipPlugin 
     async setup(ctx: PluginContext) {
       const kyoube = await deps.loadKyoubeConfig();
       const roles = new RoleResolver(ctx.access.members, { now: deps.now });
+      const denialLog = new DenialLogLimiter(deps.now ?? (() => Date.now()));
       const spawner = deps.createSpawner({
         cwd: kyoube.home,
         env: buildShellEnv({ home: kyoube.home, hermesHome: kyoube.hermesHome, shell: "/bin/bash", path: process.env.PATH }),
@@ -152,7 +154,7 @@ export function createTerminalPlugin(deps: TerminalPluginDeps): PaperclipPlugin 
         if (!companyId) throw new TerminalError("invalid", "companyId is required");
         const settings = resolveSettings(await ctx.config.get(companyId));
         if (actor.type !== "user" || !actor.userId) {
-          await ctx.activity.log({ companyId, message: "Terminal access denied: not a signed-in user", entityType: "terminal", metadata: { actorType: actor.type } });
+          if (denialLog.shouldLog(`${companyId}\u0000not-signed-in\u0000${actor.type}`)) await ctx.activity.log({ companyId, message: "Terminal access denied: not a signed-in user", entityType: "terminal", metadata: { actorType: actor.type } });
           throw new TerminalError("forbidden", "the terminal requires a signed-in user");
         }
         try {
@@ -162,7 +164,7 @@ export function createTerminalPlugin(deps: TerminalPluginDeps): PaperclipPlugin 
           // Only audit an actual access denial. A failure of the role lookup itself
           // (e.g. the members API erroring) is an infrastructure fault, not a denial,
           // so it must propagate unchanged with no "denied" entry in the audit log.
-          if (error instanceof TerminalError && error.code === "forbidden") {
+          if (error instanceof TerminalError && error.code === "forbidden" && denialLog.shouldLog(`${companyId}\u0000role\u0000${actor.userId}`)) {
             await ctx.activity.log({ companyId, message: `Terminal access denied for user ${actor.userId}`, entityType: "terminal", metadata: { userId: actor.userId, allowedRoles: settings.allowedRoles } });
           }
           throw error;
