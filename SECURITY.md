@@ -641,8 +641,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       (`POST /companies/:companyId/teams/catalog/:catalogId/preview` and `…/install`,
       `routes/teams-catalog.js`), whose import preview reads every project of the company and names
       the one a bundled team's project would collide with, its id and name, a hidden one's included.
-      Only these are refused (the 403 for company-wide settings); the catalogue and the list of
-      installed teams stay open;
+      The core checks only membership for the preview, and membership with `agents:create` for the
+      install. Only these are refused (the 403 for company-wide settings); the catalogue and the list
+      of installed teams stay open;
     - agents' secret proposals, reads and writes (`/companies/:companyId/secret-proposals`,
       `routes/secrets.js`): the list, each with its justification, origin task and run, which the
       core shows to any member, and approving or rejecting one (the 403 for a company-wide page, or
@@ -666,14 +667,15 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
     `/decisions/:decisionId`, `/feedback-traces/:traceId`, the decision-queue
     routes (a queue's list of items aside, which names no item) and the features refused whole above
-    (a secret's usage, a read, aside), where it judges every method the core's routes there answer:
+    (a secret's usage, a read, and a built-in agent's routines, changes only, aside), where it judges
+    every method the core's routes there answer:
     reads and `POST` under a decision, an approval and an agent's runtime state, reads, `POST` and
     `PATCH` under a routine, `POST`, `PATCH` and `DELETE` under a routine trigger (no read is served
     there), reads under a feedback trace, and all six elsewhere. It judges only writes under a run's
-    runtime requests (`POST`, the only method served there), on the email send, the skills browse
-    and scan, a skill test run's cancel and delete and the catalogue team preview and install above,
-    and on four more. The first is
-    changes to the company's observability export (`PUT` and
+    runtime requests (`POST`, the only method served there), on a built-in agent's routines (running
+    one and turning its schedule on or off), the email send, the skills browse and scan, a skill test
+    run's cancel and delete and the catalogue team preview and install above, and on four more. The
+    first is changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
     every agent run's telemetry to a destination of the caller's choosing. The core allows them to
@@ -726,9 +728,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   status card, an agent or a secret, then asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read; on a run's runtime requests, the email send, the skills browse and scan, a skill test
-  run's cancel and delete, the catalogue team preview and install, the observability export, the
-  company export and the import into the path's company only for a change;
+  for a read; on a run's runtime requests, a built-in agent's routines, the email send, the skills
+  browse and scan, a skill test run's cancel and delete, the catalogue team preview and install, the
+  observability export, the company export and the import into the path's company only for a change;
   and under a chat endpoint, one decision, a decision-queue item, a feedback trace or a feature
   refused whole for every request (a secret's usage and an environment lease only for a read).
   It does so only where need-to-know may be on:
@@ -1015,6 +1017,16 @@ What is not covered:
   a core-private task or project the person may not read; it knows nothing of need-to-know. The
   routes that list or show execution workspaces refuse a restricted person, but such an id can still
   reach them: a live event about a workspace carries it.
+- **Known gap in the core: every company's environment leases reach a member of any company.** In
+  core 2026.1117.0 an environment belongs to the instance, and any member of any company on it can
+  read every company's leases: an environment's list (`GET /environments/:environmentId/leases`)
+  and one lease by id (`GET /environment-leases/:leaseId`, `routes/environments.js`, which check
+  only that the person belongs to some company, `assertBoardOrgAccess`). Each lease carries its
+  run's workspace: the repository URL and ref, the folder, the provision command and a branch named
+  from the task's identifier and title. Need-to-know refuses them only to the people it restricts
+  (above), and judges a person only in their own companies, so on an instance with more than one
+  company the members of the other companies read them: an environment's list unless need-to-know
+  restricts them in a company of theirs, and one lease by id whatever their role.
 - **Residual: a decision can name a hidden project in a task it would create.** An agent decision's
   option with a `create_issue` effect carries a draft (title, description, parent and project) that
   `decision_target_issues` does not record for the project, so the route gate and the Inbox judge the
