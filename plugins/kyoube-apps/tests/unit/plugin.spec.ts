@@ -6,6 +6,8 @@ import type { AppServiceDeps } from "../../src/apps/service.js";
 import { TaskService, type TaskServiceDeps } from "../../src/tasks/service.js";
 import { systemActor, type DataService, type DataServiceDeps, type MutationEvent } from "../../src/data/service.js";
 import type { DecisionServiceDeps } from "../../src/decisions/service.js";
+import type { AiColumnHooks } from "../../src/data/ai-hooks.js";
+import { DataError } from "../../src/data/errors.js";
 import { asBackgroundWork } from "../../src/host-scope.js";
 import { createHostScope } from "../host-scope.js";
 import manifest from "../../src/manifest.js";
@@ -734,7 +736,7 @@ describe("kyoube.apps background work against the host's invocation scope (tests
    * plugin settings, so the host serves it outside a request; COMPANY has none. The purge job finds
    * trash in both and logs it, as DataService.purgeTrash does.
    */
-  async function setupScoped() {
+  async function setupScoped(options: { assertEnabled?: (deps: DecisionServiceDeps, companyId: string) => Promise<unknown> } = {}) {
     const host = createHostScope();
     host.store(OTHER_COMPANY, {});
     const harness = createTestHarness({ manifest });
@@ -752,7 +754,7 @@ describe("kyoube.apps background work against the host's invocation scope (tests
       createService: (deps) => {
         dataDeps = deps;
         return {
-          attach: () => {},
+          attach: (attached: { aiColumns: AiColumnHooks }) => { aiHooks = attached.aiColumns; },
           existingRowIds: async () => [],
           purgeTrash: async (companyId: string) => {
             const event = mutation(companyId);
@@ -761,11 +763,40 @@ describe("kyoube.apps background work against the host's invocation scope (tests
           },
         } as unknown as DataService;
       },
-      createDecisionService: (deps) => { decisionDeps = deps; return createStubService().service as never; },
+      createDecisionService: (deps) => {
+        decisionDeps = deps;
+        const stub = createStubService().service;
+        const assertEnabled = options.assertEnabled;
+        return (assertEnabled ? new Proxy(stub, { get: (target, method) => (method === "assertEnabled" ? (companyId: string) => assertEnabled(deps, companyId) : Reflect.get(target, method)) }) : stub) as never;
+      },
     });
+    let aiHooks!: AiColumnHooks;
     await host.outside(() => plugin.definition.setup(harness.ctx));
-    return { host, harness, plugin, mutation, dataDeps: () => dataDeps, decisionDeps: () => decisionDeps };
+    return { host, harness, plugin, mutation, dataDeps: () => dataDeps, decisionDeps: () => decisionDeps, aiHooks: () => aiHooks };
   }
+
+  it("runs a fill an action started outside the action's invocation, so the host still serves it once the action has returned", async () => {
+    // The fill's first host call comes after the action has returned, as a real fill's does (it
+    // reads the database first). Inside the action's invocation, which the host has closed by then,
+    // the host would refuse it even for a company with stored settings: the service must be built
+    // in setup and run its fills from there (AiColumnService.detached), not built inside a request.
+    let actionReturned!: () => void;
+    const returned = new Promise<void>((resolve) => { actionReturned = resolve; });
+    let fillRead!: (settings: unknown) => void;
+    const read = new Promise<unknown>((resolve) => { fillRead = resolve; });
+    const { host, aiHooks } = await setupScoped({
+      assertEnabled: async (deps, companyId) => {
+        await returned;
+        fillRead(await deps.providers.settings(companyId));
+        throw new DataError("disabled", "stop the fill here");
+      },
+    });
+    host.store(OTHER_COMPANY, { decisionsProvider: "typesafe", decisionsModel: "jev-1.13.0", decisionsApiKey: { type: "secret_ref", secretId: "11111111-1111-4111-8111-111111111111", version: "latest" } });
+    await host.invoke(OTHER_COMPANY, async () => aiHooks().changed(OTHER_COMPANY));
+    actionReturned();
+    expect(await read).toMatchObject({ provider: "typesafe" });
+    expect(host.calls("config.get", OTHER_COMPANY)).toBe(1);
+  });
 
   it("asks the host to log a job's activity once for a company it will not serve outside a request, until that company's settings change", async () => {
     const { host, harness, plugin, mutation, dataDeps } = await setupScoped();

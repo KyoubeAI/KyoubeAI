@@ -437,7 +437,9 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       });
       // AI columns (docs/decisions.md). DataService gets them late, through attach(), because
       // DecisionService depends on DataService. Built here, outside any host invocation: its
-      // background fills run in the context it was built in (AiColumnService.detached).
+      // background fills run in the context it was built in (AiColumnService.detached). Built
+      // lazily inside a request, a fill an action starts would be refused once the action returns
+      // (tests/unit/plugin.spec.ts, "runs a fill an action started outside the action's invocation").
       const aiColumns = new AiColumnService({
         pool: dbPool,
         data: dataService,
