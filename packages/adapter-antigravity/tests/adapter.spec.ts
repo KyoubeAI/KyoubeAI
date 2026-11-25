@@ -837,6 +837,12 @@ describe("execute & testEnvironment", () => {
     expect(res.errorMessage).toBe("the tests failed");
   });
 
+  it("reads an error the result event reports as error_message too", () => {
+    const result = (error_message: string) => JSON.stringify({ event: "result", result: { status: "ERROR", error_message } });
+    expect(isAntigravitySessionUnrecoverableError(result("conversation x not found"), "")).toBe(true);
+    expect(detectAntigravityAuthRequired(result("not logged in"), "")).toBe(true);
+  });
+
   it("still detects stderr, plain stdout lines and the result event's error", () => {
     const result = (error: string) => JSON.stringify({ event: "result", result: { status: "ERROR", error } });
     expect(isAntigravitySessionUnrecoverableError("", "Error: conversation x not found")).toBe(true);

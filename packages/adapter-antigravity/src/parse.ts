@@ -21,6 +21,11 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** The error a result event reports: `error`, or `error_message` when that is all it has. */
+function resultEventError(res: Record<string, unknown>): string {
+  return asString(res.error).trim() || asString(res.error_message).trim();
+}
+
 function asNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
@@ -116,7 +121,7 @@ export function parseAntigravityJsonl(stdout: string, stderr = ""): ParsedAntigr
       if (status) resultStatus = status;
       const response = asString(res.response).trim();
       if (response) resultResponse = response;
-      const errText = asString(res.error).trim() || asString(res.error_message).trim();
+      const errText = resultEventError(res);
       if (errText) resultError = errText;
 
       const usageObj = asObject(res.usage);
@@ -206,7 +211,7 @@ function cliDiagnosticText(stdout: string, stderr: string): string {
       try {
         const parsed = asObject(JSON.parse(trimmed));
         if (asString(parsed.event) === "result") {
-          const error = asString(asObject(parsed.result).error).trim();
+          const error = resultEventError(asObject(parsed.result));
           if (error) parts.push(error);
         }
         continue;
