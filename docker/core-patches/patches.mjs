@@ -170,9 +170,11 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * `issue` decides it, every method): one skill test run (`skill_test_run` at
  * /companies/:companyId/skills/:skillId/test-runs/:runId, routes/company-skills.js:642-653, 761, 804:
  * the run with its private harness task's documents, attachments and work products, for any member,
- * and cancelling or deleting it), answered the core's own "Test run not found"; mounted before the
+ * and cancelling or deleting it), answered the core's own "Test run not found"; mounted after the
  * skill's run list (`company` at …/test-runs: each run's input and output snapshots and harness task
- * description, membership only), so a hidden run answers its not-found first. A secret's usage
+ * description, membership only), whose reads-only refusal as a `use` prefix covers every run's page
+ * too, so a restricted person's read is refused alike whether the run is hidden, visible or missing,
+ * and the run's gate judges the writes (cancel, delete). A secret's usage
  * (`secret_usage` at /secrets/:id/usage, reads only, routes/secrets.js:870-879: every binding of the
  * secret with its target's label, a project's name, a routine's title or an agent's name, for any
  * member), refused by the secret's company. Previewing or installing a catalogue team
@@ -247,8 +249,8 @@ export const ROUTE_GATE_PATHS = [
   ["company_write", "/companies/:kyoubeCompanyId/secret-proposals"],
   ["company", "/companies/:kyoubeCompanyId/accounting"],
   ["company_write", "/companies/:kyoubeCompanyId/accounting"],
-  ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
   ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
+  ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
   ["secret_usage", "/secrets/:kyoubeRef/usage"],
   ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
   ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile"],

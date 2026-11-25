@@ -671,8 +671,8 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/skills/browse-project"],
       ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
       // A skill's test runs (below).
-      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
       ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
+      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
     ]);
   });
 
@@ -1586,14 +1586,57 @@ describe("routeGate on a skill test run", () => {
       ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" }
       : { allowed: true, reason: "allow_company_member" };
 
-  it("is mounted on one run of a skill, and the skill's run list is refused as a company-wide read", async () => {
+  it("is mounted on one run of a skill after the skill's run list, which is refused as a company-wide read", async () => {
     const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/test-runs"))).toEqual([
-      // The run's gate first, so a hidden run answers the core's own not-found wherever the list's
-      // prefix gate would answer too (as while the module cannot load).
-      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
+      // The list's gate first: as a `use` prefix it covers every run's page too, so a restricted
+      // person's read is refused alike whatever run it names; the run's gate judges the writes.
       ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
+      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
     ]);
+  });
+
+  it("answers a restricted person's read of a hidden, a visible and a missing run byte for byte alike, through every gate mounted in front of it in order", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const HIDDEN_RUN = RUN;
+    const VISIBLE_RUN = "bbbb1111-bbbb-4111-8111-bbbbbbbb1111";
+    const MISSING_RUN = "cccc1111-cccc-4111-8111-cccccccc1111";
+    const runs = { [HIDDEN_RUN]: { companyId: C, issueId: T_UUID }, [VISIBLE_RUN]: { companyId: C, issueId: VISIBLE } };
+    // A person restricted in C: company scope refused there, the hidden harness task refused.
+    const restricted = ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
+      (action === "company_scope:read" && resource.companyId === C) || (action === "issue:read" && resource.issueId === T_UUID)
+        ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" }
+        : { allowed: true, reason: "allow_company_member" };
+    /**
+     * A request through every ROUTE_GATE_PATHS entry whose path Express's `use` matches (a prefix on
+     * whole segments, case-insensitive, a parameter taking one segment), in mount order, each given the
+     * params it names, until one answers. What the person gets, as the bytes JSON would send.
+     */
+    const through = async (method: string, url: string) => {
+      const gate = routeGate({ decide: async (input) => restricted(input) as never, findIssues: async (ref) => tasks.filter(({ id }) => id === ref), findProjects: async () => [], rowTask: async (_kind: string, id: string) => runs[id as keyof typeof runs] ?? null });
+      const segments = url.split("/").filter(Boolean);
+      for (const [kind, at] of ROUTE_GATE_PATHS as Array<[string, string]>) {
+        const pattern = at.split("/").filter(Boolean);
+        if (pattern.length > segments.length || pattern.some((part, i) => !part.startsWith(":") && part.toLowerCase() !== segments[i]!.toLowerCase())) continue;
+        const params = Object.fromEntries(pattern.flatMap((part, i) => (part.startsWith(":") ? [[part.slice(1), segments[i]]] : [])));
+        const { res, next, sent } = exchange();
+        await gate(kind as never, { actor: person, method, params } as never, res, next);
+        if (next.mock.calls.length === 0) return JSON.stringify(sent);
+      }
+      return "passed on to the core";
+    };
+    const run = (id: string, rest = "") => `/companies/${C}/skills/s1/test-runs/${id}${rest}`;
+    const answers = await Promise.all([HIDDEN_RUN, VISIBLE_RUN, MISSING_RUN].map((id) => through("GET", run(id))));
+    expect(answers[0]).toBe(JSON.stringify([{ status: 403, body: { error: "Company scope is outside this actor's authorization boundary" } }]));
+    expect(new Set(answers).size).toBe(1);
+    expect(await through("GET", `/companies/${C}/skills/s1/test-runs`)).toBe(answers[0]);
+    // The writes keep the per-run judgement: a hidden run's cancel and delete answer its not-found, a
+    // visible or missing run's go on to the core.
+    for (const [method, rest] of [["POST", "/cancel"], ["DELETE", ""]] as const) {
+      expect(await through(method, run(HIDDEN_RUN, rest)), method).toBe(JSON.stringify(NOT_FOUND));
+      expect(await through(method, run(VISIBLE_RUN, rest)), method).toBe("passed on to the core");
+      expect(await through(method, run(MISSING_RUN, rest)), method).toBe("passed on to the core");
+    }
   });
 
   it("refuses a restricted person a run whose harness task is hidden, on every method, with the core's own not-found", async () => {

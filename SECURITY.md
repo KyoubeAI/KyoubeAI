@@ -912,7 +912,8 @@ What is not covered:
     to, hidden ones included;
   - accounting (the ledger's health and inspection, invoices and cost adjustments), as the Costs
     pages already were;
-  - a skill's test runs, the list and each run's page, which show their harness tasks' documents,
+  - a skill's test runs, the list and every run's page, a run whose harness task they may see
+    included (the same 403 whichever run is named), which show their harness tasks' documents,
     attachments, work products and outputs. Cancelling or deleting a run answers `Test run not found`
     when its harness task is hidden from them;
   - an environment's leases (`GET /environments/:environmentId/leases`), whatever the environment.

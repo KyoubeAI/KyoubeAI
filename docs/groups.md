@@ -226,8 +226,8 @@ Some lists that any member, viewers included, could read before are refused too:
   hidden ones included. The list of secrets and a secret's own page stay;
 - accounting (the ledger's health and inspection, invoices and cost adjustments), as Costs already
   was;
-- a skill's test runs, the list and each run's page (with its harness task's documents, attachments,
-  work products and output). Cancelling or deleting a run answers "Test run not found" when its
+- a skill's test runs, the list and every run's page, a run whose harness task they may see included
+  (with its harness task's documents, attachments, work products and output). Cancelling or deleting a run answers "Test run not found" when its
   harness task is hidden from the person;
 - an environment's leases, whatever the environment (each carries its run's workspace: the project,
   its folder, repository, a branch named after the task and the setup command; an environment's list
