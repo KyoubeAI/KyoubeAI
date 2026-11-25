@@ -2,8 +2,9 @@
 // Prints every route the core serves, as the sorted JSON array that
 // tests/fixtures/core-routes-<core version>.json holds: one entry per method and path,
 // `{ "method": "GET", "path": "/companies/:companyId/attention/history", "file": "routes/attention.js", "mount": "api" }`.
-// tests/core-routes.spec.ts fails when that fixture does not match the pinned core, when a route has
-// no class in tests/fixtures/core-route-classes-<core version>.json, or when a class names no route.
+// tests/core-routes.spec.ts fails when there is no such fixture for the pinned core (CORE_VERSION), when
+// a route has no class in tests/fixtures/core-route-classes-<core version>.json, or when a class names
+// no route.
 //
 // `mount` says where the route is served, and so how to read `path`:
 // - "api": on the core's API router (app.js `const api = Router()`, mounted at /api) after

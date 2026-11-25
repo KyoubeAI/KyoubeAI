@@ -675,7 +675,11 @@ What is not covered:
   reach what search does not find.
 - **Residual: dashboard and sidebar counts are company-wide.** `GET /api/companies/:id/dashboard` and
   `/sidebar-badges` answer a restricted person with the company's aggregate counts: open and in-progress
-  totals, agent, cost and chart data. They carry no titles.
+  totals, agent, cost and chart data. They carry no titles. Other count-only answers are company-wide
+  too: the recovery report (`/companies/:companyId/recovery-observability`, recoveries by week and
+  cause), the agent and task counts of each of the person's companies (`GET /companies/stats`), and a
+  tool connection's daily call counts, its review counts and the apps needing attention
+  (`/tool-connections/:connectionId/usage` and `/review-counts`, `/companies/:companyId/tools/apps/attention`).
 - **Residual: approvals are invisible to restricted people, including on their own tasks.** They sit
   entirely behind the company-scope guard, so a restricted person cannot see or decide any approval,
   including one on their own task. The Inbox leaves them out too.

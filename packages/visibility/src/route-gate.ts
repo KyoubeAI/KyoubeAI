@@ -417,10 +417,18 @@ async function judge(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Pro
   return outcomes.includes("hidden") ? "hidden" : outcomes.includes("unavailable") ? "unavailable" : "next";
 }
 
+/**
+ * Whether the gate judges a request with this method for the kind. `USE` and `ALL` (a route that may
+ * answer any method) count as judged only for a kind that judges every method; the route inventory's
+ * test (tests/core-routes.spec.ts) reads a route's class from it.
+ */
+export function judgesMethod(kind: GateKind, method: string): boolean {
+  return JUDGED_METHODS[kind]?.has(method.toUpperCase()) ?? true;
+}
+
 /** Whether the gate judges this request's method for the kind. A request without one is read as the core reads it (routes/authz.js:83), as a GET. */
 function judged(kind: GateKind, req: GateRequest): boolean {
-  const method = typeof req.method === "string" ? req.method.toUpperCase() : "GET";
-  return JUDGED_METHODS[kind]?.has(method) ?? true;
+  return judgesMethod(kind, typeof req.method === "string" ? req.method : "GET");
 }
 
 /**

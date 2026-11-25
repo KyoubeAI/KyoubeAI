@@ -623,6 +623,14 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   A warning that the bundle no longer calls `register("/sw.js")` does not stop the build:
   **Turn on** (Home card and Notifications page) registers the worker itself. See
   [`mobile.md`](mobile.md), and never relax a check to make the build pass.
+- **The visibility suite fails `core route classes`** (`core-routes-<version>.json is missing`). Every
+  route the core serves needs a need-to-know class (`packages/visibility/tests/core-routes.spec.ts`):
+  1. Unpack the new core and write `tests/fixtures/core-routes-<version>.json` with `scripts/extract-core-routes.mjs` (its header has the commands); when it fails, fix the script, never the fixture.
+  2. Diff the new inventory against the old one, and copy `core-route-classes-<old>.json` to the new version with `coreVersion` changed.
+  3. Read the handler of every route added, and of every route in a file that changed, and give it one class with evidence (file and line in the core's `server/dist`).
+  4. Leave `gate` to the test: a route a `ROUTE_GATE_PATHS` entry judges must be `gate`, and nothing else may be.
+  5. Close each `finding` (a gate entry or a `visibility-*` patch, failing test first) or make it a `residual` quoting `SECURITY.md`; `OPEN_FINDINGS` in the spec only shrinks.
+  6. Delete the old fixtures and run `pnpm --filter @kyoube/visibility test`.
 - **A capability was renamed or removed upstream.** The plugin install fails outright. Fix the
   manifest in `plugins/*/src/manifest.ts`.
 - **The plugin host changed a bridge or route shape.** Usually surfaces as a plugin that installs
