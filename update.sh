@@ -90,8 +90,27 @@ harness_types_in_use() {
 }
 
 # BACKUP_APP_STOPPED=1 while run_backup has the app stopped; the traps below start it again if the script is
-# interrupted or dies in that window.
+# interrupted or dies in that window. BACKUP_PID is the running backup's job, the leader of its own process group.
 BACKUP_APP_STOPPED=0
+BACKUP_PID=""
+
+# stop_backup: when a backup is running, stops it and everything it started (its process group: TERM, and CONT so a
+# stopped member gets it too, then KILL for whatever is left after 10 seconds) and waits for it, so no backup keeps
+# reading the app's data once the app is started again. Run from the interrupt traps, before the EXIT trap starts
+# the app.
+stop_backup() {
+  local pid="$BACKUP_PID" tries=50
+  [ -n "$pid" ] || return 0
+  BACKUP_PID=""
+  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  kill -CONT -- "-$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  while [ "$tries" -gt 0 ] && kill -0 -- "-$pid" 2>/dev/null; do
+    sleep 0.2
+    tries=$((tries - 1))
+  done
+  kill -KILL -- "-$pid" 2>/dev/null || true
+}
 
 # restart_app_after_backup: starts the app again when run_backup stopped it (best effort, silent). The first
 # trap in this script; it is removed again as soon as the app is up.
@@ -105,31 +124,39 @@ restart_app_after_backup() {
 # start, whether the backup worked or not, so the databases and the home volume are archived at the same moment and the
 # downtime is the backup's duration. What is written between the backup and the switch to the new image is not in the
 # backup. An app that was not running is left stopped. While it is stopped, an interrupt (INT, TERM, HUP) or an
-# exit starts it again. The database keeps running, which the backup needs.
+# exit starts it again; an interrupt first stops the backup (stop_backup). The database keeps running, which the
+# backup needs.
 run_backup() {
-  local log was_running="" pid rc=0
+  local log was_running="" rc=0
   log="$(mktemp)"
   was_running="$(docker compose ps -q app 2>/dev/null </dev/null | tr -d '\r' | head -1 || true)"
+  trap 'restart_app_after_backup; rm -f "$log"' EXIT
+  trap 'stop_backup; exit 130' INT
+  trap 'stop_backup; exit 143' TERM
+  trap 'stop_backup; exit 129' HUP
   if [ -n "$was_running" ]; then
     say "==> backing up (scripts/backup.sh), with the app stopped so the backup is consistent"
     BACKUP_APP_STOPPED=1
-    trap 'restart_app_after_backup; rm -f "$log"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    trap 'exit 129' HUP
     docker compose stop app || { restart_app_after_backup; rm -f "$log"; die "could not stop the app for the backup; nothing was changed. Fix what the lines above report, then run ./update.sh again"; }
   else
     say "==> backing up (scripts/backup.sh); the app is not running"
   fi
   # In the background and waited for: a trap only runs between commands, and `wait` returns when a signal arrives.
-  { bash scripts/backup.sh | tee "$log"; } &
-  pid=$!
-  wait "$pid" || rc=$?
+  # Job control is on for this one start, so the backup is a process group of its own that stop_backup can stop
+  # whole; a background job ignores INT, and Ctrl-C reaches only the terminal's foreground group. Its input is
+  # /dev/null, as a background job's is without job control.
+  set -m
+  { bash scripts/backup.sh | tee "$log"; } </dev/null &
+  BACKUP_PID=$!
+  set +m
+  wait "$BACKUP_PID" || rc=$?
+  BACKUP_PID=""
+  trap - EXIT INT TERM HUP
   if [ -n "$was_running" ]; then
-    trap - EXIT INT TERM HUP
     BACKUP_APP_STOPPED=0
     if ! docker compose start app; then
       rm -f "$log"
+      [ "$rc" = 0 ] || die "the backup failed; nothing was changed. Fix what the lines above report (the db service must be running: docker compose up -d db). The app could not be started again after it and is stopped: start it with docker compose start app (read docker compose logs app if that fails), then run ./update.sh again"
       die "the app could not be started again after the backup. The backup is good, but the app is stopped: start it with docker compose start app (read docker compose logs app if that fails), then run ./update.sh again"
     fi
   fi

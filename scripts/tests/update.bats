@@ -58,8 +58,16 @@ EOF
 #!/bin/sh
 echo run >> "$MARKS/backups"
 echo "backup.sh ran" >> "$STUB_LOG"
-# STUB_HANG_BACKUP: a backup that is still running when the test interrupts update.sh (/bin/sleep: the sleep stub is a no-op).
-if [ -n "${STUB_HANG_BACKUP:-}" ]; then touch "$MARKS/backup-started"; /bin/sleep 20; fi
+# STUB_HANG_BACKUP: a backup that is still running when the test interrupts update.sh (/bin/sleep: the sleep stub is a
+# no-op). It records its own pid and its child's, and logs when it is stopped.
+if [ -n "${STUB_HANG_BACKUP:-}" ]; then
+  trap 'echo "backup.sh stopped" >> "$STUB_LOG"; exit 143' TERM
+  echo $$ > "$MARKS/backup-pid"
+  /bin/sleep 20 &
+  echo $! > "$MARKS/backup-child-pid"
+  touch "$MARKS/backup-started"
+  wait
+fi
 if [ -n "${STUB_FAIL_BACKUP:-}" ]; then echo "backup: the db is unreachable" >&2; exit 1; fi
 mkdir -p "$MARKS/backup-dir"
 echo dump > "$MARKS/backup-dir/kyoubeai.dump"
@@ -1245,6 +1253,45 @@ stayed_put() {
     [ -n "$stop" ] && [ -n "$start" ] && [ "$stop" -lt "$start" ] || { echo "$sig: no start after the stop"; cat "$STUB_LOG"; return 1; }
     ! grep -E '^(compose up|compose build)' "$STUB_LOG" || false
   done
+}
+
+@test "update.sh stops the backup it is interrupted in, and what the backup started, before it starts the app again" {
+  for sig in TERM HUP; do
+    : > "$STUB_LOG"; rm -f "$MARKS/backup-started" "$MARKS/backups" "$MARKS/backup-pid" "$MARKS/backup-child-pid" "$INST/.kyoube/update-state"
+    env PATH="$STUB_BIN:$PATH" STUB_HANG_BACKUP=1 "$INST/update.sh" --yes > "$BATS_TEST_TMPDIR/out-$sig" 2>&1 < /dev/null &
+    pid=$!
+    for _ in $(seq 1 100); do [ -e "$MARKS/backup-started" ] && break; /bin/sleep 0.1; done
+    [ -e "$MARKS/backup-started" ]
+    kill -"$sig" "$pid"
+    rc=0; wait "$pid" || rc=$?
+    [ "$rc" -ne 0 ]
+    # Whatever is left is stopped here, so a failed run leaves nothing behind; then it is reported.
+    left=""
+    for f in backup-pid backup-child-pid; do
+      p="$(cat "$MARKS/$f")"
+      for _ in $(seq 1 30); do kill -0 "$p" 2>/dev/null || break; /bin/sleep 0.1; done
+      if kill -0 "$p" 2>/dev/null; then left="$left $f"; kill -9 "$p" 2>/dev/null || true; fi
+    done
+    [ -z "$left" ] || { echo "$sig: still running after update.sh ended:$left"; return 1; }
+    stopped="$(call_line "backup.sh stopped")"; start="$(call_line "compose start app")"
+    [ -n "$stopped" ] && [ -n "$start" ] && [ "$stopped" -lt "$start" ] || { echo "$sig: the backup was not stopped before the start"; cat "$STUB_LOG"; return 1; }
+  done
+}
+
+@test "update.sh says the backup failed, then how to start the stopped app, when both the backup and the start fail" {
+  STUB_FAIL_BACKUP=1 STUB_FAIL_START=1 run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the db is unreachable"* ]]
+  [[ "$output" != *"backup is good"* ]]
+  [[ "$output" == *"the backup failed"* ]]
+  [[ "$output" == *"docker compose start app"* ]]
+  failed="$(grep -n "the backup failed" <<< "$output" | head -1 | cut -d: -f1)"
+  stopped="$(grep -n "is stopped" <<< "$output" | head -1 | cut -d: -f1)"
+  [ -n "$failed" ] && [ -n "$stopped" ]
+  [ "$failed" -le "$stopped" ]
+  [[ "${output#*the backup failed}" == *"is stopped"* ]]
+  [ ! -e "$INST/.kyoube/update-state" ]
+  ! grep -E '^(compose up|compose build)' "$STUB_LOG" || false
 }
 
 @test "update.sh leaves an app that was not running alone: no stop, no start" {

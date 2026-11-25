@@ -17,7 +17,7 @@ the check (README, [Update](../README.md#update)). The steps below are the same 
 you want to see each one, and what `./update.sh --edge` automates for an install built from source.
 `./update.sh` stops the app for the backup only, so the databases and the home volume are saved at the same
 moment, and starts it again as soon as the backup is done (also when the backup fails, or the script is
-interrupted); the downtime is the backup's duration. What is written between the backup and the switch to the
+interrupted, after it has stopped the unfinished backup); the downtime is the backup's duration. What is written between the backup and the switch to the
 new image is not in the backup. An app that was not running stays stopped.
 
 From source:
