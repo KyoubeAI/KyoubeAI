@@ -148,6 +148,10 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
   const refresh = () => { rows.refresh(); count.refresh(); ai.refresh(); };
   const run = (promise: Promise<unknown>, success: string) => promise.then(() => { props.notify(success); refresh(); }).catch((err) => props.notify(errorText(err), "error"));
   const total = count.data?.count ?? 0;
+  // Rows deleted from the last page leave it past the end: step back to the last page that exists
+  // instead of showing "No rows." under "page 3 of 2". Only a count that has arrived decides.
+  const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+  useEffect(() => { if (count.data && page > lastPage) setPage(lastPage); }, [count.data, page, lastPage]);
   const columns: Array<{ name: string; kind: UiField["kind"] | "system"; ai: UiField | null }> = [...table.fields.map((field) => ({ name: field.name, kind: field.kind, ai: field.options.decision ? field : null })), { name: "created_at", kind: "system" as const, ai: null }];
 
   return (

@@ -85,3 +85,27 @@ describe("searching a table", () => {
     expect(keys("data.rows").at(-1)).not.toBe(withX);
   });
 });
+
+describe("paging", () => {
+  it("shows the previous page after the only row on the last page is deleted", async () => {
+    // 51 rows: the last page (the second) holds one.
+    let all = Array.from({ length: 51 }, (_, index) => ({ id: `r${index}`, title: `row ${index}`, created_at: "2026-10-05T00:00:00Z" }));
+    host.data["data.rows"] = (params) => ({ rows: all.slice(Number(params.offset), Number(params.offset) + Number(params.limit)) });
+    host.data["data.count"] = () => ({ count: all.length });
+    host.actions["data.delete"] = (params) => { all = all.filter((row) => !(params.ids as string[]).includes(row.id)); return {}; };
+    await mount();
+    const next = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === "Next")!;
+    await act(async () => { next().click(); });
+    expect(container.textContent).toContain("page 2 of 2");
+    expect(container.textContent).toContain("row 50");
+
+    const remove = [...container.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === "delete")!;
+    await act(async () => { remove.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(container.textContent).toContain("page 1 of 1");
+    expect(container.textContent).toContain("row 0");
+    expect(container.textContent).not.toContain("No rows.");
+    expect(host.dataCalls.filter((call) => call.name === "data.rows").at(-1)!.params.offset).toBe(0);
+  });
+});
