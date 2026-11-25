@@ -6,13 +6,13 @@ import { usePluginAction } from "@paperclipai/plugin-sdk/ui";
 import { actionErrorFrom, type ActionError } from "./error-code.js";
 import { runOutputLoop, type OutputLoopState, type WaitResult } from "./output-loop.js";
 import { createSessionStream, type TerminalStreamEvent } from "./session-stream.js";
+import { createInputQueue, resizeChanged } from "./input-queue.js";
 import { ensureXtermStyles } from "./xterm-styles.js";
 
 interface SessionSummary { id: string; ownerUserId: string; createdAt: string; lastActivityAt: string; alive: boolean; exitCode: number | null }
 interface OpenResult { sessionId: string }
 interface AttachResult { session: SessionSummary; events: TerminalStreamEvent[]; truncated: boolean }
 
-const INPUT_FLUSH_MS = 16;
 /**
  * How long one `terminal.wait` parks for output. Well inside the worker's own cap and the host's
  * 30 s action timeout; an idle terminal costs one request per this interval.
@@ -64,8 +64,6 @@ export function TerminalPage({ context }: PluginPageProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const pendingInput = useRef<string[]>([]);
-  const flushTimer = useRef<number | null>(null);
 
   const [session, setSession] = useState<OpenResult | null>(null);
   const [status, setStatus] = useState<string>("No session");
@@ -118,8 +116,8 @@ export function TerminalPage({ context }: PluginPageProps) {
     return () => { term.dispose(); termRef.current = null; };
   }, []);
 
-  // Wire keystrokes (batched) and resizes to the current session. Depends on `[session]` only:
-  // `resize` (and `input`, via the flush below) come from `usePluginAction` and are not
+  // Wire keystrokes (queued, in order) and resizes to the current session. Depends on `[session]` only:
+  // `resize` (and `input`, via the queue below) come from `usePluginAction` and are not
   // guaranteed referentially stable, so depending on them directly would tear down and
   // recreate the `ResizeObserver`/`onData` subscription — re-firing the observer's initial
   // `fit()` + resize action — on renders where only they changed identity, not `session`.
@@ -128,20 +126,17 @@ export function TerminalPage({ context }: PluginPageProps) {
     if (!term || !session) return;
     const sessionId = session.sessionId;
 
-    function flush() {
-      flushTimer.current = null;
-      const data = pendingInput.current.join("");
-      pendingInput.current = [];
-      if (data.length === 0) return;
-      actionsRef.current.input({ sessionId, data }).catch((err) => setError(actionErrorFrom(err)));
-    }
-
-    const dataSub = term.onData((data) => {
-      pendingInput.current.push(data);
-      if (flushTimer.current === null) flushTimer.current = window.setTimeout(flush, INPUT_FLUSH_MS);
-    });
+    // One `terminal.input` request in flight at a time, so keystrokes reach the shell in order.
+    const queue = createInputQueue(
+      async (data) => { await actionsRef.current.input({ sessionId, data }); },
+      (err) => setError(actionErrorFrom(err)),
+    );
+    const dataSub = term.onData((data) => queue.push(data));
+    let lastSize: { cols: number; rows: number } | null = null;
     const observer = new ResizeObserver(() => {
       fitRef.current?.fit();
+      if (!resizeChanged(lastSize, term.cols, term.rows)) return;
+      lastSize = { cols: term.cols, rows: term.rows };
       actionsRef.current.resize({ sessionId, cols: term.cols, rows: term.rows }).catch(() => {});
     });
     if (hostRef.current) observer.observe(hostRef.current);
@@ -150,11 +145,7 @@ export function TerminalPage({ context }: PluginPageProps) {
       dataSub.dispose();
       observer.disconnect();
       // Buffered keystrokes must never drain to a previous session or fire after unmount.
-      if (flushTimer.current !== null) {
-        window.clearTimeout(flushTimer.current);
-        flushTimer.current = null;
-      }
-      pendingInput.current = [];
+      queue.dispose();
     };
   }, [session]);
 
