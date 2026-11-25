@@ -402,7 +402,8 @@ each plugin's own dependency:
 ### Core patches
 
 The image is the pinned core, rebranded and themed, with a short, bounded list of behaviour fixes.
-There are three standing behaviour changes in the core. The first is the licensing hook
+Besides the work-object visibility entries described above, the standing behaviour changes in the
+core are these. The first is the licensing hook
 (`docs/licensing.md`): a Better Auth `user.create.before` hook that calls `/opt/kyoube/license/enforce.mjs`.
 The second is for user groups (`docs/groups.md`): `groups-chat-open-assign-check` and
 `groups-chat-message-assign-check` add the core's own assignment check to the Agent Chat routes, for
@@ -412,24 +413,30 @@ The third is for agent questions (`docs/agent-rules.md`): `agent-questions-ask-l
 another agent, which refuses it or makes it answerable by that agent, depending on the asker's ask
 level.
 The `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai` (`docs/mcp.md`): they
-rename its tools `kyoubeai_*`, title them, drop the two generic API tools, rewrite the setup page, and
+name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
+generic API tools, rewrite the setup page, and
 wire in `docker/core-patches/mcp-bridge.mjs`, which adds the `kyoube.apps` table, app and app-task tools and the `kyoube.files` file tools
 ([Assistant → MCP](#assistant--mcp)).
-`docker/core-patches/patches.mjs` carries fixes to upstream bugs that had to ship here first, and the
-standing entries (licensing, user groups and work-object visibility, agent questions, the MCP connector). The temporary fixes are ten in the served UI (the first-run wizard's "Skip
-for now", the pi and Hermes task-chat transcript fixes, and `new-task-files-message`, which posts the
-files added in the New task dialog as the task's first message so they show in its conversation), one in the Hermes adapter's server source
-(`hermes-quiet-default`, upstream PR #12016, in `packages/adapters/hermes/src/server/execute.ts`), and
-one in the adapters' shared process runner (`child-stdin-closed-early`, upstream PR #14057, in
-`packages/adapter-utils/src/server-utils.ts`: an unhandled `EPIPE` on a harness CLI's input no longer
-crashes the server); the server runs these TypeScript sources through tsx. Seven more make the core's
-own Claude subscription sign-in work with the Claude Code the image ships (`setup-token-*`, upstream
-PRs #15550 and #17276): six in `packages/adapters/claude-local/src/server/setup-token-parse.ts` and
-`setup-token-runner.ts` (skip Claude's copy hint before the code prompt; read the token from the drawn
-screen, rendered by `docker/core-patches/setup-token-screen.mjs`, when the raw stream holds none) and
-one in `server/dist/services/local-ai-browser-login.js` (a 50×1000 window for the sign-in terminal).
-The two Claude sign-in fixes of 1.1–1.14 went in 1.15: core 2026.1023.0 runs `claude setup-token`
-itself and takes the pasted code in the browser. They are applied to the pristine core layer by
+The last, `new-task-files-message`, is KyoubeAI's own behaviour rather than a wait for upstream: it
+posts the files added in the New task dialog as the task's first message, so they show in its
+conversation; core 2026.1117.0 also lists them in the task's Artifacts tab.
+`docker/core-patches/patches.mjs` carries those standing entries and the fixes to upstream bugs that
+had to ship here first. For core 2026.1117.0 the temporary fixes are sixteen: nine in the served UI
+(the first-run wizard's "Skip for now", four `onboarding-skip-harness-*` entries; the pi task-chat
+transcript, four `pi-transcript-*` entries; the Hermes one, `hermes-transcript-one-message`), one in
+the Hermes adapter's server source (`hermes-quiet-default`, upstream PR #12016, in
+`packages/adapters/hermes/src/server/execute.ts`), and six that make the core's own Claude
+subscription sign-in work with the Claude Code the image ships (`setup-token-*`, upstream PR #17276):
+five in
+`packages/adapters/claude-local/src/server/setup-token-parse.ts` and `setup-token-runner.ts` (read the
+token from the drawn screen, rendered by `docker/core-patches/setup-token-screen.mjs`, when the raw
+stream holds none) and one in `server/dist/services/local-ai-browser-login.js` (a 50×1000 window for
+the sign-in terminal). The server runs the patched TypeScript sources through tsx. Core 2026.1117.0
+carries two earlier fixes itself, so their entries are gone:
+`child-stdin-closed-early` (upstream PR #14057: an `EPIPE` on a harness CLI's input no longer crashes
+the server) and `setup-token-copy-hint` (upstream PR #15550). The two Claude sign-in fixes of 1.1–1.14
+went in 1.15: core 2026.1023.0 runs `claude setup-token` itself and takes the pasted code in the
+browser. They are applied to the pristine core layer by
 `docker/core-patches/apply.mjs` in the Dockerfile step right before the rebrand, while the same fix is
 on its way upstream (each entry names its issue or PR). A
 pattern anchors on the compiled bundle's string literals and code shape (never a minifier's
@@ -438,8 +445,16 @@ that code or already carries the fix fails the build with the patch's id — the
 entry. The one exception: an entry may also declare the shape of the upstream fix (`upstreamFix`), and
 on a core that carries it exactly once the entry is skipped with `<id>: already fixed upstream` in the
 build log, so the weekly build against the core's pre-releases keeps working; the entry is still deleted
-at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, the MCP connector) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
+at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, work-object visibility, the MCP connector and `new-task-files-message`) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
 `docs/upgrading.md` what to do when the step fails at a bump.
+
+**Where the server starts.** The container starts the server from `server/dist/index.js` through tsx
+(the Dockerfile's `CMD`), not from the precompiled `server/dist-runtime/index.mjs` the upstream image
+starts. Every server-side patch is written to `server/dist`, so that is the server that has to run.
+The build checks it: `docker/check-start-path.sh` fails the build when the `CMD` is not an exec-form
+array naming `server/dist/index.js`, or when the `ENTRYPOINT` or `CMD`, `docker/entrypoint.sh` or
+`docker-compose.yml` names `dist-runtime`. `kyoube doctor`'s `server entry` line checks the running
+server the same way.
 
 ### Plugin hot reload
 
