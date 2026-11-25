@@ -73,6 +73,14 @@ the default, and the skin targets it. An instance can switch back to the legacy 
 Settings → Experimental → **Streamlined UI**; Studio still renders there, but the legacy sidebar's
 Agents and Organization sections stay visible.
 
+Core 2026.1117 ships three sidebars in the bundle: the Coordinator workspace's (the new default,
+`aside.coordinator-sidebar`, with Chat, Tasks and Inbox and no sidebar plugin slot), the streamlined
+classic one in the main chunk (the one the skin targets; people reach it with Settings → Experimental →
+**Classic workspace**), and an older one in the lazily loaded `Layout.production` chunk. The
+`SECTIONS` check picks the chunk whose sidebar matches the expected routes, so chunk order does not
+matter. Upstream's Pipelines are gone, so `/pipelines` is no longer expected. The skin does not yet
+style the Coordinator layout.
+
 **Fail safe.** Every skin rule that hides or moves core UI applies only while the Studio layout is on:
 the Studio roster (`[data-kyoube-studio="team"]`) is on the page, or `boot.js` has flagged the page
 (`<html data-kyoube-shell="studio">`) while the plugin's UI loads. The flag clears itself after six
@@ -101,7 +109,7 @@ Read the `theme:` lines in the build log:
 
 ```
 theme: 8 text rules applied in 2 file(s): home-sidebar-label 2/2, …
-theme: anchors 16/16; sidebar sections top=6, work=8, org=4
+theme: anchors 20/20; sidebar sections top=7, work=9, org=4
 theme: 52 core tokens overridden, all still declared by the core
 theme: linked /assets/kyoube-theme.css after the core stylesheet; 5 font files in /fonts/kyoube
 ```
