@@ -123,8 +123,11 @@ carries `runMayContinue: true` and writes the agent makes before it stops still 
 cancel fails the app gets an error although the task is already cancelled, so do not present a cancel
 as all-or-nothing. A task that is already done or cancelled answers `conflict`.
 
-Anyone who can open the app can read its tasks with `get` and `list`; an id from another app or
-company is `not_found`.
+Anyone who can open the app can read its tasks with `get` and `list`. In a need-to-know company
+([groups.md](groups.md#visibility)) a restricted person reads only the tasks need-to-know lets them
+read, which for an app's task usually means the ones they started or were given. Any other task, like
+an id from another app or company, is `not_found`, for `cancel` too. If the company's visibility
+policy or the person's role cannot be read just then, the answer is `provider_unavailable`: try again.
 
 ## Status and result
 
