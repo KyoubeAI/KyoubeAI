@@ -680,6 +680,24 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
 - **The Files and notify plugins** check the same policy: Files before it serves a project's folder,
   and notify before it tells a person about a task or an approval. Studio reads tasks through the
   core (see [Studio](#studio)).
+- **Plugin routes.** The core judges nothing in what a plugin's own routes answer. It hands a
+  plugin's UI data and actions, its streams, its API routes and its agent tools
+  (`/plugins/:pluginId/data/:key`, `/actions/:key`, `/bridge/…`, `/api/…` and
+  `/plugins/tools/execute`) to the plugin's worker, which reads tasks through the host as the plugin
+  (with the core's privacy actor, which hides core-private tasks), not as the person. So need-to-know
+  reaches a plugin's answer only where the plugin checks it itself. These routes carry every
+  plugin's UI, KyoubeAI's own included, and are not refused. KyoubeAI's seven plugins, for a
+  restricted person:
+
+  | Plugin | What its handlers can return | What keeps out a hidden task |
+  |---|---|---|
+  | Studio | agents' records, their access controls and ask levels (owners and admins), and the company's agent, member and project counts | its worker reads no task; the browser reads tasks through the core as the person |
+  | Files | a project folder's files, and the project of a task for the toolbar button | its own check of the policy before every folder, and before it names a task's project |
+  | Apps | Data tables, apps, connections, typed decisions and groups; the tasks an app started | none for an app's tasks (below); the guardrail's cards go on the agent's own task, read through the core |
+  | Notify | push notices with a task's identifier and title | `canReadTask` before every task notice; approvals are not sent to restricted people; failure notices go to owners and admins and name no task |
+  | Agent rules | agents' protection and group access | owners, admins and the kyoube CLI only; it reads no task |
+  | Terminal | a shell on the instance | roles only (owners and admins by default); a shell reaches everything (below) |
+  | Licence | the licence's status | it reads no task |
 
 What is not covered:
 
@@ -894,6 +912,16 @@ What is not covered:
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write
   into a hidden place, not read it. A person may also move a task they can see into a hidden project, or
   under a hidden parent, through `PATCH /issues/:id`, because the mutate check judges the task alone.
+- **Residual: an app's tasks are listed to everyone who can open the app.** `kyoube.tasks.list` and
+  `kyoube.tasks.get` in an app (the `apps.task_list` and `apps.task_get` actions of `kyoube.apps`),
+  and the assistant tools `apps_task_list` and `apps_task_get`, answer every task the app started,
+  whoever started it, with its status, row, waiting reason and link and, once the agent has finished,
+  its reply. The plugin reads them through the host and checks only that the person may open the app,
+  so a restricted person sees the status and reply of a task another person started, which
+  need-to-know hides from them.
+- **Residual: a third-party plugin decides what its routes answer.** A plugin installed from outside
+  KyoubeAI that reads tasks through the host and answers them to a person shows a restricted person
+  hidden tasks unless it checks the policy itself. Install only plugins you trust with every task.
 - **Residual: switching the groups plugin off leaves the policy in force.** If `kyoube.apps` is
   disabled, the last written policy files stay and the core keeps enforcing them. To lift need-to-know
   without the plugin, delete `/kyoubeai/kyoube/visibility/index.json`, then restart or wait two seconds.

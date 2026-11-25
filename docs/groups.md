@@ -358,6 +358,11 @@ know about:
   failed runs of no task, stalled reviews, blockers holding up other tasks, and agents' proposals to
   archive aging items (even one about their own items). Its history page refuses. It reads the person's whole feed each time, so
   how long it takes to load grows with hidden items too.
+- An app's tasks (`kyoube.tasks.list` and `get` in an app, and the assistant's `apps_task_list` and
+  `apps_task_get`) are answered to everyone who can open the app, whoever started them, with their
+  status and the agent's reply.
+- Plugins answer their own routes: the core judges nothing in them. KyoubeAI's plugins check the
+  policy where they show task content, but for app tasks (above); a plugin from elsewhere may not.
 - Disabling the `kyoube.apps` plugin leaves the last written policy in force. To lift need-to-know
   without it, delete `/kyoubeai/kyoube/visibility/index.json`, then restart or wait two seconds.
 

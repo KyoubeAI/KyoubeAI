@@ -17,6 +17,9 @@ import { judgesMethod, type GateKind } from "../src/route-gate.js";
  *   restricted person in the company;
  * - own: keyed by the caller, it reaches only the caller's own records;
  * - residual: open on purpose, as the quoted sentence of SECURITY.md says;
+ * - plugin: a plugin's own route; the core hands it to the plugin's worker and judges nothing in what
+ *   comes back, so what reaches a person is the plugin's (SECURITY.md, Visibility, "Plugin routes",
+ *   which the quoted sentence comes from, audits KyoubeAI's plugins);
  * - finding: reaches hidden work and is not handled yet.
  * `checked` is "read" when that route's handler was read, "pattern" when a rule of the file's
  * `rules` covers it (a whole file or family whose first handlers were read and found uniform).
@@ -24,7 +27,7 @@ import { judgesMethod, type GateKind } from "../src/route-gate.js";
 
 type Mount = "api" | "api-before-gate" | "app" | "upgrade";
 interface CoreRoute { method: string; path: string; file: string; mount: Mount }
-const CLASSES = ["decision", "gate", "filter", "none", "not-a-person", "own", "residual", "finding"] as const;
+const CLASSES = ["decision", "gate", "filter", "none", "not-a-person", "own", "residual", "plugin", "finding"] as const;
 type RouteClass = (typeof CLASSES)[number];
 interface ClassifiedRoute extends CoreRoute { class: RouteClass; checked: "read" | "pattern"; evidence: string; rule?: string; security?: string }
 interface RouteClasses { coreVersion: string; rules: Record<string, string>; routes: ClassifiedRoute[] }
@@ -67,14 +70,6 @@ function gateEntriesFor(route: CoreRoute): string[] {
 const OPEN_FINDINGS = [
   // user-profiles.js: another member's recent tasks and activity
   "GET /companies/:companyId/users/:userSlug/profile",
-  // plugins.js: what a plugin's own routes answer
-  "POST /plugins/:pluginId/actions/:key",
-  "USE /plugins/:pluginId/api",
-  "POST /plugins/:pluginId/bridge/action",
-  "POST /plugins/:pluginId/bridge/data",
-  "GET /plugins/:pluginId/bridge/stream/:channel",
-  "POST /plugins/:pluginId/data/:key",
-  "POST /plugins/tools/execute",
 ];
 
 /** A pathless `use` is listed at its router's mount path, so several files can serve `USE /`: the file is part of the key. */
@@ -176,10 +171,10 @@ describe("core route classes", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("quote, for each residual, a sentence SECURITY.md has", async () => {
+  it("quote, for each residual and plugin route, a sentence SECURITY.md has", async () => {
     const { classes } = await pinned();
     const security = squash(await readFile(new URL("../../../SECURITY.md", import.meta.url), "utf8"));
-    const missing = classes.routes.filter((r) => r.class === "residual" && (r.security === undefined || r.security.trim() === "" || !security.includes(squash(r.security))));
+    const missing = classes.routes.filter((r) => (r.class === "residual" || r.class === "plugin") && (r.security === undefined || r.security.trim() === "" || !security.includes(squash(r.security))));
     expect(missing.map((r) => `${key(r)}: ${JSON.stringify(r.security)}`)).toEqual([]);
   });
 
