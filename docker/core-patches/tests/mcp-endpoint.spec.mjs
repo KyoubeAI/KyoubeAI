@@ -1,10 +1,10 @@
 // The `mcp-*` core patches: the core's public MCP endpoint served as /mcp/kyoubeai, with KyoubeAI
 // tool names and setup copy (docs/superpowers/specs/2026-11-12-mcp-connector-design.md, "1. Core
-// patches"). Every test runs against core 2026.1023.0's own files, copied verbatim into
-// fixtures/mcp-2026.1023.0/ at their /app-relative paths. The two UI files there are excerpts of the
-// real assets, saved under the real names so the patches' globs find them, and hold every match the
-// real files have, so these counts and the image build's agree. server/dist/app.js is an excerpt
-// too: its capabilities import and the block that builds the MCP dispatch (lines 811-829).
+// patches"). Every test runs against core 2026.1117.0's own files, copied whole and byte for byte
+// into fixtures/mcp-2026.1117.0/ at their /app-relative paths (the UI chunks under their real hashed
+// names, so the patches' globs find them). Every file of the image that an `mcp-*` entry matches in
+// is there, so these counts and the image build's agree. Regenerate a file with
+//   docker run --rm --entrypoint cat ghcr.io/paperclipai/paperclip:2026.1117.0 /app/<path> > tests/fixtures/mcp-2026.1117.0/<path>
 import { execFile } from "node:child_process";
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -12,11 +12,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { applyPatches } from "../lib.mjs";
+import { applyPatches, applyToText, expandGlob } from "../lib.mjs";
 import { MCP_PUBLIC_TOOL_NAMES, PATCHES } from "../patches.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE = path.join(HERE, "fixtures", "mcp-2026.1023.0");
+const FIXTURE = path.join(HERE, "fixtures", "mcp-2026.1117.0");
 const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 const BRIDGE = pathToFileURL(path.join(HERE, "..", "mcp-bridge.mjs")).href;
 const MCP_PATCHES = () => PATCHES.filter((entry) => entry.id.startsWith("mcp-"));
@@ -48,6 +48,23 @@ const CLAUDE_WEB_STEPS = [
     text: "In a conversation, turn on the KyoubeAI connector from the tools menu. Verify the account and organization with kyoubeai_connection before doing work.",
   },
 ];
+
+/**
+ * Runs a UI chunk's module-scope code and hands back the bindings named in `returns`. Its import
+ * statements become parameters, each a stand-in that accepts any call or property read (only
+ * components built later use them), and its export statement is dropped.
+ */
+function chunkScope(chunk, returns) {
+  const locals = [];
+  const body = chunk
+    .replace(/import\{([^}]*)\}from"[^"]+";/g, (_, list) => {
+      for (const binding of list.split(",")) locals.push(binding.split(" as ").pop().trim());
+      return "";
+    })
+    .replace(/export\{[^}]*\};?\s*$/, "");
+  const standIn = new Proxy(function () {}, { get: () => standIn, apply: () => standIn, construct: () => standIn });
+  return new Function(...locals, `${body}\nreturn { ${returns.join(", ")} };`)(...locals.map(() => standIn));
+}
 
 async function listFiles(dir) {
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
@@ -89,7 +106,21 @@ describe("the mcp-* entries", () => {
     expect([...declared].sort()).toEqual([...MCP_PUBLIC_TOOL_NAMES].sort());
   });
 
-  it("each matches exactly its declared count on core 2026.1023.0", async () => {
+  it("each matches exactly its declared count on core 2026.1117.0, after the entries before it", async () => {
+    // Every entry is counted on the text the entries before it leave, whether or not they matched
+    // their own count, so a failure names each entry that moved, not only the first.
+    const texts = new Map();
+    const counts = [];
+    for (const entry of MCP_PATCHES()) {
+      let matched = 0;
+      for (const file of (await Promise.all(entry.files.map((glob) => expandGlob(root, glob)))).flat()) {
+        const { text, count } = applyToText(texts.get(file) ?? (await readFile(file, "utf8")), entry);
+        texts.set(file, text);
+        matched += count;
+      }
+      counts.push(`${entry.id} ${matched}/${entry.expect}`);
+    }
+    expect(counts).toEqual(MCP_PATCHES().map((entry) => `${entry.id} ${entry.expect}/${entry.expect}`));
     const report = await applyPatches(root, MCP_PATCHES());
     expect(report.map((entry) => entry.id)).toEqual(IDS);
     for (const entry of report) expect(entry.matched, entry.id).toBe(entry.expect);
@@ -122,7 +153,7 @@ describe("the mcp-* entries", () => {
       expect(shared, file).toContain('export const PUBLIC_MCP_PATH = "/mcp/kyoubeai";');
       expect(shared, file).toContain('export const DOT_RUNNER_MCP_PATH = "/mcp/runner";');
     }
-    expect(await readFile(path.join(root, "server/dist/services/public-mcp/events.js"), "utf8")).toContain('cloudOrigin + "/mcp/kyoubeai"');
+    expect(await readFile(path.join(root, "server/dist/services/public-mcp/events.js"), "utf8")).toContain('validationOrigin + "/mcp/kyoubeai"');
   });
 
   // The server's /mcp/setup page uses the TypeScript source, which it loads through tsx
@@ -175,22 +206,27 @@ describe("the mcp-* entries", () => {
     expect(markdown).not.toContain("Headless");
   });
 
-  it("the minified UI copy of the setup steps gets the same changes", async () => {
+  it("the minified UI copy of the setup steps (the AssistantConnection chunk) gets the same changes", async () => {
     await applyPatches(root, MCP_PATCHES());
-    const chunk = await readFile(path.join(root, "ui/dist/assets/agent-avatar-url-DQnt6boq.js"), "utf8");
-    // The excerpt's only free names: GG (the scopes list) and n (the bundle's keepNames helper).
-    const { VX, KX } = new Function("GG", "n", `let VX; ${chunk} return { VX, KX };`)(["paperclip:read"], () => {});
-    expect(Object.keys(VX).sort()).toEqual(["browser", "claude", "claude_web", "codex", "opencode", "other"]);
-    expect(VX.browser).toBe("ChatGPT");
-    expect(KX(URL_, "claude_web")).toEqual(CLAUDE_WEB_STEPS);
-    expect(KX(URL_, "claude")[0].code).toContain("claude mcp add --transport http kyoubeai");
-    expect(KX(URL_, "opencode")[1].code).toBe("opencode mcp auth kyoubeai");
-    expect(KX(URL_, "other")[1].text).toContain("If it cannot receive a browser callback, use Claude Code, Codex or OpenCode instead.");
-    expect(JSON.stringify(KX(URL_, "other"))).not.toContain("Headless");
-    expect(Object.keys(JSON.parse(KX(URL_, "opencode")[0].code).mcp)).toEqual(["kyoubeai"]);
-    const index = await readFile(path.join(root, "ui/dist/assets/index-YJY9oyby.js"), "utf8");
-    expect(index.split("Configure agents, projects, skills, tables and apps")).toHaveLength(3);
-    expect(index).not.toContain("Configure agents, projects and skills");
+    const chunk = await readFile(path.join(root, "ui/dist/assets/AssistantConnection-CBb9tOW_.js"), "utf8");
+    // The client names and the steps, found by content: the minifier picks their names.
+    const names = /([\w$]+)=\{codex:"Codex",/.exec(chunk)?.[1];
+    const steps = /[\w$]+\(([\w$]+),"mcpSetupSteps"\)/.exec(chunk)?.[1];
+    expect(names).toBeDefined();
+    expect(steps).toBeDefined();
+    const { [names]: clients, [steps]: setupSteps } = chunkScope(chunk, [names, steps]);
+    expect(Object.keys(clients).sort()).toEqual(["browser", "claude", "claude_web", "codex", "opencode", "other"]);
+    expect(clients.claude_web).toBe("Claude (web, Desktop, mobile)");
+    expect(clients.browser).toBe("ChatGPT");
+    expect(setupSteps(URL_, "claude_web")).toEqual(CLAUDE_WEB_STEPS);
+    expect(setupSteps(URL_, "browser")[0].code).toBe(URL_);
+    expect(setupSteps(URL_, "claude")[0].code).toContain("claude mcp add --transport http kyoubeai");
+    expect(setupSteps(URL_, "codex")[0].code).toBe(`codex mcp add kyoubeai --url '${URL_}'`);
+    expect(setupSteps(URL_, "opencode")[1].code).toBe("opencode mcp auth kyoubeai");
+    expect(setupSteps(URL_, "other")[1].text).toContain("If it cannot receive a browser callback, use Claude Code, Codex or OpenCode instead.");
+    expect(JSON.stringify(setupSteps(URL_, "other"))).not.toContain("Headless");
+    expect(Object.keys(JSON.parse(setupSteps(URL_, "opencode")[0].code).mcp)).toEqual(["kyoubeai"]);
+    expect(JSON.stringify(Object.keys(clients).map((client) => setupSteps(URL_, client)))).not.toMatch(/paperclip_|\b(add|login|auth|select) paperclip\b/);
   });
 
   it("announces the server as kyoubeai on /mcp/kyoubeai, and leaves the Dot runner's name alone", async () => {

@@ -796,11 +796,11 @@ export const PATCHES = [
   // copy exist in three places: packages/shared/src/*.ts, which the server loads through tsx
   // (packages/shared exports "./*": "./src/*.ts", so this is the copy behind the endpoint, the OAuth
   // resource and the server's /mcp/setup page); packages/shared/dist/*.js, patched the same so any
-  // dist consumer stays consistent; and, for the setup copy, minified in the UI's agent-avatar-url
-  // chunk. Those entries match every copy. The scope identifiers (`paperclip:*`),
-  // the OAuth server and the Dot runner (`/mcp/runner`, `paperclip_dot_*`) stay as they are.
-  // tests/mcp-endpoint.spec.mjs runs every entry on 2026.1023.0's own files. When an anchor stops
-  // matching, redo the entry for the new core.
+  // dist consumer stays consistent; and, for the setup copy, minified in the UI's AssistantConnection
+  // chunk (2026.1117.0; the agent-avatar-url chunk in 2026.1023.0). Those entries match every copy.
+  // The scope identifiers (`paperclip:*`), the OAuth server and the Dot runner (`/mcp/runner`,
+  // `paperclip_dot_*`) stay as they are. tests/mcp-endpoint.spec.mjs runs every entry on
+  // 2026.1117.0's own files. When an anchor stops matching, redo the entry for the new core.
   {
     id: "mcp-path-shared",
     title: "MCP connector: the public MCP endpoint is /mcp/kyoubeai",
@@ -829,11 +829,13 @@ export const PATCHES = [
       "server/dist/services/public-mcp/*.js",
       "packages/shared/src/mcp-setup.ts",
       "packages/shared/dist/mcp-setup.js",
-      "ui/dist/assets/agent-avatar-url-*.js",
+      "ui/dist/assets/AssistantConnection-*.js",
     ],
     // Names, and descriptions and messages that mention another tool ("returned by
-    // paperclip_search_tasks"). 2026.1023.0: capabilities.js 20, expanded-capabilities.js 28,
-    // contracts.js 3, file-transfers.js 3, events.js 1, mcp-setup.ts 6, mcp-setup.js 6, agent-avatar-url 5.
+    // paperclip_search_tasks"). 2026.1117.0: capabilities.js 20, expanded-capabilities.js 28,
+    // contracts.js 3, file-transfers.js 3, events.js 1, mcp-setup.ts 6, mcp-setup.js 6,
+    // AssistantConnection 5 (the setup steps' paperclip_connection); none in the other 54 .js files
+    // under public-mcp/ (19 of them compiled tests).
     pattern: new RegExp(`\\bpaperclip_(${MCP_PUBLIC_TOOL_NAMES.join("|")})\\b`, "g"),
     replacement: "kyoubeai_$1",
     expect: 72,
@@ -842,12 +844,12 @@ export const PATCHES = [
     id: "mcp-setup-server-name",
     title: "MCP connector: the setup steps name the server kyoubeai",
     standing: "KyoubeAI MCP connector",
-    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/agent-avatar-url-*.js"],
+    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/AssistantConnection-*.js"],
     // Each command or sentence that names the client-side server: `codex mcp add`, `codex mcp
     // login`, `claude mcp add --transport http`, `claude mcp login`, OpenCode's config key and `opencode
     // mcp auth`, "select paperclip," and (readable copy only) "the name paperclip already points".
-    // `--scopes paperclip:read,…` and `claude mcp login --help` are left alone. 2026.1023.0: mcp-setup.ts
-    // 8, mcp-setup.js 8, agent-avatar-url 7.
+    // `--scopes paperclip:read,…` and `claude mcp login --help` are left alone. 2026.1117.0: mcp-setup.ts
+    // 8, mcp-setup.js 8, AssistantConnection 7.
     pattern: /(codex mcp add |codex mcp login |claude mcp add --transport http |claude mcp login |opencode mcp auth |select |the name |mcp: ?\{ ?)paperclip\b/g,
     replacement: "$1kyoubeai",
     expect: 23,
@@ -856,10 +858,10 @@ export const PATCHES = [
     id: "mcp-setup-client-names",
     title: "MCP connector: the setup page lists Claude (web, Desktop, mobile) and ChatGPT, and no Headless",
     standing: "KyoubeAI MCP connector",
-    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/agent-avatar-url-*.js"],
-    // `assistantClientNames`, which orders the setup page's sections. Headless needs upstream's
-    // `paperclipai` CLI, which KyoubeAI doesn't ship. The optional spaces fit the readable and the
-    // minified copy alike.
+    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/AssistantConnection-*.js"],
+    // `assistantClientNames`, which orders the setup page's sections (and the UI's tabs). Headless needs
+    // upstream's `paperclipai` CLI, which KyoubeAI doesn't ship. The optional spaces fit the readable and
+    // the minified copy alike. 2026.1117.0: one in each file.
     pattern: /browser:( ?)"ChatGPT \/ Claude web",( ?)headless:( ?)"Headless",( ?)/g,
     replacement: 'claude_web:$1"Claude (web, Desktop, mobile)",$2browser:$3"ChatGPT",$4',
     expect: 3,
@@ -868,10 +870,10 @@ export const PATCHES = [
     id: "mcp-setup-claude-web",
     title: "MCP connector: the Claude (web, Desktop, mobile) setup steps, with an Add to Claude link",
     standing: "KyoubeAI MCP connector",
-    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/agent-avatar-url-*.js"],
+    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/AssistantConnection-*.js"],
     // Inserted before `mcpSetupSteps`' browser case, whose first `code:` is the server URL variable
-    // (`serverUrl` in src and dist, `e` minified). The lookbehind is the inserted case's own end, so a second
-    // apply matches nothing.
+    // (`serverUrl` in src and dist, a minifier-chosen name in the UI chunk). The lookbehind is the
+    // inserted case's own end, so a second apply matches nothing. 2026.1117.0: one in each file.
     pattern: /(?<!before doing work\." \}\]; )(case ?"browser": ?return ?\[\s*\{ ?text: ?"Open your assistant's Apps \/ Connectors settings[^"]*", ?code: ?([A-Za-z_$][\w$]*) ?\})/g,
     replacement:
       `case "claude_web": return [{ text: ${JSON.stringify(MCP_CLAUDE_WEB_STEP_TEXTS[0])}, ` +
@@ -885,7 +887,7 @@ export const PATCHES = [
     standing: "KyoubeAI MCP connector",
     files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js"],
     // The setup page's "After approval" section, in mcpSetupMarkdown, src and dist (the UI chunk has no
-    // copy, 2026.1023.0).
+    // copy, 2026.1117.0).
     pattern: /then summarize agents and open tasks\./g,
     replacement: "then summarize agents, open tasks and data tables.",
     expect: 2,
@@ -894,9 +896,9 @@ export const PATCHES = [
     id: "mcp-setup-no-headless",
     title: "MCP connector: the Other setup steps no longer point to the removed Headless section",
     standing: "KyoubeAI MCP connector",
-    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/agent-avatar-url-*.js"],
-    // The default (Other) case of `mcpSetupSteps`, in all three copies (2026.1023.0). `mcp-setup-client-names`
-    // removes the Headless section this sentence sent people to.
+    files: ["packages/shared/src/mcp-setup.ts", "packages/shared/dist/mcp-setup.js", "ui/dist/assets/AssistantConnection-*.js"],
+    // The default (Other) case of `mcpSetupSteps`, in all three copies (2026.1117.0: one in each file).
+    // `mcp-setup-client-names` removes the Headless section this sentence sent people to.
     pattern: /If it cannot receive a browser callback, use the Headless instructions\./g,
     replacement: "If it cannot receive a browser callback, use Claude Code, Codex or OpenCode instead.",
     expect: 3,
