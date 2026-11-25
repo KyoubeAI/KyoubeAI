@@ -33,18 +33,28 @@ export { toCanonicalUuid };
  * routes/agent-observability.js, new in 2026.1117.0: the company's OTLP export of every agent run,
  * prompts, responses and tool content included; and POST /companies/:id/export, /exports and
  * /exports/preview, routes/companies.js, the company export, which answers every task in its bundle
- * to any member but a viewer). Core 2026.1117.0 has no pipeline
- * routes, so the pipeline case and pipeline kinds of 1.18.3 are gone.
+ * to any member but a viewer; and POST /companies/:id/imports/preview and /imports/apply, the
+ * company import into the path's company). One kind reads the company from the task the path names:
+ * `issue_company`, a company-wide read under one task's path (GET /issues/:id/decision-receipts,
+ * routes/issues.js:13095, the resolved decisions of the person's own conversation, judged by the
+ * core's SQL only, with their titles, chosen options and origin tasks). Core 2026.1117.0 has no
+ * pipeline routes, so the pipeline case and pipeline kinds of 1.18.3 are gone.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write";
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company";
 
 /**
  * `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks.
  * `decision`: every request under /decisions/:id (routes/decisions.js: GET, and POST /decide, /dismiss
  * and /cancel), judged by the decision's tasks, its origin and every target, on every method; an
  * agent's proposal to archive aging Inbox items (rule key attention.bulk_archive) by company scope.
+ * `decision_source`: the decision triage, retention and queue-item routes (routes/decision-queues.js),
+ * which name an Inbox source by kind and id, in the path or, to add one to a queue, in the body; for
+ * a source of kind `decision`, judged as `decision` judges it, on every method. The core checks only
+ * the decision's origin task there (services/decision-queues.js canReadDecisionSource).
+ * `feedback_trace`: every request under /feedback-traces/:id (routes/issues.js:14153 and :14170, the
+ * trace and its bundle, membership only), judged by the trace's task.
  */
-export type GateKind = "issue" | "project" | "tool_run" | "decision" | CompanyWideKind;
+export type GateKind = "issue" | "project" | "tool_run" | "decision" | "decision_source" | "feedback_trace" | CompanyWideKind;
 
 /** The columns the core's own issue:read decision is built from (routes/issues.js decideIssueAccess). */
 export interface GateIssue {
@@ -72,6 +82,12 @@ export interface GateDecisionRow {
   ruleKey?: string | null;
 }
 
+/** A feedback trace as the gate judges it: its company and the task it was given on. */
+export interface GateFeedbackTrace {
+  companyId: string;
+  issueId: string | null;
+}
+
 export interface RouteGateDeps {
   /** The core's authorization decision (`authorizationService(db).decide`). */
   decide(input: { actor: unknown; action: string; resource: Record<string, unknown>; scope?: Record<string, unknown> }): Promise<GateDecision>;
@@ -95,6 +111,8 @@ export interface RouteGateDeps {
    * decision_target_issues row (each with its company). Without it the lookup fails.
    */
   findDecision?(decisionId: string): Promise<GateDecisionRow | null>;
+  /** The feedback trace a canonical id names, if any (feedback_exports by id). Without it the lookup fails. */
+  findFeedbackTrace?(traceId: string): Promise<GateFeedbackTrace | null>;
   /**
    * Asked only after a failed lookup or decision: false when need-to-know is off for the company
    * (null: for every company on the instance), so the request may go on. Without it, or when it
@@ -110,6 +128,8 @@ export interface GateRequest {
   method?: string;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
+  /** The JSON body, which the core parses before its API router (app.js jsonBodyParser). */
+  body?: unknown;
 }
 
 export interface GateResponse {
@@ -122,14 +142,17 @@ export type GateNext = () => unknown;
  * The core's own answers for a task or project the actor may not reach (routes/authz.js
  * getAccessibleResource), and for a run its decisions route does not find in the company
  * (services/tool-access.js getRunDecisionLookup, `notFound("Run not found")`), so a refused run reads
- * as one that does not exist, and for a decision (routes/decisions.js getAccessibleResource,
- * "Decision not found").
+ * as one that does not exist, for a decision (routes/decisions.js getAccessibleResource,
+ * "Decision not found"), for an Inbox source the person may not read (services/decision-queues.js
+ * requireSourceRead, "Attention source not found") and for a feedback trace (routes/issues.js:14164).
  */
 export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error: string }> = {
   issue: { error: "Issue not found" },
   project: { error: "Project not found" },
   tool_run: { error: "Run not found" },
   decision: { error: "Decision not found" },
+  decision_source: { error: "Attention source not found" },
+  feedback_trace: { error: "Feedback trace not found" },
 };
 
 /**
@@ -144,6 +167,7 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   case: { error: "Case is outside this actor's authorization boundary" },
   chat_endpoint: { error: "Chat endpoint is outside this actor's authorization boundary" },
   company_write: { error: "Company-wide settings are outside this actor's authorization boundary" },
+  issue_company: { error: "Company scope is outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -172,6 +196,7 @@ const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   tool_run: READS,
   case: READS,
   company_write: WRITES,
+  issue_company: READS,
 };
 
 /**
@@ -288,38 +313,89 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       return (await required(deps.caseCompanies, "case lookup")(ref)).map(companyScope);
     case "chat_endpoint":
       return (await required(deps.chatEndpointCompanies, "chat endpoint lookup")(ref)).map(companyScope);
-    case "decision": {
-      // Its origin task and every task its options act on, each decided as the issue kind decides it
-      // (the Inbox filter judges a decision the same way). A decision the gate cannot judge by its tasks
-      // (none, one gone, or a row or task of another company) is judged by company scope in its
-      // company, which refuses a restricted person and passes everyone else. An id that is no UUID
-      // names no decision the core can find; an unknown one goes on to the core's own 404.
-      const decisionId = toCanonicalUuid(ref);
-      if (decisionId === null) return [];
-      const found = await required(deps.findDecision, "decision lookup")(decisionId);
+    case "decision":
+      return decisionAsks(deps, ref, null);
+    case "decision_source": {
+      // Only a source of kind `decision` (the core's exact enum value, packages/shared
+      // ATTENTION_SOURCE_KINDS), named in the path or, for POST …/decision-queues/:key/items, in the
+      // body. The core reads it in the path's company only, so one of another company passes on.
+      const fromPath = text(req.params?.kyoubeRef) !== null;
+      const body = (req.body !== null && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const sourceKind = fromPath ? req.params?.kyoubeSourceKind : body.sourceKind; // refOf read the body only for a POST
+      const companyId = toCanonicalUuid(text(req.params?.kyoubeCompanyId) ?? "");
+      if (sourceKind !== "decision" || companyId === null) return [];
+      return decisionAsks(deps, ref, companyId);
+    }
+    case "feedback_trace": {
+      // The task the trace was given on (feedback_exports.issue_id, NOT NULL), decided as the issue
+      // kind decides it; a trace whose task is gone or of another company is judged by company scope.
+      const traceId = toCanonicalUuid(ref);
+      if (traceId === null) return [];
+      const found = await required(deps.findFeedbackTrace, "feedback trace lookup")(traceId);
       if (found === null) return [];
-      // An agent's proposal to archive aging Inbox items names them only in its snapshots and body,
-      // hidden tasks' items included (attention.ts ATTENTION_ARCHIVE_RULE_KEY): judged by company scope.
-      if (found.ruleKey === ATTENTION_ARCHIVE_RULE_KEY) return [companyScope(found.companyId)];
-      const company = String(found.companyId).toLowerCase();
-      const issueIds = [...new Set([found.originIssueId, ...found.targets.map((target) => target.issueId)].filter((id): id is string => typeof id === "string" && id !== ""))];
-      if (issueIds.length === 0 || found.targets.some((target) => String(target.companyId).toLowerCase() !== company)) return [companyScope(found.companyId)];
-      const asks: Ask[] = [];
-      for (const issueId of issueIds) {
-        const tasks = await deps.findIssues(issueId);
-        if (tasks.length === 0 || tasks.some((task) => String(task.companyId).toLowerCase() !== company)) return [companyScope(found.companyId)];
-        asks.push(...tasks.map(issueDecision));
-      }
-      return asks;
+      return tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
+    }
+    case "issue_company": {
+      // The company of every task the ref names, each asked company scope; an unknown ref passes on.
+      const companies = new Set((await deps.findIssues(ref)).map((task) => String(task.companyId).toLowerCase()));
+      return [...companies].map(companyScope);
     }
     default:
       throw new Error(`the route gate has no kind ${String(kind)}`);
   }
 }
 
+/**
+ * The questions for a list of tasks of one company, each decided as the issue kind decides it; when
+ * there is none, or one is gone or of another company, company scope in that company instead, which
+ * refuses a restricted person and passes everyone else.
+ */
+async function tasksOrCompanyScope(deps: RouteGateDeps, companyId: string, issueIds: Array<string | null | undefined>): Promise<Ask[]> {
+  const company = String(companyId).toLowerCase();
+  const ids = [...new Set(issueIds.filter((id): id is string => typeof id === "string" && id !== ""))];
+  if (ids.length === 0) return [companyScope(companyId)];
+  const asks: Ask[] = [];
+  for (const issueId of ids) {
+    const tasks = await deps.findIssues(issueId);
+    if (tasks.length === 0 || tasks.some((task) => String(task.companyId).toLowerCase() !== company)) return [companyScope(companyId)];
+    asks.push(...tasks.map(issueDecision));
+  }
+  return asks;
+}
+
+/**
+ * A decision's questions: its origin task and every task its options act on (the Inbox filter judges
+ * a decision the same way). A decision the gate cannot judge by its tasks (none, one gone, or a row
+ * or task of another company) is judged by company scope in its company, and so is an agent's
+ * proposal to archive aging Inbox items, which names them only in its snapshots and body, hidden
+ * tasks' items included (attention.ts ATTENTION_ARCHIVE_RULE_KEY). An id that is no UUID names no
+ * decision the core can find; an unknown one, or with `inCompany` one of another company, goes on to
+ * the core's own 404.
+ */
+async function decisionAsks(deps: RouteGateDeps, ref: string, inCompany: string | null): Promise<Ask[]> {
+  const decisionId = toCanonicalUuid(ref);
+  if (decisionId === null) return [];
+  const found = await required(deps.findDecision, "decision lookup")(decisionId);
+  if (found === null || (inCompany !== null && String(found.companyId).toLowerCase() !== inCompany)) return [];
+  if (found.ruleKey === ATTENTION_ARCHIVE_RULE_KEY) return [companyScope(found.companyId)];
+  const company = String(found.companyId).toLowerCase();
+  if (found.targets.some((target) => String(target.companyId).toLowerCase() !== company)) return [companyScope(found.companyId)];
+  return tasksOrCompanyScope(deps, found.companyId, [found.originIssueId, ...found.targets.map((target) => target.issueId)]);
+}
+
+/** The ref a request names for the kind: the company, or the row in the path (or, for an Inbox source, the body). */
+function refOf(kind: GateKind, req: GateRequest): string | null {
+  if (kind === "company" || kind === "company_write") return text(req.params?.kyoubeCompanyId);
+  const inPath = text(req.params?.kyoubeRef);
+  // Only POST …/decision-queues/:key/items names its source in the body.
+  if (inPath !== null || kind !== "decision_source" || String(req.method ?? "").toUpperCase() !== "POST") return inPath;
+  const body = req.body !== null && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
+  return text(body.sourceId);
+}
+
 /** What the core's decision says of every row the ref names, for this board actor. */
 async function judge(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Promise<Outcome> {
-  const ref = text(kind === "company" || kind === "company_write" ? req.params?.kyoubeCompanyId : req.params?.kyoubeRef);
+  const ref = refOf(kind, req);
   if (ref === null) return "next";
   let asks: Ask[];
   try {
@@ -381,7 +457,7 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
 export interface CoreLookupInput {
   db: any;
   /** Without a table (or `and`) a lookup that needs it fails, so the gate answers 503 where need-to-know may be on. */
-  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any; decisions?: any; decisionTargetIssues?: any };
+  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any; decisions?: any; decisionTargetIssues?: any; feedbackExports?: any };
   ops: { eq: any; and?: any; inArray?: any };
   /** projectService(db).resolveByReference; without it a project shortname finds nothing. */
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
@@ -396,10 +472,10 @@ export interface CoreLookupInput {
  */
 export function coreLookups({
   db,
-  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions, decisionTargetIssues },
+  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions, decisionTargetIssues, feedbackExports },
   ops: { eq, and, inArray },
   resolveProjectReference,
-}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies" | "findDecision">> & {
+}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies" | "findDecision" | "findFeedbackTrace">> & {
   decisionTargets(decisionIds: string[]): Promise<Array<{ decisionId: string; issueId: string; companyId: string }>>;
 } {
   return {
@@ -477,6 +553,16 @@ export function coreLookups({
       if (row === undefined) return null;
       const rows: Array<{ issueId: string; companyId: string }> = await db.select({ issueId: targets.issueId, companyId: targets.companyId }).from(targets).where(eq(targets.decisionId, id));
       return { companyId: row.companyId, originIssueId: row.originIssueId, ruleKey: row.ruleKey ?? null, targets: rows };
+    },
+    async findFeedbackTrace(traceId) {
+      // As the core reads one (services/feedback.js getFeedbackTraceById: feedback_exports.id, its
+      // primary key, which Postgres reads in any spelling of the UUID; packages/db/src/schema/
+      // feedback_exports.ts), with its company and task.
+      const table = required(feedbackExports, "feedback exports table");
+      const id = toCanonicalUuid(traceId);
+      if (id === null) return null;
+      const [row]: Array<{ companyId: string; issueId: string | null }> = await db.select({ companyId: table.companyId, issueId: table.issueId }).from(table).where(eq(table.id, id));
+      return row === undefined ? null : { companyId: row.companyId, issueId: row.issueId ?? null };
     },
     async decisionTargets(decisionIds) {
       // The tasks each decision's options act on, as the core records them when it creates the

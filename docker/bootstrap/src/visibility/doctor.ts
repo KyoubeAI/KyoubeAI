@@ -22,6 +22,7 @@ export const VISIBILITY_PATCHED: ReadonlyArray<{ path: string; count: number }> 
   { path: "/app/server/dist/routes/issues.js", count: 5 },
   { path: "/app/server/dist/app.js", count: 1 },
   { path: "/app/server/dist/routes/attention.js", count: 1 },
+  { path: "/app/server/dist/routes/companies.js", count: 3 },
 ];
 /** The kyoube.apps worker rewrites every policy file at least every five minutes. */
 export const VISIBILITY_STALE_MS = 15 * 60_000;

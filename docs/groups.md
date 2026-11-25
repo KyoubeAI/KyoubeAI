@@ -192,11 +192,19 @@ Some lists that any member, viewers included, could read before are refused too:
 - a tool connection's activity (each tool call's summaries and its task's title);
 - every case page: the case, its events, documents, revisions, annotations and handoffs (linked tasks'
   identifiers, titles and statuses). The core's Cases are an experimental feature, off by default.
-  Core 2026.1117.0 has no pipelines, so their pages are gone.
+  Core 2026.1117.0 has no pipelines, so their pages are gone;
+- the decision-training list and its export (each example carries a full snapshot of its task, with
+  its comments); creating or previewing an example for a task they see still works;
+- the company's list of feedback traces (a task's own traces follow the task);
+- the decision receipts in their own chat with an agent (the resolved decisions of that conversation,
+  with titles, chosen options and tasks, which the core picks without need-to-know). The decisions
+  themselves stay in their Inbox.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is
-refused. Nor can a restricted person export the company (the export carries every task), or change
+refused. Nor can a restricted person export the company (the export carries every task), import a
+package into it or preview one (an import with "replace" overwrites projects, agents and skills,
+hidden ones included, and its preview names them), or change
 anything on a chat endpoint: set it up, test it, change its resources, GitHub settings or links, link
 their own GitHub identity to it, replay or resolve its deliveries, publications and actions, or
 publish a task's comment to a chat conversation (which shows the comment and sends it to the external
@@ -209,13 +217,17 @@ their own task's thread.
 A run's panel of tool decisions answers "Run not found" when a task the run worked for is hidden from
 the person, and opens as before for runs of tasks they may see. One agent decision answers "Decision
 not found", to opening, deciding, dismissing or cancelling it alike, when it comes from or acts on a
-task hidden from the person.
+task hidden from the person. One feedback trace answers "Feedback trace not found" when its task is
+hidden from the person.
 
 Approvals are refused the same way: a restricted person sees none and cannot decide one, including
 one on their own task. Anyone who needs these should be in a group that sees everything.
 
 Decision queues do not refuse: they show only the items whose task the person may see, and agents'
-error alerts, which the Inbox leaves out.
+error alerts, which the Inbox leaves out. For an agent's decision the core looks only at the task it
+came from, so a queue can list the id of a decision aimed at a hidden task; triaging, keeping,
+archiving or reviving such a decision, or adding it to or removing it from a queue, answers
+"Attention source not found".
 
 **Agents.** An agent that works for a restricted person sees what that person sees during that run. A
 task it creates is visible to the person. An agent whose instructions assume company-wide context has
@@ -246,8 +258,9 @@ access. A refused state is read again at the next two-second check, so it heals 
 back. A decision module that does not load (a broken image; the build checks it) is one of three
 cases that reach owners too. Until the image is fixed:
 - live updates are stripped for everyone;
-- every page or action on one task or project, every run's panel of tool decisions and every
-  action on one agent decision answers "not found" to every person;
+- every page or action on one task or project, every run's panel of tool decisions, every action on
+  one agent decision or feedback trace, and every triage, retention or queue-item action on an Inbox
+  item (a queue's item list included) answers "not found" to every person;
 - the lists that refuse (listed under "What refuses") are refused to every person, along with every
   change made under them, and so is the observability export, its settings page included;
 - operators and viewers get an empty Inbox.
@@ -255,8 +268,9 @@ cases that reach owners too. Until the image is fixed:
 `kyoube doctor` shows it.
 
 The second case is a database error while checking one of these, in a company that is need-to-know:
-one task or project, a run's tasks, a decision's tasks, one of those lists, or a change to the
-observability export.
+one task or project, a run's tasks, a decision's tasks (also when triaging or archiving it), a
+feedback trace's task, one of those lists, or a change to the observability export, a company export
+or an import.
 When the error leaves the company unknown, it is enough that any company on the instance is
 need-to-know. That page or action (for a list or a run's panel, only reading it; for the
 observability export, only changing it) is refused to everyone, owners included, with "try again in
@@ -311,7 +325,9 @@ know about:
   default) in a need-to-know company.
 - A person can still create tasks under a hidden task or in a hidden project by accepting a
   `suggest_tasks` card they wrote on their own task that names it, and can move a task they see there.
-  They cannot read it afterwards.
+  They cannot read it afterwards. The same goes for deciding an agent's decision about tasks they see
+  whose option creates an unassigned task in a hidden project: they see that project's id and the
+  draft, and the task is created there.
 - Approvals, and the pages listed under "What refuses", are not cut down; they refuse.
 - The Inbox leaves out approvals, which are refused to a restricted person everywhere, and what does
   not name a task the person may see: join requests, budget and agent-error alerts, decisions and
@@ -394,7 +410,7 @@ Agent restrictions use the core's own mechanism, written by the agent rules loop
   inbox takes work from anyone who emails it. Setting up an inbox needs `tools:manage_connections`,
   which owners, admins and, from KyoubeAI 1.15, operators hold.
 
-Work-object visibility needs nine standing core patches, the `visibility-*` entries in
+Work-object visibility needs ten standing core patches, the `visibility-*` entries in
 `docker/core-patches/patches.mjs`. Four, `visibility-board-decide`, `visibility-live-events`,
 `visibility-search-scope` and `visibility-search-filter`, call KyoubeAI's decision module
 (`/opt/kyoube/visibility/decide.mjs`) in the board branch of the core's authorization decision, in its
@@ -406,6 +422,8 @@ addressed by a task or project id or task identifier, many of which check only t
 the company, in front of the company-wide lists that show hidden tasks' content to any member, and in
 front of a run's tool decisions. One, `visibility-attention-filter`, hands the Inbox's feed, its
 summary and badge, and its task index to the decision module's Inbox filter for a restricted person.
+One, `visibility-import-check`, makes the company import ask the same decision about the company it
+imports into, which the core checks only for membership.
 The core's own private tasks hide a single task or project from everyone not named on it, but the
 core has no rule that hides by group, so without these patches everyone in a company sees all of its
 open tasks and projects. On core 2026.1023.0 the live-events patch filters what the core's

@@ -111,8 +111,24 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * every task with its comments and documents included, to any member but a viewer
  * (assertSameCompanyCeoAgentOrBoard checks only membership for a person): refused to a restricted
  * person. GET …/export/fidelity (:437) answers company-wide counts only and stays open; no route
- * downloads a finished export, the bundle being the POST's answer. The company import routes are not
- * gated (see SECURITY.md).
+ * downloads a finished export, the bundle being the POST's answer. The company import into the path's
+ * company (`company_write`): POST /companies/:id/imports/preview and /imports/apply (routes/companies.js
+ * :987 and :1003, membership for a person), refused to a restricted person; the import that names its
+ * company only in its body (/companies/import…, a zip's meta included) is checked in its handler
+ * (`visibility-import-check`). GET /companies/:id/decision-training and …/export.jsonl
+ * (routes/decision-training.js:113 and :134, every example's full snapshot of its task, filtered by the
+ * core's SQL only) and GET /companies/:id/feedback-traces (routes/companies.js:404, every trace, no read
+ * filter), refused to a restricted person (`company`; the training create and preview ask the decision
+ * about their task). Every request under /feedback-traces/:id (`feedback_trace`: the trace and its
+ * bundle, routes/issues.js:14153 and :14170, membership only), judged by the trace's task. GET
+ * /issues/:id/decision-receipts (`issue_company`, routes/issues.js:13095: the resolved decisions of
+ * the person's own conversation, selected by the core's SQL only, with titles, chosen options and
+ * origin tasks), refused to a restricted person in the task's company. And the decision triage,
+ * retention and queue-item routes (`decision_source`, routes/decision-queues.js: GET and PUT
+ * …/decision-triage/:kind/:id, PATCH …/decision-retention/:kind/:id with POST …/archive and …/revive,
+ * DELETE …/decision-queues/:key/items/:kind/:id, and POST …/decision-queues/:key/items with the source
+ * in its body), where the core checks only a decision's origin task: for a decision, judged as
+ * `decision` judges it, answered the core's own "Attention source not found".
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -137,13 +153,22 @@ export const ROUTE_GATE_PATHS = [
   ["decision", "/decisions/:kyoubeRef"],
   ["company_write", "/companies/:kyoubeCompanyId/export"],
   ["company_write", "/companies/:kyoubeCompanyId/exports"],
+  ["company_write", "/companies/:kyoubeCompanyId/imports"],
+  ["company", "/companies/:kyoubeCompanyId/decision-training"],
+  ["company", "/companies/:kyoubeCompanyId/feedback-traces"],
+  ["feedback_trace", "/feedback-traces/:kyoubeRef"],
+  ["issue_company", "/issues/:kyoubeRef/decision-receipts"],
+  ["decision_source", "/companies/:kyoubeCompanyId/decision-triage/:kyoubeSourceKind/:kyoubeRef"],
+  ["decision_source", "/companies/:kyoubeCompanyId/decision-retention/:kyoubeSourceKind/:kyoubeRef"],
+  ["decision_source", "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items/:kyoubeSourceKind/:kyoubeRef"],
+  ["decision_source", "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items"],
 ];
 
 /**
  * What `visibility-route-gate` answers a person on a gated path while the visibility module cannot
  * be loaded, by kind: the gate's own answers (packages/visibility/src/route-gate.ts), 404 with
- * GATE_NOT_FOUND for a task, a project, a run or a decision and 403 with GATE_REFUSED for a
- * company-wide read.
+ * GATE_NOT_FOUND for a task, a project, a run, a decision, an Inbox source or a feedback trace and 403
+ * with GATE_REFUSED for a company-wide read.
  * Exported for the tests.
  */
 export const ROUTE_GATE_FALLBACK = {
@@ -156,6 +181,9 @@ export const ROUTE_GATE_FALLBACK = {
   chat_endpoint: { status: 403, error: "Chat endpoint is outside this actor's authorization boundary" },
   company_write: { status: 403, error: "Company-wide settings are outside this actor's authorization boundary" },
   decision: { status: 404, error: "Decision not found" },
+  decision_source: { status: 404, error: "Attention source not found" },
+  feedback_trace: { status: 404, error: "Feedback trace not found" },
+  issue_company: { status: 403, error: "Company scope is outside this actor's authorization boundary" },
 };
 
 /**
@@ -829,9 +857,10 @@ export const PATCHES = [
     // in ROUTE_GATE_PATHS. `db` is createApp's parameter and `api` the router; app.js imports none of
     // the authorization service, the project service, the tables, `eq` or `and`, so the replacement
     // imports them itself, relative to app.js (@paperclipai/db exports issues, projects,
-    // toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions and
-    // decisionTargetIssues: packages/db/src/schema/issues.ts, projects.ts, tool_access.ts,
-    // heartbeat_runs.ts, cases.ts, chat_channels.ts and decisions.ts in 2026.1117.0). Only a
+    // toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions,
+    // decisionTargetIssues and feedbackExports: packages/db/src/schema/issues.ts, projects.ts,
+    // tool_access.ts, heartbeat_runs.ts, cases.ts, chat_channels.ts, decisions.ts and
+    // feedback_exports.ts in 2026.1117.0). Only a
     // board actor is gated; agents keep the core's own checks (SECURITY.md, Groups, "Visibility",
     // says what that leaves). The gate (packages/visibility, route-gate.ts) answers a visibility
     // denial with 404 for a task, a project or a run and 403 for a company-wide read, and 503 when
@@ -844,7 +873,7 @@ export const PATCHES = [
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
       `const kyoubeFallback = ${JSON.stringify(ROUTE_GATE_FALLBACK).replaceAll(",", ", ")}; ` +
       'const kyoubeLoadGate = () => (kyoubeGate ??= Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("./services/authorization.js"), import("./services/projects.js"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
+      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
       '(error) => { kyoubeGate = null; const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityGateLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityGateLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } return null; })); ' +
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +
@@ -898,6 +927,35 @@ export const PATCHES = [
       "return kyoubeOutcome?.answer ?? kyoubeEmpty(route, companyId); }; " +
       'return { ...kyoubeCore, list: kyoubeFiltered("list"), summary: kyoubeFiltered("summary"), taskIndex: kyoubeFiltered("taskIndex") }; })(attentionService(db));',
     expect: 1,
+  },
+  {
+    id: "visibility-import-check",
+    title: "work-object visibility: a restricted person cannot import into their company",
+    standing: "KyoubeAI work-object visibility: need-to-know companies",
+    files: ["server/dist/routes/companies.js"],
+    // `assertImportTargetAccess(req, body.target);` or `(req, importBody.target);` occurs three times in
+    // routes/companies.js (2026.1117.0): in POST /companies/import/preview (:479), in
+    // executeImportRequest (:511), which POST /companies/import and POST
+    // /companies/import/transfers/:id/apply run, synchronously or as an import job, and in POST
+    // /companies/import/transfers/:id/preview (:891). For a target company that exists, the core checks
+    // only membership there (:269-275), so any member but a viewer could import into it with "replace",
+    // overwriting projects, agents and skills, and the preview names the projects it would replace. The
+    // target is in the request body, or in a zip upload's meta that only the handler parses, so the route
+    // gate cannot see it. After the core's own check, each place asks the core's decision company_scope:read
+    // in the target company for a person, and refuses only a visibility denial (a restricted person in a
+    // need-to-know company, or a policy that cannot be read), as visibility-create-check does; a new
+    // company is the core's (instance admins only). `access`, `forbidden` and `authorizationDeniedDetails`
+    // are in scope in each, and each is inside an async function. The import into the path's company
+    // (/companies/:id/imports/…) is refused by the route gate. Once patched, each call is followed by the
+    // marker, so a second apply matches nothing.
+    pattern: /(\n( *))assertImportTargetAccess\(req, (body|importBody)\.target\);(?! \/\* kyoube-visibility)/g,
+    replacement:
+      "$1assertImportTargetAccess(req, $3.target); /* kyoube-visibility (docs/groups.md) */ " +
+      'if (req.actor.type === "board" && $3.target.mode !== "new_company") { ' +
+      'const kyoubeDecision = await access.decide({ actor: req.actor, action: "company_scope:read", resource: { type: "company", companyId: $3.target.companyId } }); ' +
+      'if (!kyoubeDecision.allowed && (kyoubeDecision.reason === "deny_kyoube_visibility" || kyoubeDecision.reason === "deny_kyoube_visibility_unavailable")) ' +
+      "throw forbidden(kyoubeDecision.explanation, authorizationDeniedDetails(kyoubeDecision)); }",
+    expect: 3,
   },
   // ── MCP connector (standing: never deleted) ──
   // docs/superpowers/specs/2026-11-12-mcp-connector-design.md, "1. Core patches". The core serves

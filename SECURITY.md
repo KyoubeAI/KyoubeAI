@@ -368,7 +368,7 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   routes that ask that decision for a project or task read, a comment, a change (`issue:mutate`) or an
   assignment inherit the rule, and so do the lists and the UI built on them. The core's responsible-user
   intersection carries it to agent runs: an agent working for a restricted person is held to what
-  that person may see. Eight more standing patches cover what the decision does not reach:
+  that person may see. Nine more standing patches cover what the decision does not reach:
   - the live-events socket (`visibility-live-events`, which cuts every event for a restricted person
     down to its type and ids, with an activity's action name and a run's or agent's status kept (see
     below); from core 2026.1023.0 it runs on what the core's own privacy check
@@ -404,6 +404,16 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     order. A failure answers an empty Inbox, never the core's;
   - task creation by a person who names no assignee, which the core does not check
     (`visibility-create-check`, `visibility-create-child-check` and `visibility-create-plan-check`);
+  - a company import into an existing company (`visibility-import-check`, in
+    `server/dist/routes/companies.js`): `POST /companies/import`, `/companies/import/preview` and the
+    chunked `/companies/import/transfers/:transferId/preview` and `/apply`, which check only company
+    membership for the target, so any member but a viewer could import with the replace strategy,
+    updating existing projects, agents and skills matched by slug (hidden projects included), and
+    the preview lists by name the existing projects and agents it would update. The target is in the
+    request body, or in a zip upload's meta that only the handler reads, so the route gate cannot see
+    it: after the core's own check the patch asks the decision for company scope in the target
+    company and refuses a restricted person with the decision's 403 (an import job started
+    asynchronously fails with that error). A new company is the core's (instance admins only);
   - every route addressed by a task or project id, or by a task identifier such as `PAP-17`
     (`visibility-route-gate`, in `server/dist/app.js`). Many of these check only company membership:
     deleting a task, and reading or changing its documents, interactions, approval links, queued
@@ -449,10 +459,24 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       snapshots of its target tasks, its origin task and its executions, or counts over all of them.
       Their filters and pages run in the database over every decision, so they are refused rather
       than filtered; a restricted person reaches their decisions through the Inbox.
+    - `GET /companies/:companyId/decision-training` and `/decision-training/export.jsonl`
+      (`routes/decision-training.js`): every decision-training example, each with its full snapshot
+      of its task up to the decision (its comments, runs and workspaces), and the JSONL export of them
+      all, filtered only by the core's private-task condition. Creating or previewing an example
+      (`POST`) asks the decision about its task and keeps the core's checks, and so does one example
+      (`/decision-training/:id`).
+    - `GET /companies/:companyId/feedback-traces` (`routes/companies.js`): every feedback trace in the
+      company (votes on agent output with their task and, on request, their payload), with no read
+      filter at all. A task's own traces (`/issues/:issueId/feedback-traces`) follow the task.
+    - `GET /issues/:issueId/decision-receipts` (`routes/issues.js`): the resolved decisions of the
+      person's own conversation with an agent, picked by the core's own SQL, with their titles, chosen
+      options, agent and project names and origin tasks. A decision aimed at a hidden task, or coming
+      from a task of the conversation hidden from the person, would be among them, and the gate cannot
+      cut the list down, so it is refused in the task's company.
 
     There the gate asks the decision for company scope in the company the path names, or in the
-    connection's, the case's or the chat endpoint's company. It answers a person it refuses with the
-    core's own 403 for a company-wide page.
+    connection's, the case's, the chat endpoint's or the task's company. It answers a person it refuses
+    with the core's own 403 for a company-wide page.
 
     The company's list of cases (`GET /companies/:companyId/cases`) is not gated: it carries the
     cases' own rows (title, summary and fields) and no linked task's content. Nor is its list of chat
@@ -481,8 +505,26 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     Inbox items (rule key `attention.bulk_archive`), whose items are named only in its snapshots and
     body. An unknown id, or a decision of another company, goes on to the core.
 
-    The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId` and
-    `/decisions/:decisionId`, where it judges every method, and only writes on three more. The
+    In front of the decision triage, retention and queue-item routes (`routes/decision-queues.js`:
+    reading or setting an Inbox item's triage, `GET` and `PUT /companies/:companyId/decision-triage/
+    :sourceKind/:sourceId`; keeping, archiving or reviving it, `PATCH …/decision-retention/:sourceKind/
+    :sourceId` and `POST …/archive` and `…/revive`; and adding it to or removing it from a queue,
+    `POST …/decision-queues/:key/items` with the item in its body and `DELETE …/items/:sourceKind/
+    :sourceId`), the gate judges an item of kind `decision` as it judges `/decisions/:decisionId`, on
+    every method. The core checks only the decision's origin task there, so without the gate a
+    restricted person could triage, keep, archive or revive a decision aimed at a hidden task, given
+    its id; archiving changes every member's Inbox. A person refused it gets the core's own 404
+    (`Attention source not found`). Other kinds of item keep the core's own check, which asks the
+    decision about the item's task; a decision of another company than the path's goes on to the core.
+
+    In front of every request under `/feedback-traces/:traceId` (one feedback trace and its bundle,
+    `routes/issues.js`, which check only membership), the gate asks the decision about the trace's
+    task, as it does for a task. A person refused it gets the core's own 404 (`Feedback trace not
+    found`). A trace whose task is gone, or of another company, is judged by company scope.
+
+    The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
+    `/decisions/:decisionId`, `/feedback-traces/:traceId` and the decision-queue routes above, where it
+    judges every method, and only writes on four more. The
     first is changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
@@ -496,12 +538,17 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     and which the core allows to any member but a viewer. The gate refuses them to a restricted person
     with the same 403. `GET /companies/:companyId/export/fidelity` stays open: it answers company-wide
     counts only. No route downloads a finished export; the bundle is the answer to the POST. The
+    fourth is the company import into the path's company (`POST /companies/:companyId/imports/preview`
+    and `/imports/apply`, `routes/companies.js`, which refuse the replace strategy but check only
+    membership for a person and preview by name what the import would update), refused to a
+    restricted person with the same 403; the import that names its company in its body is checked in
+    its handler (above). The
     core's other writes under these paths keep the core's own checks: making a trust rule from an
     action request, and the writes to a case (its fields, documents, annotations, attachments, links
     and handoffs), which core 2026.1117.0 checks with its own case access. From core 2026.1117.0 linking a task to a case (`POST /cases/:caseId/links`)
     asks the decision whether the person may read the task, so need-to-know applies there too.
 
-  Nine entries in all, in `docker/core-patches/patches.mjs`. The decision module is
+  Ten entries in all, in `docker/core-patches/patches.mjs`. The decision module is
   `/opt/kyoube/visibility/decide.mjs`, built from `packages/visibility`. What none of them covers is
   listed below.
 - **The policy.** The groups plugin compiles each need-to-know company's groups into
@@ -526,12 +573,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   covered actions include the agent-action and tool audits. Instance admins keep their access: the
   core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
-  run's tasks, a tool connection, a case, a chat endpoint or a decision and its tasks, then asks the
-  decision about it. When either throws (a database error, say), the gate cannot tell whether the
+  run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks or a feedback
+  trace, then asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read, on the observability export and the company export only for a change, and under a chat
-  endpoint or one decision for every request.
+  for a read, on the observability export, the company export and the import into the path's company
+  only for a change, and under a chat endpoint, one decision, a decision-queue item or a feedback trace
+  for every request.
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -547,14 +595,16 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     included;
   - every request under the company-wide reads' paths and the observability export's answers 403 to
     every person, writes and reads included;
-  - every request for a run's tool decisions, and every request under `/decisions/:decisionId`,
-    answers 404 to every person;
+  - every request for a run's tool decisions, every request under `/decisions/:decisionId` and
+    `/feedback-traces/:traceId`, and every decision triage, retention and queue-item request (a
+    queue's list of items included, whatever the item's kind), answers 404 to every person;
   - operators and viewers get an empty Inbox (the decision refuses them company scope), and nothing
     is read for it.
 
-  Agents are not gated. `kyoube doctor` shows it, with the module, the nine patches (by marker
+  Agents are not gated. `kyoube doctor` shows it, with the module, the ten patches (by marker
   count: one in `authorization.js`, one in `live-events-ws.js`, five in `routes/issues.js`, one in
-  `app.js`, one in `routes/attention.js`), the policy files, and the home directory.
+  `app.js`, one in `routes/attention.js`, three in `routes/companies.js`), the policy files, and the
+  home directory.
 - **Shadow mode must stay off.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
   `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW` turn the core's responsible-user check into a log line.
   With either set on a need-to-know instance, an agent run reaches past what the person it works for
@@ -670,7 +720,13 @@ What is not covered:
   - a tool connection's activity, with each tool call's summaries and its task's title;
   - every case page (the case, its events, documents, revisions, annotations and handoffs), which
     show linked tasks' identifiers, titles and statuses. The core's Cases are experimental and off by
-    default. Core 2026.1117.0 has no pipelines.
+    default. Core 2026.1117.0 has no pipelines;
+  - the decision-training list and its export, which carry each example's full snapshot of its task;
+  - the company's list of feedback traces;
+  - the decision receipts of their own conversation with an agent (resolved decisions with their
+    titles, chosen options and origin tasks), which the core picks without need-to-know. The
+    decisions themselves stay reachable in the Inbox and at `/decisions/:decisionId`, judged by their
+    tasks.
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still
@@ -680,7 +736,8 @@ What is not covered:
   resources, GitHub settings, repositories or principal links, linking one's own GitHub identity to
   it, replaying its deliveries or publications, resolving its publications or actions, and
   publishing a task's comment to a chat conversation. The core lets any member publish a comment
-  and see its body in the answer. Creating an endpoint, the list of endpoints and chat identity
+  and see its body in the answer. A company import into their company, or its preview, is refused
+  with a 403 too, in every form (the safe import routes, the upload and the chunked transfer). Creating an endpoint, the list of endpoints and chat identity
   links (`/chat-identity-links/…`) are not under the path and stay as the core has them.
 
   The Apps review queue ("Ask first") reads those action requests, so a restricted person cannot
@@ -690,11 +747,15 @@ What is not covered:
   A run's tool decisions (the run panel) answer `Run not found` when a task the run worked for is
   hidden from them, and open as before for runs of tasks they may see. One agent decision (opening
   it, deciding, dismissing or cancelling it) answers `Decision not found` when it comes from or acts
-  on a task hidden from them, and opens as before otherwise.
+  on a task hidden from them, and opens as before otherwise. One feedback trace and its bundle answer
+  `Feedback trace not found` when its task is hidden from them.
 
   Decision queues are not refused: the core lists and counts a queue's items only where the person
   may read the item's source. A restricted person sees the items of tasks they may see, and agents'
-  error alerts, which their Inbox leaves out.
+  error alerts, which their Inbox leaves out. For an agent's decision the core reads only its origin
+  task, so a queue can still list the id of a decision aimed at a hidden task (the item carries its
+  kind and id and who added it, no content). Triaging, keeping, archiving or reviving such a decision,
+  or adding it to or removing it from a queue, answers `Attention source not found`.
 - **Residual: agents are visible.** A restricted person sees every agent by name, role and status.
 - **Residual: a person can reach hidden work through an agent with shell access.** An agent's shell
   reaches every project folder and the database, so a restricted person who can give such an agent a
@@ -714,13 +775,19 @@ What is not covered:
   a core-private task or project the person may not read; it knows nothing of need-to-know. The
   routes that list or show execution workspaces refuse a restricted person, but such an id can still
   reach them: a live event about a workspace carries it.
-- **Residual: company import is not gated.** The core lets any member but a viewer import a package
-  into their own company (`POST /companies/import`, `/companies/import/preview` and the chunked
-  `/companies/import/transfers/…`, checked by company membership alone; the safe
-  `/companies/:companyId/imports/…` routes refuse a replace). With the replace strategy an import
-  updates existing projects, agents and skills matched by their slug, hidden projects included, and
-  its preview lists the existing projects and agents it would update by name. Imported tasks are
-  always created new, so an import does not read or overwrite an existing task.
+- **Residual: a decision can name a hidden project in a task it would create.** An agent decision's
+  option with a `create_issue` effect carries a draft (title, description, parent and project) that
+  `decision_target_issues` does not record for the project, so the route gate and the Inbox judge the
+  decision by its origin and target tasks only. A restricted person who may see those reads the
+  hidden project's id and the draft, and deciding creates the task in that project when the draft
+  names no assignee: the core then checks only that the person may act directly
+  (`services/decisions.js`, `boardCanActDirectly`), not where the task goes. With an assignee the
+  core asks `tasks:assign` on the project, which need-to-know refuses. The person cannot read the
+  task afterwards.
+- **Residual: an invalid request tells whether a hidden decision's id exists.** The route gate runs
+  before a route checks its body, so a request with an invalid body to `/decisions/:decisionId/…` or
+  to a decision-queue route answers the gate's 404 for a decision aimed at a hidden task and the
+  core's 400 for an id that does not exist. It reveals that the id exists, nothing of the decision.
 - **Residual: writes into hidden places through a `suggest_tasks` card or `PATCH /issues/:id`.** With
   the route gate, a card on a hidden task cannot be reached. A card the person authors on their own task
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write

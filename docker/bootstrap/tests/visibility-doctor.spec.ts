@@ -63,6 +63,7 @@ describe("visibility constants", () => {
       { path: "/app/server/dist/routes/issues.js", count: 5 },
       { path: "/app/server/dist/app.js", count: 1 },
       { path: "/app/server/dist/routes/attention.js", count: 1 },
+      { path: "/app/server/dist/routes/companies.js", count: 3 },
     ]);
     expect(VISIBILITY_STALE_MS).toBe(15 * 60_000);
     expect(SHADOW_ENV_KEYS).toEqual(["PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE", "PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW"]);
