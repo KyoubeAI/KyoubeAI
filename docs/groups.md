@@ -213,7 +213,9 @@ Some lists that any member, viewers included, could read before are refused too:
 - sending email from a task, their own tasks included (the core sends any task's attachments with
   it, checking only membership);
 - on the Skills page, browsing project folders and scanning project workspaces for skills, their own
-  projects included (the core lists any project's files there).
+  projects included (the core lists any project's files there);
+- agents' secret proposals (each names the task it came from): the list and approving or rejecting
+  one, their own tasks' included.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

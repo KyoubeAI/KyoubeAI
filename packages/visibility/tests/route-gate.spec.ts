@@ -530,6 +530,9 @@ describe("routeGate on the company-wide reads", () => {
       // summary and its revisions, by scope id, membership only (experimental, off by default);
       // refused, with writing and generating one (company_write).
       "/companies/:kyoubeCompanyId/summary-slots",
+      // Core 2026.1117.0 (routes/secrets.js:199): agents' secret proposals, each with its justification,
+      // origin task and run, membership only; refused, with approving and rejecting one (company_write).
+      "/companies/:kyoubeCompanyId/secret-proposals",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -661,6 +664,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/email/send"],
       ["company_write", "/companies/:kyoubeCompanyId/skills/browse-project"],
       ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
+      ["company_write", "/companies/:kyoubeCompanyId/secret-proposals"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });

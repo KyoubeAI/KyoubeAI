@@ -75,10 +75,6 @@ const OPEN_FINDINGS = [
   "GET /companies/:companyId/accounting/invoices/:invoiceId",
   "POST /companies/:companyId/accounting/repair",
   "POST /companies/:companyId/accounting/retry",
-  // secrets.js: agents' secret proposals
-  "GET /companies/:companyId/secret-proposals",
-  "POST /companies/:companyId/secret-proposals/:id/approve",
-  "POST /companies/:companyId/secret-proposals/:id/reject",
   // user-profiles.js: another member's recent tasks and activity
   "GET /companies/:companyId/users/:userSlug/profile",
   // plugins.js: what a plugin's own routes answer
