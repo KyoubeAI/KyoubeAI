@@ -175,9 +175,12 @@ export class Notifier {
     if (!issueId) return;
     const issue = await this.deps.issues.get(issueId, event.companyId);
     if (!issue) return;
-    const reported = str(((event.payload ?? {}) as { _previous?: { status?: unknown } })._previous?.status);
+    // The core's PATCH and checkout paths send `_previous.status`; its native status committer (what applies a
+    // native agent's paperclip_finish and paperclip_block) sends `fromStatus` in the details instead.
+    const payload = (event.payload ?? {}) as { _previous?: { status?: unknown }; fromStatus?: unknown };
+    const reported = str(payload._previous?.status) ?? str(payload.fromStatus);
     const stored = await this.deps.store.swapStatus(issue.id, issue.status);
-    // The core does not always send `_previous` (its recovery and status-decision paths do not), so the
+    // The core does not always send a previous status (its recovery paths do not), so the
     // stored status stands in for it. Equal to the current one means this status was already seen (a second
     // event for the same change): nothing new to say, even when `_previous` differs; that can miss a
     // transition made while the plugin was down, which is accepted to avoid duplicate notices.

@@ -148,6 +148,31 @@ describe("task status when the core sends no previous status", () => {
   }
 });
 
+describe("task status set by a native agent's paperclip_finish or paperclip_block", () => {
+  // Core 1117's status committer logs `issue.updated` as the system actor with `fromStatus` and `toStatus` in the
+  // details and no `_previous`. This plugin may never have seen the task before (nothing stored for it).
+  const nativeEvent = { entityType: "issue", entityId: ISSUE, actorType: "system" as const, actorId: "native-status-committer" };
+  const decision = (fromStatus: string, toStatus: string) => ({ source: "native_status_decision", fromStatus, toStatus, reasonCode: "completion_contract_satisfied" });
+
+  for (const status of ["done", "blocked"] as const) {
+    it(`tells once about a first-seen task moved into ${status}`, async () => {
+      const { subscribe, pushes, emit } = await setup({ issue: { status } });
+      const owner = await subscribe("owner");
+      await emit("issue.updated", nativeEvent, decision("in_progress", status));
+      expect(pushes().map((p) => p.endpoint)).toEqual([owner.subscription.endpoint]);
+      await emit("issue.updated", nativeEvent, decision("in_progress", status));
+      expect(pushes()).toHaveLength(1);
+    });
+  }
+
+  it("says nothing about a move into review", async () => {
+    const { subscribe, pushes, emit } = await setup({ issue: { status: "in_review" } });
+    await subscribe("owner");
+    await emit("issue.updated", nativeEvent, decision("in_progress", "in_review"));
+    expect(pushes()).toHaveLength(0);
+  });
+});
+
 describe("opt-ins", () => {
   it("sends one failure per agent per 30 minutes to owners and admins who asked for them", async () => {
     const { harness, subscribe, pushes, emit } = await setup();
