@@ -443,6 +443,10 @@ What is not covered:
   person is checked for company membership alone. A restricted person who learns a publication id
   (a UUID shown on the hidden task's email thread) can read that one delivery record. Resolving a
   delivery needs an owner or admin, so it has no such gap.
+- **Residual: a pipeline case lists its linked tasks whole.** `GET /cases/:caseId/issue-links` checks
+  only that the person is in the case's company, and returns every task linked to the case with its
+  full row (title, description, status and the rest), hidden ones included; it is addressed by a case,
+  not a task, so the route gate does not see it. Pipelines are gone from core 2026.1117.0.
 - **Residual: a visible task names hidden work.** A task the person can see still shows the titles of
   its hidden ancestors, the name of its project when that project is hidden, and its blocked-by and
   blocks relations. Search keeps an artifact of a visible task with its `issueTitle` and `projectName`.
