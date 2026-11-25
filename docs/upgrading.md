@@ -18,7 +18,10 @@ you want to see each one, and what `./update.sh --edge` automates for an install
 `./update.sh` stops the app for the backup only, so the databases and the home volume are saved at the same
 moment, and starts it again as soon as the backup is done (also when the backup fails, or the script is
 interrupted, after it has stopped the unfinished backup); the downtime is the backup's duration. What is written between the backup and the switch to the
-new image is not in the backup. An app that was not running stays stopped.
+new image is not in the backup. An app that was not running stays stopped. That is what the script of
+1.18.3 and later does. An update runs the `update.sh` of the release you are updating from, so an
+update from 1.18.2 or earlier backs up with the app running, writes a backup without a `MANIFEST`, and
+waits 300 seconds for the new start, as that release's script does.
 
 From source:
 
@@ -58,25 +61,29 @@ non-prerelease one) is built for **linux/amd64 and linux/arm64**, and is the onl
 deployment should run. The `sha-<commit>` tags a push to `main` publishes are **amd64-only** — they
 exist to test one commit, are not built for arm64 at all, and are not release artefacts.
 
-**Plugins re-install themselves.** The entrypoint starts `kyoube ensure-plugins --watch`, which
-compares the plugin versions on disk in the new image against the versions the core has installed
-and upgrades any that differ. You do not run `kyoube setup` again, because the board key on the
+**Plugins update themselves.** The core loads each Kyoube plugin from its folder in the image when it
+starts, so after an update the plugins come up at the versions the new image ships. The entrypoint
+also starts `kyoube ensure-plugins --watch`, which compares the plugin versions on disk against the
+versions the core has installed. After an update it usually finds every plugin already current: it
+logs `skip (already at <version> (ready))` for each and then `plugins ok (installed 0, upgraded 0,
+skipped 7)`. It installs a plugin the image adds, and upgrades one the core has not loaded at the
+image's version. You do not run `kyoube setup` again, because the board key on the
 `kyoubeai-home` volume is still valid: from 1.12.1 the agent rules loop renews it before the core's
 30 days run out. An install that ran an earlier release for more than 30 days after `kyoube setup`
 may hold an expired key, and so may a stack stopped for weeks, a rollback to 1.12.0 or earlier, or a
 restore of a backup more than about 30 days old. If `kyoube doctor` says `Agent token did not
 verify`, run `kyoube setup` once ([operations.md](operations.md#the-board-key-expires)). Watch the
-plugins update with `docker compose logs -f app`.
+start with `docker compose logs -f app`.
 
-Two upgrade paths exist, and which one is taken is decided upstream. A plain version bump goes
-through `POST /api/plugins/:id/upgrade`. A manifest that declares a **new capability** cannot be
+When `ensure-plugins` does upgrade a plugin, two paths exist, and which one is taken is decided
+upstream. A plain version bump goes through `POST /api/plugins/:id/upgrade`. A manifest that declares a **new capability** cannot be
 upgraded without board approval, so `ensure-plugins` soft-uninstalls the plugin (no `purge`, so
 plugin data survives) and installs the same path again; the log line says so explicitly. Either way
 the end state is the plugin `ready` at the new version.
 
 `kyoube doctor` is the check that matters. Its `plugins` line lists every `kyoube.*` plugin as
 `key@version=status`; every one of them should read `=ready`, at the versions the new image ships.
-The watcher upgrades them only once the core answers, so just after a start (when `./update.sh`
+The watcher looks only once the core answers, so just after a start (when `./update.sh`
 runs doctor) the line can warn that the plugin watcher is still at work: run `kyoube doctor` again
 a minute later. With no watcher running, a plugin behind the image or not installed fails the line.
 A plugin stuck in another status has its own log under **Settings → Plugins → *plugin* → Logs**.
@@ -86,15 +93,87 @@ that is not a failure, but `doctor` will not call it `ready` either.
 
 ## Moving to 1.19
 
-1.19 moves the core to 2026.1117.0, whose new default layout is the Coordinator workspace.
+1.19 moves the core from 2026.1023.0 to 2026.1117.0, past 2026.1106.0. **1.19.0 is a rollback
+floor**: once it has started, no 1.18 image can run on the data, and the way back is
+`./update.sh --rollback`, which restores the backup the update took
+([1.19.0 is a rollback floor](#1190-is-a-rollback-floor)). Coming from 1.18.2, you also get 1.18.3's
+changes: read its entry in [CHANGELOG.md](../CHANGELOG.md) first, since it changes how a string sent
+to a `json` field is stored.
 
-- **People are put on the Classic layout once.** The Coordinator layout does not yet show KyoubeAI's
-  Team, Data, Apps, Workspace and Terminal entries, the agent redirect or the agent's avatar, so the
-  container's `kyoube layout --watch` loop sets the core's **Classic workspace** preference for each
-  person the first time it sees them, everyone who exists at the upgrade included
+- **The update.** From 1.18.3, `./update.sh` stops the app while it backs up and waits up to 600
+  seconds for the new start. From 1.18.2 the update still runs 1.18.2's script: it backs up with the
+  app running, writes a backup without a `MANIFEST` (which `--rollback` accepts), and waits 300
+  seconds. If that script says KyoubeAI did not come back healthy, read `docker compose logs -f app`
+  before you roll back: the first start may still be migrating, and the healthcheck gives it 600
+  seconds. Both scripts add `KYOUBE_CLASSIC_LAYOUT=on` and five core settings, commented out, to
+  `.env` ([Core settings you can change](operations.md#core-settings-you-can-change)).
+- **The first start.** The core runs 118 database migrations (`0334` to `0451`); none drops a table
+  or a column. They take a few seconds to a few minutes, depending on how much the instance holds.
+  Once the server is up, the core copies the files of each skill version into its file storage in
+  the home volume, in the background. That copy is what makes 1.19.0 a floor. `scripts/backup.sh`
+  saves the storage with the home volume.
+- **Plugins.** The core loads the new plugin versions from the image itself, so `ensure-plugins`
+  logs `plugins ok (installed 0, upgraded 0, skipped 7)`. `kyoube doctor` lists `kyoube.apps` 0.16.2,
+  `kyoube.files` 0.5.2, `kyoube.license` 0.1.1 and `kyoube.notify` 0.3.0; the other plugins keep their
+  versions.
+- **The working rules are rewritten.** On the first start `kyoube agent-rules` replaces the v2 rules
+  block in every agent's instructions with v3 and logs `kyoube: agent rules: <companies>, <changes>,
+  …`. The rest of each agent's instructions stays as it was.
+- **People are put on the Classic layout once.** The theme and the Studio sidebar are built for the
+  core's Classic layout. Coordinator, the core's new default, works but is not restyled, and it does
+  not show KyoubeAI's Team, Data, Apps, Workspace and Terminal entries, the agent redirect or the
+  agent's avatar. So the container's `kyoube layout --watch` loop sets the core's **Classic
+  workspace** preference for each person the first time it sees them, everyone who exists at the
+  upgrade included, within about a minute of the start
   ([operations.md](operations.md#the-classic-layout-is-the-default)). Someone who then switches to
   Coordinator in Settings → Experimental is not switched back. `KYOUBE_CLASSIC_LAYOUT=off` turns the
   loop off; turning it on later applies once to everyone not yet recorded.
+- **Native agents report through the core.** An agent on the core's native runner finishes with
+  `paperclip_finish` and reports a blocker with `paperclip_block`, and the core sets the task's
+  status; it refuses a status change the agent makes itself. The v3 rules and app tasks say so. A
+  native agent waiting for another agent's answer leaves its task **in progress**, where 1.18 showed
+  **in review**. When a native agent hands work over for review, the core raises a **Review
+  requested** card for the task's responsible person, and Notify sends them "<agent>: ready for your
+  review" ([mobile.md](mobile.md)).
+- **Finished tasks' worktrees go after 1 day, not 7.** The core removes a finished task's Git worktree
+  a day after its work is merged, when it holds no uncommitted or untracked files. Files Git ignores (a
+  local `.env`, say) go with it. Dependency and build folders (`node_modules`, `dist`, `target` and
+  the like) are removed from it an hour after the task tree finishes. A project's own folder is never
+  touched. `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=7` in `.env` keeps the old timing
+  ([operations.md](operations.md#cleaning-up-finished-tasks-workspaces)).
+- **The server restarts after a database outage.** If the database is unreachable for more than a
+  minute while agents are working, the server exits and Docker starts it again. There is nothing to do
+  ([operations.md](operations.md#when-the-database-goes-away)).
+- **Assistant connections stay at `/mcp/kyoubeai`**, and so do the documents their sign-in reads.
+  Nothing needs to be connected again.
+- **What people notice, from the core.**
+  - Enter sends a task reply or a new task, and Shift+Enter adds a line. **Command/Ctrl+Enter to
+    Submit** under Settings → Experimental brings back the old keys.
+  - Task lists hide the tasks agents and automation created until **Show agent-created tasks** is
+    ticked in the list's **Visibility** options. App tasks count as such, and the app's own link still
+    opens one ([app-tasks.md](app-tasks.md)).
+  - The Inbox's **Mine** keeps only the tasks you created, are assigned, commented on or have an open
+    request on.
+  - **Chat** is always on and has its own link in the sidebar.
+  - Files added in the New task dialog are still the task's first message, and also show in the
+    task's **Artifacts** tab.
+  - Each subtask gets its own workspace, so it no longer works in its parent's checkout or branch. The
+    Files tab still shows the project's folder. An agent that asks for a subtask of a subtask gets one
+    beside it instead.
+  - Pipelines are gone (pipeline boards, stages, case automation and review queues). Their records stay
+    in the database; Cases and Routines remain.
+  - The core's built-in Google Workspace connector is off, and Google apps are offered through Composio
+    and Arcade instead. A Google connection made with that connector does not run while it is off; turn
+    it on under Settings → Experimental → **Google Workspace connector (KyoubeAI)**.
+- **Permissions to review, from the core.**
+  - Migration `0423` gives existing active agents `agents:read`, so they can read other agents'
+    configuration, skills and instructions. Remove it from any agent that should not.
+  - Every person, viewers included, now holds `commentary:view` and can open Audit → Commentary.
+  - A CEO agent whose **Can create new agents** was turned off before 1.19 can create agents again:
+    on a CEO the core honours that switch only once it is saved on this core. Turn it off again.
+- **The core image's own CLIs moved** to Claude Code 2.1.325, Codex 0.169.0, OpenCode 1.19.5, Gemini
+  CLI 0.68.0 and Kimi Code 2.6.2. They are fallbacks: a harness installed from the Terminal still comes
+  first.
 
 ## Moving to 1.17
 
@@ -598,37 +677,40 @@ Restore replaces both databases and the home volume wholesale, so everything wri
 backup is lost — which is the argument for taking one immediately before every bump, not nightly
 only.
 
-Restoring onto the older image also puts the plugin rows back in step with it, without you doing
-anything: the restored `kyoubeai` database still lists the newer image's plugin versions, and
-`ensure-plugins` compares each installed version against the one on disk for **difference, not
-newness**, so it re-installs them at the older image's versions on the next start. That is what you
-want here — but it is also why running an older image against a database you have *not* restored is
-not a rollback: the plugins would be downgraded while the schema stayed migrated forward.
+Restoring onto the older image also keeps the plugin rows in step with it, without you doing
+anything: the backup lists the plugin versions of the image it was taken under, the core loads each
+Kyoube plugin from the image it runs, and `ensure-plugins` compares each installed version against the
+one on disk for **difference, not newness**. That is what you want here — but it is also why running
+an older image against a database you have *not* restored is not a rollback: the plugins would be
+downgraded while the schema stayed migrated forward.
 
 ### 1.19.0 is a rollback floor
 
-KyoubeAI 1.19.0 runs core 2026.1117.0, which moves the contents of skills (the files of every
-skill, bundled and imported) out of PostgreSQL into the core's file storage
-(`instances/default/data/storage/<companyId>/skill-packages/` in the home volume). Migration `0415`
-only adds columns and a table, so a first start that fails before the server is up changes nothing
-an older image needs. The point of no return is the first start that gets as far as the core's
-background job: it reads each skill's contents back from storage, and only then clears them from
-the database. From then on a **1.18.x or older image finds skills with no contents** and cannot
-read the storage.
+KyoubeAI 1.19.0 runs core 2026.1117.0, which keeps the files of skill versions in the core's file
+storage (`instances/default/data/storage/<companyId>/skill-packages/` in the home volume) instead of
+PostgreSQL. Migration `0415` only adds columns and a table. The point of no return for skills is the
+first start that gets as far as the core's background job: it copies each skill version's files into
+storage, reads them back to check them, and only then empties that version's files in the database.
+The versions of the core's bundled skills keep their files in the database, and each skill's current
+text stays there too. From then on a **1.18.x or older image finds those skill versions with no
+files** and cannot read the storage.
 
 What that means in practice:
 
 - **`./update.sh --rollback` still works after 1.19.0 has run**, because it does not put an older
   image on the new data. It restores the backup the update took before it switched, which holds the
-  skill contents in the database, and starts the older image on that. Everything written since the
+  skill files in the database, and starts the older image on that. Everything written since the
   backup is lost, as for any rollback. It stops, before it changes anything, only if the backup
-  itself was written at or after 1.19.0 (by an instance that was already on it).
+  itself was written at or after 1.19.0 (by an instance that was already on it), as its `MANIFEST`
+  says. A backup with no `MANIFEST` (written by 1.18.2 or earlier) counts as from before 1.19.0.
 - **An older image on the current data is refused.** `./update.sh --version 1.18.3` on a stack that
   runs 1.19.0 says why and does nothing, and `scripts/restore.sh` refuses a backup written by 1.19.0
   or later when the image here is older, naming the skill packages. `--force-version` overrides the
-  second check; it leaves skills that cannot be read, so use it only to get at the other data.
+  second check; it leaves skill versions whose files cannot be read, so use it only to get at the
+  other data.
 - **Setting `KYOUBE_VERSION` in `.env` back by hand and running `docker compose up` is not a
-  rollback.** Nothing stops it, and the skills come up empty. Restore the pre-update backup first.
+  rollback.** Nothing stops it, and skill versions come up without their files, on a database the
+  newer core has migrated. Restore the pre-update backup first.
 - **A backup from before 1.19.0 restores onto a 1.19.0 image** (the image is the newer one, so
   `restore.sh` allows it). The core then converts the skills again in the background; nothing else
   is needed.
