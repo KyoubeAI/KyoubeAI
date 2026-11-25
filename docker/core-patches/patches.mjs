@@ -123,10 +123,11 @@ export const ROUTE_GATE_FALLBACK = {
 export const VISIBILITY_SEARCH_CANDIDATES = 853;
 
 /**
- * The core's public MCP tools (2026.1023.0), without the `paperclip_` prefix: every `name:
- * "paperclip_…"` in server/dist/services/public-mcp/{capabilities,expanded-capabilities,
- * file-transfers}.js except the Dot runner's `dot_*`, which stay as they are. `mcp-tool-names`
- * serves them as `kyoubeai_<name>`. Exported for the tests.
+ * The core's public MCP tools (2026.1117.0, the same 37 as 2026.1023.0), without the `paperclip_`
+ * prefix: every `name: "paperclip_…"` in server/dist/services/public-mcp/{capabilities,
+ * expanded-capabilities,file-transfers}.js except the Dot runner's `dot_*`, which stay as they are.
+ * `mcp-tool-names` serves them as `kyoubeai_<name>`; docs/mcp.md lists them (tests/mcp-endpoint.spec.mjs
+ * and the smoke compare). Exported for the tests.
  */
 export const MCP_PUBLIC_TOOL_NAMES = [
   "add_comment", "block_task", "call_api", "connection", "create_project", "create_skill", "create_task", "finish_task",

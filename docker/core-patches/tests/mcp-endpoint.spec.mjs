@@ -18,6 +18,7 @@ import { MCP_PUBLIC_TOOL_NAMES, PATCHES } from "../patches.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, "fixtures", "mcp-2026.1117.0");
 const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
+const DOCS = path.join(HERE, "..", "..", "..", "docs", "mcp.md");
 const BRIDGE = pathToFileURL(path.join(HERE, "..", "mcp-bridge.mjs")).href;
 const MCP_PATCHES = () => PATCHES.filter((entry) => entry.id.startsWith("mcp-"));
 const IDS = [
@@ -104,6 +105,17 @@ describe("the mcp-* entries", () => {
       for (const [, name] of text.matchAll(/name: "paperclip_([a-z_]+)"/g)) if (!name.startsWith("dot_")) declared.add(name);
     }
     expect([...declared].sort()).toEqual([...MCP_PUBLIC_TOOL_NAMES].sort());
+  });
+
+  // scripts/smoke.sh compares tools/list with every kyoubeai_ name docs/mcp.md mentions; this is the
+  // same comparison for the core's tools, without a running server.
+  it("docs/mcp.md names every core tool the connector serves, and no other outside the plugins' prefixes", async () => {
+    const { MCP_PLUGINS, REMOVED_TOOLS } = await import(BRIDGE);
+    const prefixes = MCP_PLUGINS.flatMap((plugin) => plugin.prefixes);
+    const documented = new Set([...(await readFile(DOCS, "utf8")).matchAll(/kyoubeai_[a-z_]+/g)].map(([name]) => name));
+    const core = [...documented].filter((name) => !name.endsWith("_") && !prefixes.some((prefix) => name.startsWith(prefix)));
+    const served = MCP_PUBLIC_TOOL_NAMES.map((name) => `kyoubeai_${name}`).filter((name) => !REMOVED_TOOLS.includes(name));
+    expect(core.sort()).toEqual(served.sort());
   });
 
   it("each matches exactly its declared count on core 2026.1117.0, after the entries before it", async () => {
