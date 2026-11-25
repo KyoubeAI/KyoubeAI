@@ -398,30 +398,28 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       artifacts list read it.
     - `GET /companies/:companyId/tools/action-requests`: tool action requests (pending ones, or
       resolved ones through `?status=`), each with its task id, its preview and its full arguments.
-    - `GET /companies/:companyId/pipelines-attention` and `/case-events`: the cases needing
-      attention, each with its in-progress linked task's identifier and title, and automation events
-      with their task's identifier, title and status. Pipelines are gone from core 2026.1117.0.
     - `GET /tool-connections/:connectionId/activity`: a connection's latest tool calls, with their
       argument, request and result summaries and each task's title. The connection can be named by
       id or by uid. The gate reads the ref as the core does: by id when it passes the core's UUID
       test, as a uid otherwise. A uid is unique only within a company, so the gate refuses when any
       company with that uid restricts the person.
-    - every read under `/cases/:caseId`, of a case or of a pipeline case:
-      - the case itself, with its linked tasks' identifiers and titles, or its task in progress;
-      - its outputs and context pack, with linked tasks' document and work product previews;
-      - its children, its linked tasks' whole rows, its events and its documents.
-
-      The core's Cases (`routes/cases.js`) are an experimental feature, off by default.
-    - `GET /pipelines/:pipelineId/cases`: each case with its in-progress linked task's title.
+    - every read under `/cases/:caseId` (`routes/cases.js` and, from core 2026.1117.0,
+      `routes/case-handoffs.js`): the case itself, its events, its documents with their revisions and
+      annotations, and its handoffs. The core's Cases are an experimental feature, off by default.
+      From core 2026.1117.0 the core checks these itself too: it reads a case only for someone who
+      may read every task and project the case keeps as a source (through the decision, so
+      need-to-know applies), or who has company scope for a case with none.
 
     There the gate asks the decision for company scope in the company the path names, or in the
-    connection's, the case's or the pipeline's company. It answers a person it refuses with the
-    core's own 403 for a company-wide page.
+    connection's or the case's company. It answers a person it refuses with the core's own 403 for a
+    company-wide page.
 
-    The company's lists of cases and of pipeline cases waiting for review
-    (`GET /companies/:companyId/cases` and `/review-cases`) are not gated: they carry the cases' own
-    rows (title, summary and fields; a review case also its pipeline and stage) and no linked task's
-    content.
+    The company's list of cases (`GET /companies/:companyId/cases`) is not gated: it carries the
+    cases' own rows (title, summary and fields) and no linked task's content.
+
+    Core 2026.1117.0 has no pipelines (`routes/pipelines.js` is gone), so the gate's pipeline entries
+    of 1.18.3 (the pipeline cases under `/cases/:caseId`, `GET /pipelines/:pipelineId/cases`, and the
+    company's lists of pipeline cases needing attention and of case events) went with them.
 
     In front of `GET /companies/:companyId/tools/runs/:runId/decisions` (a run's tool calls with
     their argument and result summaries, and their action requests with their full arguments; the
@@ -432,11 +430,10 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     than the path's, goes on to the core.
 
     The gate judges only reads on these paths. The core's writes under them keep the core's own
-    checks: making a trust rule from an action request; the writes to a case or a pipeline case
-    (claims, transitions, documents and the rest; linking a task to a pipeline case or unlinking it,
-    which the core checks with `issue:mutate` on the task); and taking a case into a pipeline.
-    Linking a task to a case (`POST /cases/:caseId/links`) is not checked against the task; it is
-    listed below.
+    checks: making a trust rule from an action request, and the writes to a case (its fields,
+    documents, annotations, attachments, links and handoffs), which core 2026.1117.0 checks with its
+    own case access. From core 2026.1117.0 linking a task to a case (`POST /cases/:caseId/links`)
+    asks the decision whether the person may read the task, so need-to-know applies there too.
 
   Eight entries in all, in `docker/core-patches/patches.mjs`. The decision module is
   `/opt/kyoube/visibility/decide.mjs`, built from `packages/visibility`. What none of them covers is
@@ -463,7 +460,7 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   covered actions include the agent-action and tool audits. Instance admins keep their access: the
   core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
-  run's tasks, a tool connection, a case, a pipeline case or a pipeline, then asks the decision about
+  run's tasks, a tool connection or a case, then asks the decision about
   it. When either throws (a database error, say), the gate cannot tell whether the person may see
   it. It then answers `503` to every person, owners and admins included, for as long as the failure
   lasts. On the company-wide reads and a run's tool decisions above, it does this only for a read.
@@ -526,12 +523,6 @@ What is not covered:
     every other event type has no payload);
   - notifications (the core's delivery queues are internal, and KyoubeAI's notify plugin sends
     nothing about tool actions).
-- **Residual: a task is linked to a case by its id.** `POST /cases/:caseId/links` checks only that
-  the person may write in the case's company (a member who is not a viewer) and that the task is in
-  that company; it does not ask the decision about the task. A restricted person who holds a hidden
-  task's id can link it to a case. The answer is the link row alone (its ids and role), with none of
-  the task's content, and the case's pages, which would show the linked task, are refused to them.
-  The core's Cases are experimental and off by default.
 - **Residual: an email sent from a hidden task can be read by its publication id.**
   `GET /companies/:companyId/email/deliveries/:publicationId` is addressed by the publication, not
   the task, so the gate does not see it, and the core's own read check there only runs for agents; a
@@ -567,17 +558,25 @@ What is not covered:
   person rather than being hidden. The agent-action audit (`audit:view_agent_actions`) and the tool
   audit (`tools:view_audit`) are refused to them too (the core answers 403), though operators hold
   both by default: one lists agent actions with the task's title and a comment excerpt, the other
-  every tool call's argument and result summaries.
+  every tool call's argument and result summaries. From core 2026.1117.0 the core asks
+  `connections:audit` first for the tool audit, a connection's activity, a run's tool decisions and a
+  chat channel's activity (`GET /chat-endpoints/:endpointId/activity`, open to every member, with its
+  deliveries and publications and their task links), and checks the `tools:view_audit` grant behind
+  it without asking the decision; KyoubeAI refuses `connections:audit` to a restricted person as
+  company scope. The same goes for agent commentary (`commentary:view`, which every role holds by
+  default, viewers included): `GET /companies/:companyId/agent-commentary` and `/:id`, new reads in
+  core 2026.1117.0, list agents' commentary with its task's identifier and title and the first 280
+  characters of its text, filtered only by the core's own private-task condition, so a restricted
+  person gets the core's 403 on the Commentary page.
 
   The route gate answers 403 on reads that any member, viewers included, could make before:
   - the Artifacts page and an agent's artifacts list, which list every task's agent documents, work
     products and attachments with the task's title;
   - the tool action requests, each with its task's id and its full arguments;
   - a tool connection's activity, with each tool call's summaries and its task's title;
-  - every case page and pipeline case page, a pipeline's list of cases, and the company's lists of
-    cases needing attention and of case events. These show linked tasks' identifiers, titles,
-    statuses, rows and output previews. The core's Cases are experimental and off by default, and
-    pipelines are gone from core 2026.1117.0.
+  - every case page (the case, its events, documents, revisions, annotations and handoffs), which
+    show linked tasks' identifiers, titles and statuses. The core's Cases are experimental and off by
+    default. Core 2026.1117.0 has no pipelines.
 
   The Apps review queue ("Ask first") reads those action requests, so a restricted person cannot
   allow or decline a tool action there, including one for their own task. They can still act on
@@ -589,13 +588,6 @@ What is not covered:
   Decision queues are not refused: the core lists and counts a queue's items only where the person
   may read the item's source. A restricted person sees the items of tasks they may see, and agents'
   error alerts.
-- **Residual: opening a case's conversation copies its linked tasks' outputs.** Pipelines are gone
-  from core 2026.1117.0. Until then, `POST /cases/:caseId/open-conversation` reaches a restricted
-  person who is not a viewer (the core refuses a viewer's every write). It returns the linked task
-  the case already talks in (its conversation task, or the task that produced it), whole. When there
-  is none, it opens a new one whose description carries the case's output summaries, hidden linked
-  tasks' document and work product previews included, and the person who opened it can read it. It
-  is a write, which the route gate passes on.
 - **Residual: agents are visible.** A restricted person sees every agent by name, role and status.
 - **Residual: a person can reach hidden work through an agent with shell access.** An agent's shell
   reaches every project folder and the database, so a restricted person who can give such an agent a

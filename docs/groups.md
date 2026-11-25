@@ -46,7 +46,8 @@ From KyoubeAI 1.15 (core 2026.1023.0) an operator holds fourteen grants from the
 configuring agents (`agents:create`, `agents:configure`), skills, environments, inviting people,
 assigning tasks, pipelines, managing connections and tool profiles, using and administering tools,
 and reading the tool and agent audit (a restricted operator in a need-to-know company is refused the
-two audits; see [Visibility](#visibility)). Joining approvals and member permissions stay with owners
+two audits; see [Visibility](#visibility)). Core 2026.1117.0 drops pipelines and gives every role,
+viewers included, `commentary:view` (the Commentary page), which a restricted person is refused too. Joining approvals and member permissions stay with owners
 and admins, and an operator cannot invite an admin or an owner. Existing operators get the new grants
 on the first start. KyoubeAI follows the core here.
 
@@ -165,16 +166,18 @@ found", the same answer as for one that does not exist.
 restricted person gets the core's error state instead: Activity, Approvals, Costs, Execution
 workspaces, Timeline, status cards and run telemetry. The agent-action audit and the tool audit are
 refused too, though operators hold both: they show hidden tasks' titles, comment excerpts and
-tool-call summaries.
+tool-call summaries. So is the Commentary page (agents' commentary, with each entry's task title and
+the start of its text), which every role holds, viewers included, from core 2026.1117.0, and a chat
+channel's activity (its deliveries and publications, with their task links).
 
 Some lists that any member, viewers included, could read before are refused too:
 - the Artifacts page and an agent's artifacts list (every task's agent documents, work products and
   attachments, with the task's title);
 - the tool action requests (each with its task's id and its full arguments);
 - a tool connection's activity (each tool call's summaries and its task's title);
-- every case and pipeline case page, a pipeline's list of cases, and the company's lists of cases
-  needing attention and of case events (linked tasks' identifiers, titles, statuses, rows and output
-  previews). The core's Cases are an experimental feature, off by default.
+- every case page: the case, its events, documents, revisions, annotations and handoffs (linked tasks'
+  identifiers, titles and statuses). The core's Cases are an experimental feature, off by default.
+  Core 2026.1117.0 has no pipelines, so their pages are gone.
 
 The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
 allow or decline a tool action there, including one for their own task. They can still do so from
@@ -265,9 +268,6 @@ know about:
   membership. A person who holds the id of a hidden task's request can act on it and read its
   arguments. Such an id still reaches a restricted person in the trust rules list, where a trust
   rule made from a request names it. `SECURITY.md` lists the other places checked.
-- Until core 2026.1117.0 removes pipelines, a member who is not a viewer and opens a pipeline case's
-  conversation gets its task. If none exists yet, they get a new one that carries the case's output
-  previews, hidden linked tasks' included.
 - Task identifiers are sequential (`PREFIX-17`), and hidden task ids reach a restricted person in live
   updates and in a visible task's parent and ancestor links. They cannot be used to open anything: the
   task and project routes answer "not found".
