@@ -170,8 +170,9 @@ Some lists that any member, viewers included, could read before are refused too:
   attachments, with the task's title);
 - the tool action requests (each with its task and its full arguments);
 - a tool connection's activity (each tool call's summaries and its task's title);
-- every case and pipeline case page, and a pipeline's list of cases (linked tasks' titles, rows and
-  output previews). The core's Cases are an experimental feature, off by default.
+- every case and pipeline case page, a pipeline's list of cases, and the company's lists of cases
+  needing attention and of case events (linked tasks' identifiers, titles, statuses, rows and output
+  previews). The core's Cases are an experimental feature, off by default.
 
 The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
 allow or decline a tool action there, including one for their own task. They can still do so from
@@ -257,10 +258,9 @@ know about:
   membership. A person who holds the id of a hidden task's request can act on it and read its
   arguments. Such an id still reaches a restricted person in the trust rules and tool policies lists,
   where a trust rule made from a request names it. `SECURITY.md` lists the other places checked.
-- Until core 2026.1117.0 removes pipelines, two company pipeline lists still name linked tasks: the
-  cases needing attention, and the case events. Any member who opens a pipeline case's conversation
-  also gets its task. If none exists yet, they get a new one that carries the case's output previews,
-  hidden linked tasks' included.
+- Until core 2026.1117.0 removes pipelines, a member who is not a viewer and opens a pipeline case's
+  conversation gets its task. If none exists yet, they get a new one that carries the case's output
+  previews, hidden linked tasks' included.
 - Task identifiers are sequential (`PREFIX-17`), and hidden task ids reach a restricted person in live
   updates and in a visible task's parent and ancestor links. They cannot be used to open anything: the
   task and project routes answer "not found".

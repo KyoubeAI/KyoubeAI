@@ -20,7 +20,8 @@ export { toCanonicalUuid };
 
 /**
  * The paths that name a company-wide read rather than one task or project, by what names the company:
- * the path itself (`company`: GET /companies/:id/artifacts and /tools/action-requests), a tool
+ * the path itself (`company`: GET /companies/:id/artifacts, /tools/action-requests,
+ * /pipelines-attention and /case-events), a tool
  * connection (GET /tool-connections/:id/activity), a case (every GET under /cases/:id, routes/cases.js),
  * a pipeline case (every GET under /cases/:id, routes/pipelines.js) or a pipeline (GET
  * /pipelines/:id/cases).

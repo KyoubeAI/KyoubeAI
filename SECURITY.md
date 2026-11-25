@@ -396,6 +396,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       artifacts list read it.
     - `GET /companies/:companyId/tools/action-requests`: tool action requests (pending ones, or
       resolved ones through `?status=`), each with its task id, its preview and its full arguments.
+    - `GET /companies/:companyId/pipelines-attention` and `/case-events`: the cases needing
+      attention, each with its in-progress linked task's identifier and title, and automation events
+      with their task's identifier, title and status. Pipelines are gone from core 2026.1117.0.
     - `GET /tool-connections/:connectionId/activity`: a connection's latest tool calls, with their
       argument, request and result summaries and each task's title. The connection can be named by
       id or by uid. The gate reads the ref as the core does: by id when it passes the core's UUID
@@ -544,9 +547,10 @@ What is not covered:
     products and attachments with the task's title;
   - the tool action requests, each with its task and its full arguments;
   - a tool connection's activity, with each tool call's summaries and its task's title;
-  - every case page and pipeline case page, and a pipeline's list of cases. These show linked
-    tasks' titles, rows and output previews. The core's Cases are experimental and off by default,
-    and pipelines are gone from core 2026.1117.0.
+  - every case page and pipeline case page, a pipeline's list of cases, and the company's lists of
+    cases needing attention and of case events. These show linked tasks' identifiers, titles,
+    statuses, rows and output previews. The core's Cases are experimental and off by default, and
+    pipelines are gone from core 2026.1117.0.
 
   The Apps review queue ("Ask first") reads those action requests, so a restricted person cannot
   allow or decline a tool action there, including one for their own task. They can still act on
@@ -558,20 +562,13 @@ What is not covered:
   Decision queues are not refused: the core lists and counts a queue's items only where the person
   may read the item's source. A restricted person sees the items of tasks they may see, and agents'
   error alerts.
-- **Residual: two company pipeline reads name linked tasks, and opening a case's conversation copies
-  their outputs.** Pipelines are gone from core 2026.1117.0. Until then, three routes still reach a
-  restricted person:
-  - `GET /companies/:companyId/pipelines-attention` lists the cases needing attention, each with its
-    in-progress linked task's identifier and title;
-  - `GET /companies/:companyId/case-events` lists automation events with their task's identifier,
-    title and status;
-  - `POST /cases/:caseId/open-conversation`, which any member may call, returns the linked task the
-    case already talks in (its conversation task, or the task that produced it), whole. When there
-    is none, it opens a new one whose description carries the case's output summaries, hidden linked
-    tasks' document and work product previews included, and the person who opened it can read it.
-
-  The two reads are under `/companies/:companyId/`, not under a case or a pipeline. The last is a
-  write, which the route gate passes on.
+- **Residual: opening a case's conversation copies its linked tasks' outputs.** Pipelines are gone
+  from core 2026.1117.0. Until then, `POST /cases/:caseId/open-conversation` reaches a restricted
+  person who is not a viewer (the core refuses a viewer's every write). It returns the linked task
+  the case already talks in (its conversation task, or the task that produced it), whole. When there
+  is none, it opens a new one whose description carries the case's output summaries, hidden linked
+  tasks' document and work product previews included, and the person who opened it can read it. It
+  is a write, which the route gate passes on.
 - **Residual: agents are visible.** A restricted person sees every agent by name, role and status.
 - **Residual: a person can reach hidden work through an agent with shell access.** An agent's shell
   reaches every project folder and the database, so a restricted person who can give such an agent a

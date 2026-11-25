@@ -431,6 +431,22 @@ describe("routeGate on the company-wide reads", () => {
     }
   });
 
+  it("company: stands in front of every company-wide read that names its company in the path, the pipelines needing attention and the case automation events among them", async () => {
+    // Both list linked tasks: a case's in-progress task's identifier and title, an event's task's identifier, title and status.
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "company").map(([, at]) => at)).toEqual([
+      "/companies/:kyoubeCompanyId/artifacts",
+      "/companies/:kyoubeCompanyId/tools/action-requests",
+      "/companies/:kyoubeCompanyId/pipelines-attention",
+      "/companies/:kyoubeCompanyId/case-events",
+    ]);
+    const spec = KINDS.find(({ kind }) => kind === "company")!;
+    const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
+    expect(await refused.send(T_UUID)).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+    const open = wideGate(spec, { answer: allowed });
+    expect(await open.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
+  });
+
   it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
     const spec = KINDS.find(({ kind }) => kind === "tool_connection")!;
     const uid = "github/main-5555eeee";

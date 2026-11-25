@@ -70,8 +70,11 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * attachment upload under a company, the email thread of a task (which checks only agents), and the
  * project membership a person sets for themselves. Then the reads (2026.1023.0) that check only
  * membership and show hidden tasks' content, whose reads the gate judges, so the core's writes under
- * them keep its own checks: GET /companies/:id/artifacts (routes/companies.js:330) and GET
- * /companies/:id/tools/action-requests (routes/tool-access.js:1329), refused to a restricted person;
+ * them keep its own checks: GET /companies/:id/artifacts (routes/companies.js:330), GET
+ * /companies/:id/tools/action-requests (routes/tool-access.js:1329), and GET
+ * /companies/:id/pipelines-attention and /case-events (routes/pipelines.js:551 and :561, the cases
+ * needing attention with their in-progress task's identifier and title, and automation events with
+ * their task's identifier, title and status), refused to a restricted person;
  * GET /tool-connections/:id/activity (:2054), refused in the connection's company; GET
  * /companies/:id/tools/runs/:runId/decisions (:2303), refused when a task the run worked for is
  * hidden from the person; every GET under /cases/:id, of a case (routes/cases.js) or of a pipeline
@@ -87,6 +90,9 @@ export const ROUTE_GATE_PATHS = [
   ["project", "/companies/:kyoubeCompanyId/resource-memberships/me/projects/:kyoubeRef"],
   ["company", "/companies/:kyoubeCompanyId/artifacts"],
   ["company", "/companies/:kyoubeCompanyId/tools/action-requests"],
+  // Pipelines are gone from core 2026.1117.0; these two entries go with them.
+  ["company", "/companies/:kyoubeCompanyId/pipelines-attention"],
+  ["company", "/companies/:kyoubeCompanyId/case-events"],
   ["tool_connection", "/tool-connections/:kyoubeRef/activity"],
   ["tool_run", "/companies/:kyoubeCompanyId/tools/runs/:kyoubeRef/decisions"],
   ["case", "/cases/:kyoubeRef"],
