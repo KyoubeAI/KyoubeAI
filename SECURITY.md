@@ -35,21 +35,21 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    model (auth, deployment modes, the MCP tool gateway) is documented upstream — see
    [Out of scope](#out-of-scope). The image build does change it in three ways: the rebrand and the
    theme (presentation only, `docs/branding.md`, `docs/theme.md`), and the fixes in
-   `docker/core-patches/patches.mjs`. There are eighteen: nine in the served UI (the first-run wizard's
-   "Skip for now", and display fixes for the pi and Hermes task chat), one in the Hermes adapter's
-   server source (`hermes-quiet-default`: an unset Quiet output passes Hermes `-Q`, as the agent form
-   already showed), and one in the adapters' shared process runner (`child-stdin-closed-early`,
-   upstream PR #14057: a harness CLI that exits or closes its input before reading the prompt no
-   longer crashes the whole server with an unhandled `EPIPE`; since core 2026.1023.0 the core retries
-   a failed harness check every minute, so a broken `claude` would otherwise crash it every minute),
-   and seven in the core's own Claude subscription sign-in (`setup-token-*`, upstream PRs #15550 and
-   #17276, issue #17868), without which it fails with the Claude Code the image ships: the prompt
-   parser skips Claude's "Hold Shift…" copy hint, the sign-in terminal gets a 50×1000 window, and when
-   the raw stream holds no token the runner parses the screen that stream draws
-   (`docker/core-patches/setup-token-screen.mjs`). That last one keeps the sign-in's output in memory
-   for longer: the whole stream instead of only what follows the prompt, bounded at 64 KiB like the
-   core's own buffers and dropped the moment the token binds; it is never logged or written to disk,
-   and the token still has to sit between the core's two exact anchor lines. The two Claude sign-in patches of 1.1–1.14 (`anthropic-signin-setup-token` and
+   `docker/core-patches/patches.mjs`. Sixteen of those fixes wait for upstream: nine in the served UI
+   (the first-run wizard's "Skip for now", and display fixes for the pi and Hermes task chat), one in
+   the Hermes adapter's server source (`hermes-quiet-default`: an unset Quiet output passes Hermes
+   `-Q`, as the agent form already showed), and six in the core's own Claude subscription sign-in
+   (`setup-token-*`, upstream PR #17276, issue #17868), without which it fails with the Claude Code
+   the image ships: the sign-in terminal gets a 50×1000 window, and when the raw stream holds no token
+   the runner parses the screen that stream draws (`docker/core-patches/setup-token-screen.mjs`).
+   That last one keeps the sign-in's output in memory for longer: the whole stream instead of only
+   what follows the prompt, bounded at 64 KiB like the core's own buffers and dropped the moment the
+   token binds; it is never logged or written to disk, and the token still has to sit between the
+   core's two exact anchor lines. Core 2026.1117.0 carries two earlier fixes itself, so 1.19 deleted
+   their entries: `child-stdin-closed-early` (upstream PR #14057: a harness CLI that exits or closes
+   its input before reading the prompt no longer crashes the server with an unhandled `EPIPE`) and
+   `setup-token-copy-hint` (upstream PR #15550: the prompt parser skips Claude's "Hold Shift…" copy
+   hint). The two Claude sign-in patches of 1.1–1.14 (`anthropic-signin-setup-token` and
    `anthropic-signin-inference-probe`) were deleted in 1.15: from core 2026.1023.0 the server runs
    `claude setup-token` itself, under a terminal it controls, with the provider's API-key variables
    cleared, takes the code the person pastes in the browser, writes the one-year token to the
@@ -57,11 +57,13 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The standing patches for licensing, user groups, agent
-   questions, assistant connections and company deletion are described in their own sections
-   ([Groups](#groups), [Assistant connections](#assistant-connections),
-   [Who can delete a company](#who-can-delete-a-company), and `docs/licensing.md` for the user
-   limit), and a flaw in any of them is in scope too.
+   one of these patches is in scope here. The other thirty-four entries of `patches.mjs` are
+   standing: licensing, user groups,
+   need-to-know visibility, agent questions, assistant connections, company deletion and the New task
+   dialog's files message. They are described in their own sections ([Groups](#groups),
+   [Visibility](#visibility), [Assistant connections](#assistant-connections),
+   [Who can delete a company](#who-can-delete-a-company), `docs/licensing.md` for the user limit, and
+   `docs/architecture.md` for the files message), and a flaw in any of them is in scope too.
 2. **Kyoube plugins — trusted code.** `kyoube.terminal`, `kyoube.apps` and `kyoube.files` are first-party
    code, reviewed and shipped with the image, running as core plugin workers. The apps plugin holds its
    **own** database credential — the `kyoube` Postgres login role (`LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT`,
@@ -1027,14 +1029,18 @@ What is not covered:
   only about the tasks the core's rule lets them read (they made it, are assigned it, answer for it or
   talk in it, its project is in one of their groups, or the same holds for a task above it; an app's
   task starts with no project), decided from the policy files the core reads. A task they may not
-  read answers the same `not_found` as an id no task has, and so does one whose reading could not be
-  decided because the host failed to read it or a task above it. Cancelling a task they may read but
-  did not start stays `forbidden`. The list is the newest 50 of the tasks they may read, chosen from
-  every task the app started, so it takes longer the more tasks are hidden from them. When their
-  company's policy cannot be read, everyone but owners and admins is answered `provider_unavailable`,
-  to try again (the assistant sees its generic internal error); when their role cannot be read in a
-  need-to-know company, everyone is, owners and admins too. Either way the answer is the same for
-  every id and comes before any task is looked up. Left open: as in Files and notify, the check knows
+  read answers the same `not_found` as an id no task has, to a read and a cancel alike. A read of a
+  task whose reading could not be decided, because the host failed to read it or a task above it,
+  answers `not_found` too, and so does a cancel of one they did not start; in the list, such a
+  failure before the 50th task they may read answers the whole list empty. Cancelling a task they may
+  read but did not start stays `forbidden`. The list is the newest 50 of the tasks they may read,
+  chosen from every task the app started, so it takes longer the more tasks are hidden from them.
+  When their company's policy cannot be read, everyone but owners and admins is answered
+  `provider_unavailable` to a read or the list, to try again (the assistant sees its generic internal
+  error); when their role cannot be read in a need-to-know company, everyone is, owners and admins
+  too. Either way that answer is the same for every id and comes before any task is looked up. A
+  cancel looks the task up first: an id no task has is `not_found`, and so, then, is a task someone
+  else started. Left open: as in Files and notify, the check knows
   company roles only (an instance admin whose company role is operator or viewer is restricted here)
   and reads them from a 30-second cache. And the "this app already has 25 open tasks" refusal counts
   everyone's open tasks, so a person who may start tasks from an app can learn how many open tasks
