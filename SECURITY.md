@@ -561,9 +561,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       `POST /agents/:agentId/runtime-state/reset-session`, `routes/agents.js`): the agent's session
       for each task it has worked on, hidden ones included, and its runtime state, which the core
       allows to anyone who may create agents (operators by default). The gate reads the agent ref as
-      the core does: an id, or a shortname in the company the `companyId` query names ("Agent runtime
-      state is outside this actor's authorization boundary"). The rest of an agent's routes is not
-      gated: agents are visible to every member (below).
+        state is outside this actor's authorization boundary"). The rest of an agent's routes is not
+      gated: agents are visible to every member (below);
+    - sending email from a task (`POST /companies/:companyId/email/send`, `routes/email.js`), which
+      queues an email from the task the body names, with that task's attachments, out of the
+      instance, and checks only membership. Only sending is refused (the 403 for company-wide
+      settings); a task's email thread follows the task, and the email connections, inboxes and a
+      delivery keep the core's checks.
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent), the
     gate reads that row's company with one read by the row's id (`ROW_COMPANY` in
@@ -793,7 +797,8 @@ What is not covered:
     hidden project's included, with writing or generating one;
   - an agent's runtime state and task sessions on its page, the assigned agent's provider rate limits
     on a task's page, and resetting an agent's session, for their own tasks too (operators held
-    these; viewers never did).
+    these; viewers never did);
+  - sending email from a task, their own tasks included.
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still

@@ -209,7 +209,9 @@ Some lists that any member, viewers included, could read before are refused too:
 - an agent's runtime state and task sessions on its page (its session for each task, hidden ones
   included), the assigned agent's provider rate limits on a task's page, and resetting an agent's
   session, for their own tasks too. Operators held these; viewers never did. The rest of an agent's
-  page stays.
+  page stays;
+- sending email from a task, their own tasks included (the core sends any task's attachments with
+  it, checking only membership).
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

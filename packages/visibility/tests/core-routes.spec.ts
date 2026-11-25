@@ -75,8 +75,6 @@ const OPEN_FINDINGS = [
   "GET /companies/:companyId/accounting/invoices/:invoiceId",
   "POST /companies/:companyId/accounting/repair",
   "POST /companies/:companyId/accounting/retry",
-  // email.js: sending from any task
-  "POST /companies/:companyId/email/send",
   // secrets.js: agents' secret proposals
   "GET /companies/:companyId/secret-proposals",
   "POST /companies/:companyId/secret-proposals/:id/approve",
