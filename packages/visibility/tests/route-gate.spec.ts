@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { coreLookups, decideBoard, routeGate, _internals } from "../dist/decide.mjs";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
-import { routeGate as bareRouteGate, toCanonicalUuid } from "../src/route-gate.js";
+import { routeGate as bareRouteGate, GATE_NOT_FOUND, GATE_REFUSED, toCanonicalUuid } from "../src/route-gate.js";
 
 const C = "11111111-1111-4111-8111-111111111111";
 const D = "22222222-2222-4222-8222-222222222222";
@@ -443,7 +443,7 @@ describe("routeGate on the company-wide reads", () => {
       const denial = await decideBoard({ actor: actor as never, action, resource, companyId: resource.companyId as string, helpers: helpers as never });
       return (denial ? { allowed: false, ...denial } : allowed()) as never;
     };
-    const people: Array<[string, string, "refused" | "next"]> = [["ann", C, "refused"], ["vic", C, "refused"], ["boss", C, "next"], ["own", C, "next"], ["adm", C, "next"], ["ann", D, "next"], ["vic", D, "next"]];
+    const people: Array<[string, string, "refused" | "next"]> = [["ann", C, "refused"], ["vic", C, "refused"], ["boss", C, "next"], ["own", C, "next"], ["adm", C, "next"], ["ann", D, "next"], ["vic", D, "next"], ["stranger", C, "next"]];
     for (const spec of KINDS) {
       for (const [userId, companyId, expected] of people) {
         const { ref, rows } = spec.named(companyId);
@@ -453,6 +453,15 @@ describe("routeGate on the company-wide reads", () => {
         expect(next.mock.calls.length === 1 ? "next" : sent, `${spec.kind} ${userId} in ${companyId === C ? "C" : "D"}`).toEqual(expected === "next" ? "next" : [{ status: 403, body: { error: spec.refused } }]);
       }
     }
+  });
+
+  it("is answered the same way by the patch while this module cannot be loaded: its copy of every kind's answer matches the gate's", async () => {
+    // visibility-route-gate carries its own copy (ROUTE_GATE_FALLBACK_ERRORS in docker/core-patches/patches.mjs).
+    const { ROUTE_GATE_FALLBACK_ERRORS, ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const gateAnswers: Record<string, string> = Object.fromEntries([...Object.entries(GATE_NOT_FOUND), ...Object.entries(GATE_REFUSED)].map(([kind, body]) => [kind, body.error]));
+    expect(ROUTE_GATE_FALLBACK_ERRORS).toEqual(gateAnswers);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))].sort()).toEqual(Object.keys(gateAnswers).sort());
+    for (const spec of KINDS) expect(GATE_REFUSED[spec.kind as keyof typeof GATE_REFUSED], spec.kind).toEqual({ error: spec.refused });
   });
 });
 

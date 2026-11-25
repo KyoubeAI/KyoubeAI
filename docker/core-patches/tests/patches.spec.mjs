@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MESSAGES as ASK_MESSAGES } from "../ask-level.mjs";
 import { applyPatches, applyToText, countMatches, coreVersionHint, expandGlob } from "../lib.mjs";
-import { CORE_VERSION, PATCHES, ROUTE_GATE_PATHS, SKIP_HARNESS_LABEL, VISIBILITY_SEARCH_CANDIDATES } from "../patches.mjs";
+import { CORE_VERSION, PATCHES, ROUTE_GATE_FALLBACK_ERRORS, ROUTE_GATE_PATHS, SKIP_HARNESS_LABEL, VISIBILITY_SEARCH_CANDIDATES } from "../patches.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APPLY = path.join(HERE, "..", "apply.mjs");
@@ -2185,15 +2185,17 @@ async function runPatchedGate({ answer = { allowed: true, reason: "allow_company
   const stubs = {
     "/opt/kyoube/visibility/decide.mjs": moduleMissing ? null :
       "export const seen = [];\n" +
+      "export const kinds = [];\n" +
       "export function coreLookups(input) { seen.push(input); return { findIssues: async (ref) => input.db.rows.filter((row) => row.id === ref || row.identifier === ref), findProjects: async (ref) => input.db.rows.filter((row) => row.id === ref) }; }\n" +
       "export function routeGate(deps) { return async (kind, req, res, next) => {\n" +
+      "  kinds.push(kind);\n" +
       "  const rows = kind === \"issue\" ? await deps.findIssues(req.params.kyoubeRef) : await deps.findProjects(req.params.kyoubeRef, null);\n" +
       "  for (const row of rows) { const d = await deps.decide({ actor: req.actor, action: `${kind}:read`, resource: { type: kind, companyId: row.companyId, [kind === \"issue\" ? \"issueId\" : \"projectId\"]: row.id } });\n" +
       "    if (!d.allowed && (d.reason === \"deny_kyoube_visibility\" || d.reason === \"deny_kyoube_visibility_unavailable\")) { res.status(404).json({ error: \"Issue not found\" }); return; } }\n" +
       "  next(); }; }\n",
     "./services/authorization.js": "export function authorizationService(db) { return { decide: async (input) => db.decide(input) }; }\n",
     "./services/projects.js": "export function projectService(db) { return { resolveByReference: async () => ({ project: null, ambiguous: false }), db }; }\n",
-    "@paperclipai/db": 'export const issues = { name: "issues" }; export const projects = { name: "projects" };\n',
+    "@paperclipai/db": 'export const issues = { name: "issues" }; export const projects = { name: "projects" }; export const toolConnections = { name: "tool_connections" }; export const pipelineCases = { name: "pipeline_cases" };\n',
     "drizzle-orm": "export const eq = (column, value) => ({ eq: [column, value] });\n",
   };
   const files = Object.fromEntries(GATE_IMPORTS.map((specifier, index) => [specifier, file(`import${index}`)]));
@@ -2218,7 +2220,8 @@ async function runPatchedGate({ answer = { allowed: true, reason: "allow_company
     };
     // The gate loads on a person's first request; the stand-in module is read back for what it was given.
     const seen = async () => (moduleMissing ? null : (await import(pathToFileURL(files[GATE_IMPORTS[0]]).href)).seen);
-    return { api, db, decisions, seen, request, cleanup: async () => { for (const at of [appFile, ...Object.values(files)]) await rm(at, { force: true }); } };
+    const kinds = async () => (moduleMissing ? null : (await import(pathToFileURL(files[GATE_IMPORTS[0]]).href)).kinds);
+    return { api, db, decisions, seen, kinds, request, cleanup: async () => { for (const at of [appFile, ...Object.values(files)]) await rm(at, { force: true }); } };
   } catch (error) {
     for (const at of [appFile, ...Object.values(files)]) await rm(at, { force: true });
     throw error;
@@ -2260,10 +2263,56 @@ describe("visibility route gate patch", () => {
     expect(countMatches(text, gate.pattern)).toBe(0);
   });
 
-  it("mounts the gate on every task and project prefix, between the guard and the first route", async () => {
+  it("mounts the gate on every task and project prefix and the company-wide reads, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "case"]);
+  });
+
+  it("gates exactly the four company-wide reads that show hidden tasks' content, in the one replacement with its one marker", () => {
+    expect(ROUTE_GATE_PATHS.slice(5)).toEqual([
+      ["company", "/companies/:kyoubeCompanyId/artifacts"],
+      ["company", "/companies/:kyoubeCompanyId/tools/action-requests"],
+      ["tool_connection", "/tool-connections/:kyoubeRef/activity"],
+      ["case", "/cases/:kyoubeRef/issue-links"],
+    ]);
+    const { text, count } = applyToText(APP_API_2026_1012_0, gate);
+    expect(count).toBe(1);
+    expect(text.split("kyoube-visibility").length - 1).toBe(1);
+    for (const entry of ROUTE_GATE_PATHS.slice(5)) expect(text).toContain(JSON.stringify(entry).replaceAll(",", ", "));
+  });
+
+  it("hands the gate each path's kind, and the lookups the core's tool connection and pipeline case tables", async () => {
+    const { request, seen, kinds } = await run({ rows });
+    for (const [kind, at] of ROUTE_GATE_PATHS.slice(5)) {
+      const params = kind === "company" ? { kyoubeCompanyId: "c1" } : { kyoubeRef: T };
+      expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
+    }
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "case"]);
+    expect((await seen())[0].tables).toEqual({ issues: { name: "issues" }, projects: { name: "projects" }, toolConnections: { name: "tool_connections" }, pipelineCases: { name: "pipeline_cases" } });
+  });
+
+  it("refuses every person the company-wide reads with the gate's 403 when the module cannot be loaded, and lets agents through", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { request } = await run({ rows, moduleMissing: true });
+      const refused = {
+        company: "Company scope is outside this actor's authorization boundary",
+        tool_connection: "Tool connection activity is outside this actor's authorization boundary",
+        case: "Pipeline case issue links are outside this actor's authorization boundary",
+      };
+      for (const [kind, at] of ROUTE_GATE_PATHS.slice(5)) {
+        const params = kind === "company" ? { kyoubeCompanyId: "c1" } : { kyoubeRef: T };
+        const { res, nexts } = await request(at, { actor: person, method: "GET", params });
+        expect(res, at).toMatchObject({ statusCode: 403, sent: true, body: { error: refused[kind] } });
+        expect(nexts).toBe(0);
+        const byAgent = await request(at, { actor: { type: "agent", agentId: "a1" }, method: "GET", params });
+        expect([byAgent.res.sent, byAgent.nexts], at).toEqual([false, 1]);
+      }
+      expect(Object.keys(ROUTE_GATE_FALLBACK_ERRORS).sort()).toEqual([...new Set(ROUTE_GATE_PATHS.map(([kind]) => kind))].sort());
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("answers 404 to a person's visibility denial and asks the core's own decision with createApp's database", async () => {
@@ -2279,7 +2328,7 @@ describe("visibility route gate patch", () => {
       const given = await seen();
       expect(given).toHaveLength(1);
       expect(given[0].db).toBe(db);
-      expect(given[0].tables).toEqual({ issues: { name: "issues" }, projects: { name: "projects" } });
+      expect(given[0].tables).toEqual({ issues: { name: "issues" }, projects: { name: "projects" }, toolConnections: { name: "tool_connections" }, pipelineCases: { name: "pipeline_cases" } });
       expect(given[0].ops.eq("a", "b")).toEqual({ eq: ["a", "b"] });
       expect(typeof given[0].resolveProjectReference).toBe("function");
     }

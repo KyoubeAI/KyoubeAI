@@ -168,9 +168,9 @@ export const UNCOVERED_BY_DESIGN = [
  *   Whether to cover it, gate those routes or list a residual is the owner's call.
  * - `pipelines:write` (resource: the company; operators have it by default) writes pipelines,
  *   stages, cases and their documents (routes/pipelines.js). The pipeline and case reads behind it
- *   check company membership only, and GET /cases/:caseId/issue-links returns each linked task's
- *   whole row (a residual in SECURITY.md: the route gate's paths are the patch's, and pipelines are
- *   gone from core 2026.1117.0).
+ *   check company membership only; GET /cases/:caseId/issue-links, which returns each linked task's
+ *   whole row, is refused to a restricted person by the route gate (pipelines are gone from core
+ *   2026.1117.0).
  * - `tools:admin`, `tools:manage_runtime`, `tools:use` and `tools:manage_connections` (operators
  *   have each by default) run the tool gateway, its runtime slots, connection test calls made as an
  *   agent, and chat and AI connections. Most are asked through the grant check
