@@ -147,13 +147,14 @@ Search and the live updates the screen subscribes to follow the same rule. Searc
 person may see, and its counts, pages and "more" are worked out from those matches alone. It does not
 find tasks by a near spelling ("fuzzy" matches): the core looks for those only when no task matches
 the words as typed, hidden ones and their comments and documents included, so they would give away
-whether hidden work has the words. It reads a fixed number of matches of each kind for a query: the
-first 251 tasks, agents and projects and the first 100 artifacts, each kind in the core's own order
-for it (tasks as the search ranks them, the others most recently changed first). A match the person
-may see that is not among those is not found by search, however well it matches. Hidden matches change
-what search finds only when one kind has more matches than that: they can push a visible match out of
-reach, and past 101 work products they can decide whether a visible work product's file is also
-listed as an attachment. Lists and links still reach what search does not find. Live updates carry
+whether hidden work has the words. How long a search takes can still give that away, since the core
+runs that extra look only when nothing matches as typed. It reads a fixed number of matches of each
+kind for a query: the first 251 tasks, agents and projects and the first 100 artifacts, each kind in
+the core's own order for it (tasks as the search ranks them, the others most recently changed first).
+A match the person may see that is not among those is not found by search, however well it matches.
+Hidden matches change what search finds only when one kind has more matches than that: they can push
+a visible match out of reach, and when past 101 work products that match is a work product, its file
+can then show up as an attachment instead. Lists and links still reach what search does not find. Live updates carry
 only a type and ids for a restricted person, enough for the screen to know what to refresh. Anything
 addressed by one task or project follows it too: opening, changing or deleting a hidden task or
 project, or its documents, comments, work products and the rest, by its id or by an identifier such
@@ -168,7 +169,7 @@ tool-call summaries.
 Some lists that any member, viewers included, could read before are refused too:
 - the Artifacts page and an agent's artifacts list (every task's agent documents, work products and
   attachments, with the task's title);
-- the tool action requests (each with its task and its full arguments);
+- the tool action requests (each with its task's id and its full arguments);
 - a tool connection's activity (each tool call's summaries and its task's title);
 - every case and pipeline case page, a pipeline's list of cases, and the company's lists of cases
   needing attention and of case events (linked tasks' identifiers, titles, statuses, rows and output
@@ -213,8 +214,8 @@ plugins read the same files.
 decision module in the image does not load, operators and viewers are refused the covered reads and
 writes: projects, tasks, comments and the two audits. Owners, admins and instance admins keep their
 access. A refused state is read again at the next two-second check, so it heals as soon as the file is
-back. A decision module that does not load (a broken image; the build checks it) is one of two cases
-that reach owners too. Until the image is fixed:
+back. A decision module that does not load (a broken image; the build checks it) is one of three
+cases that reach owners too. Until the image is fixed:
 - live updates are stripped for everyone;
 - every page or action on one task or project, and every run's panel of tool decisions, answers
   "not found" to every person;
@@ -223,11 +224,16 @@ that reach owners too. Until the image is fixed:
 
 `kyoube doctor` shows it.
 
-The other case is a database error while checking one of these, in a company that is need-to-know:
+The second case is a database error while checking one of these, in a company that is need-to-know:
 one task or project, a run's tasks, or one of those lists. When the error leaves the company
 unknown, it is enough that any company on the instance is need-to-know. That page or action (for a
 list or a run's panel, only reading it) is refused to everyone, owners included, with "try again in a
 moment", until the check succeeds again.
+
+The third is a database error while reading a person's role in a company that is need-to-know, or
+whose policy cannot be read. Without the role an owner cannot be told from an operator, so the
+covered reads and writes, the two audits included, are refused to that person whatever their role
+until the role can be read again. Instance admins keep their access.
 
 **Never set the shadow variables.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
 `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW` make the core only log an agent run that reaches past what
@@ -256,8 +262,8 @@ know about:
   so a person who learns the id can read the record of that one email.
 - Approving, declining or making a trust rule from a tool action request still checks only
   membership. A person who holds the id of a hidden task's request can act on it and read its
-  arguments. Such an id still reaches a restricted person in the trust rules and tool policies lists,
-  where a trust rule made from a request names it. `SECURITY.md` lists the other places checked.
+  arguments. Such an id still reaches a restricted person in the trust rules list, where a trust
+  rule made from a request names it. `SECURITY.md` lists the other places checked.
 - Until core 2026.1117.0 removes pipelines, a member who is not a viewer and opens a pipeline case's
   conversation gets its task. If none exists yet, they get a new one that carries the case's output
   previews, hidden linked tasks' included.

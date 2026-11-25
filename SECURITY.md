@@ -374,10 +374,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     already lets through, because that check passes plugin events whole and run events in full);
   - company search (`visibility-search-scope` and `visibility-search-filter`). For a restricted
     person the core's search runs once, from its first match, with a limit that has it read each kind
-    of match to its own cap and cut nothing after merging them; every one of those candidates goes
-    through the decision, tasks the core found only through its typo-tolerant ("fuzzy") fallback are
-    left out, and the results, offset, counts, facets and whether there is more are worked out from
-    the visible ones alone (the caps and the fallback are listed below);
+    of match to its own cap and cut nothing after merging them. Tasks the core found only through its
+    typo-tolerant ("fuzzy") fallback are left out before any decision, agents are kept (every member
+    sees them), and every other candidate goes through the decision: a task, a project, or an
+    artifact through its task. The results, offset, counts, facets and whether there is more are
+    worked out from the visible ones alone (the caps and the fallback are listed below);
   - task creation by a person who names no assignee, which the core does not check
     (`visibility-create-check`, `visibility-create-child-check` and `visibility-create-plan-check`);
   - every route addressed by a task or project id, or by a task identifier such as `PAP-17`
@@ -412,6 +413,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       The core's Cases (`routes/cases.js`) are an experimental feature, off by default.
     - `GET /pipelines/:pipelineId/cases`: each case with its in-progress linked task's title.
 
+    The company's lists of cases and of pipeline cases waiting for review
+    (`GET /companies/:companyId/cases` and `/review-cases`) are not gated: they carry the cases' own
+    rows (title, summary and fields; a review case also its pipeline and stage) and no linked task's
+    content.
+
     There the gate asks the decision for company scope in the company the path names, or in the
     connection's, the case's or the pipeline's company. It answers a person it refuses with the
     core's own 403 for a company-wide page.
@@ -426,8 +432,10 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
 
     The gate judges only reads on these paths. The core's writes under them keep the core's own
     checks: making a trust rule from an action request; the writes to a case or a pipeline case
-    (linking or unlinking a task, which the core checks with `issue:mutate` on the task; claims,
-    transitions, documents and the rest); and taking a case into a pipeline.
+    (claims, transitions, documents and the rest; linking a task to a pipeline case or unlinking it,
+    which the core checks with `issue:mutate` on the task); and taking a case into a pipeline.
+    Linking a task to a case (`POST /cases/:caseId/links`) is not checked against the task; it is
+    listed below.
 
   Eight entries in all, in `docker/core-patches/patches.mjs`. The decision module is
   `/opt/kyoube/visibility/decide.mjs`, built from `packages/visibility`. What none of them covers is
@@ -441,10 +449,18 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   of truth; the files are what the core reads.
 - **It fails closed.** An index or a need-to-know company's file that cannot be read or parsed, a
   company id that is not a UUID (once the index exists; a company id in upper case is read as the
-  same company), a decision module that does not load, or a check that throws, refuses the covered
-  actions to operators and viewers and finds nothing in search for them. Owners, admins and instance admins keep their
-  access, so a broken policy cannot lock out the people who fix it. A closed state is re-read at the
-  next two-second check. No index at all means the feature was never turned on, which is open.
+  same company), or a decision module that does not load, refuses the covered actions to operators
+  and viewers and finds nothing in search for them. Owners, admins and instance admins keep their
+  access, so a broken policy cannot lock out the people who fix it. A lookup that fails while the
+  decision judges a restricted person (reading a task, say) refuses that person. A closed state is
+  re-read at the next two-second check. No index at all means the feature was never turned on, which
+  is open.
+- **A failed read of a person's role reaches owners too.** The decision reads the person's company
+  role before it can tell an owner from an operator. When that read fails (a database error, say),
+  in a company that is need-to-know or whose policy cannot be read, the decision refuses the covered
+  action to the person whatever their role, owners and admins included, until a read succeeds. The
+  covered actions include the agent-action and tool audits. Instance admins keep their access: the
+  core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
   run's tasks, a tool connection, a case, a pipeline case or a pipeline, then asks the decision about
   it. When either throws (a database error, say), the gate cannot tell whether the person may see
@@ -494,19 +510,27 @@ What is not covered:
   person is a member who is not a viewer. The approve and decline answers carry the request with
   its arguments, and approving one that has run also returns the call's result summary.
 
-  Such an id still reaches a restricted person in one place: the trust rules and tool policies
-  lists (`GET /companies/:companyId/tools/trust-rules` and `/tools/policies`, any member). A trust
-  rule made from a request names it in `config.trustRule.sourceActionRequestId` and, unless its
-  maker wrote their own, in its description.
+  Such an id still reaches a restricted person in one place: the trust rules list
+  (`GET /companies/:companyId/tools/trust-rules`, any member). A trust rule made from a request
+  names it in `config.trustRule.sourceActionRequestId` and, unless its maker wrote their own, in its
+  description. The tool policies list (`/tools/policies`) leaves trust rules out.
 
   These sources were checked and carry no such id for a restricted person:
   - the list of action requests, a connection's activity and the tool audit (refused);
   - a run's tool decisions (refused when a task the run worked for is hidden from them);
   - the hidden task's thread (the route gate answers 404);
   - approvals, the activity log and run transcripts (refused as company-wide pages);
-  - live events (theirs carry no activity details, and no payload for other event types);
+  - live events (for them an activity event keeps its actor, action, entity and run ids but no
+    details, a run or agent status event keeps its id, run, task and agent ids and its status, and
+    every other event type has no payload);
   - notifications (the core's delivery queues are internal, and KyoubeAI's notify plugin sends
     nothing about tool actions).
+- **Residual: a task is linked to a case by its id.** `POST /cases/:caseId/links` checks only that
+  the person may write in the case's company (a member who is not a viewer) and that the task is in
+  that company; it does not ask the decision about the task. A restricted person who holds a hidden
+  task's id can link it to a case. The answer is the link row alone (its ids and role), with none of
+  the task's content, and the case's pages, which would show the linked task, are refused to them.
+  The core's Cases are experimental and off by default.
 - **Residual: an email sent from a hidden task can be read by its publication id.**
   `GET /companies/:companyId/email/deliveries/:publicationId` is addressed by the publication, not
   the task, so the gate does not see it, and the core's own read check there only runs for agents; a
@@ -521,14 +545,16 @@ What is not covered:
   the core's own order for that kind (tasks as the search ranks them, the others most recently changed
   first). A visible match that is not among the first 251 matches of its kind in that order (100 for
   artifacts) is not found by a restricted person's search, however well it matches. When more than
-  101 work products match, hidden ones among them can also decide whether a visible work product's
-  file is listed a second time, as an attachment of its own, because the core drops that duplicate
-  only for the work products it reads. In core 2026.1023.0's search code these are the only ways
-  hidden matches change a restricted person's answer, and both need more matches of one kind than
-  its cap. A restricted person's search also returns no typo-tolerant ("fuzzy") task matches: the core
-  looks for those only when no task matches the query as typed, hidden tasks and their comments and
-  documents included, so returning them would tell the person whether hidden content has the words.
-  Lists and links still reach what search does not find.
+  101 work products match, hidden ones among them can push a visible work product out of that read,
+  and its file can then show up as an attachment of its own, because the core drops an attachment
+  that duplicates a work product only for the work products it reads. In core 2026.1023.0's search
+  code these are the only ways hidden matches change a restricted person's answer, and both need more
+  matches of one kind than its cap. A restricted person's search also returns no typo-tolerant
+  ("fuzzy") task matches: the core looks for those only when no task matches the query as typed,
+  hidden tasks and their comments and documents included, so returning them would tell the person
+  whether hidden content has the words. The time a search takes can still tell them that, because
+  the core runs its typo-tolerant scan only when nothing matches as typed. Lists and links still
+  reach what search does not find.
 - **Residual: dashboard and sidebar counts are company-wide.** `GET /api/companies/:id/dashboard` and
   `/sidebar-badges` answer a restricted person with the company's aggregate counts: open and in-progress
   totals, agent, cost and chart data. They carry no titles.
@@ -545,7 +571,7 @@ What is not covered:
   The route gate answers 403 on reads that any member, viewers included, could make before:
   - the Artifacts page and an agent's artifacts list, which list every task's agent documents, work
     products and attachments with the task's title;
-  - the tool action requests, each with its task and its full arguments;
+  - the tool action requests, each with its task's id and its full arguments;
   - a tool connection's activity, with each tool call's summaries and its task's title;
   - every case page and pipeline case page, a pipeline's list of cases, and the company's lists of
     cases needing attention and of case events. These show linked tasks' identifiers, titles,

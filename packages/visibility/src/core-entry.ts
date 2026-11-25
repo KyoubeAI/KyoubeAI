@@ -79,11 +79,13 @@ export function searchAnswer(echo: Record<string, unknown>, results: SearchResul
  * (services/task-search.js:54-73, taskSearchScore) a band of 8000 to 2000 when every word of the
  * query is in it as typed (the lowest, `token_coverage = n`, :66), and 1000 when it is there only
  * through the typo-tolerant fallback (`fuzzy_title`, :67), plus at most 10 for each of
- * COMPANY_SEARCH_MAX_TOKENS (8) whole title words, 30 and 10 (:70-72): at most 1120. The core makes
- * the same cut itself (services/company-search.js:367). Its fallback runs only when no task at all
- * matches as typed, hidden ones and their comments and documents included (task-search.js:176-184),
- * so a fuzzy row tells whether hidden content has the word; a restricted person's search leaves them
- * out. tests/fixtures/core-search-scores-<core version>.json records the bands for the pinned core.
+ * COMPANY_SEARCH_MAX_TOKENS (8) whole title words, 30 and 10 (:70-72): at most 1120. The core's own
+ * test on 2000 (services/company-search.js:367, `score >= 3000 || score < 2000`) is not this cut: it
+ * puts fuzzy rows with the direct matches to choose whether a result opens the task or the comment or
+ * document it matched in. The core's fallback runs only when no task at all matches as typed, hidden
+ * ones and their comments and documents included (task-search.js:176-184), so a fuzzy row tells
+ * whether hidden content has the word; a restricted person's search leaves them out.
+ * tests/fixtures/core-search-scores-<core version>.json records the bands for the pinned core.
  */
 export const LITERAL_TASK_SCORE_FLOOR = 2000;
 

@@ -127,9 +127,11 @@ const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
  * The methods the gate judges, by kind; a kind not listed (a task, a project) is judged on every
  * method. Under the other kinds' paths only the reads are judged, and the core's writes there go on
  * to its own checks: a trust rule made from a tool action request (POST …/action-requests/:id/trust-rule,
- * operators), the writes to a case or a pipeline case (linking or unlinking a task, which the core
- * checks with issue:mutate on the task; claims, transitions, documents and the rest), and taking a
- * case into a pipeline (POST /pipelines/:id/cases).
+ * operators), the writes to a case or a pipeline case (claims, transitions, documents and the rest;
+ * linking a task to a pipeline case or unlinking it, which the core checks with issue:mutate on the
+ * task), and taking a case into a pipeline (POST /pipelines/:id/cases). Linking a task to a case
+ * (POST /cases/:id/links, routes/cases.js) checks only case access and that the task is in the
+ * company, and answers the link row alone: a residual in SECURITY.md.
  */
 const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company: READS,
