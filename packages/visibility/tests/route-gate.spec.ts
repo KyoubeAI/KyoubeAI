@@ -447,6 +447,29 @@ describe("routeGate on the company-wide reads", () => {
     expect(await open.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
   });
 
+  // visibility-route-gate mounts the case and pipeline case gates with api.use at /cases/:kyoubeRef,
+  // which Express matches as a prefix: for GET /api/cases/<id>/outputs a gate gets params
+  // { kyoubeRef: <id> }, path "/outputs" and baseUrl "/api/cases/<id>". This workspace has no Express,
+  // so each request is shaped as Express shapes it rather than routed by a real router.
+  it("case and pipeline_case: refuse every read under /cases/<id>, the case and each page under it, and pass a write under it on", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "case" || kind === "pipeline_case")).toEqual([["case", "/cases/:kyoubeRef"], ["pipeline_case", "/cases/:kyoubeRef"]]);
+    const underCase = (ref: string, method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/cases/${ref}`, originalUrl: `/api/cases/${ref}${rest === "/" ? "" : rest}` });
+    for (const spec of KINDS.filter(({ kind }) => kind === "case" || kind === "pipeline_case")) {
+      const { ref, rows } = spec.named(C);
+      for (const rest of ["/", "/outputs", "/context-pack", "/children", "/issue-links"]) {
+        const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+        expect(await made.send(ref, underCase(ref, "GET", rest)), `${spec.kind} GET ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+        expect(await wideGate(spec, { rows, answer: allowed }).send(ref, underCase(ref, "GET", rest)), `${spec.kind} GET ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
+      }
+      for (const rest of ["/", "/issue-links", "/open-conversation"]) {
+        const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+        expect(await made.send(ref, underCase(ref, "POST", rest)), `${spec.kind} POST ${rest}`).toEqual({ sent: [], nexts: 1 });
+        expect(made.asked).toEqual([]);
+      }
+    }
+  });
+
   it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
     const spec = KINDS.find(({ kind }) => kind === "tool_connection")!;
     const uid = "github/main-5555eeee";
