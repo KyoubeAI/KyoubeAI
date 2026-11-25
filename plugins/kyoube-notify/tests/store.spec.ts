@@ -136,6 +136,21 @@ describe("NotifyStore", () => {
     expect(harness.getState(key)).toBeUndefined();
   });
 
+  // 1.18.2 recorded each announced question under its own `seen-interaction:<id>` key.
+  it("takes a question 1.18.2 already announced as seen, moving it into the task's map and dropping the old key", async () => {
+    const { store, harness } = setup();
+    const legacy = { scopeKind: "instance" as const, namespace: "notify", stateKey: "seen-interaction:q1" };
+    const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "seen-questions:t1" };
+    await harness.ctx.state.set(legacy, "2026-10-06T09:00:00.000Z");
+    expect(await store.claimQuestion("t1", "q1")).toBe(false);
+    expect(harness.getState(key)).toEqual({ q1: Date.parse("2026-10-07T10:00:00Z") });
+    expect(harness.getState(legacy)).toBeUndefined();
+    expect(await store.claimQuestion("t1", "q1")).toBe(false);
+    // A question with neither key is claimed once, as before.
+    expect(await store.claimQuestion("t1", "q2")).toBe(true);
+    expect(await store.claimQuestion("t1", "q2")).toBe(false);
+  });
+
   it("does not let a slow state call for one key delay another key", async () => {
     const harness = createTestHarness({ manifest });
     let release: () => void = () => {};

@@ -208,15 +208,23 @@ export class NotifyStore {
     return { stored, seen };
   }
 
-  /** True the first time it is called for a question of a task; false after. Call it just before delivering that question. */
+  /**
+   * True the first time it is called for a question of a task; false after. Call it just before
+   * delivering that question. A question 1.18.2 already announced, recorded under its own
+   * `seen-interaction:<questionId>` key, counts as seen: it moves into the task's map and the old
+   * key is dropped.
+   */
   async claimQuestion(issueId: string, questionId: string): Promise<boolean> {
     const key = this.key(`seen-questions:${issueId}`);
     return this.exclusive(key.stateKey, async () => {
       const { seen } = await this.seenQuestions(key);
       if (questionId in seen) return false;
+      const legacy = this.key(`seen-interaction:${questionId}`);
+      const announced = Boolean(await this.state.get(legacy));
       seen[questionId] = this.now();
       await this.state.set(key, seen);
-      return true;
+      if (announced) await this.state.delete(legacy);
+      return !announced;
     });
   }
 
