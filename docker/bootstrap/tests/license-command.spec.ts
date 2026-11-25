@@ -118,6 +118,28 @@ describe("kyoube license", () => {
     expect(db.readChecks).toBe(5);
   });
 
+  it("--watch says once, after ten minutes of waiting, that it is still waiting for the core's user table, and again only after a change", async () => {
+    const db = new FakeDb([user(1, true)]);
+    db.notReadyFor = 12;
+    const sleeps: number[] = [];
+    // The loop sleeps a minute per pass: 11 passes in, ten minutes of waiting have gone by.
+    const sleep = async (ms: number) => { sleeps.push(ms); };
+    expect(await runLicense([], { watch: true }, {}, deps(db, { sleep, maxPasses: 14 }))).toBe(0);
+    expect(lines).toEqual([
+      expect.stringContaining("still waiting for the core's user table"),
+      `kyoube: licence: 1 users as of ${NOW.toISOString()}`,
+    ]);
+    expect(lines[0]).toContain("user");
+    expect(lines[0]).toContain("instance_user_roles");
+  });
+
+  it("--watch says nothing when the schema arrives within ten minutes", async () => {
+    const db = new FakeDb([user(1, true)]);
+    db.notReadyFor = 9;
+    expect(await runLicense([], { watch: true }, {}, deps(db, { maxPasses: 12 }))).toBe(0);
+    expect(lines).toEqual([`kyoube: licence: 1 users as of ${NOW.toISOString()}`]);
+  });
+
   it("--watch still reports a failure once the schema is there", async () => {
     const db = new FakeDb([user(1, true)], true);
     expect(await runLicense([], { watch: true }, {}, deps(db, { maxPasses: 2 }))).toBe(0);

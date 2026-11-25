@@ -7,6 +7,8 @@ import { readConfig, resolveConfigPath } from "../config.js";
 import { coreDatabaseUrl, openCoreUsersDb, type CoreUsersDb } from "../license/core-db.js";
 
 export const SNAPSHOT_INTERVAL_MS = 60_000;
+/** Consecutive passes the core's schema may be missing before the loop says so once: ten minutes at one pass a minute. */
+export const WAIT_NOTICE_PASSES = 11;
 const USAGE = "usage: kyoube license [show] | set <key> | clear | refresh | --watch";
 
 export interface LicenseDeps {
@@ -74,15 +76,21 @@ export async function runLicense(positionals: string[], flags: Record<string, st
   if (flags.watch === true) {
     let lastCount: number | null = null;
     let lastError: string | null = null;
+    let waitingPasses = 0;
     for (let pass = 1; deps.maxPasses === undefined || pass <= deps.maxPasses; pass += 1) {
       try {
         // A first start polls before the core's migrations have created the user table: wait for it quietly.
         const snapshot = await withDb(deps, async (db) => ((await db.ready?.()) === false ? null : refreshSnapshot(db, paths.users, deps.now())));
         if (snapshot) {
+          waitingPasses = 0;
           if (snapshot.users.length !== lastCount) deps.log(`kyoube: licence: ${snapshot.users.length} users as of ${snapshot.at}`);
           lastCount = snapshot.users.length;
+          lastError = null;
+        } else {
+          // Quiet at first (a first start polls before the core's migrations finish); once, if it never ends.
+          waitingPasses += 1;
+          if (waitingPasses === WAIT_NOTICE_PASSES) deps.log("kyoube: licence: still waiting for the core's user table (\"user\" with id, email, name, created_at, and instance_user_roles with user_id, role); the user count is not being refreshed");
         }
-        lastError = null;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (message !== lastError) deps.log(`kyoube: licence: could not read the users: ${message}`);
