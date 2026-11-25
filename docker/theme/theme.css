@@ -83,6 +83,11 @@
   /* A working agent is teal, the brand colour, rather than the stock blue. */
   --status-agent-running: #14b8a6;
 
+  /* The human's own messages in a task conversation, and the core's "Live"
+     chips, are "liveness blue" (--liveness-blue, #2563eb). White text sits on
+     it, so the brand teal is its deep step, not the light accent. */
+  --liveness-blue: #0f766e;
+
   /* KyoubeAI's own tokens, read by the Studio plugin. */
   --kyoube-accent: #0f766e;
   --kyoube-accent-soft: #e3f5f1;
@@ -139,6 +144,7 @@
   --sidebar-ring: #2dd4bf;
 
   --status-agent-running: #2dd4bf;
+  --liveness-blue: #0f766e;
 
   --kyoube-accent: #2dd4bf;
   --kyoube-accent-soft: #12302d;

@@ -317,6 +317,16 @@ describe("theme.css", () => {
     expect(light.filter((name) => !dark.has(name))).toEqual([]);
   });
 
+  it("recolours the core's human-message bubble through its own token, in both modes", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const block = (name) => {
+      const start = css.indexOf(`${name} {`);
+      return css.slice(start, css.indexOf("}", start));
+    };
+    expect(block(":root")).toMatch(/--liveness-blue:\s*#0f766e;/);
+    expect(block(".dark")).toMatch(/--liveness-blue:\s*#0f766e;/);
+  });
+
   it("never names the upstream project, which the rebrand sweep would flag", async () => {
     expect(await cssPromise).not.toMatch(/Paperclip/);
   });
