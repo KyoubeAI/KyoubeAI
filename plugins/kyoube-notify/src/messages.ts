@@ -35,6 +35,12 @@ export function askMessage(input: { prefix: string; agentName: string; interacti
   return message(`${input.agentName} is asking: ${subject}`, [input.issue.identifier, input.issue.title].filter(Boolean).join(" · "), issueUrl(input.prefix, input.issue), `issue:${input.issue.id}`, "high");
 }
 
+/** The core asked this person to review a native agent's finished work. The agent's name is the task's assignee, when known. */
+export function reviewMessage(input: { prefix: string; agentName: string | null; issue: IssueLike }): PushMessage {
+  const title = input.agentName ? `${input.agentName}: ready for your review` : "Ready for your review";
+  return message(title, [input.issue.identifier, input.issue.title].filter(Boolean).join(" · "), issueUrl(input.prefix, input.issue), `issue:${input.issue.id}`, "high");
+}
+
 const APPROVAL_LABELS: Record<string, string> = {
   hire_agent: "Hire an agent",
   approve_ceo_strategy: "CEO strategy",

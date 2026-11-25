@@ -111,6 +111,75 @@ describe("agent questions", () => {
   });
 });
 
+describe("the core's review card for a native agent's needs_review", () => {
+  // Created by the core's native status committer (systemId native-status-committer): no creating agent,
+  // human_only, addressed to the responsible person, target key native_completion_review.
+  const reviewCard = (over: Record<string, unknown> = {}) => ({
+    id: "rv1", companyId: COMPANY, issueId: ISSUE, kind: "request_confirmation", status: "pending", title: "Review requested",
+    createdByAgentId: null, addresseeUserId: "owner", addresseeAgentId: null, idempotencyKey: "native-review:d1:attention-0",
+    payload: { version: 1, prompt: "Check the post", target: { type: "custom", key: "native_completion_review", revisionId: "d1" } }, ...over,
+  });
+  const inReview = { status: "in_review", assigneeAgentId: AGENT };
+  const decided = { entityType: "issue", entityId: ISSUE, actorType: "system" as const, actorId: "native-status-committer" };
+
+  it("pushes the person it is addressed to once, naming the task and the agent", async () => {
+    const { subscribe, pushes, emit } = await setup({ issue: inReview, interactions: [reviewCard()] });
+    const owner = await subscribe("owner"); await subscribe("operator");
+    await emit("issue.updated", decided, { source: "native_status_decision", fromStatus: "in_progress", toStatus: "in_review" });
+    expect(pushes().map((p) => p.endpoint)).toEqual([owner.subscription.endpoint]);
+    expect(pushes()[0]!.payload).toMatchObject({ title: "Ada: ready for your review", body: "ACM-1 · Launch post", url: "/ACM/issues/ACM-1" });
+    await emit("agent.run.finished", { entityType: "heartbeat_run", entityId: "r1", actorType: "agent", actorId: AGENT }, { runId: "r1", agentId: AGENT, issueId: ISSUE });
+    await emit("issue.comment.created", decided);
+    expect(pushes()).toHaveLength(1);
+  });
+
+  it("is also found when the run ends, if the status event was missed", async () => {
+    const { subscribe, pushes, emit } = await setup({ issue: inReview, interactions: [reviewCard()] });
+    await subscribe("owner");
+    await emit("agent.run.finished", { entityType: "heartbeat_run", entityId: "r1", actorType: "agent", actorId: AGENT }, { runId: "r1", agentId: AGENT, issueId: ISSUE });
+    expect(pushes()).toHaveLength(1);
+  });
+
+  it("goes nowhere when it is addressed to nobody or to an agent", async () => {
+    const { subscribe, sent, emit } = await setup({ issue: inReview, interactions: [reviewCard({ addresseeUserId: null }), reviewCard({ id: "rv2", addresseeUserId: null, addresseeAgentId: AGENT })] });
+    await subscribe("owner"); await subscribe("operator");
+    await emit("issue.updated", decided, {});
+    expect(sent).toHaveLength(0);
+  });
+
+  it("goes nowhere when the addressed person may not read the task", async () => {
+    const people = [member("owner", "owner"), member("scout", "operator")];
+    const { subscribe, sent, emit } = await setup({ members: people, issue: { ...inReview, projectId: "55555555-5555-4555-8555-555555555555" }, interactions: [reviewCard({ addresseeUserId: "scout" })] });
+    await restrict();
+    await subscribe("scout");
+    await emit("issue.updated", decided, {});
+    expect(sent).toHaveLength(0);
+  });
+
+  it("goes nowhere once it is resolved", async () => {
+    const { subscribe, sent, emit } = await setup({ issue: inReview, interactions: [reviewCard({ status: "accepted" })] });
+    await subscribe("owner");
+    await emit("issue.updated", decided, {});
+    expect(sent).toHaveLength(0);
+  });
+
+  it("is not mistaken for another card the core makes without an agent", async () => {
+    const other = reviewCard({ payload: { version: 1, target: { type: "custom", key: "something_else" } } });
+    const { subscribe, sent, emit } = await setup({ issue: inReview, interactions: [other] });
+    await subscribe("owner");
+    await emit("issue.updated", decided, {});
+    expect(sent).toHaveLength(0);
+  });
+
+  it("leaves an agent's own question as exactly one push", async () => {
+    const { subscribe, pushes, emit } = await setup({ issue: inReview, interactions: [openQuestion({ addresseeUserId: "owner" })] });
+    await subscribe("owner");
+    await emit("issue.updated", decided, {});
+    await emit("agent.run.finished", { entityType: "heartbeat_run", entityId: "r1", actorType: "agent", actorId: AGENT }, { runId: "r1", agentId: AGENT, issueId: ISSUE });
+    expect(pushes().map((p) => p.payload.title)).toEqual(["Ada is asking: Ship it?"]);
+  });
+});
+
 describe("task status", () => {
   it("tells the creator and assignee when a task is done, not the person who closed it", async () => {
     const { subscribe, pushes, emit } = await setup({ issue: { status: "done" } });

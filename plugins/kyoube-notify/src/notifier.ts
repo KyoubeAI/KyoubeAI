@@ -1,7 +1,7 @@
 import type { PluginEvent } from "@paperclipai/plugin-sdk";
-import { approvalMessage, askMessage, commentMessage, failureMessage, statusMessage, type ApprovalLike } from "./messages.js";
+import { approvalMessage, askMessage, commentMessage, failureMessage, reviewMessage, statusMessage, type ApprovalLike } from "./messages.js";
 import {
-  activeMembers, approvalRecipients, askRecipients, failureRecipients, isOpenAgentQuestion, statusTransition, taskOwners,
+  activeMembers, approvalRecipients, askRecipients, failureRecipients, isOpenAgentQuestion, isOpenReviewRequest, statusTransition, taskOwners,
   type ActiveMember, type InteractionLike, type IssueLike, type MemberRow,
 } from "./routing.js";
 import type { DeviceRecord, NotifyStore, Prefs } from "./store.js";
@@ -179,6 +179,9 @@ export class Notifier {
     // native agent's paperclip_finish and paperclip_block) sends `fromStatus` in the details instead.
     const payload = (event.payload ?? {}) as { _previous?: { status?: unknown }; fromStatus?: unknown };
     const reported = str(payload._previous?.status) ?? str(payload.fromStatus);
+    // A native agent's needs_review makes the core create a review card for a person in the same step that
+    // moves the task to review; no event announces the card, so look for it here.
+    if (issue.status === "in_review") await this.safeCheckQuestions(event.companyId, issue.id);
     const stored = await this.deps.store.swapStatus(issue.id, issue.status);
     // The core does not always send a previous status (its recovery paths do not), so the
     // stored status stands in for it. Equal to the current one means this status was already seen (a second
@@ -233,11 +236,11 @@ export class Notifier {
     }
   }
 
-  /** Option A: the core sends no event for a new question, so a task's open questions are checked when its agent's run ends or a comment lands. */
+  /** Option A: the core sends no event for a new question, so a task's open questions (and the core's review cards) are checked when its agent's run ends, a comment lands or a task moves to review. */
   private async checkQuestions(companyId: string, issueId: string): Promise<void> {
     const issue = await this.deps.issues.get(issueId, companyId);
     if (!issue) return;
-    const open = (await this.deps.issues.listInteractions(issue.id, companyId)).filter(isOpenAgentQuestion);
+    const open = (await this.deps.issues.listInteractions(issue.id, companyId)).filter((interaction) => isOpenAgentQuestion(interaction) || isOpenReviewRequest(interaction));
     // Forget questions answered some time ago, so the task's seen list stays small.
     await this.deps.store.pruneQuestions(issue.id, open.map((interaction) => interaction.id));
     if (open.length === 0) return;
@@ -249,6 +252,11 @@ export class Notifier {
       if (!(await this.deps.store.claimQuestion(issue.id, interaction.id))) continue;
       const userIds = await this.readers(companyId, issue.id, askRecipients(interaction, issue, members), members);
       if (userIds.length === 0) continue;
+      if (isOpenReviewRequest(interaction)) {
+        const worker = issue.assigneeAgentId ? await this.deps.agents.get(issue.assigneeAgentId, companyId) : null;
+        await this.deliver({ userIds, message: reviewMessage({ prefix, agentName: worker?.name ?? null, issue }) });
+        continue;
+      }
       const agentName = await this.agentName(interaction.createdByAgentId!, companyId);
       await this.deliver({ userIds, message: askMessage({ prefix, agentName, interaction, issue }) });
     }

@@ -40,6 +40,7 @@ companies gets both on the same device.
 | Event | Who is told | Default |
 |---|---|---|
 | An agent asks a question | the person it is addressed to; if no one, the task's creator, or the assignee if the creator has left | on |
+| A native agent's finished work is ready for your review (the core's "Review requested" card) | the person the card is addressed to (the task's responsible person) | on |
 | An approval is waiting | every active member except viewers | on |
 | A task moves to done or blocked | the task's creator and assignee | on |
 | An agent's run fails | owners and admins who turned it on; at most one per agent every 30 minutes | opt-in |
@@ -53,7 +54,10 @@ question's title (or a fixed label such as "a confirmation"), never its summary.
 **A question arrives when the agent's run ends, usually within seconds.** The core sends plugins no
 event for a new question: it logs one as `issue.thread_interaction_created`, which it does not pass on.
 So when a run finishes or fails, or a comment lands, the plugin lists that task's interactions and
-notifies each open question it has not told anyone about yet.
+notifies each open question it has not told anyone about yet. The same listing finds the core's own
+"Review requested" card, which it creates (with no agent as its author) when a native agent reports
+`needs_review`; it is recognised by its target `native_completion_review`, and the plugin also looks
+for it when a task moves to review.
 
 ## Why it needs `https://`
 

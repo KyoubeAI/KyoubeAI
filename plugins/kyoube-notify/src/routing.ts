@@ -20,6 +20,7 @@ export interface IssueLike {
   status: string;
   createdByUserId?: string | null;
   assigneeUserId?: string | null;
+  assigneeAgentId?: string | null;
 }
 
 export interface InteractionLike {
@@ -31,6 +32,7 @@ export interface InteractionLike {
   createdByAgentId?: string | null;
   addresseeUserId?: string | null;
   addresseeAgentId?: string | null;
+  payload?: { target?: { key?: unknown } | null } | null;
 }
 
 /** Active people with a role, roles lower-cased. Agents, pending, suspended and archived members never get notifications. */
@@ -52,6 +54,25 @@ function only(members: ActiveMember[], ids: Array<string | null | undefined>, ex
 export function isOpenAgentQuestion(interaction: InteractionLike): boolean {
   if (interaction.status !== "pending" || !interaction.createdByAgentId) return false;
   return !(interaction.addresseeAgentId && !interaction.addresseeUserId);
+}
+
+/** The `payload.target.key` of the card the core's native status committer makes when a native agent reports `needs_review`. */
+export const NATIVE_REVIEW_TARGET_KEY = "native_completion_review";
+
+/**
+ * The core's own "Review requested" card for a person (core 2026.1117, services/native-runtime/status-decision-committer.js,
+ * `bind_reviewer`): a pending `request_confirmation` with no creating agent (the committer is a system actor),
+ * addressed to a user, whose target key is `native_completion_review`. An agent's own question has a creating
+ * agent and so is never this; any other card the core makes without an agent has another target.
+ */
+export function isOpenReviewRequest(interaction: InteractionLike): boolean {
+  return (
+    interaction.status === "pending" &&
+    interaction.kind === "request_confirmation" &&
+    !interaction.createdByAgentId &&
+    Boolean(interaction.addresseeUserId) &&
+    interaction.payload?.target?.key === NATIVE_REVIEW_TARGET_KEY
+  );
 }
 
 /** The person asked: the addressee (strict; left → nobody), or the first active member among creator and assignee. */
