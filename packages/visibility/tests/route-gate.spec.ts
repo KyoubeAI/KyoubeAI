@@ -828,7 +828,7 @@ describe("routeGate on one decision", () => {
   const VISIBLE = "7777aaaa-7777-4777-8777-77777777aaaa";
   const TARGET = "9999cccc-9999-4999-8999-99999999cccc";
   const NOT_FOUND = [{ status: 404, body: { error: "Decision not found" } }];
-  type Found = { companyId: string; originIssueId: string | null; targets: Array<{ issueId: string; companyId: string }> };
+  type Found = { companyId: string; originIssueId: string | null; targets: Array<{ issueId: string; companyId: string }>; ruleKey?: string | null };
   const hiding = (hidden: string[], reason = "deny_kyoube_visibility") => ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
     (action === "issue:read" && hidden.includes(resource.issueId as string)) || (action === "company_scope:read" && hidden.includes("company"))
       ? { allowed: false, reason, explanation: "no" }
@@ -919,6 +919,23 @@ describe("routeGate on one decision", () => {
     }
   });
 
+  it("refuses a restricted person an agent's proposal to archive aging Inbox items on every method, whatever its origin task, and passes everyone else", async () => {
+    // Core 2026.1117.0 routes/decisions.js:43-120: rule key attention.bulk_archive, no effects and so no
+    // target rows; the items it would archive are only in its target snapshots and body, with the
+    // agent's reason for each. Judged by company scope, so a restricted person is refused it.
+    const proposal: Found = { ...about(VISIBLE), ruleKey: "attention.bulk_archive" };
+    for (const method of ["GET", "POST"]) {
+      const restricted = decisionGate({ decisions: { [DECISION]: proposal }, issues: tasks, answer: hiding(["company"]) });
+      expect(await restricted.send(DECISION, { method }), method).toEqual({ sent: NOT_FOUND, nexts: 0 });
+      expect(restricted.asked.map(({ action, resource }) => [action, resource.companyId]), method).toEqual([["company_scope:read", C]]);
+      const unrestricted = decisionGate({ decisions: { [DECISION]: proposal }, issues: tasks });
+      expect(await unrestricted.send(DECISION, { method }), method).toEqual({ sent: [], nexts: 1 });
+    }
+    // Any other rule key is judged by its tasks, as before.
+    const other = decisionGate({ decisions: { [DECISION]: { ...about(VISIBLE), ruleKey: "pricing.approve" } }, issues: tasks, answer: hiding(["company"]) });
+    expect(await other.send(DECISION)).toEqual({ sent: [], nexts: 1 });
+  });
+
   it("passes on an unknown decision, one of another company, and a ref that is no UUID, which the core answers itself", async () => {
     const made = decisionGate({ decisions: { [DECISION]: about(T_UUID, [], D) }, issues: [issue(T_UUID, D)], answer: ({ resource }) => (resource.companyId === D ? { allowed: false, reason: "deny_company_boundary" } : { allowed: true }) });
     expect(await made.send(DECISION)).toEqual({ sent: [], nexts: 1 });
@@ -992,11 +1009,11 @@ describe("coreLookups", () => {
   };
   const ops = { eq: (column: unknown, value: unknown) => ({ eq: [column, value] }) };
 
-  it("finds a decision by the canonical spelling of its id, with its company, its origin task and every target row", async () => {
+  it("finds a decision by the canonical spelling of its id, with its company, its origin task, its rule key and every target row", async () => {
     const DECISION = "8888bbbb-8888-4888-8888-88888888bbbb";
     const decisionTables = {
       ...tables,
-      decisions: { id: "decisions.id", companyId: "decisions.companyId", originIssueId: "decisions.originIssueId" },
+      decisions: { id: "decisions.id", companyId: "decisions.companyId", originIssueId: "decisions.originIssueId", ruleKey: "decisions.ruleKey" },
       decisionTargetIssues: { decisionId: "dti.decisionId", issueId: "dti.issueId", companyId: "dti.companyId" },
     };
     const queries: Array<{ columns: Record<string, unknown>; table: unknown; where: unknown }> = [];
@@ -1005,16 +1022,16 @@ describe("coreLookups", () => {
         from: (table: unknown) => ({
           where: async (where: unknown) => {
             queries.push({ columns, table, where });
-            return table === decisionTables.decisions ? [{ companyId: C, originIssueId: T_UUID }] : [{ issueId: P_UUID, companyId: C }];
+            return table === decisionTables.decisions ? [{ companyId: C, originIssueId: T_UUID, ruleKey: "attention.bulk_archive" }] : [{ issueId: P_UUID, companyId: C }];
           },
         }),
       }),
     };
     for (const spelling of [DECISION, ...respell(DECISION)]) {
       queries.length = 0;
-      expect(await coreLookups({ db, tables: decisionTables, ops }).findDecision(spelling), spelling).toEqual({ companyId: C, originIssueId: T_UUID, targets: [{ issueId: P_UUID, companyId: C }] });
+      expect(await coreLookups({ db, tables: decisionTables, ops }).findDecision(spelling), spelling).toEqual({ companyId: C, originIssueId: T_UUID, ruleKey: "attention.bulk_archive", targets: [{ issueId: P_UUID, companyId: C }] });
       expect(queries).toEqual([
-        { columns: { companyId: "decisions.companyId", originIssueId: "decisions.originIssueId" }, table: decisionTables.decisions, where: { eq: ["decisions.id", DECISION] } },
+        { columns: { companyId: "decisions.companyId", originIssueId: "decisions.originIssueId", ruleKey: "decisions.ruleKey" }, table: decisionTables.decisions, where: { eq: ["decisions.id", DECISION] } },
         { columns: { issueId: "dti.issueId", companyId: "dti.companyId" }, table: decisionTables.decisionTargetIssues, where: { eq: ["dti.decisionId", DECISION] } },
       ]);
     }

@@ -14,6 +14,7 @@
 // (agents, an unknown ref, any other denial, a write under a read's path) goes on to the core's
 // route unchanged. Bundled into decide.mjs, so no dependencies.
 
+import { ATTENTION_ARCHIVE_RULE_KEY } from "./attention.js";
 import { CLOSED, HIDDEN } from "./decide.js";
 import { toCanonicalUuid } from "./ids.js";
 
@@ -40,7 +41,8 @@ export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_end
 /**
  * `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks.
  * `decision`: every request under /decisions/:id (routes/decisions.js: GET, and POST /decide, /dismiss
- * and /cancel), judged by the decision's tasks, its origin and every target, on every method.
+ * and /cancel), judged by the decision's tasks, its origin and every target, on every method; an
+ * agent's proposal to archive aging Inbox items (rule key attention.bulk_archive) by company scope.
  */
 export type GateKind = "issue" | "project" | "tool_run" | "decision" | CompanyWideKind;
 
@@ -62,11 +64,12 @@ export interface GateProject {
 
 export type GateDecision = { allowed: boolean; reason?: string | null } | null | undefined;
 
-/** A decision as the gate judges it: the tasks it comes from and acts on. */
+/** A decision as the gate judges it: the tasks it comes from and acts on, and its rule key. */
 export interface GateDecisionRow {
   companyId: string;
   originIssueId: string | null;
   targets: Array<{ issueId: string; companyId: string }>;
+  ruleKey?: string | null;
 }
 
 export interface RouteGateDeps {
@@ -295,6 +298,9 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       if (decisionId === null) return [];
       const found = await required(deps.findDecision, "decision lookup")(decisionId);
       if (found === null) return [];
+      // An agent's proposal to archive aging Inbox items names them only in its snapshots and body,
+      // hidden tasks' items included (attention.ts ATTENTION_ARCHIVE_RULE_KEY): judged by company scope.
+      if (found.ruleKey === ATTENTION_ARCHIVE_RULE_KEY) return [companyScope(found.companyId)];
       const company = String(found.companyId).toLowerCase();
       const issueIds = [...new Set([found.originIssueId, ...found.targets.map((target) => target.issueId)].filter((id): id is string => typeof id === "string" && id !== ""))];
       if (issueIds.length === 0 || found.targets.some((target) => String(target.companyId).toLowerCase() !== company)) return [companyScope(found.companyId)];
@@ -467,10 +473,10 @@ export function coreLookups({
       const targets = required(decisionTargetIssues, "decision target issues table");
       const id = toCanonicalUuid(decisionId);
       if (id === null) return null;
-      const [row]: Array<{ companyId: string; originIssueId: string | null }> = await db.select({ companyId: table.companyId, originIssueId: table.originIssueId }).from(table).where(eq(table.id, id));
+      const [row]: Array<{ companyId: string; originIssueId: string | null; ruleKey?: string | null }> = await db.select({ companyId: table.companyId, originIssueId: table.originIssueId, ruleKey: table.ruleKey }).from(table).where(eq(table.id, id));
       if (row === undefined) return null;
       const rows: Array<{ issueId: string; companyId: string }> = await db.select({ issueId: targets.issueId, companyId: targets.companyId }).from(targets).where(eq(targets.decisionId, id));
-      return { companyId: row.companyId, originIssueId: row.originIssueId, targets: rows };
+      return { companyId: row.companyId, originIssueId: row.originIssueId, ruleKey: row.ruleKey ?? null, targets: rows };
     },
     async decisionTargets(decisionIds) {
       // The tasks each decision's options act on, as the core records them when it creates the

@@ -293,6 +293,21 @@ describe("filterAttention: a decision is judged by its origin task and every tar
     }
     expect(errors).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.anything());
   });
+
+  it("leaves out every agent proposal to archive aging Inbox items, whatever its origin task, without judging the items it names", async () => {
+    // Core 2026.1117.0 routes/decisions.js:43-120: POST /companies/:id/decision-archive-proposals makes a
+    // decision with rule key attention.bulk_archive, no effects (so no decision_target_issues rows), its
+    // items only as targetSnapshots["attention:<kind>:<id>"] with the agent's reason, repeated in its body.
+    // Its origin is the proposing agent's run's task, which may be one the person sees.
+    expect(CORE).toContain("ruleKey: decision.ruleKey,"); // the Inbox item carries the decision's rule key
+    const proposal = { ...decision("v1", "archive"), ruleKey: "attention.bulk_archive", detail: { kind: "generic", summaryExcerpt: "- **decision:…** — about h1", images: [] } };
+    const items = [proposal, decision("v1", "kept"), { ...decision("v2", "rule"), ruleKey: "pricing.approve" }];
+    for (const route of ["list", "summary", "taskIndex"] as Route[]) {
+      const { outcome } = await run(route, items, ["v1", "v2"], route === "list" ? { all: true } : {});
+      expect(outcome.answer.countsBySourceKind.decision, route).toBe(2);
+      if (route === "list") expect(ids(outcome)).toEqual(["decision:decision:v1-kept", "decision:decision:v2-rule"]);
+    }
+  });
 });
 
 describe("coreLookups.decisionTargets", () => {

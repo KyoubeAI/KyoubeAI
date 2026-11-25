@@ -388,7 +388,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     from (the decision's `issue:read`, each task asked once). For an agent's decision that is its
     origin task and every task its options would act on, which the Inbox item does not carry: the
     module reads them from `decision_target_issues` in one query, and a decision aimed at a task the
-    person may not read is left out, as the core's own decision history leaves it out. It leaves out
+    person may not read is left out, as the core's own decision history leaves it out. An agent's
+    proposal to archive aging Inbox items (`POST /companies/:companyId/decision-archive-proposals`,
+    rule key `attention.bulk_archive`) has no target rows: the items it names, with the agent's reason
+    for each, are only in its snapshots and body and may be hidden from the person whatever its origin
+    task, so it is left out for a restricted person, without judging the items. It leaves out
     every approval, which may name a task but is refused to a restricted person everywhere (below),
     and every item that names no task (join requests, budget and agent-error alerts, and a decision
     or failed run with no task); no such item can be addressed to one person, and every item that is
@@ -473,8 +477,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     (`decision_target_issues`), as the Inbox filter does, on every method. A person refused any of
     them gets the core's own 404 (`Decision not found`). A decision the gate cannot judge by its
     tasks (none recorded, one gone, or one of another company) is judged by company scope in its
-    company, which refuses a restricted person and nobody else. An unknown id, or a decision of
-    another company, goes on to the core.
+    company, which refuses a restricted person and nobody else, and so is a proposal to archive aging
+    Inbox items (rule key `attention.bulk_archive`), whose items are named only in its snapshots and
+    body. An unknown id, or a decision of another company, goes on to the core.
 
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId` and
     `/decisions/:decisionId`, where it judges every method, and only writes on three more. The
@@ -625,7 +630,9 @@ What is not covered:
   entirely behind the company-scope guard, so a restricted person cannot see or decide any approval,
   including one on their own task. The Inbox leaves them out too.
 - **Residual: a restricted person's Inbox is built only from the items whose tasks they may see.**
-  They do not get approvals, which may name a task but are refused to them everywhere (above), the
+  They do not get an agent's proposal to archive aging Inbox items (opening it answers `Decision not
+  found` too), even one made from a task of theirs about items of their own, because the items it
+  names may be hidden from them. They do not get approvals, which may name a task but are refused to them everywhere (above), the
   items that name no task and are addressed to nobody in particular (join requests, budget and
   agent-error alerts, decisions and failed runs of no task), a review the core marks stalled, a blocker holding up other tasks, the blocker named on a blocked task's request
   to unblock it, or the Inbox history page. The core reads their whole feed for every Inbox request,

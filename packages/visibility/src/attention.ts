@@ -24,6 +24,16 @@ export const ATTENTION_SOURCE_KINDS = [
   "agent_error_alert",
 ] as const;
 
+/**
+ * The rule key of an agent's proposal to archive aging Inbox items (core 2026.1117.0 routes/decisions.js:110,
+ * POST /companies/:id/decision-archive-proposals, the only code that makes one). Such a decision has no
+ * effects, so no decision_target_issues rows: the items it would archive are only in its target
+ * snapshots (`attention:<kind>:<id>`) and its body, each with the agent's reason, and may belong to
+ * tasks hidden from the person whatever its origin task. A restricted person is refused every such
+ * decision, here and at the route gate's `decision` kind, rather than judged item by item.
+ */
+export const ATTENTION_ARCHIVE_RULE_KEY = "attention.bulk_archive";
+
 /** services/attention.js:55-56, ATTENTION_PAGE_DEFAULT_LIMIT and ATTENTION_PAGE_MAX_LIMIT. */
 const PAGE_DEFAULT_LIMIT = 50;
 const PAGE_MAX_LIMIT = 100;
@@ -53,6 +63,8 @@ function id(value: unknown): string | null {
  * - a decision (subject `decision`, its id a UUID) about its origin task (metadata.originIssueId; a
  *   bundle's decisions share it, services/decisions.js createBundle) and every task its options act
  *   on, which the item does not carry: `filterAttentionFeed` adds them from decision_target_issues;
+ *   a proposal to archive aging items (rule key ATTENTION_ARCHIVE_RULE_KEY, which the item carries)
+ *   is never given;
  * - a recovery action (subject `recovery_action`) about the task recovered and the recovery task
  *   (metadata.sourceIssueId, recoveryIssueId);
  * - a failed run (subject `run`) about the task it ran for (metadata.issueId);
@@ -88,7 +100,7 @@ export function attentionTasks(item: unknown): string[] | null {
       about = [metadata.issueId];
       break;
     case "decision":
-      if (subject.kind !== "decision" || toCanonicalUuid(subject.id) === null) return null;
+      if (subject.kind !== "decision" || toCanonicalUuid(subject.id) === null || it.ruleKey === ATTENTION_ARCHIVE_RULE_KEY) return null;
       about = [metadata.originIssueId];
       break;
     case "recovery_action":
