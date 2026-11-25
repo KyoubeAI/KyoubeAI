@@ -1,0 +1,145 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error: a plain .mjs script without types
+import { extractCoreRoutes } from "../scripts/extract-core-routes.mjs";
+
+type Tables = { dynamicRoutes: unknown[]; upgrades: Record<string, string[][]>; appMiddleware: string[]; routerFactories: Record<string, { file: string; factory: string }> };
+const NO_TABLES: Tables = { dynamicRoutes: [], upgrades: {}, appMiddleware: ["boardMutationGuard(", "express.json("], routerFactories: {} };
+
+const APP = `import express, { Router } from "express";
+import { companyRoutes } from "./routes/companies.js";
+import { thingRoutes } from "./routes/things.js";
+import { avatarRoutes } from "./routes/avatars.js";
+import { hookRoutes } from "./routes/hooks.js";
+export async function createApp(db, opts = {
+    a: 1,
+}) {
+    const app = express();
+    const staticUi = express.Router();
+    app.use("/api/hooks", express.json({ limit: "1mb" }));
+    const publicMcpIngress = Router();
+    app.use(publicMcpIngress);
+    app.use(hookRoutes(db));
+    app.get("/api/x/callback", async (req, res) => {
+        res.redirect(303, "/");
+    });
+    const api = Router();
+    const avatars = avatarRoutes();
+    api.use(avatars.router);
+    api.use(boardMutationGuard());
+    api.use("/companies", companyRoutes(db));
+    api.use(thingRoutes(db));
+    app.use("/api", api);
+    app.use("/api", (_req, res) => {
+        res.status(404).json({ error: "API route not found" });
+    });
+    staticUi.get(/.*/, (req, res) => res.end());
+    app.use(staticUi);
+}
+`;
+
+const COMPANIES = `import { Router } from "express";
+import { PART } from "./paths.js";
+export function companyRoutes(db) {
+    const router = Router();
+    const local = "/c", other = "/e";
+    router.get("/:companyId/x", async (req, res) => { res.json({}); });
+    router.post(["/a", "/b"], async (req, res) => { res.json({}); });
+    router.put(local + "/d", async (req, res) => { res.json({}); });
+    router.delete(\`\${PART}/:id\`, async (req, res) => { res.json({}); });
+    router.patch(other, async (req, res) => { res.json({}); });
+    router.use((req, res, next) => next());
+    return router;
+}
+`;
+
+const THINGS = `import { Router } from "express";
+import { registerMore } from "./more.js";
+export function thingRoutes(db) {
+    const router = Router();
+    router.get("/things/:id", async (req, res) => { res.json({ url: "/not/a/route" }); });
+    registerMore(router, db);
+    return router;
+}
+`;
+
+const MORE = `export function registerMore(router, db) {
+    router.post("/things/:id/more", async (req, res) => { res.json({}); });
+}
+`;
+
+async function core(files: Record<string, string>): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vis-routes-"));
+  const all: Record<string, string> = {
+    "server/dist/app.js": APP,
+    "server/dist/routes/companies.js": COMPANIES,
+    "server/dist/routes/paths.js": 'export const PART = "/parts";\n',
+    "server/dist/routes/things.js": THINGS,
+    "server/dist/routes/more.js": MORE,
+    "server/dist/routes/avatars.js": 'import { Router } from "express";\nexport function avatarRoutes() {\n    const router = Router();\n    router.get("/avatars/:file", (req, res) => res.end());\n    return { router };\n}\n',
+    "server/dist/routes/hooks.js": 'import { Router } from "express";\nexport function hookRoutes(db) {\n    const router = Router();\n    router.post("/api/hooks/:publicId", async (req, res) => { res.json({}); });\n    return router;\n}\n',
+    "packages/shared/src/index.ts": "export {};\n",
+    ...files,
+  };
+  for (const [name, text] of Object.entries(all)) {
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await writeFile(path.join(root, name), text);
+  }
+  return path.join(root, "server/dist");
+}
+
+describe("extract-core-routes", () => {
+  it("lists every route app.js mounts, with its full path, method and mount, sorted", async () => {
+    expect(extractCoreRoutes(await core({}), NO_TABLES)).toEqual([
+      { method: "DELETE", path: "/companies/parts/:id", file: "routes/companies.js", mount: "api" },
+      { method: "POST", path: "/companies/a", file: "routes/companies.js", mount: "api" },
+      { method: "POST", path: "/companies/b", file: "routes/companies.js", mount: "api" },
+      { method: "PUT", path: "/companies/c/d", file: "routes/companies.js", mount: "api" },
+      { method: "PATCH", path: "/companies/e", file: "routes/companies.js", mount: "api" },
+      { method: "USE", path: "/companies", file: "routes/companies.js", mount: "api" },
+      { method: "GET", path: "/companies/:companyId/x", file: "routes/companies.js", mount: "api" },
+      { method: "GET", path: "/things/:id", file: "routes/things.js", mount: "api" },
+      { method: "POST", path: "/things/:id/more", file: "routes/more.js", mount: "api" },
+      { method: "GET", path: "/avatars/:file", file: "routes/avatars.js", mount: "api-before-gate" },
+      { method: "GET", path: "/*", file: "app.js", mount: "app" },
+      { method: "USE", path: "/api", file: "app.js", mount: "app" },
+      { method: "POST", path: "/api/hooks/:publicId", file: "routes/hooks.js", mount: "app" },
+      { method: "GET", path: "/api/x/callback", file: "app.js", mount: "app" },
+    ].sort((a, b) => a.mount.localeCompare(b.mount) || a.path.localeCompare(b.path) || a.method.localeCompare(b.method)));
+  });
+
+  it("fails on a path it cannot resolve, unless DYNAMIC_ROUTES lists it by file, line and call; and on an entry that matches nothing", async () => {
+    const dist = await core({ "server/dist/routes/things.js": THINGS.replace('router.get("/things/:id",', "router.get(computed(),") });
+    expect(() => extractCoreRoutes(dist, NO_TABLES)).toThrow(/routes\/things\.js:5: cannot resolve the path of router\.get\(computed\(\)/);
+    const listed = { ...NO_TABLES, dynamicRoutes: [{ file: "routes/things.js", line: 5, call: "router.get(computed(),", routes: [["GET", "/things/computed", "api"]] }] };
+    expect(extractCoreRoutes(dist, listed)).toContainEqual({ method: "GET", path: "/things/computed", file: "routes/things.js", mount: "api" });
+    const moved = { ...NO_TABLES, dynamicRoutes: [{ file: "routes/things.js", line: 6, call: "router.get(computed(),", routes: [] }] };
+    expect(() => extractCoreRoutes(dist, moved)).toThrow(/cannot resolve the path/);
+    const stale = { ...NO_TABLES, dynamicRoutes: [{ file: "routes/things.js", line: 9, call: "router.get(gone,", routes: [] }] };
+    const plain = await core({});
+    expect(() => extractCoreRoutes(plain, stale)).toThrow(/DYNAMIC_ROUTES entry routes\/things\.js:9 .* matches no registration/);
+    const computedVerb = await core({ "server/dist/routes/things.js": THINGS.replace('router.get("/things/:id",', 'router[verb]("/things/:id",') });
+    expect(() => extractCoreRoutes(computedVerb, NO_TABLES)).toThrow(/routes\/things\.js:5: router\[verb\]/);
+  });
+
+  it("fails on a route file registration outside every factory app.js mounts", async () => {
+    const dist = await core({ "server/dist/routes/orphan.js": 'import { Router } from "express";\nexport function orphanRoutes() {\n    const router = Router();\n    router.get("/orphan", (req, res) => res.end());\n    return router;\n}\n' });
+    expect(() => extractCoreRoutes(dist, NO_TABLES)).toThrow(/routes\/orphan\.js:4: a registration outside every factory app\.js mounts/);
+  });
+
+  it("fails on something app.js mounts that is neither known middleware nor a route factory", async () => {
+    const dist = await core({ "server/dist/app.js": APP.replace("api.use(boardMutationGuard());", "api.use(boardMutationGuard());\n    api.use(someNewThing);") });
+    expect(() => extractCoreRoutes(dist, NO_TABLES)).not.toThrow();
+    expect(extractCoreRoutes(dist, NO_TABLES)).toContainEqual({ method: "USE", path: "/", file: "app.js", mount: "api" });
+    const lost = await core({ "server/dist/app.js": APP.replace("api.use(boardMutationGuard());", "") });
+    expect(() => extractCoreRoutes(lost, NO_TABLES)).toThrow(/boardMutationGuard/);
+  });
+
+  it("fails on a WebSocket upgrade handler UPGRADES does not list, and lists the ones it does", async () => {
+    const dist = await core({ "server/dist/realtime/sock.js": 'export function setup(server) {\n    server.on("upgrade", (req, socket) => socket.end());\n}\n' });
+    expect(() => extractCoreRoutes(dist, NO_TABLES)).toThrow(/WebSocket upgrade handlers are in realtime\/sock\.js/);
+    expect(extractCoreRoutes(dist, { ...NO_TABLES, upgrades: { "realtime/sock.js": [["/api/sock"]] } })).toContainEqual({ method: "GET", path: "/api/sock", file: "realtime/sock.js", mount: "upgrade" });
+  });
+});

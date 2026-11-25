@@ -1,0 +1,7046 @@
+[
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/dot-runner.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/adapters",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/adapters/:type",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/adapters/:type",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/adapters/:type",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/adapters/:type/config-schema",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/adapters/:type/override",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/adapters/:type/reinstall",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/adapters/:type/reload",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/adapters/:type/ui-parser.js",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/adapters/install",
+    "file": "routes/adapters.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/admin/users",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/admin/users/:userId/company-access",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/admin/users/:userId/company-access",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/admin/users/:userId/demote-instance-admin",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/admin/users/:userId/promote-instance-admin",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/agents/:agentId/budgets",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/agents/:id",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/agents/:id",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/approve",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/claude-login",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/clear-error",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/config-revisions",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/config-revisions/:revisionId",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/config-revisions/:revisionId/rollback",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/configuration",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/connection-intents/:interactionId/adopt",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/heartbeat/invoke",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/identity",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/instructions-bundle",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/agents/:id/instructions-bundle",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/instructions-bundle/candidates",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/instructions-bundle/candidates/:runId/resolve",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/instructions-bundle/diff",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/agents/:id/instructions-bundle/file",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/instructions-bundle/file",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/agents/:id/instructions-bundle/file",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/instructions-bundle/history",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/instructions-bundle/restore",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/instructions-bundle/revision/:revisionId",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/agents/:id/instructions-path",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/keys",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/keys",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/agents/:id/keys/:keyId",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/lifecycle/retry",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/pause",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/agents/:id/permissions",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/project-access",
+    "file": "routes/agent-project-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/project-access",
+    "file": "routes/agent-project-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/qualify-runner",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/resume",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/runtime-state",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/runtime-state/reset-session",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/skills",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/skills/sync",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/:id/task-sessions",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/terminate",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/:id/wakeup",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/me",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/me/chat/messages",
+    "file": "routes/agent-chat-messages.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/me/connections/:connectionId/start-authorization",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/me/connections/:connectionId/token",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/me/inbox-lite",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/me/inbox/mine",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/me/secret-proposals",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/me/secret-proposals",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/agents/me/secret-proposals/:id",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agents/me/secrets",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/agents/me/secrets/:key/value",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/announcements",
+    "file": "routes/announcements.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/announcements/:id/animation",
+    "file": "routes/announcements.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/announcements/:id/dismiss",
+    "file": "routes/announcements.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/announcements/:id/image",
+    "file": "routes/announcements.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/announcements/current",
+    "file": "routes/announcements.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/approvals/:id",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/approvals/:id/approve",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/approvals/:id/comments",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/approvals/:id/comments",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/approvals/:id/issues",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/approvals/:id/reject",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/approvals/:id/request-revision",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/approvals/:id/resubmit",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/assets/:assetId/content",
+    "file": "routes/assets.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/attachments/:attachmentId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/attachments/:attachmentId/content",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/board-api-keys",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/board-api-keys",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/board-api-keys/:keyId",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/board-claim/:token",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/board-claim/:token/claim",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/board/chat/stream",
+    "file": "routes/board-chat.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/bootstrap/claim",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cases/:caseId/handoffs",
+    "file": "routes/case-handoffs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:caseId/handoffs/:handoffId/cancel",
+    "file": "routes/case-handoffs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:caseId/handoffs/:handoffId/retry",
+    "file": "routes/case-handoffs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cases/:id",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/cases/:id",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:id/attachments",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/cases/:id/documents/:key",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cases/:id/documents/:key",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/cases/:id/documents/:key",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cases/:id/documents/:key/annotations",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:id/documents/:key/annotations",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cases/:id/documents/:key/annotations/:threadId",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/cases/:id/documents/:key/annotations/:threadId",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:id/documents/:key/annotations/:threadId/comments",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:id/documents/:key/lock",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cases/:id/documents/:key/revisions",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:id/documents/:key/revisions/:revisionId/restore",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:id/documents/:key/unlock",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cases/:id/events",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cases/:id/links",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/chat-endpoints/:endpointId",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/actions/:actionId/resolve",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/activity",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/conversations",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/conversations/:conversationId/publications",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/conversations/:conversationId/publications/:publicationId/status",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/deliveries/:deliveryId/replay",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/finish",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/app",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/github/configuration",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/chat-endpoints/:endpointId/github/configuration",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/chat-endpoints/:endpointId/github/draft",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/identity",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/identity/confirm",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/identity/start",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/people/lookup",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/github/personal-connections",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/chat-endpoints/:endpointId/github/progress",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/registration",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/registration/restart",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/github/repositories",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/chat-endpoints/:endpointId/github/repositories/access",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/repositories/refresh",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/github/reviews",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/github/reviews/:reviewId",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/setup",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/github/verify",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/photon/inspect",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/principals",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/chat-endpoints/:endpointId/principals/:principalId/link",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/principals/:principalId/link-intent",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/publications/:publicationId/replay",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/publications/:publicationId/resolve",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/resources",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/chat-endpoints/:endpointId/resources",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/setup",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/setup-secret",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/slack/install",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/slack/managed/authorize",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/slack/managed/provision",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/slack/registration",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/slack/resume",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/slack/test-message",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/test",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-endpoints/:endpointId/test-status",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-identity-links/confirm",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-identity-links/preview",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-identity-links/request-access",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-slack/managed/oauth/callback",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/chat-slack/oauth/callback",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cli-auth/challenges",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/cli-auth/challenges",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cli-auth/challenges/:id",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cli-auth/challenges/:id/approve",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cli-auth/challenges/:id/cancel",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cli-auth/me",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/cli-auth/revoke-current",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/cloud/stacks",
+    "file": "routes/cloud.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/accounting",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/accounting/events/:eventId/adjustments",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/accounting/events/:eventId/adjustments",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/accounting/health",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/accounting/inspect",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/accounting/invoices",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/accounting/invoices",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/accounting/invoices/:invoiceId",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/accounting/provider-costs/import",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/accounting/repair",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/accounting/retry",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/activity",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/activity",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/adapters/:type/auth-signal",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/adapters/:type/detect-model",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/adapters/:type/login-sessions",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/adapters/:type/login-sessions/:sessionId",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/adapters/:type/login-sessions/:sessionId/cancel",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/adapters/:type/login-sessions/active",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/adapters/:type/models",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/adapters/:type/test-environment",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agent-commentary",
+    "file": "routes/agent-commentary.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agent-commentary",
+    "file": "routes/agent-commentary.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agent-commentary/:id",
+    "file": "routes/agent-commentary.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agent-configurations",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agent-hires",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agents",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/agents/:agentId/avatar",
+    "file": "routes/agent-profile-avatar.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/agents/:agentId/dot-binding",
+    "file": "routes/dot-runner.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agents/:agentId/dot-binding",
+    "file": "routes/dot-runner.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/dot-binding",
+    "file": "routes/dot-runner.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/dot-binding/event-test",
+    "file": "routes/dot-runner.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding/recover",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding/retry",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding/routine",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding/stop",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/grok-binding/verify",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding/attest-detector-cleanup",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding/attest-stop",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding/qualification",
+    "file": "routes/muse-qualification.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding/qualification",
+    "file": "routes/muse-qualification.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding/qualification",
+    "file": "routes/muse-qualification.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding/revoke",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/:agentId/muse-binding/verify",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connection-pools",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/ai-connection-pools",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/ai-connection-pools/:poolId",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connection-pools/:poolId/inspection",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connections",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/ai-connections",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connections/:connectionId/active-runs",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connections/:connectionId/identity",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connections/:connectionId/usage",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/ai-connections/default",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/ai-connections/local",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/ai-connections/local/attempts",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/ai-connections/local/attempts/:sessionId",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/ai-connections/local/attempts/:sessionId/code",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/ai-connections/local/check",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connections/login/:sessionId",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/ai-connections/login/:sessionId/setup",
+    "file": "routes/ai-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/approvals",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/approvals",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/archive",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/artifacts",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/assets/images",
+    "file": "routes/assets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/attention",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/attention/history",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/attention/summary",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/attention/tasks",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/audit/agent-actions",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/audit/agent-actions.csv",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/branding",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/browser-use-cloud/grants/:grantId/profiles",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/browser-use-cloud/grants/:grantId/settings",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/browser-use-cloud/grants/:grantId/settings",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/budget-incidents/:incidentId/resolve",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/budgets",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/budgets/overview",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/budgets/policies",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/built-in-agents",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/built-in-agents/:key/provision",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/built-in-agents/:key/reconcile",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/built-in-agents/:key/reset",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/built-in-agents/:key/routines/:routineKey/disable",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/built-in-agents/:key/routines/:routineKey/enable",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/built-in-agents/:key/routines/:routineKey/run",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/built-in-agents/:key/status",
+    "file": "routes/built-in-agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/case-handoffs",
+    "file": "routes/case-handoffs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/cases",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/cases",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/cases/types",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/chat-endpoints",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/chat-endpoints",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/chat-slack/manager-grants/:grantId",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/chat-slack/setup-options",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/chats",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/chats/:agentRef",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/chats/:agentRef",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/claude-oauth-token-status",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/cost-events",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/by-agent",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/by-agent-model",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/by-biller",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/by-project",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/by-provider",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/by-user",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/data-quality",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/finance-by-biller",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/finance-by-kind",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/finance-events",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/finance-summary",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/quota-windows",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/costs/retry-accounting",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/subscriptions",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/costs/subscriptions/:subscriptionId",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/costs/subscriptions/:subscriptionId/link",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/costs/subscriptions/refresh",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/summary",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/costs/window-spend",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/dashboard",
+    "file": "routes/dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-archive-proposals",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-bundles",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-model",
+    "file": "routes/decision-models.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/decision-model",
+    "file": "routes/decision-models.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-model/availability",
+    "file": "routes/decision-models.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-model/history",
+    "file": "routes/decision-models.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-model/test",
+    "file": "routes/decision-models.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-queue-seed-rules",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-queues",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-queues",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/decision-queues/:key",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-queues/:key/items",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-queues/:key/items",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/decision-queues/:key/items/:sourceKind/:sourceId",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/decision-retention/:sourceKind/:sourceId",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-retention/:sourceKind/:sourceId/archive",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-retention/:sourceKind/:sourceId/revive",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-training",
+    "file": "routes/decision-training.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-training",
+    "file": "routes/decision-training.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-training/export.jsonl",
+    "file": "routes/decision-training.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decision-training/preview",
+    "file": "routes/decision-training.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decision-triage/:sourceKind/:sourceId",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/decision-triage/:sourceKind/:sourceId",
+    "file": "routes/decision-queues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decisions",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/decisions",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/decisions/stats",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/dot-invitations",
+    "file": "routes/dot-runner.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/dot-invitations",
+    "file": "routes/dot-runner.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/email/connections",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/email/connections",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/email/connections/:connectionId/check-address",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/email/connections/:connectionId/inspect",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/email/deliveries/:publicationId",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/email/deliveries/:publicationId/resolve",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/email/inboxes",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/email/inboxes",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/email/inspect",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/email/send",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/email/tasks/:issueId",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/environments",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/environments",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/environments/capabilities",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/environments/probe-config",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/execution-workspaces",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/export",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/export/fidelity",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/exports",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/exports/preview",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/fast-response",
+    "file": "routes/fast-responses.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/fast-response",
+    "file": "routes/fast-responses.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/fast-response/availability",
+    "file": "routes/fast-responses.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/fast-response/history",
+    "file": "routes/fast-responses.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/fast-response/models",
+    "file": "routes/fast-responses.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/fast-response/test",
+    "file": "routes/fast-responses.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/feedback-traces",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/finance-events",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/folders",
+    "file": "routes/folders.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/folders",
+    "file": "routes/folders.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/folders/:folderId",
+    "file": "routes/folders.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/folders/:folderId",
+    "file": "routes/folders.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/folders/:folderId/move",
+    "file": "routes/folders.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/folders/ensure-my",
+    "file": "routes/folders.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/folders/items/move",
+    "file": "routes/folders.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/goals",
+    "file": "routes/goals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/goals",
+    "file": "routes/goals.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/grok-invitations",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/grok-invitations",
+    "file": "routes/grok-bot.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/heartbeat-runs",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/imports",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/imports/apply",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/imports/preview",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/inbox-dismissals",
+    "file": "routes/inbox-dismissals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/inbox-dismissals",
+    "file": "routes/inbox-dismissals.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/inbox-dismissals/:itemKey",
+    "file": "routes/inbox-dismissals.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/inbox/mine",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/invites",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/invites",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/issues",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/issues",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/issues/:issueId/attachments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/issues/count",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/issues/external-object-summaries",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/issues/summaries",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/join-requests",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/join-requests/:requestId/approve",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/join-requests/:requestId/reject",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/labels",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/labels",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/live-runs",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/logo",
+    "file": "routes/assets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/managed-agent-profiles",
+    "file": "routes/managed-agent-profiles.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/managed-agent-profiles",
+    "file": "routes/managed-agent-profiles.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/me/user-secrets",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/me/user-secrets",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/me/user-secrets/:secretId",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/me/user-secrets/:secretId",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/me/user-secrets/:secretId/rotate",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/members",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/members/:memberId",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/members/:memberId/archive",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/members/:memberId/permissions",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/members/:memberId/role-and-grants",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/muse-invitations",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/muse-invitations",
+    "file": "routes/muse.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/observability",
+    "file": "routes/agent-observability.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/observability",
+    "file": "routes/agent-observability.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/observability",
+    "file": "routes/agent-observability.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/observability",
+    "file": "routes/agent-observability.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/observability/test",
+    "file": "routes/agent-observability.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/onboarding-seed",
+    "file": "routes/onboarding-seed.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/openclaw/invite-prompt",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/org",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/org.png",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/org.svg",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/primary-agent/me",
+    "file": "routes/primary-agent.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/primary-agent/me",
+    "file": "routes/primary-agent.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/primary-agent/me",
+    "file": "routes/primary-agent.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/project-repositories",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/projects",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/projects",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/prompt-injection-prevention",
+    "file": "routes/prompt-injection-prevention.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/prompt-injection-prevention",
+    "file": "routes/prompt-injection-prevention.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/prompt-injection-prevention/models",
+    "file": "routes/prompt-injection-prevention.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/prompt-injection-prevention/test",
+    "file": "routes/prompt-injection-prevention.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/provider-traces",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/recovery-observability",
+    "file": "routes/dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/remote-agent-profiles",
+    "file": "routes/remote-agent-profiles.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/remote-agent-profiles",
+    "file": "routes/remote-agent-profiles.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/resource-memberships/me",
+    "file": "routes/resource-memberships.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/resource-memberships/me/agents/:agentId",
+    "file": "routes/resource-memberships.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/resource-memberships/me/documents/:documentId",
+    "file": "routes/resource-memberships.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/resource-memberships/me/projects/:projectId",
+    "file": "routes/resource-memberships.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/routines",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/routines",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/search",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/search/extract",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/secret-proposals",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/secret-proposals/:id/approve",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/secret-proposals/:id/reject",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/secret-provider-configs",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/secret-provider-configs",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/secret-provider-configs/discovery/preview",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/secret-providers",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/secret-providers/health",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/secrets",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/secrets",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/secrets/catalog",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/secrets/remote-import",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/secrets/remote-import/preview",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/setup-token-login-sessions",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/setup-token-login-sessions/:sessionId",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/setup-token-login-sessions/:sessionId/cancel",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/setup-token-login-sessions/:sessionId/code",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/setup-token-login-sessions/:sessionId/completion",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/setup-token-login-sessions/:sessionId/prompt",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/setup-token-login-sessions/active",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/sidebar-badges",
+    "file": "routes/sidebar-badges.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/sidebar-preferences/me",
+    "file": "routes/sidebar-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/sidebar-preferences/me",
+    "file": "routes/sidebar-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skill-policy",
+    "file": "routes/company-skill-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skill-policy",
+    "file": "routes/company-skill-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/skill-policy",
+    "file": "routes/company-skill-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skill-policy/evaluate",
+    "file": "routes/company-skill-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skill-sources",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skill-sources",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skill-sources/:sourceId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skill-sources/:sourceId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/skill-sources/:sourceId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skill-sources/:sourceId/branches",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skill-sources/:sourceId/refresh",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/skill-sources/:sourceId/settings",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skill-sources/adopt-project",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skill-sources/discover",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skill-sources/preview",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skill-sources/project-repositories",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skill-sources/repositories",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skill-test-run-templates",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skill-test-run-templates",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skill-test-run-templates/:templateId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/skill-test-run-templates/:templateId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skills/:skillId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/skills/:skillId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/audit",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/comments",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/comments",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skills/:skillId/comments/:commentId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/skills/:skillId/comments/:commentId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skills/:skillId/files",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/files",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/skills/:skillId/files",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/fork",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/fork-precheck",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/install-update",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/rename",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/reset",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skills/:skillId/star",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/star",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/test-inputs",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/test-inputs",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skills/:skillId/test-inputs/:inputId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/skills/:skillId/test-inputs/:inputId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/test-runs",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/test-runs",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/skills/:skillId/test-runs/:runId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/test-runs/:runId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/test-runs/:runId/cancel",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/update-diff",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/update-status",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/versions",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/:skillId/versions",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/:skillId/versions/:versionId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/browse-project",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/skills/categories",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/import",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/install-catalog",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/skills/scan-projects",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/slack",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/slack/endpoints/:endpointId/capabilities",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/slack/endpoints/:endpointId/search",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/slack/endpoints/:endpointId/search",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/slack/endpoints/:endpointId/search",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/slack/endpoints/:endpointId/search/connect",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/slack/tasks/:issueId/tools",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/install-fixtures",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/smoke-lab/oauth/authorize",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/oauth/authorize",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/oauth/revoke",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/oauth/token",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/smoke-lab/oauth/userinfo",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/reset",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/smoke-lab/runs",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/runs",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/smoke-lab/runs/:runId",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/smoke-lab/runs/:runId",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/runs/:runId/steps",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/smoke-lab/services",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/services/start",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/smoke-lab/services/stop",
+    "file": "routes/smoke-lab.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/status-cards",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/status-cards",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/summary-slots/:scopeKind/:slotKey",
+    "file": "routes/summary-slots.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/summary-slots/:scopeKind/:slotKey",
+    "file": "routes/summary-slots.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/summary-slots/:scopeKind/:slotKey/generate",
+    "file": "routes/summary-slots.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/summary-slots/:scopeKind/:slotKey/revisions",
+    "file": "routes/summary-slots.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/teams/catalog/:catalogId/install",
+    "file": "routes/teams-catalog.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/teams/catalog/:catalogId/preview",
+    "file": "routes/teams-catalog.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/teams/catalog/installed",
+    "file": "routes/teams-catalog.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/timeline",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/action-requests",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/action-requests/:actionRequestId/trust-rule",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/applications",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/applications",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/apps/:connectionId/finalize-oauth-access",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/apps/:connectionId/finish",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/apps/:galleryKey/preflight",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/apps/attention",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/apps/connect",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/connections",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/connections",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/connections/:connectionId/start-authorization",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/examples",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/examples/:id/install",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/examples/:id/smoke",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/gallery",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/gateways",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/gateways",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/mcp/import-json",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/policies",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/policies",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/tools/policies/:policyId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/tools/policies/:policyId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/policies/:policyId/duplicate",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/policies/reorder",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/policy/test",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/profiles",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/profiles",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/profiles/:profileId/bind",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/profiles/:profileId/unbind",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/profiles/effective/agents/:agentId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/runs/:runId/decisions",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/runtime-health",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/runtime-slots",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/runtime-slots/:id/restart",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/runtime-slots/:id/stop",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/stdio-templates",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/stdio-templates",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/stdio-templates/:templateId/disable",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/trust-rules",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tools/trust-rules/:policyId/revoke",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/user-directory",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/user-secret-definitions",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/user-secret-definitions",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/user-secret-definitions/:definitionId",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/user-secret-definitions/:definitionId",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/user-secret-definitions/:definitionId/coverage",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/users/:userId/inbox-agent-policy",
+    "file": "routes/inbox-agent-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/users/:userId/inbox-agent-policy",
+    "file": "routes/inbox-agent-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/users/:userSlug/profile",
+    "file": "routes/user-profiles.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/users/me/inbox-agent-policy",
+    "file": "routes/inbox-agent-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/users/me/inbox-agent-policy",
+    "file": "routes/inbox-agent-policy.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-callbacks/:endpointId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/voice-callbacks/:endpointId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-history/:endpointId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-phone/:endpointId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/voice-phone/:endpointId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/voice-phone/:endpointId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-phone/:endpointId/history",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-phone/:endpointId/incoming",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/voice-phone/:endpointId/incoming/:callId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/voice-sessions",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/voice-sessions",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-sessions/:sessionId",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/voice-sessions/:sessionId/end",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-sessions/:sessionId/notification",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/voice-sessions/:sessionId/report",
+    "file": "routes/voice-sessions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/workflows",
+    "file": "routes/workflows.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/workflows",
+    "file": "routes/workflows.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/workspace-overview",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/:companyId/workspace-preferences/me",
+    "file": "routes/workspace-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/:companyId/workspace-preferences/me",
+    "file": "routes/workspace-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/import",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/companies/import",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/import/jobs/:jobId",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/import/preview",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/import/transfers",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/import/transfers/:transferId",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/import/transfers/:transferId/apply",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/companies/import/transfers/:transferId/parts/:partIndex",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/import/transfers/:transferId/preview",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/issues",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/stats",
+    "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/connection-intents/:interactionId/complete",
+    "file": "routes/connection-intents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/connection-intents/:interactionId/decline",
+    "file": "routes/connection-intents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/connection-intents/:interactionId/phase",
+    "file": "routes/connection-intents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/connection-intents/:interactionId/setup-options",
+    "file": "routes/connection-intents.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/decision-training/:id",
+    "file": "routes/decision-training.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/decision-training/:id",
+    "file": "routes/decision-training.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/decision-training/:id",
+    "file": "routes/decision-training.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/decisions/:id",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/decisions/:id/cancel",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/decisions/:id/decide",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/decisions/:id/dismiss",
+    "file": "routes/decisions.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/dot-mcp",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/dot-mcp/requests/:id",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/dot-mcp/requests/:id/dot-pairing",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/dot-mcp/requests/:id/dot-pairing/preview",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/email/inboxes/:endpointId/control",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/email/inboxes/:endpointId/reconnect",
+    "file": "routes/email.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/environment-custom-image-setup-sessions/:sessionId",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/environment-custom-image-setup-sessions/:sessionId/cancel",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/environment-custom-image-setup-sessions/:sessionId/finish",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/environment-custom-image-setup-sessions/:sessionId/terminal-session-token",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/environment-leases/:leaseId",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/environments/:environmentId/custom-image-setup-sessions",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/environments/:environmentId/custom-image-template",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/environments/:environmentId/custom-image-template",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/environments/:environmentId/custom-image-template/relink",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/environments/:environmentId/custom-image-template/rollback",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/environments/:id",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/environments/:id",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/environments/:id",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/environments/:id/delete-blast-radius",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/environments/:id/leases",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/environments/:id/probe",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/environments/:id/secret-refs",
+    "file": "routes/environments.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/execution-workspaces/:id",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/execution-workspaces/:id",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/execution-workspaces/:id/close-readiness",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/execution-workspaces/:id/login-handoff",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/execution-workspaces/:id/reconcile-branch",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/execution-workspaces/:id/runtime-commands/:action",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/execution-workspaces/:id/runtime-services/:action",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/execution-workspaces/:id/workspace-operations",
+    "file": "routes/execution-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/feedback-traces/:traceId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/feedback-traces/:traceId/bundle",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/goals/:id",
+    "file": "routes/goals.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/goals/:id",
+    "file": "routes/goals.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/goals/:id",
+    "file": "routes/goals.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/health",
+    "file": "routes/health.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/health/dev-server/restart",
+    "file": "routes/health.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/heartbeat-runs/:runId",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/heartbeat-runs/:runId/cancel",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/heartbeat-runs/:runId/events",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/heartbeat-runs/:runId/issues",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/heartbeat-runs/:runId/log",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/heartbeat-runs/:runId/provider-trace",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/heartbeat-runs/:runId/provider-trace",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/heartbeat-runs/:runId/provider-trace/download",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/heartbeat-runs/:runId/provider-trace/frames/:frameId/reveal",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/heartbeat-runs/:runId/provider-trace/reproject-workspace-diffs",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/heartbeat-runs/:runId/runtime-requests/:requestId/resolve",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/heartbeat-runs/:runId/watchdog-decisions",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/heartbeat-runs/:runId/workspace-operations",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/instance/database-backups",
+    "file": "routes/instance-database-backups.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/instance/ephemeral-enrollment/prepare",
+    "file": "routes/ephemeral-enrollment.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/instance/lifecycle",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/instance/lifecycle/unarchive-primary",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/instance/scheduler-heartbeats",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/instance/settings",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/instance/settings",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/instance/settings/experimental",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/instance/settings/experimental",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/instance/settings/general",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/instance/settings/general",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/instance/task-drain",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/instance/task-drain",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/instance/task-drain",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/invites/:inviteId/revoke",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/invites/:token",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/invites/:token",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/invites/:token/accept",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/invites/:token/logo",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/invites/:token/onboarding",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/invites/:token/onboarding.txt",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/invites/:token/skills/:skillName",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/invites/:token/skills/index",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/invites/:token/test-resolution",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/issues/:id",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/accepted-plan-decompositions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/accepted-plan-decompositions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/access-grants",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/access-grants",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/access-grants/:grantId/revoke",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/activity",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/admin/force-release",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/approvals",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/approvals",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id/approvals/:approvalId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/attachments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/chat-handoffs",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/checkout",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/children",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/comments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/comments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id/comments/:commentId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/comments/:commentId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/context-usage",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/context/compact",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/cost-summary",
+    "file": "routes/costs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/decision-receipts",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/diagnostics/blockers",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/diagnostics/subtree",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/diagnostics/wakes",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/documents",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id/documents/:key",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/documents/:key",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/issues/:id/documents/:key",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/documents/:key/annotations",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/documents/:key/annotations",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/documents/:key/annotations/:threadId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/issues/:id/documents/:key/annotations/:threadId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/documents/:key/annotations/:threadId/comments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/documents/:key/lock",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/documents/:key/revisions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/documents/:key/revisions/:revisionId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/documents/:key/revisions/:revisionId/restore",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/documents/:key/unlock",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/external-object-summary",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/external-objects",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/external-objects/refresh",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/feedback-traces",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/feedback-votes",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/feedback-votes",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/heartbeat-context",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id/inbox-archive",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/inbox-archive",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/interactions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/accept",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/cancel",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/dismiss",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/reject",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/resolve-from-comment",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/respond",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/skip",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/verdicts",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/interactions/:interactionId/withdraw",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/low-trust/promotions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/monitor/check-now",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/pending-questions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/privacy-constraints",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/queued-comments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id/queued-comments/:commentId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/issues/:id/queued-comments/:commentId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/queued-comments/:commentId/steer",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/queued-comments/interrupt",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/issues/:id/queued-comments/order",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id/read",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/read",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/recent-comments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/recovery-actions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/recovery-actions/confirm-controller-stopped",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/recovery-actions/confirm-owner-gone",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/recovery-actions/reconstruct-workspace",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/recovery-actions/recover-workspace",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/recovery-actions/resolve",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/recovery-actions/resume-workspace-finalization",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/recovery-actions/retry-workspace-export",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/release",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/retry",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/runner-goal",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/runner-goal/actions",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/runs",
+    "file": "routes/activity.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/scheduled-retry/retry-now",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/stalled-review-decision",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/issues/:id/title",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/tree-control/preview",
+    "file": "routes/issue-tree-control.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/tree-control/state",
+    "file": "routes/issue-tree-control.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/tree-holds",
+    "file": "routes/issue-tree-control.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/tree-holds",
+    "file": "routes/issue-tree-control.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/tree-holds/:holdId",
+    "file": "routes/issue-tree-control.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/tree-holds/:holdId/release",
+    "file": "routes/issue-tree-control.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/issues/:id/watchdog",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/watchdog",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/issues/:id/watchdog",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/work-products",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/work-products",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/work-products/:workProductId/review-document",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/workspace",
+    "file": "routes/task-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/issues/:id/workspace",
+    "file": "routes/task-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/workspace/repositories",
+    "file": "routes/task-workspaces.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/active-run",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/browsers",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/issues/:issueId/browsers",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:issueId/browsers/:browserId/control",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:issueId/browsers/:browserId/presence",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/browsers/:browserId/viewer",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:issueId/browsers/:browserId/viewport",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:issueId/browsers/:browserId/viewport/release",
+    "file": "routes/browser-use.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/cases",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/chat-binding",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/execution",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:issueId/file-resources/availability",
+    "file": "routes/file-resources.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/file-resources/content",
+    "file": "routes/file-resources.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/file-resources/list",
+    "file": "routes/file-resources.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/file-resources/resolve",
+    "file": "routes/file-resources.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/live-runs",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/join-requests/:requestId/claim-api-key",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/labels/:labelId",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/llms/agent-configuration.txt",
+    "file": "routes/llms.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/llms/agent-configuration/:adapterType.txt",
+    "file": "routes/llms.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/llms/agent-icons.txt",
+    "file": "routes/llms.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/connections",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/mcp/connections/:id",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/device",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/device/consent",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/project-tools",
+    "file": "routes/project-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/requests/:id",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/requests/:id/consent",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/requests/:id/dot-pairing",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/requests/:id/dot-pairing/preview",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/setup",
+    "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/openapi.json",
+    "file": "routes/openapi.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/plugins/:pluginId",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/actions/:key",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/plugins/:pluginId/api",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/bridge/action",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/bridge/data",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/bridge/stream/:channel",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/companies/:companyId/local-folders",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/plugins/:pluginId/companies/:companyId/local-folders/:folderKey",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/companies/:companyId/local-folders/:folderKey/status",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/companies/:companyId/local-folders/:folderKey/validate",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/config",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/config",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/config/test",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/dashboard",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/data/:key",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/disable",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/enable",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/health",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/jobs",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/jobs/:jobId/runs",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/jobs/:jobId/trigger",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/:pluginId/logs",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/upgrade",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/:pluginId/webhooks/:endpointKey",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/examples",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/install",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/tools",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/plugins/tools/execute",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/plugins/ui-contributions",
+    "file": "routes/plugins.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/projects/:id",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/projects/:id",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/projects/:id",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/projects/:id/access-members",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/projects/:id/access-members",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/projects/:id/access-members/:memberId",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/projects/:id/external-object-summary",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/projects/:id/git-authorization",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/projects/:id/git-authorization",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/projects/:id/repositories",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/projects/:id/workspaces",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/projects/:id/workspaces",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/projects/:id/workspaces/:workspaceId",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/projects/:id/workspaces/:workspaceId",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/projects/:id/workspaces/:workspaceId/runtime-commands/:action",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/projects/:id/workspaces/:workspaceId/runtime-services/:action",
+    "file": "routes/projects.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/routine-triggers/:id",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/routine-triggers/:id",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routine-triggers/:id/rotate-secret",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routine-triggers/public/:publicId/fire",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/routines/:id",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/routines/:id",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/routines/:id/description/annotations",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routines/:id/description/annotations",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/routines/:id/description/annotations/:threadId",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/routines/:id/description/annotations/:threadId",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routines/:id/description/annotations/:threadId/comments",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/routines/:id/revisions",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routines/:id/revisions/:revisionId/restore",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routines/:id/run",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/routines/:id/runs",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routines/:id/triggers",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/secret-provider-configs/:id",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/secret-provider-configs/:id",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/secret-provider-configs/:id",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/secret-provider-configs/:id/default",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/secret-provider-configs/:id/health",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/secrets/:id",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/secrets/:id",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/secrets/:id/access-events",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/secrets/:id/rotate",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/secrets/:id/usage",
+    "file": "routes/secrets.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/sidebar-preferences/me",
+    "file": "routes/sidebar-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/sidebar-preferences/me",
+    "file": "routes/sidebar-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/skills/:skillName",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/skills/available",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/skills/catalog",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/skills/catalog/:catalogId",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/skills/catalog/:catalogId/files",
+    "file": "routes/company-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/skills/index",
+    "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/slack/search",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/slack/search/callback",
+    "file": "routes/slack-tools.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/status-cards/:id",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/status-cards/:id",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/status-cards/:id",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/status-cards/:id/dry-run",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/status-cards/:id/query",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/status-cards/:id/recompile",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/status-cards/:id/refresh",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/status-cards/:id/summary",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/status-cards/:id/summary-revisions",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/status-cards/:id/updates",
+    "file": "routes/status-cards.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/teams/catalog",
+    "file": "routes/teams-catalog.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/teams/catalog/:catalogId",
+    "file": "routes/teams-catalog.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/teams/catalog/:catalogId/files",
+    "file": "routes/teams-catalog.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tool-applications/:applicationId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/tool-applications/:applicationId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tool-connections/:connectionId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/tool-connections/:connectionId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/activity",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/aggregator/apps",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/aggregator/apps/refresh",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/aggregator/apps/sync",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/tool-connections/:connectionId/aggregator/discovery",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/catalog",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/catalog/refresh",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/composio/apps",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/composio/apps/:toolkit/accounts",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/composio/apps/:toolkit/setup",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/composio/apps/refresh",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/composio/apps/sync",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/grants",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tool-connections/:connectionId/grants/:grantId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/grants/:grantId/delegations",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tool-connections/:connectionId/grants/:grantId/delegations/:delegationId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/tool-connections/:connectionId/grants/:grantId/members",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/grants/installations",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/health-check",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/installs",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/tool-connections/:connectionId/installs",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/profile-configuration",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/railway/ssh",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/reconnect",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/review-counts",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/test-agents",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/test-agents/:agentId/access",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/test-calls",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/test-calls/:actionRequestId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/usage",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/action-requests/:id/approve",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/action-requests/:id/decline",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-gateway/audit",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/gateway-tokens/:tokenId/revoke",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/tool-gateway/gateways/:gatewayId",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-gateway/gateways/:gatewayId/mcp",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/gateways/:gatewayId/mcp",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/gateways/:gatewayId/tokens",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-gateway/runtime-slots",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/runtime-slots/:slotId/restart",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/runtime-slots/:slotId/stop",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/sessions",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/sessions/:sessionId/revoke",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-gateway/tools",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/tools/call",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tool-profile-entries/:entryId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/tool-profile-entries/:entryId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/tool-profiles/:profileId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/tool-profiles/:profileId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-profiles/:profileId/duplicate",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-profiles/:profileId/entries",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-profiles/:profileId/new-tools",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-profiles/:profileId/new-tools/review",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tools/oauth/:connectionId/start",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tools/oauth/callback",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tools/oauth/client-metadata",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tools/oauth/cloud-connector/callback",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tools/oauth/cloud-connector/enrollment",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tools/oauth/cloud-connector/enrollment",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tools/oauth/cloud-connector/enrollment-callback",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tools/oauth/paperclip-id/callback",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tools/vercel-connect/callback",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/work-products/:id",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/work-products/:id",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "ALL",
+    "path": "/workflows/:id",
+    "file": "routes/workflows.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/workflows/:id",
+    "file": "routes/workflows.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/workflows/:id",
+    "file": "routes/workflows.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/workspace-operations/:operationId/log",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/workspace-preferences/me",
+    "file": "routes/workspace-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/workspace-preferences/me",
+    "file": "routes/workspace-preferences.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agent-avatars/:version/:palette/:file",
+    "file": "routes/agent-avatars.js",
+    "mount": "api-before-gate"
+  },
+  {
+    "method": "GET",
+    "path": "/",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "middleware/cloud-warm-standby.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "modules/external-agents/cloud-principal-http.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/_plugins/:pluginId/ui/*filePath",
+    "file": "routes/plugin-ui-static.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/.well-known/oauth-authorization-server",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/.well-known/oauth-authorization-server",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/.well-known/oauth-authorization-server/mcp/runner/oauth",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/.well-known/oauth-authorization-server/mcp/runner/oauth",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/.well-known/oauth-protected-resource",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/.well-known/oauth-protected-resource",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/.well-known/oauth-protected-resource/mcp/paperclip",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/.well-known/oauth-protected-resource/mcp/runner",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/*",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/api",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "ALL",
+    "path": "/api/auth/{*authPath}",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/get-session",
+    "file": "routes/auth.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/profile",
+    "file": "routes/auth.js",
+    "mount": "app"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/auth/profile",
+    "file": "routes/auth.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/chat-github/cloud/callback",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/chat-github/identity/callback",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/chat-github/manifest/callback",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/chat-webhooks/:publicId/:provider",
+    "file": "routes/chat-channels.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/chat-webhooks/agentmail/:publicId",
+    "file": "routes/email.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/api/customer-success/v1",
+    "file": "routes/customer-success.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/customer-success/v1/read",
+    "file": "routes/customer-success.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/customer-success/v1/run-authority",
+    "file": "routes/customer-success.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/api/health",
+    "file": "middleware/cloud-warm-standby.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/instance/connector-events/wake",
+    "file": "routes/connection-event-wake.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/liveness",
+    "file": "routes/liveness.js",
+    "mount": "app"
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/liveness",
+    "file": "routes/liveness.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/api/muse/v1",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/1/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/1/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/1/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/1/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/2/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/2/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/2/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/2/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/3/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/3/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/3/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/3/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/4/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/4/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/4/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/4/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/5/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/5/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/5/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/5/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/6/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/6/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/6/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/6/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/7/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/7/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/7/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/7/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/8/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/8/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/8/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/8/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/9/client.py",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/9/detector.sh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/9/instructions.md",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/assets/9/manifest.json",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/cleanup",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/commands",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/detector-cleanup",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/api/muse/v1/oauth",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/oauth/authorize",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/oauth/metadata",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/oauth/register",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/oauth/revoke",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/oauth/token",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/pair",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/queries",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/muse/v1/refresh",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/muse/v1/signal",
+    "file": "routes/muse.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/ready",
+    "file": "routes/ready.js",
+    "mount": "app"
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/ready",
+    "file": "routes/ready.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice-webhooks/:publicId/events",
+    "file": "routes/voice-sessions.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/voice-webhooks/:publicId/tools",
+    "file": "routes/voice-sessions.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/assets",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/index.html",
+    "file": "app.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/llms/agent-configuration.txt",
+    "file": "routes/llms.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/llms/agent-configuration/:adapterType.txt",
+    "file": "routes/llms.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/llms/agent-icons.txt",
+    "file": "routes/llms.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/files",
+    "file": "services/public-mcp/file-transfers.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/files/download",
+    "file": "services/public-mcp/file-transfers.js",
+    "mount": "app"
+  },
+  {
+    "method": "PUT",
+    "path": "/mcp/files/upload",
+    "file": "services/public-mcp/file-transfers.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/gateways/:gatewayPublicId",
+    "file": "routes/tool-gateway.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/gateways/:gatewayPublicId",
+    "file": "routes/tool-gateway.js",
+    "mount": "app"
+  },
+  {
+    "method": "ALL",
+    "path": "/mcp/native-runs/:runId",
+    "file": "routes/native-run-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/oauth",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/oauth/authorize",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/oauth/authorize",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/oauth/device_authorization",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/oauth/register",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/oauth/register",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/oauth/revoke",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/oauth/token",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/oauth/token",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "ALL",
+    "path": "/mcp/paperclip",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/paperclip",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "ALL",
+    "path": "/mcp/runner",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/runner",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/runner/files",
+    "file": "services/public-mcp/file-transfers.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/runner/files/download",
+    "file": "services/public-mcp/file-transfers.js",
+    "mount": "app"
+  },
+  {
+    "method": "PUT",
+    "path": "/mcp/runner/files/upload",
+    "file": "services/public-mcp/file-transfers.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/runner/oauth",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/runner/oauth/authorize",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/runner/oauth/authorize",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/runner/oauth/device_authorization",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/runner/oauth/register",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/runner/oauth/register",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/runner/oauth/revoke",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/runner/oauth/token",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "USE",
+    "path": "/mcp/runner/oauth/token",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/runtime-tools",
+    "file": "routes/connection-intents.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/mcp/runtime-tools",
+    "file": "routes/connection-intents.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/setup",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/mcp/setup.md",
+    "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/runtime-tools/connections/request",
+    "file": "routes/connection-intents.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/runtime-tools/connections/search",
+    "file": "routes/connection-intents.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/runtime-tools/github/credentials",
+    "file": "routes/connection-intents.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/api/companies/:companyId/events/ws",
+    "file": "realtime/live-events-ws.js",
+    "mount": "upgrade"
+  },
+  {
+    "method": "GET",
+    "path": "/api/environment-custom-image-setup-sessions/:setupSessionId/terminal/ws",
+    "file": "realtime/environment-custom-image-terminal-ws.js",
+    "mount": "upgrade"
+  },
+  {
+    "method": "GET",
+    "path": "/api/runner/v1/connect/:runId",
+    "file": "realtime/runner-prp-ws.js",
+    "mount": "upgrade"
+  }
+]

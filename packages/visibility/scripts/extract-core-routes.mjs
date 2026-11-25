@@ -1,0 +1,568 @@
+#!/usr/bin/env node
+// Prints every route the core serves, as the sorted JSON array that
+// tests/fixtures/core-routes-<core version>.json holds: one entry per method and path,
+// `{ "method": "GET", "path": "/companies/:companyId/attention/history", "file": "routes/attention.js", "mount": "api" }`.
+// tests/core-routes.spec.ts fails when that fixture does not match the pinned core, when a route has
+// no class in tests/fixtures/core-route-classes-<core version>.json, or when a class names no route.
+//
+// `mount` says where the route is served, and so how to read `path`:
+// - "api": on the core's API router (app.js `const api = Router()`, mounted at /api) after
+//   boardMutationGuard, where the visibility route gate is mounted; `path` is relative to /api, as in
+//   ROUTE_GATE_PATHS (docker/core-patches/patches.mjs).
+// - "api-before-gate": on the API router before the gate (only agent avatars); relative to /api.
+// - "app": on the Express app itself, outside the API router and so outside the gate (webhooks,
+//   the public MCP endpoint and its OAuth, worker transports, auth, static files); `path` is absolute.
+// - "upgrade": a WebSocket upgrade the HTTP server answers outside Express; `path` is absolute.
+// The method is upper case: GET, POST, PUT, PATCH, DELETE, HEAD, ALL (every method), USE (a
+// middleware or sub-application on a path prefix: it may answer any method under it; a USE without
+// a path of its own is listed at its router's mount path). An Express GET route answers HEAD too.
+//
+// How: app.js is read for every router it mounts (api.use, app.use and the two routers it builds,
+// publicMcpIngress and staticUi), each mounted factory function is found in its file, and every
+// `router.<verb>(` and `router[<verb>](` inside it is read; a path is resolved when it is a string, a
+// template, an array or a `+` of those, or a constant declared in the factory, its file, or a module
+// it imports (relative modules and @paperclipai/shared, read from packages/shared/src as the server
+// loads it). A registration whose path cannot be resolved must be listed in DYNAMIC_ROUTES below, by
+// file, line and call; one that is in neither fails the script, as does an entry that matches
+// nothing, a route file with a registration outside every mounted factory, a WebSocket upgrade
+// handler not listed in UPGRADES, and an app.js that no longer mounts its routers as read here.
+// Anything else app.js itself registers or mounts (an inline handler, a static file server, a
+// middleware not in APP_MIDDLEWARE) is listed as a route of app.js, so it is classified too.
+//
+// At a core bump, unpack the new core (version as in ARG KYOUBE_CORE_VERSION) and run it:
+//
+//   mkdir -p /tmp/core-<version> && docker run --rm --entrypoint tar ghcr.io/paperclipai/paperclip:<version> \
+//     -C /app -cf - server/dist packages/shared/src | tar -xf - -C /tmp/core-<version>
+//   node packages/visibility/scripts/extract-core-routes.mjs /tmp/core-<version>/server/dist \
+//     > packages/visibility/tests/fixtures/core-routes-<version>.json
+//
+// then diff it against the old fixture and classify what was added, removed or changed
+// (docs/upgrading.md, "Upgrading the core"). No network, no dependencies beyond Node.
+
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+/**
+ * Registrations whose path is computed at run time, by file, line and the call's start as it
+ * reads in the file; `routes` are the full routes they serve (mount and path as in the output).
+ * Each was read by hand in core 2026.1117.0. A changed line or call fails the script, so each is
+ * read again at a bump.
+ */
+export const DYNAMIC_ROUTES = [
+  // routes/issues.js: `for (const method of ["get", "post"]) router[method]("/companies/:companyId/chats/:agentRef", …)`.
+  { file: "routes/issues.js", line: 14197, call: 'router[method]("/companies/:companyId/chats/:agentRef",', routes: [["GET", "/companies/:companyId/chats/:agentRef", "api"], ["POST", "/companies/:companyId/chats/:agentRef", "api"]] },
+  // routes/tool-access.js: OAUTH_CLIENT_ID_METADATA_DOCUMENT_PATH ("/api/tools/oauth/client-metadata",
+  // services/tool-access/oauth/client-metadata.js:8) with its /api removed, on the API router.
+  { file: "routes/tool-access.js", line: 730, call: 'router.get(OAUTH_CLIENT_ID_METADATA_DOCUMENT_PATH.replace(/^\\/api/, ""),', routes: [["GET", "/tools/oauth/client-metadata", "api"]] },
+  // routes/muse.js: `for (const route of MUSE_PUBLIC_ROUTES)`, GET or POST by route.method, every path of
+  // MUSE_PUBLIC_ROUTES (packages/shared/src/muse-protocol.ts), read from there.
+  { file: "routes/muse.js", line: 139, call: "router.get(route.path,", routes: "MUSE_PUBLIC_ROUTES:GET" },
+  { file: "routes/muse.js", line: 141, call: "router.post(route.path,", routes: "MUSE_PUBLIC_ROUTES:POST" },
+  // routes/public-mcp.js publicMcpIngressRoutes, mounted twice in app.js (publicMcpIngress): with the
+  // personal OAuth (resource origin + PUBLIC_MCP_PATH, "/mcp/paperclip": endpoint "/mcp/paperclip",
+  // oauthPath "/mcp/oauth", metadataPath "/.well-known/oauth-authorization-server") and with the Dot
+  // runner's (resource origin + "/mcp/runner": endpoint "/mcp/runner", oauthPath "/mcp/runner/oauth",
+  // metadataPath "/.well-known/oauth-authorization-server/mcp/runner/oauth"); public-mcp.js:51-58.
+  { file: "routes/public-mcp.js", line: 76, call: "router.use([oauthPath, endpoint],", routes: [["USE", "/mcp/oauth", "app"], ["USE", "/mcp/paperclip", "app"], ["USE", "/mcp/runner/oauth", "app"], ["USE", "/mcp/runner", "app"]] },
+  { file: "routes/public-mcp.js", line: 81, call: 'router.use(["/.well-known/oauth-protected-resource", metadataPath, endpoint, oauthPath + "/register", oauthPath + "/authorize", oauthPath + "/token"],', routes: [["USE", "/.well-known/oauth-protected-resource", "app"], ["USE", "/.well-known/oauth-authorization-server", "app"], ["USE", "/.well-known/oauth-authorization-server/mcp/runner/oauth", "app"], ["USE", "/mcp/paperclip", "app"], ["USE", "/mcp/runner", "app"], ["USE", "/mcp/oauth/register", "app"], ["USE", "/mcp/oauth/authorize", "app"], ["USE", "/mcp/oauth/token", "app"], ["USE", "/mcp/runner/oauth/register", "app"], ["USE", "/mcp/runner/oauth/authorize", "app"], ["USE", "/mcp/runner/oauth/token", "app"]] },
+  // The discovery documents (services/public-mcp/discovery.js mcpDiscoveryDocuments): personal profile
+  // /.well-known/oauth-protected-resource, …/mcp/paperclip and /.well-known/oauth-authorization-server;
+  // Dot profile /.well-known/oauth-protected-resource/mcp/runner and
+  // /.well-known/oauth-authorization-server/mcp/runner/oauth.
+  { file: "routes/public-mcp.js", line: 87, call: "router.get(entry.path,", routes: [["GET", "/.well-known/oauth-protected-resource", "app"], ["GET", "/.well-known/oauth-protected-resource/mcp/paperclip", "app"], ["GET", "/.well-known/oauth-authorization-server", "app"], ["GET", "/.well-known/oauth-protected-resource/mcp/runner", "app"], ["GET", "/.well-known/oauth-authorization-server/mcp/runner/oauth", "app"]] },
+  { file: "routes/public-mcp.js", line: 88, call: "router.use(oauthPath,", routes: [["USE", "/mcp/oauth", "app"], ["USE", "/mcp/runner/oauth", "app"]] },
+  { file: "routes/public-mcp.js", line: 89, call: 'router.post(oauthPath + "/register",', routes: [["POST", "/mcp/oauth/register", "app"], ["POST", "/mcp/runner/oauth/register", "app"]] },
+  { file: "routes/public-mcp.js", line: 90, call: 'router.post(oauthPath + "/device_authorization",', routes: [["POST", "/mcp/oauth/device_authorization", "app"], ["POST", "/mcp/runner/oauth/device_authorization", "app"]] },
+  { file: "routes/public-mcp.js", line: 91, call: 'router.get(oauthPath + "/authorize",', routes: [["GET", "/mcp/oauth/authorize", "app"], ["GET", "/mcp/runner/oauth/authorize", "app"]] },
+  { file: "routes/public-mcp.js", line: 92, call: 'router.post(oauthPath + "/token",', routes: [["POST", "/mcp/oauth/token", "app"], ["POST", "/mcp/runner/oauth/token", "app"]] },
+  { file: "routes/public-mcp.js", line: 93, call: 'router.post(oauthPath + "/revoke",', routes: [["POST", "/mcp/oauth/revoke", "app"], ["POST", "/mcp/runner/oauth/revoke", "app"]] },
+  { file: "routes/public-mcp.js", line: 99, call: "router.all(endpoint,", routes: [["ALL", "/mcp/paperclip", "app"], ["ALL", "/mcp/runner", "app"]] },
+  // services/public-mcp/file-transfers.js createPublicMcpTransfers, `prefix = options.pathPrefix ?? "/mcp/files"`:
+  // mounted twice in app.js, as `transfers` (no pathPrefix) and `grokTransfers` (pathPrefix "/mcp/runner/files").
+  { file: "services/public-mcp/file-transfers.js", line: 164, call: "router.use(prefix,", routes: [["USE", "/mcp/files", "app"], ["USE", "/mcp/runner/files", "app"]] },
+  { file: "services/public-mcp/file-transfers.js", line: 171, call: 'router.put(prefix + "/upload",', routes: [["PUT", "/mcp/files/upload", "app"], ["PUT", "/mcp/runner/files/upload", "app"]] },
+  { file: "services/public-mcp/file-transfers.js", line: 225, call: 'router.get(prefix + "/download",', routes: [["GET", "/mcp/files/download", "app"], ["GET", "/mcp/runner/files/download", "app"]] },
+  { file: "services/public-mcp/file-transfers.js", line: 234, call: "router.use(prefix,", routes: [["USE", "/mcp/files", "app"], ["USE", "/mcp/runner/files", "app"]] },
+];
+
+/**
+ * WebSocket upgrades the HTTP server answers outside Express (`server.on("upgrade", …)`), by file,
+ * with the path each accepts. The plugin API socket (realtime/plugin-api-ws.js) hands its request to
+ * the Express app, so it is served by USE /plugins/:pluginId/api and not listed here.
+ */
+export const UPGRADES = {
+  "realtime/live-events-ws.js": [["/api/companies/:companyId/events/ws"]],
+  "realtime/runner-prp-ws.js": [["/api/runner/v1/connect/:runId"]],
+  "realtime/environment-custom-image-terminal-ws.js": [["/api/environment-custom-image-setup-sessions/:setupSessionId/terminal/ws"]],
+  "realtime/plugin-api-ws.js": [],
+};
+
+/**
+ * What app.js passes to `.use` that is not a router of routes: middleware that only passes the
+ * request on (parsers, logging, guards, the actor), by the start of the expression. Anything else
+ * app.js mounts must be a route factory the script can read, or it fails.
+ */
+export const APP_MIDDLEWARE = [
+  "databaseOperationMiddleware", "idleAdmissionMiddleware", "express.json(", "createChatWebhookDiagnostics(", "chatWebhookBodyParser",
+  "dotPrincipalHttp.bodyParser", "apiCompression(", "httpLogger", "privateHostnameGuard(", "cloudRuntimeIdentityMiddleware(", "actorMiddleware(",
+  "cloudControlMiddleware(", "skillAccessRequestContext", "boardMutationGuard(", "errorHandler", "staticUiCompression(",
+];
+
+/** Objects app.js builds whose `.router` it mounts, when the builder is not itself the factory. */
+export const ROUTER_FACTORIES = { createDotPrincipalHttp: { file: "modules/external-agents/cloud-principal-http.js", factory: "dotPrincipalControlRoutes" } };
+
+const VERB = /(?<![\w$.])router(?:\.(get|post|put|patch|delete|head|options|all|use)|\[([^\]\n]+)\])\(/g;
+
+function fail(message) {
+  throw new Error(`extract-core-routes: ${message}`);
+}
+
+// ── A small scanner: enough JavaScript to read call arguments in the core's compiled files ──
+
+/** The index after the string, template or regex literal starting at i. */
+function skipLiteral(src, i) {
+  const quote = src[i];
+  if (quote === "`") {
+    let j = i + 1;
+    while (j < src.length && src[j] !== "`") {
+      if (src[j] === "\\") j += 2;
+      else if (src[j] === "$" && src[j + 1] === "{") j = skipBalanced(src, j + 1);
+      else j += 1;
+    }
+    return j + 1;
+  }
+  if (quote === "/") {
+    let j = i + 1;
+    let inClass = false;
+    while (j < src.length && (inClass || src[j] !== "/")) {
+      if (src[j] === "\\") j += 1;
+      else if (src[j] === "[") inClass = true;
+      else if (src[j] === "]") inClass = false;
+      j += 1;
+    }
+    j += 1;
+    while (/[a-z]/i.test(src[j] ?? "")) j += 1;
+    return j;
+  }
+  let j = i + 1;
+  while (j < src.length && src[j] !== quote) j += src[j] === "\\" ? 2 : 1;
+  return j + 1;
+}
+
+/** A `/` starts a regex literal where an operand is expected. */
+function regexStart(src, i) {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(src[k])) k -= 1;
+  return k < 0 || /[(,=:[!&|?{};+\-*%<>~^]/.test(src[k]) || /\breturn$/.test(src.slice(Math.max(0, k - 6), k + 1));
+}
+
+/** From an opening bracket at i, the index after its matching close. */
+function skipBalanced(src, i) {
+  const open = src[i];
+  const close = { "(": ")", "[": "]", "{": "}" }[open];
+  let depth = 0;
+  let j = i;
+  while (j < src.length) {
+    const c = src[j];
+    if (c === '"' || c === "'" || c === "`" || (c === "/" && src[j + 1] !== "/" && src[j + 1] !== "*" && regexStart(src, j))) {
+      j = skipLiteral(src, j);
+      continue;
+    }
+    if (c === "/" && src[j + 1] === "/") {
+      j = src.indexOf("\n", j);
+      if (j < 0) return src.length;
+      continue;
+    }
+    if (c === "/" && src[j + 1] === "*") {
+      j = src.indexOf("*/", j) + 2;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") depth += 1;
+    else if (c === ")" || c === "]" || c === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        if (c !== close) throw new Error(`unbalanced ${open} at ${i}`);
+        return j + 1;
+      }
+    }
+    j += 1;
+  }
+  throw new Error(`unclosed ${open} at ${i}`);
+}
+
+/** The arguments of the call whose `(` is at i, as source text, split at top-level commas. */
+function readArgs(src, i) {
+  const end = skipBalanced(src, i);
+  return splitTop(src.slice(i + 1, end - 1), ",").map((arg) => arg.trim()).filter((arg) => arg !== "");
+}
+
+/** Splits at a top-level separator character, outside brackets, strings and templates. */
+function splitTop(text, separator) {
+  const parts = [];
+  let start = 0;
+  let j = 0;
+  while (j < text.length) {
+    const c = text[j];
+    if (c === '"' || c === "'" || c === "`" || (c === "/" && text[j + 1] !== "/" && text[j + 1] !== "*" && regexStart(text, j))) j = skipLiteral(text, j);
+    else if (c === "(" || c === "[" || c === "{") j = skipBalanced(text, j);
+    else if (c === separator && !(separator === "+" && (text[j + 1] === "+" || text[j + 1] === "="))) {
+      parts.push(text.slice(start, j));
+      start = j + 1;
+      j += 1;
+    } else j += 1;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function lineOf(src, index) {
+  return src.slice(0, index).split("\n").length;
+}
+
+// ── Modules, functions and constants ──
+/** Every route the core in `distDir` (an unpacked server/dist) serves, sorted; throws on anything it cannot read. */
+export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROUTES, upgrades: UPGRADES, appMiddleware: APP_MIDDLEWARE, routerFactories: ROUTER_FACTORIES }) {
+
+  const DIST = path.resolve(distDir);
+  const SHARED_SRC = path.resolve(DIST, "../../packages/shared/src");
+  if (!existsSync(path.join(DIST, "app.js"))) fail(`no app.js in ${DIST}`);
+  if (!existsSync(SHARED_SRC)) fail(`no packages/shared/src beside ${DIST} (unpack it with server/dist, as the header says)`);
+
+  const sources = new Map();
+  function source(absolute) {
+    if (!sources.has(absolute)) sources.set(absolute, readFileSync(absolute, "utf8"));
+    return sources.get(absolute);
+  }
+  const rel = (absolute) => path.relative(DIST, absolute).split(path.sep).join("/");
+
+  /** The file a module specifier names, from the importing file; null for a package other than @paperclipai/shared. */
+  function resolveModule(from, specifier) {
+    if (specifier.startsWith(".")) {
+      const target = path.resolve(path.dirname(from), specifier);
+      if (existsSync(target)) return target;
+      const ts = target.replace(/\.js$/, ".ts");
+      return existsSync(ts) ? ts : null;
+    }
+    if (specifier === "@paperclipai/shared") return path.join(SHARED_SRC, "index.ts");
+    if (specifier.startsWith("@paperclipai/shared/")) {
+      const target = path.join(SHARED_SRC, `${specifier.slice("@paperclipai/shared/".length)}.ts`);
+      return existsSync(target) ? target : null;
+    }
+    return null;
+  }
+
+  /** The import of a local name in a file: [file, exported name], or null. */
+  function importOf(file, name) {
+    for (const match of source(file).matchAll(/^import\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/gm)) {
+      for (const part of match[1].split(",")) {
+        const [imported, local = imported] = part.trim().split(/\s+as\s+/).map((s) => s.trim());
+        if (local === name) {
+          const target = resolveModule(file, match[2]);
+          return target === null ? null : [target, imported];
+        }
+      }
+    }
+    return null;
+  }
+
+  /** The [start, end) offsets of the top-level function `name` in a file, or null. */
+  function functionRange(file, name) {
+    const src = source(file);
+    const start = new RegExp(`^(?:export )?(?:async )?function\\*? ?${name.replace(/\$/g, "\\$")}\\(`, "m").exec(src);
+    if (start === null) return null;
+    // Past the parameters (which may hold default objects), then the body's braces.
+    const params = skipBalanced(src, start.index + start[0].length - 1);
+    const body = src.indexOf("{", params);
+    return [start.index, skipBalanced(src, body)];
+  }
+
+  /** The top-level functions of a file, with their ranges. */
+  function topFunctions(file) {
+    const src = source(file);
+    return [...src.matchAll(/^(?:export )?(?:async )?function\*? ?([\w$]+)\(/gm)].map((m) => ({ name: m[1], range: functionRange(file, m[1]) }));
+  }
+
+  /** The value of a constant `name` as seen at `at` in `file` within `scope` (a function range), as path strings, or null. */
+  function resolveConstant(file, name, scope, at, depth) {
+    const src = source(file);
+    const declaration = new RegExp(`(?:\\b(?:const|let)\\s+|,\\s*)${name.replace(/\$/g, "\\$")}\\s*=(?![=>])`, "g");
+    if (scope !== null) {
+      let found = null;
+      for (const m of src.slice(scope[0], at).matchAll(declaration)) found = m;
+      if (found !== null) return evalPaths(file, valueAt(src, scope[0] + found.index + found[0].length), scope, at, depth + 1);
+    }
+    const top = new RegExp(`^(?:export )?(?:const|let) ${name.replace(/\$/g, "\\$")}\\s*(?::[^=]+)?=(?![=>])`, "m").exec(src);
+    if (top !== null) return evalPaths(file, valueAt(src, top.index + top[0].length), null, 0, depth + 1);
+    const imported = importOf(file, name);
+    if (imported !== null) return exportedConstant(imported[0], imported[1], depth + 1);
+    return null;
+  }
+
+  /** An exported constant of a module, following `export * from` and `export { … } from`. */
+  function exportedConstant(file, name, depth) {
+    if (depth > 12) return null;
+    const src = source(file);
+    if (new RegExp(`^export (?:const|let) ${name}\\s*(?::[^=]+)?=`, "m").test(src)) return resolveConstant(file, name, null, 0, depth);
+    for (const m of src.matchAll(/^export\s+\{([^}]*)\}\s*from\s*["']([^"']+)["']/gm)) {
+      for (const part of m[1].split(",")) {
+        const [imported, local = imported] = part.trim().split(/\s+as\s+/).map((s) => s.trim());
+        if (local === name) {
+          const target = resolveModule(file, m[2]);
+          if (target !== null) return exportedConstant(target, imported, depth + 1);
+        }
+      }
+    }
+    for (const m of src.matchAll(/^export\s+\*\s+from\s*["']([^"']+)["']/gm)) {
+      const target = resolveModule(file, m[1]);
+      if (target === null) continue;
+      const value = exportedConstant(target, name, depth + 1);
+      if (value !== null) return value;
+    }
+    return null;
+  }
+
+  /** The initializer text that starts at i (up to a top-level `,`, `;` or line end). */
+  function valueAt(src, i) {
+    let j = i;
+    while (j < src.length) {
+      const c = src[j];
+      if (c === '"' || c === "'" || c === "`") j = skipLiteral(src, j);
+      else if (c === "(" || c === "[" || c === "{") j = skipBalanced(src, j);
+      else if (c === "," || c === ";" || c === "\n") break;
+      else j += 1;
+    }
+    return src.slice(i, j).trim().replace(/\s+as\s+const$/, "");
+  }
+
+  /** The path strings an expression stands for, or null when it is not a constant path expression. */
+  function evalPaths(file, text, scope, at, depth = 0) {
+    if (depth > 12) return null;
+    const expr = text.trim();
+    if (expr === "") return null;
+    const sum = splitTop(expr, "+");
+    if (sum.length > 1) {
+      let out = [""];
+      for (const part of sum) {
+        const values = evalPaths(file, part, scope, at, depth + 1);
+        if (values === null) return null;
+        out = out.flatMap((prefix) => values.map((value) => prefix + value));
+      }
+      return out;
+    }
+    if (expr.startsWith("[") && skipBalanced(expr, 0) === expr.length) {
+      const out = [];
+      for (const item of splitTop(expr.slice(1, -1), ",").filter((s) => s.trim() !== "")) {
+        const values = evalPaths(file, item, scope, at, depth + 1);
+        if (values === null) return null;
+        out.push(...values);
+      }
+      return out;
+    }
+    if ((expr[0] === '"' || expr[0] === "'") && skipLiteral(expr, 0) === expr.length) return [JSON.parse(expr[0] === '"' ? expr : `"${expr.slice(1, -1).replace(/"/g, '\\"')}"`)];
+    if (expr[0] === "`" && skipLiteral(expr, 0) === expr.length) {
+      let out = [""];
+      let j = 1;
+      let literal = "";
+      while (j < expr.length - 1) {
+        if (expr[j] === "$" && expr[j + 1] === "{") {
+          const end = skipBalanced(expr, j + 1);
+          const values = evalPaths(file, expr.slice(j + 2, end - 1), scope, at, depth + 1);
+          if (values === null) return null;
+          out = out.flatMap((prefix) => values.map((value) => prefix + literal + value));
+          literal = "";
+          j = end;
+        } else {
+          literal += expr[j] === "\\" ? expr[j + 1] : expr[j];
+          j += expr[j] === "\\" ? 2 : 1;
+        }
+      }
+      return out.map((prefix) => prefix + literal);
+    }
+    if (/^[A-Za-z_$][\w$]*$/.test(expr)) return resolveConstant(file, expr, scope, at, depth);
+    return null;
+  }
+
+  // ── Routes ──
+
+  function join(...parts) {
+    const joined = parts.filter((part) => part !== "" && part !== "/").join("").replace(/\/{2,}/g, "/");
+    return joined === "" ? "/" : joined.length > 1 ? joined.replace(/\/$/, "") : joined;
+  }
+
+  const routes = new Map();
+  function add(method, routePath, file, mount) {
+    if (typeof routePath !== "string" || !routePath.startsWith("/")) fail(`${file}: ${method} path ${JSON.stringify(routePath)} is not absolute`);
+    const entry = { method, path: routePath, file, mount };
+    routes.set(JSON.stringify(entry), entry);
+  }
+
+  const dynamicUsed = new Set();
+  const mountedRanges = new Map();
+
+  function dynamicRoutes(entry) {
+    if (Array.isArray(entry.routes)) return entry.routes;
+    const [constant, method] = entry.routes.split(":");
+    const file = path.join(SHARED_SRC, "muse-protocol.ts");
+    const body = new RegExp(`export const ${constant} = \\[([\\s\\S]*?)\\] as const;`).exec(source(file))?.[1];
+    if (body === undefined) fail(`no ${constant} in packages/shared/src/muse-protocol.ts`);
+    const found = [...body.matchAll(/\{ method: "([A-Z]+)", path: "([^"]+)" \}/g)].filter((m) => m[1] === method).map((m) => [method, m[2], "app"]);
+    if (found.length === 0) fail(`${constant} names no ${method} route`);
+    return found;
+  }
+
+  /** Every registration of the factory `name` in `file`, mounted at `prefix` on `mount`. */
+  function mountFactory(file, name, prefix, mount) {
+    const range = functionRange(file, name);
+    if (range === null) fail(`${rel(file)}: no function ${name}`);
+    const key = rel(file);
+    if (!mountedRanges.has(key)) mountedRanges.set(key, []);
+    mountedRanges.get(key).push(range);
+    const src = source(file);
+    for (const m of src.slice(range[0], range[1]).matchAll(VERB)) {
+      const at = range[0] + m.index;
+      const open = at + m[0].length - 1;
+      const line = lineOf(src, at);
+      const callStart = src.slice(at, src.indexOf("\n", at)).trim();
+      const dynamic = tables.dynamicRoutes.find((entry) => entry.file === key && entry.line === line && callStart.startsWith(entry.call));
+      if (dynamic !== undefined) {
+        dynamicUsed.add(dynamic);
+        for (const [method, routePath, routeMount] of dynamicRoutes(dynamic)) add(method, routePath, key, routeMount);
+        continue;
+      }
+      if (m[2] !== undefined) fail(`${key}:${line}: router[${m[2]}](…) is not in DYNAMIC_ROUTES: ${callStart}`);
+      const method = m[1].toUpperCase();
+      const args = readArgs(src, open);
+      let paths = args.length > 0 ? evalPaths(file, args[0], range, at) : null;
+      if (paths === null && method === "USE" && (args.length === 1 || /^(?:async\s*)?(?:\(|function\b|[\w$]+\s*=>)/.test(args[0]))) paths = ["/"];
+      if (paths === null) fail(`${key}:${line}: cannot resolve the path of ${callStart.slice(0, 120)}; add it to DYNAMIC_ROUTES`);
+      for (const routePath of paths) add(method, join(prefix, routePath), key, mount);
+    }
+    // A function the factory hands its router to registers on it too (routes/agents.js
+    // registerAgentProjectAccessRoutes(router, db), routes/agent-project-access.js).
+    for (const m of src.slice(range[0], range[1]).matchAll(/(?<![\w$.]|function\*? ?)([\w$]+)\(router\s*[,)]/g)) {
+      const helper = functionRange(file, m[1]) !== null ? [file, m[1]] : importOf(file, m[1]);
+      if (helper === null) fail(`${key}:${lineOf(src, range[0] + m.index)}: hands its router to ${m[1]}, which the script cannot find`);
+      const params = new RegExp(`function\\*? ?${helper[1]}\\(([\\w$]+)`).exec(source(helper[0]))?.[1];
+      if (params !== "router") fail(`${rel(helper[0])}: ${helper[1]} names its router parameter ${params}, which the script does not read`);
+      mountFactory(helper[0], helper[1], prefix, mount);
+    }
+  }
+
+  // ── app.js: what it mounts, and where ──
+
+  const APP = path.join(DIST, "app.js");
+  const appSrc = source(APP);
+  const createApp = functionRange(APP, "createApp");
+  if (createApp === null) fail("no createApp in app.js");
+  const gateAnchor = appSrc.indexOf("api.use(boardMutationGuard());", createApp[0]);
+  if (gateAnchor < 0) fail("no api.use(boardMutationGuard()) in app.js: the gate's anchor moved");
+  for (const required of ['app.use("/api", api);', "app.use(publicMcpIngress);", "app.use(staticUi);", "const api = Router();", "const publicMcpIngress = Router();", "const staticUi = express.Router();"]) {
+    if (!appSrc.includes(required)) fail(`app.js no longer has \`${required}\`; read how it mounts its routers again`);
+  }
+
+  /** The factory a mounted expression names: [file, function], "middleware", or null. */
+  function factoryOf(expr) {
+    const call = /^([\w$]+)\(/.exec(expr);
+    const member = /^([\w$]+)\.router$/.exec(expr);
+    const bare = /^([\w$]+)$/.exec(expr);
+    let name = call?.[1] ?? null;
+    if (member !== null || bare !== null) {
+      const local = (member ?? bare)[1];
+      const built = new RegExp(`\\bconst ${local} = ([\\w$]+)\\(`).exec(appSrc.slice(createApp[0], createApp[1]));
+      if (built === null) return null;
+      name = built[1];
+      if (Object.hasOwn(tables.routerFactories, name)) return [path.join(DIST, tables.routerFactories[name].file), tables.routerFactories[name].factory];
+    }
+    if (name === null) return null;
+    const imported = importOf(APP, name);
+    if (imported === null) return null;
+    const range = functionRange(imported[0], imported[1]);
+    if (range === null) return null;
+    return /\bRouter\(/.test(source(imported[0]).slice(range[0], range[1])) ? [imported[0], imported[1]] : null;
+  }
+
+  const BASES = { app: { mount: "app", prefix: "" }, api: { mount: "api", prefix: "" }, publicMcpIngress: { mount: "app", prefix: "" }, staticUi: { mount: "app", prefix: "" } };
+  const bodyText = appSrc.slice(createApp[0], createApp[1]);
+  for (const m of bodyText.matchAll(/(?<![\w$.])(app|api|publicMcpIngress|staticUi)\.(get|post|put|patch|delete|head|all|use)\(/g)) {
+    const at = createApp[0] + m.index;
+    const line = lineOf(appSrc, at);
+    const args = readArgs(appSrc, at + m[0].length - 1);
+    const base = BASES[m[1]];
+    const method = m[2].toUpperCase();
+    const mount = base.mount === "api" && at < gateAnchor ? "api-before-gate" : base.mount;
+    let prefixes = args.length > 1 ? evalPaths(APP, args[0], createApp, at) : null;
+    if (prefixes === null && args.length > 0 && /^\/.*\/[a-z]*$/.test(args[0])) prefixes = [args[0] === "/.*/" ? "/*" : args[0]];
+    const handlers = prefixes === null ? args : args.slice(1);
+    if (method !== "USE" && prefixes === null) fail(`app.js:${line}: cannot resolve the path of ${m[0]}…`);
+    for (const handler of handlers) {
+      if (m[1] === "app" && handler === "api" && JSON.stringify(prefixes) === '["/api"]') continue;
+      if (m[1] === "app" && (handler === "publicMcpIngress" || handler === "staticUi") && prefixes === null) continue;
+      if (tables.appMiddleware.some((start) => handler.startsWith(start))) continue;
+      const factory = factoryOf(handler);
+      if (factory !== null) {
+        for (const prefix of prefixes ?? [""]) mountFactory(factory[0], factory[1], join(base.prefix, prefix), mount);
+        continue;
+      }
+      // An inline handler, another app.js value (a static file server, the auth handler): app.js's own route.
+      // A pathless inline `use` is middleware unless it is the last handler of an /api 404.
+      if (prefixes === null) {
+        if (/^(?:async\s*)?\(/.test(handler)) continue;
+        add(method, join(base.prefix, "/"), "app.js", mount);
+        continue;
+      }
+      for (const prefix of prefixes) add(method, join(base.prefix, prefix), "app.js", mount);
+    }
+  }
+
+  // ── Every registration of every route file is in a mounted factory ──
+
+  const ROUTE_DIRS = ["routes"];
+  for (const dir of ROUTE_DIRS) {
+    for (const name of readdirSync(path.join(DIST, dir)).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js")).sort()) {
+      const file = path.join(DIST, dir, name);
+      const key = rel(file);
+      const src = source(file);
+      for (const m of src.matchAll(VERB)) {
+        const covered = (mountedRanges.get(key) ?? []).some(([start, end]) => m.index >= start && m.index < end);
+        if (!covered) fail(`${key}:${lineOf(src, m.index)}: a registration outside every factory app.js mounts: ${src.slice(m.index, src.indexOf("\n", m.index)).trim().slice(0, 120)}`);
+      }
+    }
+  }
+  for (const [key] of mountedRanges) {
+    const src = source(path.join(DIST, key));
+    for (const m of src.matchAll(VERB)) {
+      const covered = mountedRanges.get(key).some(([start, end]) => m.index >= start && m.index < end);
+      if (!covered && !key.startsWith("routes/")) fail(`${key}:${lineOf(src, m.index)}: a registration outside every factory app.js mounts`);
+    }
+  }
+  for (const entry of tables.dynamicRoutes) {
+    if (!dynamicUsed.has(entry)) fail(`DYNAMIC_ROUTES entry ${entry.file}:${entry.line} \`${entry.call}\` matches no registration; read the file again`);
+  }
+
+  // ── WebSocket upgrades ──
+
+  function walk(dir) {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? (["__tests__", "vendor", "node_modules"].includes(d.name) ? [] : walk(path.join(dir, d.name))) : d.name.endsWith(".js") && !d.name.endsWith(".test.js") ? [path.join(dir, d.name)] : []));
+  }
+  const upgradeFiles = walk(DIST).filter((file) => /\bserver\.on\("upgrade"/.test(source(file))).map(rel).sort();
+  const listedUpgrades = Object.keys(tables.upgrades).sort();
+  if (JSON.stringify(upgradeFiles) !== JSON.stringify(listedUpgrades)) fail(`WebSocket upgrade handlers are in ${upgradeFiles.join(", ")}; UPGRADES lists ${listedUpgrades.join(", ")}`);
+  for (const [file, paths] of Object.entries(tables.upgrades)) for (const [routePath] of paths) add("GET", routePath, file, "upgrade");
+
+  return [...routes.values()].sort((a, b) => a.mount.localeCompare(b.mount) || a.path.localeCompare(b.path) || a.method.localeCompare(b.method) || a.file.localeCompare(b.file));
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const distArg = process.argv[2];
+  if (!distArg) {
+    console.error("usage: extract-core-routes.mjs <unpacked core>/server/dist");
+    process.exit(2);
+  }
+  try {
+    process.stdout.write(`${JSON.stringify(extractCoreRoutes(distArg), null, 2)}\n`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
