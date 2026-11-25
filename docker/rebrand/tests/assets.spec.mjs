@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hashContent, planRenames, rewriteReferences } from "../lib/assets.mjs";
+import { generationHash, hashContent, planRenames, rewriteReferences } from "../lib/assets.mjs";
 
 describe("hashContent", () => {
   it("is 8 hex chars, stable, and salted", () => {
@@ -60,5 +60,22 @@ describe("rewriteReferences", () => {
     const withPlain = new Map([...renames, ["manifest", "manifest-12345678"]]);
     expect(rewriteReferences('"manifest.json" and "manifest"', withPlain).text).toBe('"manifest.json" and "manifest-12345678"');
     expect(rewriteReferences("a.manifest", withPlain).text).toBe("a.manifest");
+  });
+});
+
+describe("generationHash", () => {
+  const a = { name: "a.js", content: Buffer.from("A") };
+  const b = { name: "b.js", content: Buffer.from("B") };
+
+  it("is stable and independent of listing order", () => {
+    expect(generationHash([a, b], "kit")).toMatch(/^[0-9a-f]{64}$/);
+    expect(generationHash([a, b], "kit")).toBe(generationHash([b, a], "kit"));
+  });
+
+  it("changes with any asset's content or name, or the brand kit", () => {
+    const base = generationHash([a, b], "kit");
+    expect(generationHash([a, { ...b, content: Buffer.from("C") }], "kit")).not.toBe(base);
+    expect(generationHash([a, { ...b, name: "c.js" }], "kit")).not.toBe(base);
+    expect(generationHash([a, b], "kit2")).not.toBe(base);
   });
 });

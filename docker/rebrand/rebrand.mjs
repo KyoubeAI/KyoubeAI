@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hashContent, planRenames, rewriteReferences } from "./lib/assets.mjs";
+import { generationHash, hashContent, planRenames, rewriteReferences } from "./lib/assets.mjs";
 import { SWEEP_ALLOWLIST, collectFiles, collectSweepFiles, isBinary, isCodeFile, knownResidualReason, sweepArea } from "./lib/files.mjs";
 import { markPathFrom, parseSvgElements, renderFaviconSvg, renderManifest, renderThinkingSvg, replaceLockup, replaceThinkingIcon } from "./lib/svg.mjs";
 import { NAME_RE, buildTextRules, displayMatches, findResidual, rewriteCode, rewriteText } from "./lib/text-rules.mjs";
@@ -100,8 +100,10 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
 
   // 3. Re-hash asset names, then rewrite every reference under ui/dist.
   const assetNames = (await readdir(assetsDir)).sort();
-  const entries = [];
-  for (const name of assetNames) entries.push({ name, hash: hashContent(await readFile(path.join(assetsDir, name)), kit.hash) });
+  const assets = [];
+  for (const name of assetNames) assets.push({ name, content: await readFile(path.join(assetsDir, name)) });
+  const salt = generationHash(assets, kit.hash);
+  const entries = assets.map(({ name, content }) => ({ name, hash: hashContent(content, salt) }));
   const renames = planRenames(entries);
   for (const [from, to] of renames) await rename(path.join(assetsDir, from), path.join(assetsDir, to));
   let references = 0;

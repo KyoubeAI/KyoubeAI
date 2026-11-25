@@ -318,6 +318,25 @@ describe("runRebrand", () => {
     expect((await readdir(path.join(a.root, "ui/dist/assets"))).sort()).toEqual((await readdir(path.join(b.root, "ui/dist/assets"))).sort());
   });
 
+  it("changing one chunk renames its importers", async () => {
+    const build = async (overrides = {}) => {
+      const tree = await makeTree(overrides);
+      await runRebrand({ root: tree.root, brandDir: tree.brandDir, verify: true, report: false, log: () => {} });
+      const names = (await readdir(path.join(tree.root, "ui/dist/assets"))).sort();
+      return { ...tree, names, index: names.find((n) => /^index-BHbrFFmp-.*\.js$/.test(n)), imported: names.find((n) => /^CompanyExport-.*\.js$/.test(n)) };
+    };
+    const one = await build();
+    const same = await build();
+    const changed = await build({ "ui/dist/assets/CompanyExport-Z_xz3qVA.js": 'export const x="a different chunk"' });
+    expect(same.names).toEqual(one.names);
+    // The importer's own bytes are identical, but a chunk it imports changed.
+    expect(changed.imported).not.toBe(one.imported);
+    expect(changed.index).not.toBe(one.index);
+    // The importer points at the importee's new name in both runs.
+    expect(await read(changed.root, `ui/dist/assets/${changed.index}`)).toContain(`./${changed.imported}`);
+    expect(await read(changed.root, "ui/dist/index.html")).toContain(`/assets/${changed.index}`);
+  });
+
   it("fails verification when the lockup anchor is missing", async () => {
     const { root, brandDir } = await makeTree({ "ui/dist/assets/index-BHbrFFmp.js": `${THINKING_JS};var a="Paperclip";\n//# sourceMappingURL=index-BHbrFFmp.js.map` });
     await expect(runRebrand({ root, brandDir, verify: true, report: false, log: () => {} })).rejects.toThrow(RebrandError);
