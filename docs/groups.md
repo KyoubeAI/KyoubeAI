@@ -242,9 +242,10 @@ know about:
   `suggest_tasks` card they wrote on their own task that names it, and can move a task they see there.
   They cannot read it afterwards.
 - Approvals, and the pages listed under "What refuses", are not cut down; they refuse.
-- A tool connection's activity and the list of tool action requests show tool calls with their
-  summaries and the task they were made for to anyone in the company, so a restricted person can read
-  there what an agent did with a tool for a hidden task.
+- Anyone in the company, viewers included, can read what agents did with tools for a hidden task: a
+  tool connection's activity shows each call's summaries and its task's title, and the list of tool
+  action requests (pending ones, or resolved ones on request) shows each request's task and its full
+  arguments. This is a known gap; the next release is to close it.
 - Disabling the `kyoube.apps` plugin leaves the last written policy in force. To lift need-to-know
   without it, delete `/kyoubeai/kyoube/visibility/index.json`, then restart or wait two seconds.
 

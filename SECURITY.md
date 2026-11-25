@@ -497,13 +497,15 @@ What is not covered:
   a core-private task or project the person may not read; it knows nothing of need-to-know. The
   routes that list or show execution workspaces refuse a restricted person, but such an id can still
   reach them: a live event about a workspace carries it.
-- **Residual: tool calls made for a hidden task can be read outside the tool audit.**
-  `GET /tool-connections/:connectionId/activity` returns a connection's latest tool calls with their
-  argument and result summaries and the title of the task each was made for, and
-  `GET /companies/:companyId/tools/action-requests` returns tool action requests (pending ones by
-  default) with their argument summaries, previews and task ids. Both check company membership only
-  and ask neither audit permission, so a restricted person can read there what an agent did with a
-  tool for a hidden task.
+- **Residual: what agents did with tools for a hidden task can be read through two tool routes.** Any
+  company member, viewers included, can read there what agents did with tools for tasks hidden from
+  them. `GET /tool-connections/:connectionId/activity` returns a connection's latest tool calls with
+  their argument, request and result summaries and the title of the task each was made for.
+  `GET /companies/:companyId/tools/action-requests` returns tool action requests, pending ones by
+  default and resolved ones (approved, rejected, executed, failed and the rest) through `?status=`,
+  each with its task id, its preview and its full arguments: `signedArguments` carries them as clear
+  JSON, signed but not encrypted. Both routes check company membership only and ask neither audit
+  permission. This is a known gap; the next release's route audit is to close it.
 - **Residual: writes into hidden places through a `suggest_tasks` card or `PATCH /issues/:id`.** With
   the route gate, a card on a hidden task cannot be reached. A card the person authors on their own task
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write
