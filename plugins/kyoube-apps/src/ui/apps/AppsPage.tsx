@@ -193,7 +193,13 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
   const [manifest, setManifest] = useState("");
   const [source, setSource] = useState("");
   const [notes, setNotes] = useState("");
+  // What the editors held when they were last loaded or saved: the editors differ from it exactly
+  // when there are edits no draft holds yet, and a reload must not overwrite those.
+  const [base, setBase] = useState({ manifest: "", source: "" });
   const [error, setError] = useState<string | null>(null);
+  const editing = useRef({ manifest, source, base });
+  editing.current = { manifest, source, base };
+  const dirty = manifest !== base.manifest || source !== base.source;
   // Ruling P1-R15 again: `getApp` (a host-bridge function, not guaranteed
   // stable) may not be a dependency of `reload`, or the effect below would
   // re-run on every render; it is read through a ref kept current instead.
@@ -205,13 +211,29 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
     setError(null);
     setApp(payload.app);
     setVersion(payload.version);
-    setManifest(JSON.stringify(payload.version?.manifest ?? {}, null, 2));
-    setSource(payload.version?.source ?? "");
+    const held = editing.current;
+    if (held.manifest !== held.base.manifest || held.source !== held.base.source) return;
+    const loaded = { manifest: JSON.stringify(payload.version?.manifest ?? {}, null, 2), source: payload.version?.source ?? "" };
+    editing.current = { ...loaded, base: loaded };
+    setBase(loaded);
+    setManifest(loaded.manifest);
+    setSource(loaded.source);
   }).catch((err: unknown) => { setError(errorText(err)); }), [props.slug]);
   useEffect(() => { void reload(); }, [reload]);
 
-  const act = (promise: Promise<unknown>, title: string) => promise
-    .then(() => { toast({ title, tone: "success" }); props.onChanged(); return reload(); })
+  // `saved` is the text a draft save sent: once it is stored it is the baseline, so only what is typed
+  // after the save was sent still counts as unsaved.
+  const act = (promise: Promise<unknown>, title: string, saved?: { manifest: string; source: string }) => promise
+    .then(() => {
+      toast({ title, tone: "success" });
+      if (saved) {
+        editing.current = { ...editing.current, base: saved };
+        setBase(saved);
+        setNotes("");
+      }
+      props.onChanged();
+      return reload();
+    })
     .catch((err: unknown) => { toast({ title: errorText(err), tone: "error" }); });
   // Spec §5: anything with decision sets or connections, or with task templates that changed (or
   // whose agent would), goes through the disclosure dialog; anything else publishes in one click.
@@ -242,9 +264,10 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
         <span>{app.name} — published v{app.currentVersion ?? "—"}, latest v{app.latestVersion}</span>
         <span className="flex-1" />
         {canWrite && <input className={input} placeholder="version notes" value={notes} onChange={(event) => setNotes(event.target.value)} />}
-        {canWrite && <button type="button" className={button} onClick={() => { try { void act(update({ slug: props.slug, manifest: JSON.parse(manifest), source, notes }), "Draft saved"); } catch (err) { toast({ title: `Manifest JSON: ${errorText(err)}`, tone: "error" }); } }}>Save draft</button>}
-        {canSchema && <button type="button" className={button} disabled={previewing || pending !== null} onClick={() => start("publish", "latest")}>Publish latest</button>}
-        {canSchema && app.currentVersion !== null && app.currentVersion > 1 && <button type="button" className={button} disabled={previewing || pending !== null} onClick={() => start("rollback", (app.currentVersion ?? 1) - 1)}>Roll back one version</button>}
+        {canWrite && <button type="button" className={button} onClick={() => { try { void act(update({ slug: props.slug, manifest: JSON.parse(manifest), source, notes }), "Draft saved", { manifest, source }); } catch (err) { toast({ title: `Manifest JSON: ${errorText(err)}`, tone: "error" }); } }}>Save draft</button>}
+        {canSchema && dirty && <span className="text-xs text-foreground/60" data-kyoube-hint="save-first">Save draft first</span>}
+        {canSchema && <button type="button" className={button} disabled={previewing || pending !== null || dirty} title={dirty ? "Save draft first" : undefined} onClick={() => start("publish", "latest")}>Publish latest</button>}
+        {canSchema && app.currentVersion !== null && app.currentVersion > 1 && <button type="button" className={button} disabled={previewing || pending !== null || dirty} title={dirty ? "Save draft first" : undefined} onClick={() => start("rollback", (app.currentVersion ?? 1) - 1)}>Roll back one version</button>}
       </div>
       {pending && (
         <PublishDialog key={`${pending.mode}:${pending.preview.version}`} slug={props.slug} appName={app.name} mode={pending.mode} preview={pending.preview}
