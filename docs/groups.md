@@ -203,8 +203,9 @@ Some lists that any member, viewers included, could read before are refused too:
   with titles, chosen options and tasks, which the core picks without need-to-know). The decisions
   themselves stay in their Inbox;
 - Routines: the Routines page, a project's routines and every routine's page, with creating, changing
-  or running a routine and changing its triggers. Every routine is refused, those of projects they see
-  included;
+  or running a routine and changing its triggers, a built-in agent's routines included (running one,
+  or turning its schedule on or off; the built-in agents are experimental, off by default). Every
+  routine is refused, those of projects they see included;
 - status cards (an experimental feature of the core, off by default): every card, whose summary can
   name hidden tasks, with creating, changing, refreshing or deleting one;
 - summaries (experimental, off by default): every project's and workspace's generated summary, with

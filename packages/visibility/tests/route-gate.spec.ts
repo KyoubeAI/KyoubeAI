@@ -656,6 +656,25 @@ describe("routeGate on the company-wide reads", () => {
     ]);
   });
 
+  it("company_write: refuses a restricted person running a built-in agent's routine or turning its schedule on or off, and leaves the rest of the built-in agents alone", async () => {
+    // Core 2026.1117.0, routes/built-in-agents.js:194, :217, :240: POST /companies/:companyId/built-in-agents/
+    // :key/routines/:routineKey/enable, /disable and /run, for anyone holding tasks:assign
+    // (assertCanControlBuiltInRoutine, :87-97). A run creates a task with no project, created by and the
+    // responsibility of whoever ran it (services/routines.js dispatchRoutineRun), on which the Reflection
+    // coach reviews every agent's recent work and the Summarizer summarizes every project.
+    const spec = KINDS.find(({ kind }) => kind === "company_write")!;
+    for (const rest of ["reflection-coach/routines/recent-agent-reflection/run", "summarizer/routines/refresh-stale-summaries/enable", "summarizer/routines/refresh-stale-summaries/disable"]) {
+      const at = { method: "POST", params: { kyoubeCompanyId: C, kyoubeKey: rest.split("/")[0] }, path: `/${rest.split("/").slice(2).join("/")}`, baseUrl: `/api/companies/${C}/built-in-agents/${rest.split("/")[0]}/routines` };
+      expect(await wideGate(spec, { answer: restrictedIn(C) }).send(undefined, at), rest).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(await wideGate(spec, { answer: allowed }).send(undefined, at), rest).toEqual({ sent: [], nexts: 1 });
+    }
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    // The list, an agent's status, reconcile, provision and reset are not under the path and keep the core's checks.
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/built-in-agents"))).toEqual([
+      ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines"],
+    ]);
+  });
+
   it("company_write: refuses a restricted person browsing or scanning any project's workspace for skills, and leaves the rest of the skills routes alone", async () => {
     // Core 2026.1117.0, routes/company-skills.js:1519 and :1525: POST /companies/:companyId/skills/
     // browse-project lists any project workspace's files, and …/scan-projects reads every project's
@@ -734,6 +753,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/secret-proposals"],
       ["company_write", "/companies/:kyoubeCompanyId/accounting"],
       ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
+      ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
@@ -844,6 +864,8 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/routines"],
       ["routine", "/routines/:kyoubeRef"],
       ["routine_trigger", "/routine-triggers/:kyoubeRef"],
+      // A built-in agent's routine (routes/built-in-agents.js), refused in the company-wide test above.
+      ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines"],
     ]);
     // Every route routes/routines.js serves under /routines/:id and /routine-triggers/:id in
     // 2026.1117.0 (:184-:584), each finding the routine with membership alone (:104-117, getAccessibleResource).

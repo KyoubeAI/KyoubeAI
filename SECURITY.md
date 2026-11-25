@@ -580,7 +580,12 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       routine is refused, those of projects the person sees included ("Routines are outside this
       actor's authorization boundary"). The public trigger fire
       (`POST /routine-triggers/public/:publicId/fire`) is a webhook with no person behind it and is not
-      judged;
+      judged. A built-in agent's routine is refused too: running it and turning its schedule on or off
+      (`POST /companies/:companyId/built-in-agents/:key/routines/:routineKey/run`, `/enable` and
+      `/disable`, `routes/built-in-agents.js`, for anyone holding `tasks:assign`). A run creates a task
+      with no project, created by whoever ran it and theirs to answer for, on which the Reflection coach
+      reviews every agent's recent work and the Summarizer summarizes every project. The built-in agents
+      are experimental and off by default; their list and status stay open (below);
     - status cards: the company's list and creating one (`GET` and
       `POST /companies/:companyId/status-cards`), and every request under `/status-cards/:cardId`
       (`routes/status-cards.js`): a card with its summary of the tasks its query matches, its updates,
@@ -894,7 +899,8 @@ What is not covered:
     decisions themselves stay reachable in the Inbox and at `/decisions/:decisionId`, judged by their
     tasks;
   - Routines: the Routines page, a project's routines and every routine's page, and with them
-    creating, changing or running a routine and changing its triggers. Every routine is refused,
+    creating, changing or running a routine and changing its triggers, a built-in agent's routines
+    included (running one, or turning its schedule on or off). Every routine is refused,
     those of projects they see included;
   - status cards (experimental, off by default): the company's cards and every card, whose summaries
     can name hidden tasks, and with them creating, changing, refreshing or deleting a card;

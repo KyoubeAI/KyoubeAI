@@ -2267,7 +2267,7 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "skill_test_run", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "skill_test_run", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write"]);
   });
 
   // The paths after the five task and project prefixes, each with the params its gate reads.
@@ -2321,6 +2321,7 @@ describe("visibility route gate patch", () => {
     ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile", { kyoubeCompanyId: "c1", kyoubeUserSlug: "u1" }],
     ["environment_lease", "/environment-leases/:kyoubeRef", { kyoubeRef: T }],
     ["environment_lease_list", "/environments/:kyoubeRef/leases", { kyoubeRef: T }],
+    ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines", { kyoubeCompanyId: "c1", kyoubeKey: "summarizer" }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
@@ -2336,7 +2337,7 @@ describe("visibility route gate patch", () => {
     for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "skill_test_run", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list"]);
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "skill_test_run", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });

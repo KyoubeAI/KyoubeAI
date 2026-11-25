@@ -195,7 +195,13 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * for any member of any company (assertBoardOrgAccess). One lease is judged by its task, or by company
  * scope in its company when it has none, answered the core's own "Environment lease not found"; the
  * list mixes companies (environments belong to the instance) and is refused to a person restricted in
- * any company of theirs.
+ * any company of theirs. Running a built-in agent's routine, or turning its schedule on or off
+ * (`company_write` at /companies/:companyId/built-in-agents/:key/routines, routes/built-in-agents.js:194,
+ * :217, :240, for anyone holding tasks:assign, experimental and off by default): a run creates a task
+ * with no project, created by and the responsibility of whoever ran it (services/routines.js
+ * dispatchRoutineRun), on which the Reflection coach reviews every agent's recent work and the
+ * Summarizer summarizes every project; the built-in agents' list, status, reconcile, provision and
+ * reset are not under the path.
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -256,6 +262,7 @@ export const ROUTE_GATE_PATHS = [
   ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile"],
   ["environment_lease", "/environment-leases/:kyoubeRef"],
   ["environment_lease_list", "/environments/:kyoubeRef/leases"],
+  ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines"],
 ];
 
 /**
