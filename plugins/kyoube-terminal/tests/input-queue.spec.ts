@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createInputQueue, resizeChanged } from "../src/ui/input-queue.js";
 
 /** A send whose promise the test settles by hand, in any order. */
@@ -31,20 +31,29 @@ describe("createInputQueue", () => {
     expect(calls.map((c) => c.data).join("")).toBe("ls\nx");
   });
 
-  it("delivers the typed string to a pty even when sends settle after random delays", async () => {
-    const received: string[] = [];
-    const send = async (data: string) => {
-      received.push(data); // the pty sees the data in call order
-      await new Promise((resolve) => setTimeout(resolve, Math.random() * 5));
-    };
-    const queue = createInputQueue(send, () => {});
-    const typed = "echo hello world\n";
-    for (const ch of typed) {
-      queue.push(ch);
-      await new Promise((resolve) => setTimeout(resolve, Math.random() * 3));
+  it("delivers the typed string to the pty in order even when each request takes a different time to arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      // `arrived` is what the pty receives: a call lands after its own delay, so a sender that
+      // does not wait for the previous call would deliver the characters shuffled.
+      const delays = [5, 0, 3, 0, 4];
+      const arrived: string[] = [];
+      let call = 0;
+      const send = (data: string) =>
+        new Promise<void>((resolve) => {
+          setTimeout(() => { arrived.push(data); resolve(); }, delays[call++ % delays.length]);
+        });
+      const queue = createInputQueue(send, () => {});
+      const typed = "echo hello\n";
+      for (const ch of typed) {
+        queue.push(ch);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      await vi.advanceTimersByTimeAsync(100);
+      expect(arrived.join("")).toBe(typed);
+    } finally {
+      vi.useRealTimers();
     }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(received.join("")).toBe(typed);
   });
 
   it("reports a rejected send once, drops it and what was queued behind it, and accepts new input", async () => {
