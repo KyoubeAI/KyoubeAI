@@ -100,7 +100,7 @@ Inside `/kyoubeai` (the `kyoubeai-home` volume):
 | `.kyoube/apt-packages.txt` | The system packages kept across recreates; `apt-restore.log` and `apt-restore.status` beside it say how the last restore at start-up went. |
 | `.cache/` | Download caches: apt's packages and index, so kept packages can come back without a network. Not backed up, and neither is `.npm/`, npm's cache. |
 | `instances/default/projects/<companyId>/<projectId>/` | Each project's managed working folder (`_default`, or the repository name for a cloned repo): what its agents have written, and what the project's **Files** tab shows and edits. |
-| `instances/default/data/storage/<companyId>/skill-packages/<id>/` | The core's file storage. Since core 2026.1117.0 (KyoubeAI 1.19) the contents of every skill (`files.tar.gz`, `manifest.json`) live here and no longer in PostgreSQL; the database keeps only the pointer and a checksum. It also holds the core's other uploaded files (attachments, assets). **It is part of the home backup, and a database restored without it has skills that point at nothing**, so back the two up together (`scripts/backup.sh` does). |
+| `instances/default/data/storage/<companyId>/skill-packages/<id>/` | The core's file storage. Since core 2026.1117.0 (KyoubeAI 1.19) the files of each skill version (`files.tar.gz`, `manifest.json`) live here: the core copies them in, checks them, and then empties that version's files in PostgreSQL, which keeps a pointer and a checksum. The versions of the core's bundled skills keep their files in the database, and so does each skill's current text. It also holds the core's other uploaded files (attachments, assets). **It is part of the home backup, and a database restored without it has skills that point at nothing**, so back the two up together (`scripts/backup.sh` does). |
 | `instances/default/skills/<companyId>/` | The skills' working copies, rebuilt from the file storage above when missing. Included in the backup, not needed in it. |
 | `instances/default/workspaces/<agentId>/` | An agent's own default working directory, used for runs with no project folder. |
 | `instances/default/secrets/master.key` | The core's secrets master key, mode `600`. It encrypts the secrets the core stores and, from 1.15 (core 2026.1023.0), each agent's private signing key. Back it up with the databases and restore them together: with another key, the stored secrets cannot be read and agent runs fail. Never rotate it by deleting it. |
@@ -363,17 +363,23 @@ docker compose ps          # per-service health from the compose healthchecks
 ### When the database goes away
 
 Since core 2026.1117.0 (KyoubeAI 1.19) the server keeps a lease on the work it is running (agent
-runs, sandboxes, finishing a run). If the database is unreachable for more than 60 seconds while
-the server holds such work, it logs `controller instance lease lost while holding work` and exits
-with code 1, so that a newer server can pick the work up. The compose file restarts the `app`
-service after any exit (`restart: unless-stopped`), and the container's PID 1 (tini) ends together
-with the server, so the app comes back by itself once the database does. If you run the image
-without compose, give it an equivalent restart policy (`--restart unless-stopped`).
+runs, sandboxes and environments, workspace operations, finishing a run). While it holds such work,
+or took some on in the last 90 seconds, it renews the lease every 30 seconds, and the log shows
+`controller instance lease renewal failed` for each renewal that fails. After 60 seconds of failed
+renewals, or at once if a newer server has taken the lease over, it logs `controller instance lease
+lost while holding work; stopping so a newer server can recover it` and exits with code 1, so that
+the next server can pick the work up. The compose file restarts the `app` service after any exit
+(`restart: unless-stopped`), and the container's PID 1 (tini) ends together with the server, so the
+app comes back by itself once the database does. If you run the image without compose, give it an
+equivalent restart policy (`--restart unless-stopped`).
 
-A server that holds no work at that moment does not exit: it logs failed health checks, shows
-`unhealthy`, and answers again as soon as the database is back. Either way no manual step is
-needed. `PAPERCLIP_CONTROLLER_INSTANCE_LEASE=off` (see [Core settings](#core-settings-you-can-change))
-turns the exit off; do not, unless you restart the app yourself after an outage.
+A server that holds no work does not renew the lease and does not exit. While the database is gone,
+`/api/health` answers 503, `docker compose ps` shows the app `unhealthy` after about a minute, and the
+core and the Kyoube loops log the database errors (`getaddrinfo ENOTFOUND db` when the `db`
+container is stopped); it answers again within seconds of the database coming back. Either way no
+manual step is needed. `PAPERCLIP_CONTROLLER_INSTANCE_LEASE=off` (see
+[Core settings](#core-settings-you-can-change)) turns the exit off; do not, unless you restart the app
+yourself after an outage.
 
 ## The Classic layout is the default
 
