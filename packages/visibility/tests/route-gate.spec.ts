@@ -630,9 +630,9 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "skill_test_run", "secret_usage"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "skill_test_run", "status_card", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "skill_test_run", "secret_usage", "environment_lease", "environment_lease_list"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "environment_lease", "environment_lease_list", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "skill_test_run", "status_card", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "environment_lease_list", "issue_company", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets serves the Inbox filter (attention.ts), not the gate.
     expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "rowTask", "runTasks", "toolConnectionCompanies"]);
@@ -1021,7 +1021,8 @@ describe("routeGate on the company-wide reads", () => {
     expect(ROUTE_GATE_FALLBACK).toEqual(gateAnswers);
     expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))].sort()).toEqual(Object.keys(gateAnswers).sort());
     for (const spec of KINDS) expect(GATE_REFUSED[spec.kind as keyof typeof GATE_REFUSED], spec.kind).toEqual({ error: spec.refused });
-    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, skill_test_run: { error: "Test run not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" } });
+    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, skill_test_run: { error: "Test run not found" }, environment_lease: { error: "Environment lease not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" } });
+    expect(GATE_REFUSED.environment_lease_list).toEqual({ error: "Environment leases are outside this actor's authorization boundary" });
   });
 });
 
@@ -1629,6 +1630,169 @@ describe("routeGate on a skill test run", () => {
   });
 });
 
+describe("routeGate on an environment lease", () => {
+  // Core 2026.1117.0, routes/environments.js:924-932: GET /environment-leases/:leaseId, for any member of
+  // any company (assertBoardOrgAccess, :306-308), answers the lease with its metadata untouched
+  // (toEnvironmentLease, services/environments.js:126-148). A run stores its workspace realization there
+  // (environment-run-orchestrator.js:471-477): the project's id, workspace path, repository URL and ref,
+  // the branch, by default named from the task's identifier and title (workspace-runtime.js:2645, :474),
+  // and the provision command (workspace-realization.js:190-215). The core reads the lease by id in any
+  // company (getLeaseById, :714) and answers 404 "Environment lease not found" for one it does not find.
+  const LEASE = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
+  const NOT_FOUND = [{ status: 404, body: { error: "Environment lease not found" } }];
+  const VISIBLE = "7777aaaa-7777-4777-8777-77777777aaaa";
+  const tasks = [issue(VISIBLE), issue(T_UUID), issue(VISIBLE.replace("7777aaaa", "8888bbbb"), D)];
+  function leaseGate(leases: Record<string, { companyId: string; issueId: string | null }>, answer: (input: { action: string; resource: Record<string, unknown> }) => unknown, extra: Record<string, unknown> = {}) {
+    const asked: Array<[string, unknown]> = [];
+    const looked: Array<[string, string]> = [];
+    const gate = routeGate({
+      decide: async (input) => { asked.push([input.action, input.resource.issueId ?? input.resource.companyId]); return answer(input) as never; },
+      findIssues: async (ref) => tasks.filter(({ id }) => id === ref),
+      findProjects: async () => [],
+      rowTask: async (kind: string, id: string) => { looked.push([kind, id]); return leases[id] ?? null; },
+      ...extra,
+    });
+    const send = async (ref: string, req: Record<string, unknown> = {}) => {
+      const { res, next, sent } = exchange();
+      await gate("environment_lease" as never, { actor: person, method: "GET", params: { kyoubeRef: ref }, ...req } as never, res, next);
+      return [sent, next.mock.calls.length];
+    };
+    return { send, asked, looked };
+  }
+  const hidingTask = (hidden: string[]) => ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
+    (action === "issue:read" && hidden.includes(resource.issueId as string)) || (action === "company_scope:read" && hidden.includes("company"))
+      ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" }
+      : { allowed: true, reason: "allow_company_member" };
+
+  it("is mounted on one lease and on an environment's lease list, and on nothing else of the environments", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("environment"))).toEqual([
+      ["environment_lease", "/environment-leases/:kyoubeRef"],
+      ["environment_lease_list", "/environments/:kyoubeRef/leases"],
+    ]);
+  });
+
+  it("refuses a restricted person a lease whose task is hidden, on every method, with the core's own not-found for a lease it does not find", async () => {
+    const made = leaseGate({ [LEASE]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
+    for (const method of ["GET", "HEAD", "POST", "DELETE"]) {
+      for (const spelling of [LEASE, ...respell(LEASE)]) expect(await made.send(spelling, { method }), `${method} ${spelling}`).toEqual([NOT_FOUND, 0]);
+    }
+    expect(made.asked[0]).toEqual(["issue:read", T_UUID]);
+    // One lookup of the canonical id each time, in the lease table.
+    expect(new Set(made.looked.map((entry) => entry.join(" ")))).toEqual(new Set([`environment_lease ${LEASE}`]));
+  });
+
+  it("refuses a restricted person a lease of no task, or whose task is gone or of another company, by company scope in the lease's company", async () => {
+    for (const lease of [{ companyId: C, issueId: null }, { companyId: C, issueId: "bbbb2222-bbbb-4222-8222-bbbbbbbb2222" }, { companyId: C, issueId: VISIBLE.replace("7777aaaa", "8888bbbb") }]) {
+      const refused = leaseGate({ [LEASE]: lease }, hidingTask(["company"]));
+      expect(await refused.send(LEASE), JSON.stringify(lease)).toEqual([NOT_FOUND, 0]);
+      expect(refused.asked).toEqual([["company_scope:read", C]]);
+      expect(await leaseGate({ [LEASE]: lease }, hidingTask([])).send(LEASE), JSON.stringify(lease)).toEqual([[], 1]);
+    }
+  });
+
+  it("passes a lease of a task the person may see, an unknown lease, a ref that is no UUID, an agent and an unrestricted person", async () => {
+    expect(await leaseGate({ [LEASE]: { companyId: C, issueId: VISIBLE } }, hidingTask([T_UUID])).send(LEASE)).toEqual([[], 1]);
+    // Unknown: the core answers its own 404, the same body as the gate's.
+    expect(await leaseGate({}, hidingTask([T_UUID])).send(LEASE)).toEqual([[], 1]);
+    // A lease of another company is judged there: a person who is no member of it gets the core's answer.
+    expect(await leaseGate({ [LEASE]: { companyId: D, issueId: VISIBLE.replace("7777aaaa", "8888bbbb") } }, hidingTask([T_UUID])).send(LEASE)).toEqual([[], 1]);
+    const notUuid = leaseGate({ [LEASE]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
+    expect(await notUuid.send("lease-1")).toEqual([[], 1]);
+    expect(notUuid.looked).toEqual([]);
+    const byAgent = leaseGate({ [LEASE]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
+    expect(await byAgent.send(LEASE, { actor: { type: "agent", agentId: "a1" } })).toEqual([[], 1]);
+    expect(byAgent.looked).toEqual([]);
+    expect(await leaseGate({ [LEASE]: { companyId: C, issueId: T_UUID } }, hidingTask([])).send(LEASE)).toEqual([[], 1]);
+  });
+
+  it("answers 503 when the lookup fails where need-to-know may be on, and goes on where it is off", async () => {
+    const failing = leaseGate({}, hidingTask([]), { rowTask: async () => { throw new Error("db down"); }, needToKnow: async () => true, report: () => {} });
+    expect(await failing.send(LEASE)).toEqual([[UNAVAILABLE], 0]);
+    const off = leaseGate({}, hidingTask([]), { rowTask: async () => { throw new Error("db down"); }, needToKnow: async () => false, report: () => {} });
+    expect(await off.send(LEASE)).toEqual([[], 1]);
+  });
+});
+
+describe("routeGate on an environment's lease list", () => {
+  // Core 2026.1117.0, routes/environments.js:912-922: GET /environments/:id/leases lists every lease of an
+  // environment, each with its company, task, run and metadata as above, for any member of any company.
+  // Environments belong to the instance, not a company (packages/db/src/schema/environments.ts has no
+  // company column), so one list mixes companies. The gate refuses a person the decision restricts in
+  // any company of theirs (the actor's companyIds, middleware/auth.js:214), and reads nothing itself.
+  const ENV = "9999bbbb-9999-4999-8999-99999999bbbb";
+  const REFUSED = [{ status: 403, body: { error: "Environment leases are outside this actor's authorization boundary" } }];
+  const member = { ...person, companyIds: [C, D] };
+  const allowed = () => ({ allowed: true, reason: "allow_company_member" });
+  const restrictedIn = (companyId: string, reason = "deny_kyoube_visibility") => ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
+    action === "company_scope:read" && resource.companyId === companyId ? { allowed: false, reason, explanation: "no" } : allowed();
+  function listGate(answer: (input: { action: string; resource: Record<string, unknown> }) => unknown, extra: Record<string, unknown> = {}) {
+    const asked: Array<[string, unknown]> = [];
+    const calls: string[] = [];
+    const policyAsked: Array<string | null> = [];
+    const gate = routeGate({
+      decide: async (input) => { asked.push([input.action, input.resource.companyId]); return answer(input) as never; },
+      findIssues: async (ref) => { calls.push(`issue ${ref}`); return []; },
+      findProjects: async (ref) => { calls.push(`project ${ref}`); return []; },
+      rowTask: async (kind: string, id: string) => { calls.push(`${kind} ${id}`); return null; },
+      rowCompanies: async (kind: string, id: string) => { calls.push(`${kind} ${id}`); return []; },
+      needToKnow: async (companyId: string | null) => { policyAsked.push(companyId); return true; },
+      report: () => {},
+      ...extra,
+    });
+    const send = async (req: Record<string, unknown> = {}) => {
+      const { res, next, sent } = exchange();
+      await gate("environment_lease_list" as never, { actor: member, method: "GET", params: { kyoubeRef: ENV }, ...req } as never, res, next);
+      return [sent, next.mock.calls.length];
+    };
+    return { send, asked, calls, policyAsked };
+  }
+
+  it("refuses a person restricted in any company of theirs, the same for every environment the path names, reading nothing", async () => {
+    for (const [companyId, reason] of [[C, "deny_kyoube_visibility"], [D, "deny_kyoube_visibility"], [C, "deny_kyoube_visibility_unavailable"]] as const) {
+      const made = listGate(restrictedIn(companyId, reason));
+      for (const ref of [ENV, ...respell(ENV), T_UUID, "not-an-id"]) expect(await made.send({ params: { kyoubeRef: ref } }), `${companyId} ${reason} ${ref}`).toEqual([REFUSED, 0]);
+      expect(new Set(made.asked.map((entry) => entry.join(" ")))).toEqual(new Set([`company_scope:read ${C}`, `company_scope:read ${D}`]));
+      expect(made.calls).toEqual([]);
+    }
+    // The actor's company ids in any spelling of the UUID are asked in the canonical one, each once.
+    const spelled = listGate(restrictedIn(C));
+    expect(await spelled.send({ actor: { ...person, companyIds: [C.toUpperCase(), C, `{${D}}`] } })).toEqual([REFUSED, 0]);
+    expect(spelled.asked.sort()).toEqual([["company_scope:read", C], ["company_scope:read", D]]);
+  });
+
+  it("passes a person restricted in none of their companies, and every other denial", async () => {
+    for (const answer of [allowed, restrictedIn("aaaa1111-aaaa-4111-8111-aaaaaaaa1111"), hiddenFor("deny_company_boundary"), hiddenFor("deny_missing_grant"), () => null]) {
+      expect(await listGate(answer).send()).toEqual([[], 1]);
+    }
+  });
+
+  it("passes a person of no company (an instance admin or the local board) without a decision, and agents", async () => {
+    for (const actor of [{ ...person, isInstanceAdmin: true, companyIds: [] }, { type: "board", source: "local_implicit" }, { ...person, companyIds: "c1" }, { type: "agent", agentId: "a1", companyIds: [C] }]) {
+      const made = listGate(restrictedIn(C));
+      expect(await made.send({ actor }), JSON.stringify(actor)).toEqual([[], 1]);
+      expect(made.asked).toEqual([]);
+    }
+  });
+
+  it("judges only reads: the core serves nothing else under the path", async () => {
+    for (const method of ["POST", "PATCH", "DELETE", "OPTIONS"]) {
+      const made = listGate(restrictedIn(C));
+      expect(await made.send({ method }), method).toEqual([[], 1]);
+      expect(made.asked).toEqual([]);
+    }
+    for (const method of ["GET", "HEAD", "get", undefined]) expect(await listGate(restrictedIn(C)).send({ method }), String(method)).toEqual([REFUSED, 0]);
+  });
+
+  it("answers 503 when a decision fails where need-to-know may be on, and goes on where it is off", async () => {
+    const decideDown = () => { throw new Error("decide down"); };
+    const failing = listGate(decideDown);
+    expect(await failing.send()).toEqual([[UNAVAILABLE], 0]);
+    expect(failing.policyAsked.sort()).toEqual([C, D]);
+    expect(await listGate(decideDown, { needToKnow: async () => false }).send()).toEqual([[], 1]);
+  });
+});
+
 describe("routeGate on a company-wide read under one task's path (issue_company)", () => {
   // Core 2026.1117.0, routes/issues.js:13095-13116: GET /issues/:id/decision-receipts, the resolved
   // decisions whose origin is a task of the person's own conversation, selected by the core's SQL only
@@ -1698,7 +1862,10 @@ describe("coreLookups", () => {
 
   it("reads a row kind's company and task with one read by the table's primary key, in the canonical spelling, and nothing for a ref that is no UUID", async () => {
     const ROW = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
-    expect(ROW_TASK).toEqual({ skill_test_run: { table: "companySkillTestRuns", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" } });
+    expect(ROW_TASK).toEqual({
+      skill_test_run: { table: "companySkillTestRuns", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
+      environment_lease: { table: "environmentLeases", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
+    });
     for (const [kind, spec] of Object.entries(ROW_TASK)) {
       const rowTables = { ...tables, [spec.table]: { [spec.idColumn]: "row.id", [spec.companyColumn]: "row.companyId", [spec.issueColumn]: "row.issueId" } };
       const { db, queries } = fakeDb([{ companyId: C, issueId: T_UUID }]);

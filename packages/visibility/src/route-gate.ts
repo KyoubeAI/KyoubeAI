@@ -40,7 +40,7 @@ export { toCanonicalUuid };
  * core's SQL only, with their titles, chosen options and origin tasks). Core 2026.1117.0 has no
  * pipeline routes, so the pipeline case and pipeline kinds of 1.18.3 are gone.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | RowCompanyKind;
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | "environment_lease_list" | RowCompanyKind;
 
 /**
  * The kinds that refuse a restricted person every request under a path that names one row, by the
@@ -88,7 +88,7 @@ const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY))
  * and the gate decides the task as the issue kind does (company scope when the task is gone), on every
  * method, answering a refusal with the route's own not-found (GATE_NOT_FOUND).
  */
-export type RowTaskKind = "skill_test_run";
+export type RowTaskKind = "skill_test_run" | "environment_lease";
 
 /**
  * Where `rowTask` reads each kind's row, by its primary key, as core 2026.1117.0's
@@ -96,9 +96,13 @@ export type RowTaskKind = "skill_test_run";
  * - `skill_test_run`: company_skill_test_runs.id (uuid, primary key), .company_id and .issue_id, the
  *   run's harness task (company_skills.ts:298-306, NOT NULL), as the core reads one
  *   (services/company-skills.js getTestRunDetail, :6012, also by company and skill).
+ * - `environment_lease`: environment_leases.id (uuid, primary key), .company_id (NOT NULL) and .issue_id,
+ *   the task the lease was acquired for (nullable, set null when the task goes; environment_leases.ts:
+ *   12-23), as the core reads one (services/environments.js getLeaseById, :714, by id in any company).
  */
 export const ROW_TASK: Record<RowTaskKind, { table: string; idColumn: string; companyColumn: string; issueColumn: string }> = {
   skill_test_run: { table: "companySkillTestRuns", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
+  environment_lease: { table: "environmentLeases", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
 };
 
 /**
@@ -112,6 +116,14 @@ export const ROW_TASK: Record<RowTaskKind, { table: string; idColumn: string; co
  * the decision's origin task there (services/decision-queues.js canReadDecisionSource).
  * `feedback_trace`: every request under /feedback-traces/:id (routes/issues.js:14153 and :14170, the
  * trace and its bundle, membership only), judged by the trace's task.
+ * `environment_lease_list`: GET /environments/:id/leases (routes/environments.js:912-922), every lease of
+ * an environment with its metadata, which carries a run's workspace realization (the project, its
+ * repository and path, a branch named from the task's identifier and title, the provision command),
+ * for any member of any company. Environments belong to the instance (packages/db/src/schema/
+ * environments.ts has no company), so one list mixes companies' leases and no one company judges it:
+ * refused to a person the decision restricts in any company of theirs (the actor's `companyIds`, which
+ * the core's auth middleware loads with the person's active memberships, middleware/auth.js:214), with
+ * no read of its own.
  */
 export type GateKind = "issue" | "project" | "tool_run" | "run_request" | "decision" | "decision_source" | "feedback_trace" | RowTaskKind | CompanyWideKind;
 
@@ -188,7 +200,8 @@ export interface RouteGateDeps {
 }
 
 export interface GateRequest {
-  actor?: { type?: string } | null;
+  /** `companyIds`: the person's companies, as the core's auth middleware sets them (environment_lease_list). */
+  actor?: { type?: string; companyIds?: unknown } | null;
   method?: string;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
@@ -218,6 +231,8 @@ export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error:
   run_request: { error: "Heartbeat run not found" },
   // The core's own answer for a skill test run it does not find (routes/company-skills.js:648).
   skill_test_run: { error: "Test run not found" },
+  // The core's own answer for an environment lease it does not find (routes/environments.js:928).
+  environment_lease: { error: "Environment lease not found" },
   decision: { error: "Decision not found" },
   decision_source: { error: "Attention source not found" },
   feedback_trace: { error: "Feedback trace not found" },
@@ -244,6 +259,7 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   status_card: { error: "Status cards are outside this actor's authorization boundary" },
   agent_runtime: { error: "Agent runtime state is outside this actor's authorization boundary" },
   secret_usage: { error: "Secret usage is outside this actor's authorization boundary" },
+  environment_lease_list: { error: "Environment leases are outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -277,6 +293,7 @@ const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company_write: WRITES,
   issue_company: READS,
   secret_usage: READS,
+  environment_lease_list: READS,
 };
 
 /**
@@ -437,6 +454,24 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       const found = await required(deps.rowTask, "row task lookup")("skill_test_run", id);
       if (found === null || String(found.companyId).toLowerCase() !== companyId) return [];
       return tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
+    }
+    case "environment_lease": {
+      // The lease's task, decided as the issue kind decides it; a lease of no task, or whose task is gone,
+      // by company scope in the lease's company. The path names no company and the core reads the lease
+      // in any (getLeaseById), so the gate does too; an unknown one goes on to the core's own 404, the
+      // same answer as a refusal.
+      const id = toCanonicalUuid(ref);
+      if (id === null) return [];
+      const found = await required(deps.rowTask, "row task lookup")("environment_lease", id);
+      return found === null ? [] : tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
+    }
+    case "environment_lease_list": {
+      // Company scope in every company of the person's, whatever environment the path names, so every
+      // environment answers a restricted person alike. A person of no company (an instance admin, the
+      // local board) is restricted nowhere and is asked nothing.
+      const companyIds = Array.isArray(req.actor?.companyIds) ? req.actor.companyIds : [];
+      const companies = new Set(companyIds.map((companyId) => (typeof companyId === "string" ? toCanonicalUuid(companyId) : null)).filter((companyId): companyId is string => companyId !== null));
+      return [...companies].map(companyScope);
     }
     case "issue_company": {
       // The company of every task the ref names, each asked company scope; an unknown ref passes on.

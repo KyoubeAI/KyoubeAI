@@ -184,7 +184,16 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * member was last involved in, with identifier, title and status, their 12 latest activity entries
  * with details, and costs by agent over those tasks, filtered only to leave out deleted and harness
  * tasks, for any member), refused to a restricted person, their own profile included; the entry
- * covers no other route under /users (the inbox agent policy routes end otherwise).
+ * covers no other route under /users (the inbox agent policy routes end otherwise). One environment
+ * lease (`environment_lease`, row task, at /environment-leases/:id, routes/environments.js:924-932, the
+ * only route under it) and an environment's leases (`environment_lease_list` at /environments/:id/leases,
+ * :912-922, reads; nothing else of /environments/:id is under it): each lease's metadata carries its
+ * run's workspace realization (environment-run-orchestrator.js:471-477: the project, its workspace path,
+ * repository URL and ref, a branch named from the task's identifier and title, the provision command),
+ * for any member of any company (assertBoardOrgAccess). One lease is judged by its task, or by company
+ * scope in its company when it has none, answered the core's own "Environment lease not found"; the
+ * list mixes companies (environments belong to the instance) and is refused to a person restricted in
+ * any company of theirs.
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -243,6 +252,8 @@ export const ROUTE_GATE_PATHS = [
   ["secret_usage", "/secrets/:kyoubeRef/usage"],
   ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
   ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile"],
+  ["environment_lease", "/environment-leases/:kyoubeRef"],
+  ["environment_lease_list", "/environments/:kyoubeRef/leases"],
 ];
 
 /**
@@ -273,6 +284,8 @@ export const ROUTE_GATE_FALLBACK = {
   run_request: { status: 404, error: "Heartbeat run not found" },
   skill_test_run: { status: 404, error: "Test run not found" },
   secret_usage: { status: 403, error: "Secret usage is outside this actor's authorization boundary" },
+  environment_lease: { status: 404, error: "Environment lease not found" },
+  environment_lease_list: { status: 403, error: "Environment leases are outside this actor's authorization boundary" },
 };
 
 /**
@@ -983,7 +996,7 @@ export const PATCHES = [
     // feedback_exports.ts in 2026.1117.0; and the row kinds' tables, ROW_COMPANY in
     // packages/visibility: approvals, routines, routineTriggers, statusCards and agents, approvals.ts,
     // routines.ts, status_cards.ts, agents.ts and company_secrets.ts; and ROW_TASK's,
-    // companySkillTestRuns, company_skills.ts). Only a
+    // companySkillTestRuns and environmentLeases, company_skills.ts and environment_leases.ts). Only a
     // board actor is gated; agents keep the core's own checks (SECURITY.md, Groups, "Visibility",
     // says what that leaves). The gate (packages/visibility, route-gate.ts) answers a visibility
     // denial with 404 for a task, a project or a run and 403 for a company-wide read, and 503 when
@@ -996,7 +1009,7 @@ export const PATCHES = [
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
       `const kyoubeFallback = ${JSON.stringify(ROUTE_GATE_FALLBACK).replaceAll(",", ", ")}; ` +
       'const kyoubeLoadGate = () => (kyoubeGate ??= Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("./services/authorization.js"), import("./services/projects.js"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents, companySkillTestRuns: kyoubeSchema.companySkillTestRuns, companySecrets: kyoubeSchema.companySecrets }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
+      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents, companySkillTestRuns: kyoubeSchema.companySkillTestRuns, companySecrets: kyoubeSchema.companySecrets, environmentLeases: kyoubeSchema.environmentLeases }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
       '(error) => { kyoubeGate = null; const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityGateLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityGateLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } return null; })); ' +
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +

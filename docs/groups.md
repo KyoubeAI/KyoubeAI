@@ -228,7 +228,12 @@ Some lists that any member, viewers included, could read before are refused too:
   was;
 - a skill's test runs, the list and each run's page (with its harness task's documents, attachments,
   work products and output). Cancelling or deleting a run answers "Test run not found" when its
-  harness task is hidden from the person.
+  harness task is hidden from the person;
+- an environment's leases, whatever the environment (each carries its run's workspace: the project,
+  its folder, repository, a branch named after the task and the setup command; an environment's list
+  holds every company's leases, so a person restricted in any of their companies is refused it), and
+  one lease whose task is hidden from them or which has no task ("Environment lease not found"). The
+  UI shows neither.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

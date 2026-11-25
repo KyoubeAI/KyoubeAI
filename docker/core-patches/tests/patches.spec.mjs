@@ -2186,7 +2186,7 @@ async function runPatchedGate({ answer = { allowed: true, reason: "allow_company
     "./services/authorization.js": "export function authorizationService(db) { return { decide: async (input) => db.decide(input) }; }\n",
     "./services/projects.js": "export function projectService(db) { return { resolveByReference: async () => ({ project: null, ambiguous: false }), db }; }\n",
     // Core 2026.1117.0's @paperclipai/db still exports pipelineCases and pipelines (its tables stay), so the stand-in does too: the gate must not hand them on.
-    "@paperclipai/db": `export const issues = { name: "issues" }; export const projects = { name: "projects" }; export const toolConnections = { name: "tool_connections" }; export const heartbeatRuns = { name: "heartbeat_runs" }; export const toolInvocations = { name: "tool_invocations" }; export const cases = { name: "cases" }; export const chatEndpoints = { name: "chat_endpoints" }; export const decisions = { name: "decisions" }; export const decisionTargetIssues = { name: "decision_target_issues" }; export const feedbackExports = { name: "feedback_exports" }; export const approvals = { name: "approvals" }; export const routines = { name: "routines" }; export const routineTriggers = { name: "routine_triggers" }; export const statusCards = { name: "status_cards" }; export const agents = { name: "agents" }; export const companySkillTestRuns = { name: "company_skill_test_runs" }; export const companySecrets = { name: "company_secrets" }; export const pipelineCases = { name: "pipeline_cases" }; export const pipelines = { name: "pipelines" };\n`,
+    "@paperclipai/db": `export const issues = { name: "issues" }; export const projects = { name: "projects" }; export const toolConnections = { name: "tool_connections" }; export const heartbeatRuns = { name: "heartbeat_runs" }; export const toolInvocations = { name: "tool_invocations" }; export const cases = { name: "cases" }; export const chatEndpoints = { name: "chat_endpoints" }; export const decisions = { name: "decisions" }; export const decisionTargetIssues = { name: "decision_target_issues" }; export const feedbackExports = { name: "feedback_exports" }; export const approvals = { name: "approvals" }; export const routines = { name: "routines" }; export const routineTriggers = { name: "routine_triggers" }; export const statusCards = { name: "status_cards" }; export const agents = { name: "agents" }; export const companySkillTestRuns = { name: "company_skill_test_runs" }; export const companySecrets = { name: "company_secrets" }; export const environmentLeases = { name: "environment_leases" }; export const pipelineCases = { name: "pipeline_cases" }; export const pipelines = { name: "pipelines" };\n`,
     "drizzle-orm": "export const eq = (column, value) => ({ eq: [column, value] }); export const and = (...conditions) => ({ and: conditions });\n",
   };
   const files = Object.fromEntries(GATE_IMPORTS.map((specifier, index) => [specifier, file(`import${index}`)]));
@@ -2233,7 +2233,7 @@ describe("visibility route gate patch", () => {
   const rows = [{ id: T, identifier: "PAP-17", companyId: "c1" }];
   /** The core's tables the lookups are handed, as the stand-in @paperclipai/db exports them. */
   const ALL_TABLES = Object.fromEntries(
-    [["issues", "issues"], ["projects", "projects"], ["toolConnections", "tool_connections"], ["heartbeatRuns", "heartbeat_runs"], ["toolInvocations", "tool_invocations"], ["cases", "cases"], ["chatEndpoints", "chat_endpoints"], ["decisions", "decisions"], ["decisionTargetIssues", "decision_target_issues"], ["feedbackExports", "feedback_exports"], ["approvals", "approvals"], ["routines", "routines"], ["routineTriggers", "routine_triggers"], ["statusCards", "status_cards"], ["agents", "agents"], ["companySkillTestRuns", "company_skill_test_runs"], ["companySecrets", "company_secrets"]].map(([key, name]) => [key, { name }]),
+    [["issues", "issues"], ["projects", "projects"], ["toolConnections", "tool_connections"], ["heartbeatRuns", "heartbeat_runs"], ["toolInvocations", "tool_invocations"], ["cases", "cases"], ["chatEndpoints", "chat_endpoints"], ["decisions", "decisions"], ["decisionTargetIssues", "decision_target_issues"], ["feedbackExports", "feedback_exports"], ["approvals", "approvals"], ["routines", "routines"], ["routineTriggers", "routine_triggers"], ["statusCards", "status_cards"], ["agents", "agents"], ["companySkillTestRuns", "company_skill_test_runs"], ["companySecrets", "company_secrets"], ["environmentLeases", "environment_leases"]].map(([key, name]) => [key, { name }]),
   );
   const runs = [];
   const run = async (options) => {
@@ -2267,7 +2267,7 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "skill_test_run", "company", "secret_usage", "company_write", "company"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "skill_test_run", "company", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list"]);
   });
 
   // The paths after the five task and project prefixes, each with the params its gate reads.
@@ -2319,6 +2319,8 @@ describe("visibility route gate patch", () => {
     ["secret_usage", "/secrets/:kyoubeRef/usage", { kyoubeRef: T }],
     ["company_write", "/companies/:kyoubeCompanyId/teams/catalog", { kyoubeCompanyId: "c1" }],
     ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile", { kyoubeCompanyId: "c1", kyoubeUserSlug: "u1" }],
+    ["environment_lease", "/environment-leases/:kyoubeRef", { kyoubeRef: T }],
+    ["environment_lease_list", "/environments/:kyoubeRef/leases", { kyoubeRef: T }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
@@ -2334,7 +2336,7 @@ describe("visibility route gate patch", () => {
     for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "skill_test_run", "company", "secret_usage", "company_write", "company"]);
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "skill_test_run", "company", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });
@@ -2363,6 +2365,8 @@ describe("visibility route gate patch", () => {
         run_request: [404, "Heartbeat run not found"],
         skill_test_run: [404, "Test run not found"],
         secret_usage: [403, "Secret usage is outside this actor's authorization boundary"],
+        environment_lease: [404, "Environment lease not found"],
+        environment_lease_list: [403, "Environment leases are outside this actor's authorization boundary"],
       };
       for (const [, at, params] of WIDE_PATHS) {
         // The fallback answers without looking at the method: a write is refused as a read is, by the
