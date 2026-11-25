@@ -488,8 +488,9 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
     }
     case "environment_lease_list": {
       // Company scope in every company of the person's, whatever environment the path names, so every
-      // environment answers a restricted person alike. A person of no company (an instance admin, the
-      // local board) is restricted nowhere and is asked nothing.
+      // environment answers a restricted person alike. A person of no company (the local board, or an
+      // instance admin who belongs to none) is asked nothing; an instance admin with memberships is asked
+      // once per company of theirs, and the decision allows them, being restricted nowhere.
       const companyIds = Array.isArray(req.actor?.companyIds) ? req.actor.companyIds : [];
       const companies = new Set(companyIds.map((companyId) => (typeof companyId === "string" ? toCanonicalUuid(companyId) : null)).filter((companyId): companyId is string => companyId !== null));
       return [...companies].map(companyScope);
