@@ -103,7 +103,7 @@ The workspace is the private root and these build-time or deployable members:
 | `docker/bootstrap/` | `@kyoube/bootstrap` | The `kyoube` CLI (`setup`, `ensure-plugins`, `agent-rules`, `layout`, `license`, `users`, `doctor`, `harness`, `connect`). |
 | `docker/system/` | *(not a package)* | What the image adds for the Terminal: passwordless `sudo`, the apt hook that keeps installed system packages (`apt-record`, `apt-restore`), `/etc/profile.d` and npm's prefix. |
 | `docker/rebrand/` | `@kyoube/rebrand` | The build-time brand transform: names, logo and artwork (see `docs/branding.md`). |
-| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector and New task files entries (see "Never patch the core"). |
+| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files and company deletion entries (see "Never patch the core"). |
 | `docker/theme/` | `@kyoube/theme` | The build-time Studio theme: brand tokens, a gated skin and display-text renames (see `docs/theme.md`). |
 | `plugins/kyoube-terminal/` | `@kyoube/plugin-terminal` | The browser terminal plugin. |
 | `plugins/kyoube-apps/` | `@kyoube/plugin-apps` | The organisation database and Apps plugin (one worker, two modules). |
@@ -137,8 +137,8 @@ doesn't expose), the answer is never to vendor or patch upstream code — propos
 plugin. `docs/architecture.md`'s "Isolation from upstream" material and `docs/upgrading.md` explain why
 this matters: it is what makes a core version bump a one-line change instead of a rebase. There are
 two standing exceptions that change presentation only, one standing exception that changes behaviour
-(licensing, user groups, agent questions, work-object visibility, the MCP connector and the New task
-files, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
+(licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task
+files and company deletion, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
 pristine core on every build, and all four fail the build when upstream moves what they rely on.
 The two presentation exceptions:
 
@@ -152,7 +152,7 @@ The two presentation exceptions:
   the stock layout. It may not change behaviour: anything that needs data or logic goes in
   `plugins/kyoube-studio`, on the public SDK. `docs/theme.md` has the details.
 
-The standing behaviour exception has six parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
+The standing behaviour exception has seven parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
 marked `standing` register a Better Auth `user.create.before` hook in `server/dist/auth/better-auth.js`.
 The hook only calls KyoubeAI code (`packages/license`, shipped as `/opt/kyoube/license/enforce.mjs`),
 which enforces the user limit in `LICENSE` (`docs/licensing.md`). When a core release moves the code
@@ -178,23 +178,28 @@ people-only cap, so without the patch every such card stays people-only. The sam
 core release moves the anchor, the build fails naming the entry, and the fix is to redo it for that
 core, never to delete it.
 
-The fourth is work-object visibility (`docs/groups.md`, "Visibility"). Eight `standing` entries do it.
-Four, `visibility-board-decide`, `visibility-live-events`, `visibility-search-scope` and
-`visibility-search-filter`, call KyoubeAI code (`packages/visibility`, shipped as
-`/opt/kyoube/visibility/decide.mjs`) in the board branch of the core's authorization decision
-(`server/dist/services/authorization.js`), its live-events socket (`server/dist/realtime/live-events-ws.js`)
-and its company search (`server/dist/routes/issues.js`), for people in a need-to-know company. Three,
-`visibility-create-check`, `visibility-create-child-check` and `visibility-create-plan-check`, make the
-core's task, subtask and plan routes (`server/dist/routes/issues.js`) ask that decision when a person
-creates a task without naming an assignee, which the core otherwise skips, and refuse only a visibility
-denial. One, `visibility-route-gate`, mounts a gate in the core's API router (`server/dist/app.js`) in
-front of every route addressed by a task or project id or task identifier, many of which check only
-company membership: a person whose decision on that task or project is a visibility denial gets the
-core's own 404. The core has no visibility setting of its own, so without the patches everyone in a company
-sees all of its tasks and projects. A module that can't load refuses the covered actions to operators
-and viewers, so a failure closes rather than opens. The exit: when upstream ships a company visibility
-mode with the same rules, the eight entries, the module and the policy files go, and the Groups page writes the
-upstream setting instead. Until then the same rule applies: when a core release moves an anchor, the
+The fourth is work-object visibility (`docs/groups.md`, "Visibility"). Ten `standing` entries do it.
+Five call KyoubeAI code (`packages/visibility`, shipped as `/opt/kyoube/visibility/decide.mjs`) for
+people in a need-to-know company: `visibility-board-decide` in the board branch of the core's
+authorization decision (`server/dist/services/authorization.js`), `visibility-live-events` in its
+live-events socket (`server/dist/realtime/live-events-ws.js`), `visibility-search-filter` in its company
+search (`server/dist/routes/issues.js`), `visibility-attention-filter` in its Inbox
+(`server/dist/routes/attention.js`) and `visibility-route-gate` in its API router (`server/dist/app.js`).
+One, `visibility-search-scope`, lets that search run for a person the decision refuses company scope
+to on visibility grounds, so the filter can cut the answer down. Four make the core ask that decision
+where it asks none: `visibility-create-check`, `visibility-create-child-check` and
+`visibility-create-plan-check`, when a person creates a task, subtask or plan subtask without naming an
+assignee (`server/dist/routes/issues.js`), refusing only a visibility denial, and
+`visibility-import-check`, company scope in the target of a company import (`server/dist/routes/companies.js`).
+The route gate stands in front of every route addressed by a task or project id or task identifier,
+many of which check only company membership, and of the company-wide routes and the records judged
+by their tasks (approvals, routines, decisions and others) listed in `ROUTE_GATE_PATHS`: a person whose
+decision is a visibility denial gets the core's own 404 for a task or project, and the refusals
+`docs/groups.md` lists for the rest. The core has no visibility setting of its own, so without the
+patches everyone in a company sees all of its tasks and projects. A module that can't load refuses the
+covered actions to operators and viewers, so a failure closes rather than opens. The exit: when
+upstream ships a company visibility mode with the same rules, the ten entries, the module and the
+policy files go, and the Groups page writes the upstream setting instead. Until then the same rule applies: when a core release moves an anchor, the
 build fails naming the entry, and the fix is to redo it for that core, never to delete it.
 
 The fifth is the assistant MCP connector (`docs/mcp.md`). Seventeen `standing` entries, the `mcp-*`
@@ -210,8 +215,15 @@ posts the files added in the New task dialog as the task's first message, so the
 conversation; core 2026.1117.0's Artifacts tab lists them too. It is KyoubeAI's chosen behaviour, not a
 wait for upstream, and the same rule applies to it.
 
+The seventh is who may delete a company (`SECURITY.md`, "Who can delete a company"). One `standing`
+entry, `company-delete-owner-only`, adds one check to the core's company deletion route in
+`server/dist/routes/companies.js`, which lets any member but a viewer delete the whole company. The
+check asks what the core asks before member and policy administration: the `users:manage_permissions`
+grant in that company (owners by default), or an instance admin who is a member. It calls only the
+core's own grant check and holds no KyoubeAI logic, and the same rule applies to it.
+
 The one narrow, temporary way to change behaviour is `docker/core-patches/patches.mjs`, a list whose
-temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector and New task files entries stay. The temporary
+temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files and company deletion entries stay. The temporary
 entries are fixes in the served UI and in the core's sources and compiled server, for example the
 first-run wizard's **Skip for now** and the Claude subscription sign-in reading the token from Claude's
 drawn screen. A
