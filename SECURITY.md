@@ -455,9 +455,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     `DELETE`). Like every entry of the gate, it judges neither `OPTIONS`, which Express answers from
     the path alone, nor a method no route of the core is registered for: those get the core's answer
     whatever the id. It
-    looks an id up however the UUID is spelt (upper case, in braces, hyphens moved or left out), since
-    the core passes a ref it cannot resolve on to its handlers and Postgres reads every such spelling
-    as the same row; identifiers and project shortnames are looked up as the core resolves them.
+    looks an id up however Postgres reads the UUID (upper case, in braces, with some or all of its
+    hyphens left out or one after any group of four digits), since the core passes a ref it cannot
+    resolve on to its handlers and Postgres reads every such spelling as the same row; any other
+    spelling, which Postgres refuses, goes on to the core; identifiers and project shortnames are
+    looked up as the core resolves them.
     The same gate stands in front of company-wide reads that check only company membership and show
     hidden tasks' content:
     - `GET /companies/:companyId/artifacts`: the agent documents, work products and attachments of

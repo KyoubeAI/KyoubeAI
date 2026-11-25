@@ -1894,9 +1894,61 @@ describe("routeGate on a company-wide read under one task's path (issue_company)
 });
 
 describe("toCanonicalUuid", () => {
-  it("spells every form Postgres reads as a UUID the canonical way, and nothing else", () => {
-    for (const spelling of [T_UUID, ...respell(T_UUID), T_UUID.replaceAll("-", "").replace(/(.{4})(?!$)/g, "$1-")]) expect(toCanonicalUuid(spelling), spelling).toBe(T_UUID);
-    for (const other of ["PAP-17", "pap-17", "", "secret", "count", T_UUID.slice(1), `${T_UUID}3`, T_UUID.replace("3", "g"), ` ${T_UUID}`]) expect(toCanonicalUuid(other), other).toBeNull();
+  // What Postgres 16.15 and 17.11 read as a uuid, run in throwaway containers (uuid_in, utils/adt/uuid.c
+  // string_to_uuid): 32 hex digits in either case, one hyphen allowed after any group of four but the
+  // last, the whole optionally in one pair of braces, and nothing else, no white space either. Every
+  // other spelling fails with 22P02 (invalid_text_representation), so a core route that hands it to the
+  // database finds no row: it goes on to the core as it is.
+  const HEX = T_UUID.replaceAll("-", "");
+  const groups = HEX.match(/.{4}/g)!;
+  const hyphenAfter = (...after: number[]) => groups.map((group, i) => group + (after.includes(i) ? "-" : "")).join("");
+
+  it("spells every form Postgres reads as a UUID the canonical way", () => {
+    const read = [
+      T_UUID,
+      T_UUID.toUpperCase(),
+      "{" + T_UUID + "}",
+      "{" + T_UUID.toUpperCase() + "}",
+      HEX,
+      "{" + HEX + "}",
+      hyphenAfter(0, 1, 2, 3, 4, 5, 6),
+      "{" + hyphenAfter(0, 1, 2, 3, 4, 5, 6) + "}",
+      hyphenAfter(1),
+      hyphenAfter(6),
+      hyphenAfter(0),
+      hyphenAfter(3, 4),
+      hyphenAfter(1, 2, 3).toUpperCase(),
+    ];
+    for (const spelling of read) expect(toCanonicalUuid(spelling), spelling).toBe(T_UUID);
+  });
+
+  it("is null for every spelling Postgres refuses, and for anything else", () => {
+    const refused = [
+      HEX.slice(0, 5) + "-" + HEX.slice(5), // a hyphen inside a group of four
+      HEX.slice(0, 31) + "-" + HEX.slice(31),
+      HEX + "-", // after the last group
+      "-" + HEX,
+      "-" + T_UUID,
+      T_UUID + "-",
+      T_UUID.replace("-", "--"),
+      "{" + T_UUID, // one brace alone
+      T_UUID + "}",
+      "}" + T_UUID + "{",
+      "{{" + T_UUID + "}}",
+      "{-" + T_UUID + "}",
+      "{" + T_UUID + "-}",
+      "{ " + T_UUID + " }",
+      " " + T_UUID, // white space: the gate trims a path parameter before it asks
+      T_UUID + " ",
+      "\t" + T_UUID + "\n",
+      T_UUID + "\u00a0",
+      T_UUID.slice(1),
+      T_UUID + "3",
+      T_UUID.replace("3", "g"),
+      HEX + HEX.slice(0, 4),
+    ];
+    for (const spelling of refused) expect(toCanonicalUuid(spelling), JSON.stringify(spelling)).toBeNull();
+    for (const other of ["PAP-17", "pap-17", "", "secret", "count", "{}", "-", "{-}"]) expect(toCanonicalUuid(other), other).toBeNull();
   });
 });
 
