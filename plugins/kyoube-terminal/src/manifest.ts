@@ -1,7 +1,7 @@
 import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
 
 export const PLUGIN_ID = "kyoube.terminal";
-export const PLUGIN_VERSION = "0.2.5";
+export const PLUGIN_VERSION = "0.2.6";
 export const PAGE_ROUTE = "terminal";
 
 // We intentionally do not set `minimumHostVersion`. Cores 2026.831.1 to 2026.1005.0 compared

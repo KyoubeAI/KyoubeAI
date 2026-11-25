@@ -635,11 +635,11 @@ describe("project-file tools for assistant connections", () => {
   }
 
   it("declares the MCP routes and capabilities", () => {
-    expect(manifest.version).toBe("0.5.0");
+    expect(manifest.version).toBe("0.5.1");
     expect(manifest.apiRoutes?.map((route) => [route.routeKey, route.auth])).toEqual([["mcp.tools", "board"], ["mcp.call", "board"]]);
     expect(manifest.capabilities).toContain("api.routes.register");
     expect(manifest.capabilities).toContain("companies.read");
-    expect(PLUGIN_VERSION).toBe("0.5.0");
+    expect(PLUGIN_VERSION).toBe("0.5.1");
   });
 
   it("answers 503 before setup and 404 for an unknown route", async () => {
@@ -653,7 +653,7 @@ describe("project-file tools for assistant connections", () => {
     const { api } = await mcp();
     const response = await api(input("mcp.tools", undefined));
     expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ version: "0.5.0" });
+    expect(response.body).toMatchObject({ version: "0.5.1" });
     expect((response.body as { tools: unknown[] }).tools).toHaveLength(8);
   });
 
