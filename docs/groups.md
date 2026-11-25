@@ -215,7 +215,9 @@ Some lists that any member, viewers included, could read before are refused too:
 - on the Skills page, browsing project folders and scanning project workspaces for skills, their own
   projects included (the core lists any project's files there);
 - agents' secret proposals (each names the task it came from): the list and approving or rejecting
-  one, their own tasks' included.
+  one, their own tasks' included;
+- accounting (the ledger's health and inspection, invoices and cost adjustments), as Costs already
+  was.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

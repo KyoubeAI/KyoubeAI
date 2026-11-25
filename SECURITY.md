@@ -574,7 +574,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       of the Skills page keeps the core's checks (the 403 for company-wide settings);
     - agents' secret proposals (`/companies/:companyId/secret-proposals`, `routes/secrets.js`): the
       list, each with its justification, origin task and run, which the core shows to any member, and
-      approving or rejecting one (the 403 for a company-wide page, or for company-wide settings).
+      approving or rejecting one (the 403 for a company-wide page, or for company-wide settings);
+    - accounting (`/companies/:companyId/accounting/…`, `routes/costs.js`): the ledger's health and
+      inspection, invoices and cost adjustments (run, agent and cost-event ids with token and cost
+      amounts), which the core allows to any member while its Costs pages ask company scope, and
+      repairing, retrying, importing or adjusting them.
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent), the
     gate reads that row's company with one read by the row's id (`ROW_COMPANY` in
@@ -808,7 +812,9 @@ What is not covered:
   - sending email from a task, their own tasks included;
   - on the Skills page, browsing project folders and scanning project workspaces for skills, their
     own projects included;
-  - agents' secret proposals: the list and approving or rejecting one, their own tasks' included.
+  - agents' secret proposals: the list and approving or rejecting one, their own tasks' included;
+  - accounting (the ledger's health and inspection, invoices and cost adjustments), as the Costs
+    pages already were.
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still

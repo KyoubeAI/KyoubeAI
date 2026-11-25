@@ -162,7 +162,10 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * /skills/scan-projects, routes/company-skills.js:1519-1525: any project's workspace files, hidden
  * projects' included, for whoever may import skills). Agents' secret proposals (`company`,
  * `company_write` at /companies/:companyId/secret-proposals, routes/secrets.js:199-260: each with its
- * justification, origin task and run, membership only, and approving or rejecting one).
+ * justification, origin task and run, membership only, and approving or rejecting one). Accounting
+ * (`company`, `company_write` at /companies/:companyId/accounting, routes/costs.js:380-415: integrity,
+ * invoices and cost adjustments with run, agent and cost-event ids, for any member, where the Costs
+ * pages ask company scope, and their repairs, retries, imports and adjustments).
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -214,6 +217,8 @@ export const ROUTE_GATE_PATHS = [
   ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
   ["company", "/companies/:kyoubeCompanyId/secret-proposals"],
   ["company_write", "/companies/:kyoubeCompanyId/secret-proposals"],
+  ["company", "/companies/:kyoubeCompanyId/accounting"],
+  ["company_write", "/companies/:kyoubeCompanyId/accounting"],
 ];
 
 /**
