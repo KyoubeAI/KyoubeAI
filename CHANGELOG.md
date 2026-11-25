@@ -38,12 +38,16 @@ from before the update.
 - **Permissions to review (from the core).** Migration 0423 gives existing active agents
   `agents:read`, so they can read other agents' configuration, skills and instructions; remove it
   from any agent that should not. Every person, viewers included, holds `commentary:view` (Audit →
-  Commentary). On 1.18 the core let a CEO agent create agents whatever its **Can create new agents**
-  switch said; 1.19 honours the switch for a CEO once it is turned off on 1.19, and a CEO whose switch
-  was off before shows it as on. Turn it off again for a CEO that should not hire.
-- **The core's built-in Google Workspace connector is off (from the core).** Google apps are offered
-  through Composio and Arcade instead, and a connection made with the built-in connector does not run
-  until it is turned on under Settings → Experimental.
+  Commentary), except an operator or viewer whom a need-to-know company restricts, who is refused it
+  ([docs/groups.md](docs/groups.md#visibility)). On 1.18 the core let a CEO agent create agents
+  whatever its **Can create new agents** switch said; 1.19 honours the switch for a CEO once it is
+  turned off on 1.19, and a CEO whose switch was off before shows it as on. Turn it off again for a
+  CEO that should not hire.
+- **The core's new Google Workspace connector is off (from the core).** It connects Gmail, Drive,
+  Docs, Sheets, Slides and Calendar with one Google account, and while **Google Workspace connector
+  (KyoubeAI)** under Settings → Experimental is off, the core neither sets up nor runs a connection
+  made with it. 1.18 did not have it; the per-service Google connectors a 1.18 connection uses are
+  not covered by the switch (that they run on 1.19 as before was not tried).
 
 ### Changed
 
@@ -69,14 +73,18 @@ from before the update.
   lists hide the tasks agents and automation created, app tasks included, until **Show agent-created
   tasks** is on; the app's link still opens them. The Inbox's **Mine** keeps only the tasks you
   created, are assigned, commented on or have an open request on. Chat is always on and has its own
-  sidebar link. Each subtask gets its own workspace instead of its parent's checkout.
+  sidebar link. A subtask no longer takes over its parent's task workspace: where each task gets its
+  own Git worktree, the subtask gets its own instead of its parent's checkout, and where tasks work in
+  the project's folder itself, it works there too.
 - **Files added in the New task dialog** are still the task's first message, as in 1.18.2, and now
   also show in the core's Artifacts tab. If the task's creation is cut short and tried again, the
   files the first try uploaded show in the Artifacts tab only.
 - **Theme.** The core's Live chips, "N live" counts and pulsing dots, and a person's own message
-  bubbles, are brand teal. On an agent's page the agent's name is set in the display face with its
-  role as a small label under it, since the core now heads the page with the role. On a phone, the
-  agent page's header wraps instead of squeezing the name.
+  bubbles, are brand teal; the agent page's running tool icon stays the core's blue. Where the Studio
+  sidebar is shown, an agent's page sets the agent's name in the display face with its role as a
+  small label under it, since the core now heads the page with the role; a header built differently
+  keeps the core's look. A phone keeps the core's header, which now wraps instead of squeezing the
+  name.
 - **Assistant connections stay at `/mcp/kyoubeai`.** Core 2026.1117.0 writes its endpoint into the
   OAuth discovery documents itself, so a new core patch, `mcp-path-discovery`, names `/mcp/kyoubeai`
   there; without it every assistant sign-in would fail.
@@ -97,7 +105,8 @@ from before the update.
 - The core image's own CLIs moved to Claude Code 2.1.325, Codex 0.169.0, OpenCode 1.19.5, Gemini CLI
   0.68.0 and Kimi Code 2.6.2.
 - Plugin versions: `kyoube.apps` 0.16.2, `kyoube.files` 0.5.2, `kyoube.license` 0.1.1,
-  `kyoube.notify` 0.3.0. The Antigravity adapter is 0.1.2.
+  `kyoube.notify` 0.3.0; an update from 1.18.2 also brings 1.18.3's `kyoube.agent-rules` 0.3.3,
+  `kyoube.studio` 0.7.2 and `kyoube.terminal` 0.2.6. The Antigravity adapter is 0.1.2.
 
 ### Fixed
 
