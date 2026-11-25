@@ -85,6 +85,13 @@ describe("GroupService", () => {
     expect(await groups.agentAccess(C, { userIds: new Set(["op"]), agentIds: new Set(["agent-1"]) })).toEqual([{ agentId: "agent-1", allowedUserIds: ["op"] }]);
   });
 
+  it("prunes no agent when the agent listing may be incomplete, and still prunes people", async () => {
+    await groups.save(C, user("owner"), { name: "Partial", members: ["op", "left-too"], agents: ["agent-1", "agent-unlisted"], apps: [] });
+    const access = await groups.agentAccess(C, { userIds: new Set(["op"]), agentIds: null });
+    expect(access.find((entry) => entry.agentId === "agent-unlisted")).toEqual({ agentId: "agent-unlisted", allowedUserIds: ["op"] });
+    expect(JSON.stringify(access)).not.toContain("left-too");
+  });
+
   it("does not prune members when the host listing of users is empty", async () => {
     const before = await groups.agentAccess(C, { userIds: new Set(["op"]), agentIds: new Set(["agent-1"]) });
     const after = await groups.agentAccess(C, { userIds: new Set(), agentIds: new Set(["agent-1"]) });

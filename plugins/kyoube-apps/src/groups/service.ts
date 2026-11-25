@@ -128,10 +128,11 @@ export class GroupService {
     return this.store.hiddenAppIds(companyId, userId);
   }
 
-  async agentAccess(companyId: string, keep: { userIds: Set<string>; agentIds: Set<string> }): Promise<AgentAccess[]> {
+  async agentAccess(companyId: string, keep: { userIds: Set<string>; agentIds: Set<string> | null }): Promise<AgentAccess[]> {
     schemaNameFor(companyId);
     // An empty user listing is never believed: a failed or odd host listing must not wipe membership.
-    // An empty agent listing is real (a company with no agents), so agents are still pruned.
+    // An empty agent listing is real (a company with no agents), so agents are still pruned; one that
+    // may be incomplete (null, see liveAgentIds) prunes no agent.
     let userIds = keep.userIds;
     if (userIds.size === 0) userIds = new Set((await this.store.list(companyId)).flatMap((group) => group.members));
     await this.store.prune(companyId, { userIds, agentIds: keep.agentIds });

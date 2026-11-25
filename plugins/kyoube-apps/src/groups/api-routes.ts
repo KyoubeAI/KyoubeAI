@@ -19,7 +19,8 @@ export const GROUP_API_ROUTES: PluginApiRouteDeclaration[] = [
 export interface GroupRouteHosts {
   /** The people whose group memberships are kept: every member not archived (see keptMemberIds). */
   listUserIds(companyId: string): Promise<Set<string>>;
-  listAgentIds(companyId: string): Promise<Set<string>>;
+  /** The agents whose group memberships are kept, or null when the listing may be incomplete (see liveAgentIds). */
+  listAgentIds(companyId: string): Promise<Set<string> | null>;
   /** The caller's company role, read fresh from the core (never the 30 s cache). */
   resolveRoleFresh(companyId: string, userId: string): Promise<string | null>;
   /** Whether the body's `rulesToken` is the kyoube CLI's token (src/groups/rules-token.ts). */
@@ -41,6 +42,28 @@ interface MembersListing {
 export async function keptMemberIds(members: MembersListing, companyId: string): Promise<Set<string>> {
   const rows = await members.list({ companyId, includeArchived: true });
   return new Set(rows.filter((m) => m.principalType === "user" && m.status !== "archived").map((m) => m.principalId));
+}
+
+interface AgentsListing {
+  list(input: { companyId: string; limit?: number; offset?: number }): Promise<Array<{ id: string; status: string }>>;
+}
+
+/**
+ * The agents whose group memberships survive a prune: every agent not terminated, or null when the
+ * listing may be incomplete, and then no agent is pruned. An agent missing here would leave every
+ * group, and an agent in no group is open to everyone.
+ *
+ * The core (2026.1023.0 and 2026.1117.0) answers `agents.list` without a limit with every agent of
+ * the company, from one query; it has no default page size and no maximum. The listing is believed
+ * only when nothing lies past its end, so a core that began to cut it at a page size makes the prune
+ * wait instead of opening agents. It is not read in offset pages: the core's query has no order, and
+ * an agent updated between two pages (any run does that) can move from one to the other unseen.
+ */
+export async function liveAgentIds(agents: AgentsListing, companyId: string): Promise<Set<string> | null> {
+  const rows = await agents.list({ companyId });
+  const beyond = await agents.list({ companyId, offset: rows.length, limit: 1 });
+  if (beyond.length > 0) return null;
+  return new Set(rows.filter((agent) => agent.status !== "terminated").map((agent) => agent.id));
 }
 
 const report = z.object({ syncedAt: z.iso.datetime(), error: z.string().max(2000).nullable() });
@@ -67,6 +90,7 @@ export async function handleGroupsApiRequest(
     }
     if (input.routeKey === "groups.agent_access") {
       const [userIds, agentIds] = await Promise.all([hosts.listUserIds(input.companyId), hosts.listAgentIds(input.companyId)]);
+      if (agentIds === null) log?.("groups: the agent listing may be incomplete, so no agent was pruned", { companyId: input.companyId });
       return { status: 200, body: { agents: await service.agentAccess(input.companyId, { userIds, agentIds }) } };
     }
     if (input.routeKey === "groups.sync_report") {

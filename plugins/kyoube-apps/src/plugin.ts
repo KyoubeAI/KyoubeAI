@@ -11,7 +11,7 @@ import { TaskService, type TaskServiceDeps } from "./tasks/service.js";
 import { AppTaskStore } from "./tasks/store.js";
 import { registerAppTools } from "./apps/tools.js";
 import { handleDecisionsApiRequest } from "./decisions/api-routes.js";
-import { handleGroupsApiRequest, keptMemberIds } from "./groups/api-routes.js";
+import { handleGroupsApiRequest, keptMemberIds, liveAgentIds } from "./groups/api-routes.js";
 import { rulesTokenMatches, RULES_TOKEN_PATH } from "./groups/rules-token.js";
 import { AiColumnService } from "./decisions/columns.js";
 import { SecretCache } from "./secrets/cache.js";
@@ -733,7 +733,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       if (groupService && members && agentsHost && roleHost) {
         const handled = await handleGroupsApiRequest(groupService, input, {
           listUserIds: (c) => keptMemberIds(members, c),
-          listAgentIds: async (c) => new Set((await agentsHost.list({ companyId: c })).filter((a) => a.status !== "terminated").map((a) => a.id)),
+          listAgentIds: (c) => liveAgentIds(agentsHost, c),
           resolveRoleFresh: (c, u) => roleHost.resolveFresh(c, u),
           rulesTokenMatches: (presented) => rulesTokenMatches(deps.rulesTokenPath ?? RULES_TOKEN_PATH, presented),
         }, onError);

@@ -126,11 +126,12 @@ export class GroupStore {
     return result.rows.map((row) => ({ agentId: row.agent_id, allowedUserIds: row.users ?? [] }));
   }
 
-  /** Drops members who left the company and agents that no longer exist. */
-  async prune(companyId: string, keep: { userIds: Set<string>; agentIds: Set<string> }): Promise<void> {
+  /** Drops members who left the company and agents that no longer exist; `agentIds: null` keeps every agent. */
+  async prune(companyId: string, keep: { userIds: Set<string>; agentIds: Set<string> | null }): Promise<void> {
     await this.pool.query(
       `DELETE FROM kyoube_meta.group_members m USING kyoube_meta.groups g
         WHERE m.group_id = g.id AND g.company_id = $1 AND NOT (m.user_id = ANY($2::text[]))`, [companyId, [...keep.userIds]]);
+    if (keep.agentIds === null) return;
     await this.pool.query(
       `DELETE FROM kyoube_meta.group_agents a USING kyoube_meta.groups g
         WHERE a.group_id = g.id AND g.company_id = $1 AND NOT (a.agent_id = ANY($2::text[]))`, [companyId, [...keep.agentIds]]);

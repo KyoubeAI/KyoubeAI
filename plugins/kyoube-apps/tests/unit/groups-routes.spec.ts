@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { FORBIDDEN_MESSAGE, GROUP_API_ROUTES, handleGroupsApiRequest, keptMemberIds } from "../../src/groups/api-routes.js";
+import { FORBIDDEN_MESSAGE, GROUP_API_ROUTES, handleGroupsApiRequest, keptMemberIds, liveAgentIds } from "../../src/groups/api-routes.js";
 import { rulesTokenMatches } from "../../src/groups/rules-token.js";
 
 const C = "88888888-8888-4888-8888-888888888888";
@@ -60,6 +60,11 @@ describe("groups board routes", () => {
     expect(await handleGroupsApiRequest(service as never, input("groups.sync_report", "user", report), hosts)).toEqual({ status: 200, body: { ok: true } });
     expect((await handleGroupsApiRequest(service as never, input("groups.sync_report", "user", { companyId: C, syncedAt: 5 }), hosts))?.status).toBe(400);
   });
+  it("passes an agent listing that may be incomplete on as such, so no agent is pruned", async () => {
+    const partial = { ...hosts, listAgentIds: vi.fn(async () => null) };
+    expect(await handleGroupsApiRequest(service as never, input("groups.agent_access", "user", access), partial)).toEqual({ status: 200, body: { agents: [{ agentId: "a1", allowedUserIds: ["u1"] }] } });
+    expect(service.agentAccess).toHaveBeenCalledWith(C, { userIds: new Set(["u1"]), agentIds: null });
+  });
   it("surfaces a host failure as a 500, never an empty set", async () => {
     const failing = { ...hosts, listUserIds: async () => { throw new Error("boom"); } };
     expect((await handleGroupsApiRequest(service as never, input("groups.agent_access", "user", access), failing))?.status).toBe(500);
@@ -78,6 +83,21 @@ describe("keptMemberIds", () => {
     ]);
     expect(await keptMemberIds({ list }, C)).toEqual(new Set(["active", "suspended", "pending"]));
     expect(list).toHaveBeenCalledWith({ companyId: C, includeArchived: true });
+  });
+});
+
+// An agent missing from this listing is pruned from its groups and so becomes open to everyone.
+describe("liveAgentIds", () => {
+  const agent = (id: string, status = "idle") => ({ id, status });
+  it("reads the whole listing once, checks that nothing lies past its end, and leaves out terminated agents", async () => {
+    const all = [agent("a1"), agent("a2", "terminated"), agent("a3", "paused")];
+    const list = vi.fn(async (input: { companyId: string; limit?: number; offset?: number }) => all.slice(input.offset ?? 0, input.limit === undefined ? undefined : (input.offset ?? 0) + input.limit));
+    expect(await liveAgentIds({ list }, C)).toEqual(new Set(["a1", "a3"]));
+    expect(list.mock.calls.map(([call]) => call)).toEqual([{ companyId: C }, { companyId: C, offset: 3, limit: 1 }]);
+  });
+  it("believes nothing when an agent lies past the listing's end (a cut listing, or an agent added meanwhile)", async () => {
+    const list = vi.fn(async (input: { companyId: string; limit?: number; offset?: number }) => (input.offset ? [agent("a3")] : [agent("a1"), agent("a2")]));
+    expect(await liveAgentIds({ list }, C)).toBeNull();
   });
 });
 

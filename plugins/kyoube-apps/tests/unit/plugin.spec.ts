@@ -741,6 +741,53 @@ describe("kyoube.apps group routes and the rules token (ruling R18)", () => {
   });
 });
 
+describe("kyoube.apps group agent access: the agent listing the prune believes", () => {
+  type ListInput = { companyId: string; limit?: number; offset?: number };
+  const AGENTS = ["a1", "a2", "a3"].map((id) => ({ id, companyId: COMPANY, name: id, status: "idle" }));
+  /** A host that answers `agents.list` with `pageSize` agents unless asked for a window (the core has no default; a later one might). */
+  const host = (pageSize: number | null) => async (input: ListInput) => {
+    const offset = input.offset ?? 0;
+    const limit = input.limit ?? pageSize;
+    return AGENTS.slice(offset, limit === null ? undefined : offset + limit);
+  };
+
+  async function agentAccess(list: (input: ListInput) => Promise<unknown[]>) {
+    const statements: Array<{ sql: string; params: unknown[] }> = [];
+    const harness = createTestHarness({ manifest });
+    harness.seed({ accessMembers: [{ id: "m1", companyId: COMPANY, principalType: "user", principalId: "admin-1", status: "active", membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }] });
+    harness.ctx.agents.list = list as never;
+    const plugin = createAppsPlugin({
+      loadKyoubeConfig: async () => KYOUBE_CONFIG,
+      migrationsDir: "/nowhere",
+      visibilityDir: VISIBILITY_DIR,
+      createPool: () => ({ query: async (sql: string, params: unknown[] = []) => { statements.push({ sql, params }); return { rows: [], rowCount: 0 }; }, end: async () => {} }) as never,
+      migrate: async () => [],
+      createService: () => createStubService().service,
+    });
+    await plugin.definition.setup(harness.ctx);
+    statements.length = 0;
+    const response = await plugin.definition.onApiRequest!(apiRequest({ routeKey: "groups.agent_access", method: "POST", path: "/groups/agent-access", body: { companyId: COMPANY } }));
+    return { response, agentPrunes: statements.filter((statement) => statement.sql.includes("DELETE FROM kyoube_meta.group_agents")).map((statement) => statement.params[1]) };
+  }
+
+  it("prunes against every agent when the core answers the whole listing, as 2026.1117.0 does without a limit", async () => {
+    const { response, agentPrunes } = await agentAccess(host(null));
+    expect(response).toEqual({ status: 200, body: { agents: [] } });
+    expect(agentPrunes).toEqual([["a1", "a2", "a3"]]);
+  });
+
+  it("prunes no agent when the listing comes back as one full page with more behind it", async () => {
+    const { response, agentPrunes } = await agentAccess(host(2));
+    expect(response).toEqual({ status: 200, body: { agents: [] } });
+    expect(agentPrunes).toEqual([]);
+  });
+
+  it("believes a full page with nothing behind it", async () => {
+    const { agentPrunes } = await agentAccess(host(3));
+    expect(agentPrunes).toEqual([["a1", "a2", "a3"]]);
+  });
+});
+
 describe("kyoube.apps visibility policy (docs/groups.md)", () => {
   /** The plugin over a fake pool that answers `query`, with one admin, two projects (one archived) and no apps. */
   async function setupVisibility(query: (sql: string) => Promise<{ rows: unknown[] }>, visibilityDir = VISIBILITY_DIR, config = KYOUBE_CONFIG) {
