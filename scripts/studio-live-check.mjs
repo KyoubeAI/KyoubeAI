@@ -247,8 +247,11 @@ async function main() {
       } catch {
         problems.push("profile: the core agent page's header does not show the agent's character");
       }
-      const nameFont = await page.evaluate(`(() => { const name = document.querySelector('.agent-settings-content > header h1'); return name ? getComputedStyle(name).fontFamily : null; })()`);
-      if (!nameFont || !nameFont.includes("Instrument Serif")) problems.push(`profile: the core agent page's name is not in the display face (${JSON.stringify(nameFont)})`);
+      // The core heads its agent page with the agent's role (the h1, "General" by default) and puts the NAME last in the line
+      // under it; the theme sets the name in the display face and the role as a small label (docs/theme.md).
+      const fonts = await page.evaluate(`(() => { const header = document.querySelector('.agent-settings-content > header'); const role = header && header.querySelector('h1'); const name = role && role.parentElement.nextElementSibling && role.parentElement.nextElementSibling.lastElementChild; const font = (e) => e ? getComputedStyle(e).fontFamily : null; return JSON.stringify({ role: font(role), name: font(name) }); })()`).then(JSON.parse);
+      if (!fonts.name || !fonts.name.includes("Instrument Serif")) problems.push(`profile: the core agent page's name is not in the display face (${JSON.stringify(fonts.name)})`);
+      if (!fonts.role || fonts.role.includes("Instrument Serif")) problems.push(`profile: the core agent page's role heading is in the display face, which is the name's (${JSON.stringify(fonts.role)})`);
       if (shotsDir) await writeFile(path.join(shotsDir, "agent-core-light.png"), await page.screenshot());
       await page.goto(`${agentUrl}/overview?classic=1`, { settleMs: 2500 });
       if (!(await page.evaluate(`location.pathname.endsWith("/overview")`))) problems.push("profile: ?classic=1 did not keep the core's own agent overview");
