@@ -105,23 +105,28 @@ to a `json` field is stored.
   for good through the API, and the Organizations page offers them **Delete Organization**; only
   restoring a backup of the whole instance brings it back. Until you update, know who holds a role
   other than viewer. 1.19.0 refuses the deletion unless the person holds `users:manage_permissions`
-  in that company, which by default only owners do, or is an instance admin who is a member of it
-  ([Who can delete a company](../SECURITY.md#who-can-delete-a-company)). An admin who used to delete
-  companies now asks an owner to do it, or to give them that grant, which also lets them manage
-  members, roles and the skill and Inbox agent policies. The button still shows; when the deletion is
-  refused, the confirmation stays open and nothing says why. Archiving a company and changing its
-  settings are as before.
-- **Need-to-know refuses more (security).** On 1.13 to 1.18, a person a need-to-know company restricts
-  (an operator or viewer in no group that sees everything) could still read the content of tasks
-  hidden from them through core pages that need-to-know did not reach; the changelog's
-  [1.19.0 Security section](../CHANGELOG.md#security) lists them. 1.19.0 refuses most of those areas
-  to them whole, their own work's included: Routines and every routine, approvals (by id too), status
-  cards, summaries, an agent's task sessions, skill test runs, environment leases, member profile
-  pages (their own too), sending email from a task, the company export and import, chat endpoint
-  pages, and the company's list of agent decisions. The Inbox shows them only items about tasks they
-  may see, and Apps only the app tasks they may read. Before you update, check who is restricted and
-  whether they use any of this: routines and approvals are the ones people notice. Put anyone who
-  needs them in a group that sees everything. [Visibility](groups.md#visibility) has the full list, and
+  in that company, which by default only owners do, or is an instance admin who is a member of it. A
+  company admin (the Admin role) who used to delete companies now asks an owner to do it, or to give
+  them that grant, which also lets them manage members, roles and the skill and Inbox agent
+  policies. The button still shows; when the deletion is refused, the confirmation stays open and
+  nothing says why. Archiving a company and changing its settings are as before. The rule covers the
+  API route only: an admin with the Terminal, or an operator acting through an agent, can still
+  remove a company outside it ([Who can delete a company](../SECURITY.md#who-can-delete-a-company)).
+- **Need-to-know refuses more (security).** On 1.13 to 1.18, a person a need-to-know company
+  restricts (an operator or viewer in no group that sees everything) could still read the content of
+  tasks hidden from them through core pages that need-to-know did not reach; the Security section of
+  the changelog's [1.19.0 entry](../CHANGELOG.md#1190---2026-11-26) lists the main ones. 1.19.0
+  refuses most of those areas to them whole, their own work's included: Routines and every routine,
+  approvals (by id too), status cards, summaries, an agent's task sessions, skill test runs,
+  environment leases, member profile pages (their own too), decision training, the company's
+  feedback traces, browsing project folders on the Skills page, sending email from a task, the
+  company export and import, chat endpoint pages, and the company's list of agent decisions. The
+  Inbox shows them only items about tasks they may see, and Apps only the app tasks they may read.
+  Before you update, check who is restricted and whether they use any of this: routines and
+  approvals are the ones people notice. Put anyone who needs them in a group that sees everything.
+  Keep the Terminal's allowed roles at owner and admin (its default), and mind that an agent with
+  shell access reaches every project folder and the database: a restricted person who can give it
+  work can have it read hidden work. [Visibility](groups.md#visibility) has the full list, and
   [SECURITY.md](../SECURITY.md#visibility) the gaps that remain.
 - **The update.** From 1.18.3, `./update.sh` stops the app while it backs up and waits up to 600
   seconds for the new start. From 1.18.2 the update still runs 1.18.2's script: it backs up with the
