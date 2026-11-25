@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs script without types
 import { extractCoreRoutes } from "../scripts/extract-core-routes.mjs";
 
-type Tables = { dynamicRoutes: unknown[]; upgrades: Record<string, string[][]>; appMiddleware: string[]; routerFactories: Record<string, { file: string; factory: string }> };
-const NO_TABLES: Tables = { dynamicRoutes: [], upgrades: {}, appMiddleware: ["boardMutationGuard(", "express.json("], routerFactories: {} };
+type Tables = { dynamicRoutes: unknown[]; upgrades: Record<string, string[][]>; appMiddleware: string[]; routerFactories: Record<string, { file: string; factory: string }>; routerBindings: Record<string, string[]> };
+const NO_TABLES: Tables = { dynamicRoutes: [], upgrades: {}, appMiddleware: ["boardMutationGuard(", "express.json("], routerFactories: {}, routerBindings: { "app.js": ["api", "publicMcpIngress", "staticUi"] } };
 
 const APP = `import express, { Router } from "express";
 import { companyRoutes } from "./routes/companies.js";
@@ -98,7 +98,7 @@ describe("extract-core-routes", () => {
       { method: "POST", path: "/companies/b", file: "routes/companies.js", mount: "api" },
       { method: "PUT", path: "/companies/c/d", file: "routes/companies.js", mount: "api" },
       { method: "PATCH", path: "/companies/e", file: "routes/companies.js", mount: "api" },
-      { method: "USE", path: "/companies", file: "routes/companies.js", mount: "api" },
+      { method: "USE", path: "/companies", file: "routes/companies.js", mount: "api", line: 11 },
       { method: "GET", path: "/companies/:companyId/x", file: "routes/companies.js", mount: "api" },
       { method: "GET", path: "/things/:id", file: "routes/things.js", mount: "api" },
       { method: "POST", path: "/things/:id/more", file: "routes/more.js", mount: "api" },
@@ -132,9 +132,43 @@ describe("extract-core-routes", () => {
   it("fails on something app.js mounts that is neither known middleware nor a route factory", async () => {
     const dist = await core({ "server/dist/app.js": APP.replace("api.use(boardMutationGuard());", "api.use(boardMutationGuard());\n    api.use(someNewThing);") });
     expect(() => extractCoreRoutes(dist, NO_TABLES)).not.toThrow();
-    expect(extractCoreRoutes(dist, NO_TABLES)).toContainEqual({ method: "USE", path: "/", file: "app.js", mount: "api" });
+    expect(extractCoreRoutes(dist, NO_TABLES)).toContainEqual({ method: "USE", path: "/", file: "app.js", mount: "api", line: 22 });
     const lost = await core({ "server/dist/app.js": APP.replace("api.use(boardMutationGuard());", "") });
     expect(() => extractCoreRoutes(lost, NO_TABLES)).toThrow(/boardMutationGuard/);
+  });
+
+  it("fails on a factory app.js mounts that registers nothing on `router`, as one naming its router otherwise would", async () => {
+    const renamed = await core({ "server/dist/routes/things.js": 'import { Router } from "express";\nexport function thingRoutes(db) {\n    const r = Router();\n    r.get("/things/:id", (req, res) => res.end());\n    return r;\n}\n' });
+    expect(() => extractCoreRoutes(renamed, NO_TABLES)).toThrow(/routes\/things\.js: thingRoutes is mounted but registers nothing on `router`/);
+    const empty = await core({ "server/dist/routes/more.js": "export function registerMore(router, db) {\n}\n" });
+    expect(() => extractCoreRoutes(empty, NO_TABLES)).toThrow(/routes\/more\.js: registerMore is mounted but registers nothing/);
+  });
+
+  it("fails on a Router() anywhere outside tests bound to another name than `router`, unless ROUTER_BINDINGS lists it; and on an entry that matches nothing", async () => {
+    const sub = await core({ "server/dist/routes/things.js": THINGS.replace("    registerMore(router, db);", '    const extra = Router();\n    extra.get("/hidden", (req, res) => res.end());\n    router.use("/extra", extra);\n    registerMore(router, db);') });
+    expect(() => extractCoreRoutes(sub, NO_TABLES)).toThrow(/routes\/things\.js:6: a Router\(\) bound to `extra`/);
+    const unbound = await core({ "server/dist/services/sub.js": 'import express from "express";\nexport const mounted = [express.Router()];\n' });
+    expect(() => extractCoreRoutes(unbound, NO_TABLES)).toThrow(/services\/sub\.js:2: a Router\(\) bound to no name/);
+    const listed = await core({ "server/dist/middleware/standby.js": 'import { Router } from "express";\nexport function standby(staticUi = Router()) {\n    return (req, res, next) => staticUi(req, res, next);\n}\n' });
+    expect(() => extractCoreRoutes(listed, NO_TABLES)).toThrow(/middleware\/standby\.js:2: a Router\(\) bound to `staticUi`/);
+    expect(() => extractCoreRoutes(listed, { ...NO_TABLES, routerBindings: { ...NO_TABLES.routerBindings, "middleware/standby.js": ["staticUi"] } })).not.toThrow();
+    const plain = await core({});
+    expect(() => extractCoreRoutes(plain, { ...NO_TABLES, routerBindings: { ...NO_TABLES.routerBindings, "middleware/standby.js": ["staticUi"] } })).toThrow(/ROUTER_BINDINGS entry middleware\/standby\.js `staticUi` matches no Router\(\) binding/);
+    const tests = await core({ "server/dist/routes/things.test.js": 'import { Router } from "express";\nconst r = Router();\nr.get("/t", (req, res) => res.end());\n', "server/dist/services/host.fixture.js": 'import express from "express";\nconst api = express.Router();\n' });
+    expect(() => extractCoreRoutes(tests, NO_TABLES)).not.toThrow();
+  });
+
+  it("fails on a registration outside every mounted factory in any file that builds a router, not only under routes/", async () => {
+    const dist = await core({ "server/dist/services/extra.js": 'import { Router } from "express";\nexport function extraRoutes() {\n    const router = Router();\n    router.get("/extra", (req, res) => res.end());\n    return router;\n}\n' });
+    expect(() => extractCoreRoutes(dist, NO_TABLES)).toThrow(/services\/extra\.js:4: a registration outside every factory app\.js mounts/);
+  });
+
+  it("lists each USE without a path of its own by its line, so two in one file are two routes", async () => {
+    const dist = await core({ "server/dist/routes/companies.js": COMPANIES.replace("    return router;", "    router.use((err, req, res, next) => next(err));\n    return router;") });
+    expect(extractCoreRoutes(dist, NO_TABLES).filter((r: { method: string; file: string }) => r.method === "USE" && r.file === "routes/companies.js")).toEqual([
+      { method: "USE", path: "/companies", file: "routes/companies.js", mount: "api", line: 11 },
+      { method: "USE", path: "/companies", file: "routes/companies.js", mount: "api", line: 12 },
+    ]);
   });
 
   it("fails on a WebSocket upgrade handler UPGRADES does not list, and lists the ones it does", async () => {

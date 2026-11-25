@@ -16,7 +16,8 @@
 // - "upgrade": a WebSocket upgrade the HTTP server answers outside Express; `path` is absolute.
 // The method is upper case: GET, POST, PUT, PATCH, DELETE, HEAD, ALL (every method), USE (a
 // middleware or sub-application on a path prefix: it may answer any method under it; a USE without
-// a path of its own is listed at its router's mount path). An Express GET route answers HEAD too.
+// a path of its own is listed at its router's mount path, with the `line` of its call, so two in one
+// file are two entries). An Express GET route answers HEAD too.
 //
 // How: app.js is read for every router it mounts (api.use, app.use and the two routers it builds,
 // publicMcpIngress and staticUi), each mounted factory function is found in its file, and every
@@ -25,8 +26,11 @@
 // it imports (relative modules and @paperclipai/shared, read from packages/shared/src as the server
 // loads it). A registration whose path cannot be resolved must be listed in DYNAMIC_ROUTES below, by
 // file, line and call; one that is in neither fails the script, as does an entry that matches
-// nothing, a route file with a registration outside every mounted factory, a WebSocket upgrade
-// handler not listed in UPGRADES, and an app.js that no longer mounts its routers as read here.
+// nothing, a registration outside every mounted factory in any file that builds a router, a mounted
+// factory (or a function it hands its router to) that registers nothing on `router`, a `Router()`
+// anywhere under server/dist (tests aside) bound to another name than `router` and not listed in
+// ROUTER_BINDINGS, a WebSocket upgrade handler not listed in UPGRADES, and an app.js that no longer
+// mounts its routers as read here.
 // Anything else app.js itself registers or mounts (an inline handler, a static file server, a
 // middleware not in APP_MIDDLEWARE) is listed as a route of app.js, so it is classified too.
 //
@@ -112,6 +116,18 @@ export const APP_MIDDLEWARE = [
 
 /** Objects app.js builds whose `.router` it mounts, when the builder is not itself the factory. */
 export const ROUTER_FACTORIES = { createDotPrincipalHttp: { file: "modules/external-agents/cloud-principal-http.js", factory: "dotPrincipalControlRoutes" } };
+
+/**
+ * The `Router()` bindings named otherwise than `router`, by file, each read by hand in core
+ * 2026.1117.0: app.js's three routers, which the script reads by name, and the default UI router
+ * the warm-standby middleware takes as a parameter, which it only calls (app.js passes staticUi).
+ * Any other name would hide its routes from the script, so it fails, as does an entry that matches
+ * nothing.
+ */
+export const ROUTER_BINDINGS = { "app.js": ["api", "publicMcpIngress", "staticUi"], "middleware/cloud-warm-standby.js": ["staticUi"] };
+
+/** Test code under server/dist, which builds routers of its own that the server never mounts. */
+const TEST_FILE = /\.(?:test|spec|fixture)\.js$/;
 
 const VERB = /(?<![\w$.])router(?:\.(get|post|put|patch|delete|head|options|all|use)|\[([^\]\n]+)\])\(/g;
 
@@ -223,7 +239,7 @@ function lineOf(src, index) {
 
 // ── Modules, functions and constants ──
 /** Every route the core in `distDir` (an unpacked server/dist) serves, sorted; throws on anything it cannot read. */
-export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROUTES, upgrades: UPGRADES, appMiddleware: APP_MIDDLEWARE, routerFactories: ROUTER_FACTORIES }) {
+export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROUTES, upgrades: UPGRADES, appMiddleware: APP_MIDDLEWARE, routerFactories: ROUTER_FACTORIES, routerBindings: ROUTER_BINDINGS }) {
 
   const DIST = path.resolve(distDir);
   const SHARED_SRC = path.resolve(DIST, "../../packages/shared/src");
@@ -392,9 +408,10 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
   }
 
   const routes = new Map();
-  function add(method, routePath, file, mount) {
+  /** One route; `line` only for a USE without a path of its own, which its line tells apart from another in the file. */
+  function add(method, routePath, file, mount, line) {
     if (typeof routePath !== "string" || !routePath.startsWith("/")) fail(`${file}: ${method} path ${JSON.stringify(routePath)} is not absolute`);
-    const entry = { method, path: routePath, file, mount };
+    const entry = line === undefined ? { method, path: routePath, file, mount } : { method, path: routePath, file, mount, line };
     routes.set(JSON.stringify(entry), entry);
   }
 
@@ -420,7 +437,9 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
     if (!mountedRanges.has(key)) mountedRanges.set(key, []);
     mountedRanges.get(key).push(range);
     const src = source(file);
+    let registrations = 0;
     for (const m of src.slice(range[0], range[1]).matchAll(VERB)) {
+      registrations += 1;
       const at = range[0] + m.index;
       const open = at + m[0].length - 1;
       const line = lineOf(src, at);
@@ -434,8 +453,11 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
       if (m[2] !== undefined) fail(`${key}:${line}: router[${m[2]}](…) is not in DYNAMIC_ROUTES: ${callStart}`);
       const method = m[1].toUpperCase();
       const args = readArgs(src, open);
-      let paths = args.length > 0 ? evalPaths(file, args[0], range, at) : null;
-      if (paths === null && method === "USE" && (args.length === 1 || /^(?:async\s*)?(?:\(|function\b|[\w$]+\s*=>)/.test(args[0]))) paths = ["/"];
+      const paths = args.length > 0 ? evalPaths(file, args[0], range, at) : null;
+      if (paths === null && method === "USE" && (args.length === 1 || /^(?:async\s*)?(?:\(|function\b|[\w$]+\s*=>)/.test(args[0]))) {
+        add(method, join(prefix, "/"), key, mount, line);
+        continue;
+      }
       if (paths === null) fail(`${key}:${line}: cannot resolve the path of ${callStart.slice(0, 120)}; add it to DYNAMIC_ROUTES`);
       for (const routePath of paths) add(method, join(prefix, routePath), key, mount);
     }
@@ -446,8 +468,10 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
       if (helper === null) fail(`${key}:${lineOf(src, range[0] + m.index)}: hands its router to ${m[1]}, which the script cannot find`);
       const params = new RegExp(`function\\*? ?${helper[1]}\\(([\\w$]+)`).exec(source(helper[0]))?.[1];
       if (params !== "router") fail(`${rel(helper[0])}: ${helper[1]} names its router parameter ${params}, which the script does not read`);
+      registrations += 1;
       mountFactory(helper[0], helper[1], prefix, mount);
     }
+    if (registrations === 0) fail(`${key}: ${name} is mounted but registers nothing on \`router\`; read how it builds its router`);
   }
 
   // ── app.js: what it mounts, and where ──
@@ -509,32 +533,44 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
       // A pathless inline `use` is middleware unless it is the last handler of an /api 404.
       if (prefixes === null) {
         if (/^(?:async\s*)?\(/.test(handler)) continue;
-        add(method, join(base.prefix, "/"), "app.js", mount);
+        add(method, join(base.prefix, "/"), "app.js", mount, line);
         continue;
       }
       for (const prefix of prefixes) add(method, join(base.prefix, prefix), "app.js", mount);
     }
   }
 
-  // ── Every registration of every route file is in a mounted factory ──
+  // ── Every router is named so the script reads it, and every registration is in a mounted factory ──
 
-  const ROUTE_DIRS = ["routes"];
-  for (const dir of ROUTE_DIRS) {
-    for (const name of readdirSync(path.join(DIST, dir)).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js")).sort()) {
-      const file = path.join(DIST, dir, name);
-      const key = rel(file);
-      const src = source(file);
-      for (const m of src.matchAll(VERB)) {
-        const covered = (mountedRanges.get(key) ?? []).some(([start, end]) => m.index >= start && m.index < end);
-        if (!covered) fail(`${key}:${lineOf(src, m.index)}: a registration outside every factory app.js mounts: ${src.slice(m.index, src.indexOf("\n", m.index)).trim().slice(0, 120)}`);
+  /** Every .js file under dir, tests and installed packages aside. */
+  function walk(dir, skip = ["__tests__", "node_modules"]) {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? (skip.includes(d.name) ? [] : walk(path.join(dir, d.name), skip)) : d.name.endsWith(".js") && !TEST_FILE.test(d.name) ? [path.join(dir, d.name)] : []));
+  }
+  const builders = new Set();
+  const bindingsSeen = new Set();
+  for (const file of walk(DIST)) {
+    const src = source(file);
+    const key = rel(file);
+    for (const m of src.matchAll(/(?<![\w$.])(?:express\.)?Router\(/g)) {
+      builders.add(key);
+      const name = /([\w$]+)\s*=\s*$/.exec(src.slice(Math.max(0, m.index - 80), m.index))?.[1] ?? null;
+      if (name === "router") continue;
+      if (name !== null && (tables.routerBindings[key] ?? []).includes(name)) {
+        bindingsSeen.add(`${key} ${name}`);
+        continue;
       }
+      fail(`${key}:${lineOf(src, m.index)}: a Router() ${name === null ? "bound to no name" : `bound to \`${name}\``}; the script reads only routers named \`router\` and those ROUTER_BINDINGS lists, so its routes would be missed`);
     }
   }
-  for (const [key] of mountedRanges) {
+  for (const [key, names] of Object.entries(tables.routerBindings)) {
+    for (const name of names) if (!bindingsSeen.has(`${key} ${name}`)) fail(`ROUTER_BINDINGS entry ${key} \`${name}\` matches no Router() binding; read the file again`);
+  }
+  for (const key of [...new Set([...builders, ...mountedRanges.keys()])].sort()) {
+    if (key === "app.js") continue;
     const src = source(path.join(DIST, key));
     for (const m of src.matchAll(VERB)) {
-      const covered = mountedRanges.get(key).some(([start, end]) => m.index >= start && m.index < end);
-      if (!covered && !key.startsWith("routes/")) fail(`${key}:${lineOf(src, m.index)}: a registration outside every factory app.js mounts`);
+      const covered = (mountedRanges.get(key) ?? []).some(([start, end]) => m.index >= start && m.index < end);
+      if (!covered) fail(`${key}:${lineOf(src, m.index)}: a registration outside every factory app.js mounts: ${src.slice(m.index, src.indexOf("\n", m.index)).trim().slice(0, 120)}`);
     }
   }
   for (const entry of tables.dynamicRoutes) {
@@ -543,15 +579,12 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
 
   // ── WebSocket upgrades ──
 
-  function walk(dir) {
-    return readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? (["__tests__", "vendor", "node_modules"].includes(d.name) ? [] : walk(path.join(dir, d.name))) : d.name.endsWith(".js") && !d.name.endsWith(".test.js") ? [path.join(dir, d.name)] : []));
-  }
-  const upgradeFiles = walk(DIST).filter((file) => /\bserver\.on\("upgrade"/.test(source(file))).map(rel).sort();
+  const upgradeFiles = walk(DIST, ["__tests__", "vendor", "node_modules"]).filter((file) => /\bserver\.on\("upgrade"/.test(source(file))).map(rel).sort();
   const listedUpgrades = Object.keys(tables.upgrades).sort();
   if (JSON.stringify(upgradeFiles) !== JSON.stringify(listedUpgrades)) fail(`WebSocket upgrade handlers are in ${upgradeFiles.join(", ")}; UPGRADES lists ${listedUpgrades.join(", ")}`);
   for (const [file, paths] of Object.entries(tables.upgrades)) for (const [routePath] of paths) add("GET", routePath, file, "upgrade");
 
-  return [...routes.values()].sort((a, b) => a.mount.localeCompare(b.mount) || a.path.localeCompare(b.path) || a.method.localeCompare(b.method) || a.file.localeCompare(b.file));
+  return [...routes.values()].sort((a, b) => a.mount.localeCompare(b.mount) || a.path.localeCompare(b.path) || a.method.localeCompare(b.method) || a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

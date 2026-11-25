@@ -3,37 +3,43 @@
     "method": "USE",
     "path": "/",
     "file": "routes/company-skills.js",
-    "mount": "api"
+    "mount": "api",
+    "line": 32
   },
   {
     "method": "USE",
     "path": "/",
     "file": "routes/dot-runner.js",
-    "mount": "api"
+    "mount": "api",
+    "line": 77
   },
   {
     "method": "USE",
     "path": "/",
     "file": "routes/email.js",
-    "mount": "api"
+    "mount": "api",
+    "line": 205
   },
   {
     "method": "USE",
     "path": "/",
     "file": "routes/grok-bot.js",
-    "mount": "api"
+    "mount": "api",
+    "line": 102
   },
   {
     "method": "USE",
     "path": "/",
     "file": "routes/issues.js",
-    "mount": "api"
+    "mount": "api",
+    "line": 2337
   },
   {
     "method": "USE",
     "path": "/",
     "file": "routes/projects.js",
-    "mount": "api"
+    "mount": "api",
+    "line": 37
   },
   {
     "method": "GET",
@@ -6255,31 +6261,50 @@
     "method": "USE",
     "path": "/",
     "file": "app.js",
-    "mount": "app"
+    "mount": "app",
+    "line": 871
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "app.js",
+    "mount": "app",
+    "line": 972
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "app.js",
+    "mount": "app",
+    "line": 987
   },
   {
     "method": "USE",
     "path": "/",
     "file": "middleware/cloud-warm-standby.js",
-    "mount": "app"
+    "mount": "app",
+    "line": 13
   },
   {
     "method": "USE",
     "path": "/",
     "file": "modules/external-agents/cloud-principal-http.js",
-    "mount": "app"
+    "mount": "app",
+    "line": 36
   },
   {
     "method": "USE",
     "path": "/",
     "file": "routes/muse.js",
-    "mount": "app"
+    "mount": "app",
+    "line": 21
   },
   {
     "method": "USE",
     "path": "/",
     "file": "routes/public-mcp.js",
-    "mount": "app"
+    "mount": "app",
+    "line": 254
   },
   {
     "method": "GET",
@@ -6405,7 +6430,15 @@
     "method": "USE",
     "path": "/api/customer-success/v1",
     "file": "routes/customer-success.js",
-    "mount": "app"
+    "mount": "app",
+    "line": 50
+  },
+  {
+    "method": "USE",
+    "path": "/api/customer-success/v1",
+    "file": "routes/customer-success.js",
+    "mount": "app",
+    "line": 107
   },
   {
     "method": "POST",

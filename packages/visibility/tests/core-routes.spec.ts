@@ -26,7 +26,8 @@ import { judgesMethod, refOf, type GateKind } from "../src/route-gate.js";
  */
 
 type Mount = "api" | "api-before-gate" | "app" | "upgrade";
-interface CoreRoute { method: string; path: string; file: string; mount: Mount }
+/** `line` only on a USE without a path of its own: the line of its call tells it from another in the file. */
+interface CoreRoute { method: string; path: string; file: string; mount: Mount; line?: number }
 const CLASSES = ["decision", "gate", "filter", "none", "not-a-person", "own", "residual", "plugin", "finding"] as const;
 type RouteClass = (typeof CLASSES)[number];
 interface ClassifiedRoute extends CoreRoute { class: RouteClass; checked: "read" | "pattern"; evidence: string; rule?: string; security?: string }
@@ -83,8 +84,8 @@ const OPEN_FINDINGS = [
   "GET /companies/:companyId/users/:userSlug/profile",
 ];
 
-/** A pathless `use` is listed at its router's mount path, so several files can serve `USE /`: the file is part of the key. */
-const key = (r: CoreRoute) => `${r.mount} ${r.method} ${r.path} (${r.file})`;
+/** A pathless `use` is listed at its router's mount path, so several files, and several lines of one, can serve `USE /`: the file and that line are part of the key. */
+const key = (r: CoreRoute) => `${r.mount} ${r.method} ${r.path} (${r.file}${r.line === undefined ? "" : `:${r.line}`})`;
 const squash = (text: string) => text.replace(/\s+/g, " ");
 
 /**
