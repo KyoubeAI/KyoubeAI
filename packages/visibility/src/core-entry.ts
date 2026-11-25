@@ -249,12 +249,20 @@ function projectOnList(ctx: Restricted, projectId: unknown): boolean {
   return projectVisible(ctx.policy, ctx.person, nonEmptyString(projectId) ? projectId : null);
 }
 
+/** The operation core 2026.1117.0 declares for a run's tool decisions (routes/tool-access.js:2327). */
+const RUN_DECISIONS_OPERATION = "GET /companies/:companyId/tools/runs/:runId/decisions";
+
 async function restrictedDecision(ctx: Restricted, action: string, resource: Record<string, unknown>): Promise<Denial | null> {
   switch (action) {
+    case "connections:audit":
+      // The one connections:audit operation the route gate has already judged for this person: a
+      // run's tool decisions, refused there (404) when a task the run worked for is hidden from them.
+      // The core declares the operation at the route's registration and puts it in the resource
+      // (routes/tool-access.js:2327, routes/connection-management-authz.js:116 in 2026.1117.0).
+      return resource.type === "connection_management" && resource.operation === RUN_DECISIONS_OPERATION ? null : HIDDEN;
     case "company_scope:read":
     case "audit:view_agent_actions":
     case "tools:view_audit":
-    case "connections:audit":
     case "commentary:view":
       return HIDDEN;
     case "project:read":

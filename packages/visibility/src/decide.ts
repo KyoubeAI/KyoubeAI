@@ -102,7 +102,8 @@ export function taskVisible(policy: CompanyPolicy, person: Person, chain: TaskFa
  *   activity (routes/tool-access.js:2074), a run's tool decisions (:2327) and a chat endpoint's
  *   activity (routes/chat-channels.js:501, new in 2026.1117.0, its deliveries and publications with
  *   their task links), through the connection-management rule, which checks the tools:view_audit
- *   grant without asking the decision for it;
+ *   grant without asking the decision for it. A run's tool decisions are the one operation left to
+ *   the core (core-entry.ts restrictedDecision): the route gate judges them by the run's tasks first;
  * - `commentary:view` (every role has it by default, viewers too) opens
  *   GET /companies/:id/agent-commentary and /agent-commentary/:id (routes/agent-commentary.js, new
  *   reads in 2026.1117.0, asked through access.canUser), which list agents' commentary with its task's

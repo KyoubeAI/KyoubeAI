@@ -131,6 +131,31 @@ describe("decideBoard", () => {
     const other = { id: "m", parentId: null, projectId: "p2", createdByUserId: "bob", assigneeUserId: null, responsibleUserId: null, conversationUserId: null };
     await everyInstant(other, (decision, now) => expect(decision, `at ${now} ms`).toMatchObject({ reason: "deny_kyoube_visibility" }));
   });
+  it("leaves a run's tool decisions to the core for a restricted person, the one connections:audit operation the route gate has already judged by the run's tasks, and refuses every other", async () => {
+    // Core 2026.1117.0: routes/tool-access.js:2327 registers managementGuard("connections:audit", "GET /companies/:companyId/tools/runs/:runId/decisions"),
+    // and routes/connection-management-authz.js:116 puts that declared operation in the decision's resource.
+    const audit = (operation?: unknown) => ({ type: "connection_management", companyId: C, purpose: "tools", operation, readOnly: false });
+    expect(await decide("ann", "connections:audit", audit("GET /companies/:companyId/tools/runs/:runId/decisions"))).toBeNull();
+    for (const operation of [
+      "GET /chat-endpoints/:endpointId/activity",
+      "GET /tool-connections/:connectionId/activity",
+      "GET /tool-gateway/audit",
+      "GET /companies/:companyId/tools/runs/:runId/decisions/",
+      "get /companies/:companyId/tools/runs/:runId/decisions",
+      " GET /companies/:companyId/tools/runs/:runId/decisions",
+      ["GET /companies/:companyId/tools/runs/:runId/decisions"],
+      undefined,
+    ]) {
+      expect(await decide("ann", "connections:audit", audit(operation)), String(operation)).toEqual({ reason: "deny_kyoube_visibility", explanation: expect.any(String) });
+    }
+    // Only a connection-management resource names an operation the core declared.
+    expect(await decide("ann", "connections:audit", { type: "company", companyId: C, operation: "GET /companies/:companyId/tools/runs/:runId/decisions" })).toEqual({ reason: "deny_kyoube_visibility", explanation: expect.any(String) });
+    // The run's other audits stay refused; the person's other covered reads are unchanged.
+    for (const action of ["tools:view_audit", "audit:view_agent_actions", "commentary:view"]) {
+      expect(await decide("ann", action, audit("GET /companies/:companyId/tools/runs/:runId/decisions")), action).toEqual({ reason: "deny_kyoube_visibility", explanation: expect.any(String) });
+    }
+    expect(await decide("boss", "connections:audit", audit("GET /chat-endpoints/:endpointId/activity"))).toBeNull();
+  });
   it("refuses the agent-action audit, the tool audits and agent commentary to a restricted person, as company scope, and leaves everyone else to the core", async () => {
     // Core 2026.1117.0 asks connections:audit with a connection_management resource (routes/connection-management-authz.js), the others with the company.
     const resources: Record<string, Record<string, unknown>> = { "connections:audit": { type: "connection_management", companyId: C, operation: "GET /tool-connections/:connectionId/activity" } };

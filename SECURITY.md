@@ -563,7 +563,9 @@ What is not covered:
   chat channel's activity (`GET /chat-endpoints/:endpointId/activity`, open to every member, with its
   deliveries and publications and their task links), and checks the `tools:view_audit` grant behind
   it without asking the decision; KyoubeAI refuses `connections:audit` to a restricted person as
-  company scope. The same goes for agent commentary (`commentary:view`, which every role holds by
+  company scope for every operation but one: a run's tool decisions
+  (`GET /companies/:companyId/tools/runs/:runId/decisions`, the operation the core declares in the
+  decision's resource), which the route gate has already judged by the run's tasks (below). The same goes for agent commentary (`commentary:view`, which every role holds by
   default, viewers included): `GET /companies/:companyId/agent-commentary` and `/:id`, new reads in
   core 2026.1117.0, list agents' commentary with its task's identifier and title and the first 280
   characters of its text, filtered only by the core's own private-task condition, so a restricted
