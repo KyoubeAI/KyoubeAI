@@ -119,6 +119,15 @@ async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Prom
   return out;
 }
 
+/**
+ * Need-to-know could not be checked for this person just now: their company's policy or their role
+ * could not be read. Decided before any task is read, so it says nothing about any task, and a
+ * code `kyoube.tasks.watch` waits out (task-watch.ts), where `not_found` would end the watch.
+ */
+export function visibilityUndecided(): DataError {
+  return new DataError("provider_unavailable", "who may see this app's tasks could not be checked just now; try again later");
+}
+
 /** What `decide` found for one row: the issue of a task the person may read, or why not. */
 type Decided = { issue: TaskIssue } | "hidden" | "failed";
 
@@ -239,11 +248,13 @@ export class TaskService {
   }
 
   /**
-   * One task this app started, for `viewer`. A task a restricted person may not read, and every
-   * task when their policy or role cannot be read, is the same `not_found` as an id no task has.
+   * One task this app started, for `viewer`. A task a restricted person may not read, or whose
+   * reading could not be decided, is the same `not_found` as an id no task has; when their policy or
+   * role cannot be read at all, every id is the same `visibilityUndecided()`, before any is looked up.
    */
   async get(companyId: string, viewer: DataActor, appId: string, issueId: string): Promise<AppTask> {
     const audience = await this.visibility.audience(companyId, viewer);
+    if (audience.sees === "undecided") throw visibilityUndecided();
     if (audience.sees === "none") throw noTask();
     const row = await this.deps.store.get(companyId, appId, issueId);
     if (!row) throw noTask();
@@ -258,9 +269,13 @@ export class TaskService {
     return task;
   }
 
-  /** The app's newest tasks, at most LIST_LIMIT; for a restricted person, the newest they may read. */
+  /**
+   * The app's newest tasks, at most LIST_LIMIT; for a restricted person, the newest they may read,
+   * and `visibilityUndecided()` when their policy or role cannot be read.
+   */
   async list(companyId: string, viewer: DataActor, appId: string, filter: { template?: string; rowId?: string }): Promise<AppTask[]> {
     const audience = await this.visibility.audience(companyId, viewer);
+    if (audience.sees === "undecided") throw visibilityUndecided();
     if (audience.sees === "none") return [];
     if (audience.sees === "involved") return this.listReadable(companyId, appId, filter, audience);
     const rows = await this.deps.store.list(companyId, appId, { template: filter.template, rowId: filter.rowId, limit: LIST_LIMIT });

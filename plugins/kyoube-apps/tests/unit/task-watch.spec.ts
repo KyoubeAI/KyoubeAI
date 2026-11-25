@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { visibilityUndecided } from "../../src/tasks/service.js";
 import { TASK_WATCH, createTaskWatcher } from "../../src/ui/apps/task-watch.js";
 
 /** Hand-driven timers and clock: `tick()` fires every live interval once, as five seconds passing would. */
@@ -154,6 +155,24 @@ describe("TaskWatcher", () => {
     for (let i = 0; i < 6; i += 1) await h.tick();
     expect(h.ended).toEqual([]);
     expect(h.intervals.size).toBe(1);
+  });
+
+  it("waits out need-to-know that could not be checked (policy or role unreadable), so the watch picks up once it can", async () => {
+    let fail = true;
+    const h = harness(async () => {
+      // The host's rejection carries the worker's message, as for every other worker error.
+      if (fail) throw { code: "WORKER_ERROR", message: visibilityUndecided().message };
+      return task("done", "2026-10-11T10:05:00Z", "All done");
+    });
+    h.watcher.start("t1");
+    await h.flush();
+    for (let i = 0; i < 5; i += 1) await h.tick();
+    expect(h.ended).toEqual([]);
+    expect(h.intervals.size).toBe(1);
+    fail = false;
+    await h.tick();
+    expect(h.posted).toEqual([task("done", "2026-10-11T10:05:00Z", "All done")]);
+    expect(h.ended).toEqual(["t1"]);
   });
 
   it("ends the watch, freeing its slot, on a definitive refusal", async () => {

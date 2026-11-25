@@ -210,12 +210,21 @@ describe("app tasks under need-to-know, through all four handlers", () => {
     expect(await actionGet("member-1", openTheirs, OPEN_C)).toMatchObject({ result: "OPEN-REPLY" });
   });
 
-  it("a policy file that cannot be read: a restricted person gets nothing, owners still get everything, nothing crashes", async () => {
+  it("a policy file that cannot be read: a restricted person is told to try again, the same for every id; owners still get everything", async () => {
     writeFileSync(path.join(dir, `${C}.json`), "{ not json");
-    expect(await actionList("member-1")).toEqual([]);
-    expect(await mcpList("member-1")).toEqual([]);
-    expect(await actionRefusal("member-1", mine[0]!)).toBe(await actionRefusal("member-1", MISSING));
-    expect((await mcpGet("member-1", mine[0]!)).body).toEqual((await mcpGet("member-1", MISSING)).body);
+    const listRefusal = await actionList("member-1").then(() => "answered", (error: unknown) => (error instanceof Error ? error.message : String(error)));
+    expect(listRefusal).toContain("provider_unavailable: who may see this app's tasks could not be checked just now; try again later");
+    const undecided = await actionRefusal("member-1", MISSING);
+    expect(undecided).toBe(listRefusal);
+    // The assistant's route answers every 5xx error (`provider_unavailable` is a 503) with its one
+    // internal error, which the assistant may retry; the same for every id.
+    const undecidedMcp = await mcpGet("member-1", MISSING);
+    expect(undecidedMcp).toEqual({ status: 500, body: { error: "error: internal error", code: "error" } });
+    expect(await mcp("member-1", "kyoubeai_apps_task_list", { app: SLUG })).toEqual(undecidedMcp);
+    for (const id of [mine[0]!, given, ...theirs]) {
+      expect(await actionRefusal("member-1", id)).toBe(undecided);
+      expect(await mcpGet("member-1", id)).toEqual(undecidedMcp);
+    }
     expect(ids(await actionList("owner-1"))).toEqual(everyTask());
     // The open company is not affected.
     expect(ids(await actionList("member-1", OPEN_C))).toEqual([openTheirs]);

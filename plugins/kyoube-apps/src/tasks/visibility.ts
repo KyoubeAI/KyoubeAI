@@ -20,14 +20,16 @@ export interface IssueFacts {
 
 /**
  * What one request's person may read of an app's tasks, decided once per request: every task
- * (need-to-know does not hold them back), none (they are or may be restricted and the policy or
- * their role could not be read), or those `readable` says yes to. `readable` takes the task's issue
- * as the host returned it and rejects when a parent cannot be read, so the caller decides what a
- * failure answers.
+ * (need-to-know does not hold them back); none (a caller that is not a person, or a person with no
+ * id: no later request answers otherwise); undecided (they are or may be restricted and their
+ * company's policy or their role could not be read just now: ask again); or those `readable` says
+ * yes to. `readable` takes the task's issue as the host returned it and rejects when a parent
+ * cannot be read, so the caller decides what a failure answers.
  */
 export type TaskAudience =
   | { sees: "all" }
   | { sees: "none" }
+  | { sees: "undecided" }
   | { sees: "involved"; readable(issue: IssueFacts): Promise<boolean> };
 
 export interface TaskVisibilityDeps {
@@ -47,6 +49,7 @@ export interface TaskVisibility {
 
 const ALL: TaskAudience = { sees: "all" };
 const NONE: TaskAudience = { sees: "none" };
+const UNDECIDED: TaskAudience = { sees: "undecided" };
 
 /** The host's issue as the rule's facts: a column it leaves out counts as empty, as in the core. */
 function factsOf(issue: IssueFacts): TaskFacts {
@@ -77,7 +80,7 @@ export function createTaskVisibility(deps: TaskVisibilityDeps): TaskVisibility {
         state = await deps.reader.read(companyId);
       } catch (error) {
         // What the loader itself answers for a policy it cannot read: owners and admins are never
-        // locked out, anyone else sees nothing. Never open.
+        // locked out, anyone else is undecided. Never open.
         log("visibility policy unreadable; app tasks are held back from restricted people", { companyId, error: String(error) });
         state = { state: "closed", reason: "policy read failed" };
       }
@@ -89,12 +92,12 @@ export function createTaskVisibility(deps: TaskVisibilityDeps): TaskVisibility {
         role = await deps.resolveUserRole(companyId, userId);
       } catch (error) {
         log("company role unreadable; app tasks are held back from this person", { companyId, userId, error: String(error) });
-        return NONE;
+        return UNDECIDED;
       }
       const person = { userId, role };
       const restricted = isRestricted(state, person);
       if (restricted === false) return ALL;
-      if (restricted === "closed" || state.state !== "need_to_know") return NONE;
+      if (restricted === "closed" || state.state !== "need_to_know") return UNDECIDED;
       const { policy } = state;
       // Each issue is read at most once per request, whether as a task or as a parent.
       const known = new Map<string, Promise<IssueFacts | null>>();

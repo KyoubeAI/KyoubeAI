@@ -7,9 +7,12 @@
  * `cancelled`. The bridge's guard caps a frame at 10 watches.
  *
  * A failed poll ends the watch only when the worker refused outright — `not_found`, `forbidden` or
- * `disabled`, which no later poll will answer differently. Anything else (a plugin restart, a
- * timeout, a dropped connection) is waited out: the next tick tries again, and the 30-minute cap
- * and the no-overlap rule bound what that costs.
+ * `disabled`. Those are final with one exception: under need-to-know a task whose reading could not
+ * be decided (the host failed reading it or a task above it) is `not_found` too, because a hidden
+ * task must answer exactly as a missing one, and so it ends the watch as a missing one does.
+ * Anything else (a plugin restart, a timeout, a dropped connection, and `provider_unavailable` when
+ * the person's need-to-know policy or role could not be read at all) is waited out: the next tick
+ * tries again, and the 30-minute cap and the no-overlap rule bound what that costs.
  *
  * Pure apart from the error mapping: the timers and the clock are injected, so the stop conditions
  * are unit-tested without a DOM.

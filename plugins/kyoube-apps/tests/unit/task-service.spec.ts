@@ -5,7 +5,7 @@ import type { AuditEntry } from "../../src/data/audit.js";
 import { DataError } from "../../src/data/errors.js";
 import type { AccessLevel, DataActor } from "../../src/data/permissions.js";
 import {
-  LIST_LIMIT, MAX_OPEN_PER_APP, START_PER_MINUTE, TaskService, waitingReasonFor,
+  LIST_LIMIT, MAX_OPEN_PER_APP, START_PER_MINUTE, TaskService, visibilityUndecided, waitingReasonFor,
   type StartContext, type TaskIssues, type TaskServiceDeps,
 } from "../../src/tasks/service.js";
 import type { AppTaskRow, AppTaskStore } from "../../src/tasks/store.js";
@@ -874,28 +874,53 @@ describe("TaskService under need-to-know (SECURITY.md, Visibility, an app's task
     }
   });
 
-  it("a policy that cannot be read: a restricted person gets nothing, even their own task; an admin still gets everything", async () => {
+  /**
+   * A policy or role that cannot be read: one retryable refusal (a watch waits it out), decided
+   * before any task is read, so it is the same for their own task, a hidden one and an unknown id.
+   */
+  async function expectUndecided(t: ReturnType<typeof setup>, actor: DataActor) {
+    t.store.list.mockClear();
+    t.store.get.mockClear();
+    t.issues.get.mockClear();
+    const undecided = await refusal(t.service.list(C, actor, APP.id, {}));
+    expect(undecided).toMatchObject({ code: "provider_unavailable", message: visibilityUndecided().message });
+    for (const id of ["never", "mine", "theirs"]) expect(await refusal(t.service.get(C, actor, APP.id, id)), id).toEqual(undecided);
+    expect(t.store.list).not.toHaveBeenCalled();
+    expect(t.store.get).not.toHaveBeenCalled();
+    expect(t.issues.get).not.toHaveBeenCalled();
+    expect(t.issues.listComments).not.toHaveBeenCalled();
+    // A cancel reads the row first, so for a task they did not start it stays an unknown id's not_found.
+    expect(await refusal(t.service.cancel(C, actor, { id: APP.id, slug: APP.slug, version: 3 }, "theirs"))).toEqual(await refusal(t.service.cancel(C, actor, { id: APP.id, slug: APP.slug, version: 3 }, "never")));
+    expect(t.issues.update).not.toHaveBeenCalled();
+  }
+
+  it("a policy that cannot be read: a restricted person is told to try again, even for their own task; an admin still gets everything", async () => {
     const t = setup({ policy: new Error("EIO"), roles: ROLES });
     seed(t, { id: "mine", slot: 1, startedBy: "viewer" });
     seed(t, { id: "theirs", slot: 2, status: "done", reply: "HIDDEN" });
-    expect(await t.service.list(C, RESTRICTED, APP.id, {})).toEqual([]);
-    const missing = await refusal(t.service.get(C, RESTRICTED, APP.id, "never"));
-    expect(await refusal(t.service.get(C, RESTRICTED, APP.id, "mine"))).toEqual(missing);
-    expect(await refusal(t.service.get(C, RESTRICTED, APP.id, "theirs"))).toEqual(missing);
+    await expectUndecided(t, RESTRICTED);
+    expect(visibilityUndecided().message).not.toContain("HIDDEN");
     expect((await t.service.list(C, as("admin"), APP.id, {})).map((task) => task.id)).toEqual(["theirs", "mine"]);
     // A policy the core reads as closed (its file is unreadable) answers the same.
     const closed = setup({ policy: { state: "closed", reason: "company policy unreadable" }, roles: ROLES });
     seed(closed, { id: "mine", slot: 1, startedBy: "viewer" });
-    expect(await closed.service.list(C, RESTRICTED, APP.id, {})).toEqual([]);
-    expect(await refusal(closed.service.get(C, RESTRICTED, APP.id, "mine"))).toEqual(missing);
+    seed(closed, { id: "theirs", slot: 2, status: "done", reply: "HIDDEN" });
+    await expectUndecided(closed, RESTRICTED);
+    expect((await closed.service.list(C, as("owner"), APP.id, {})).map((task) => task.id)).toEqual(["theirs", "mine"]);
   });
 
-  it("a role that cannot be read in a need-to-know company: nothing, and no crash", async () => {
+  it("a role that cannot be read in a need-to-know company: everyone, owners too, is told to try again, and no crash", async () => {
     const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
     seed(t, { id: "mine", slot: 1, startedBy: "viewer" });
+    seed(t, { id: "theirs", slot: 2, status: "done", reply: "HIDDEN" });
     t.deps.resolveUserRole.mockRejectedValue(new Error("members api down"));
-    expect(await t.service.list(C, RESTRICTED, APP.id, {})).toEqual([]);
-    expect((await refusal(t.service.get(C, RESTRICTED, APP.id, "mine"))).code).toBe("not_found");
+    await expectUndecided(t, RESTRICTED);
+    t.store.list.mockClear();
+    expect((await refusal(t.service.list(C, as("owner"), APP.id, {}))).code).toBe("provider_unavailable");
+    expect(t.store.list).not.toHaveBeenCalled();
+    // Once the role reads again, the same person's answers are back.
+    t.deps.resolveUserRole.mockImplementation(async (_companyId: string, userId: string) => (ROLES as Record<string, string>)[userId] ?? "member");
+    expect((await t.service.list(C, RESTRICTED, APP.id, {})).map((task) => task.id)).toEqual(["mine"]);
   });
 
   it("a task or parent the host fails to read while deciding: the list answers nothing and get answers as for a missing id, logged with ids only", async () => {

@@ -126,25 +126,31 @@ describe("who need-to-know holds back from an app's tasks", () => {
     expect(await visibility().audience(COMPANY, user(""))).toEqual({ sees: "none" });
   });
 
-  it("an unreadable policy: owners and admins still see everything, anyone else sees nothing", async () => {
+  it("an unreadable policy: owners and admins still see everything; for anyone else it is undecided, to ask again, never open", async () => {
     await writeNeedToKnow();
     await writePolicyFiles({ dir, index: compileIndex([{ companyId: COMPANY, mode: "need_to_know" }], WRITTEN_AT), companies: [] });
     expect(await visibility().audience(COMPANY, user("owner-1"))).toEqual({ sees: "all" });
-    expect(await visibility().audience(COMPANY, user("on-list"))).toEqual({ sees: "none" });
+    expect(await visibility().audience(COMPANY, user("on-list"))).toEqual({ sees: "undecided" });
   });
 
   it("a policy reader that throws counts as an unreadable policy, logged, never as an open company", async () => {
     const broken: PolicyReader = { read: async () => { throw new Error("EIO"); }, anyNeedToKnow: async () => true, invalidate: () => {} };
     expect(await visibility({ reader: broken }).audience(COMPANY, user("admin-1"))).toEqual({ sees: "all" });
-    expect(await visibility({ reader: broken }).audience(COMPANY, user("off-list"))).toEqual({ sees: "none" });
+    expect(await visibility({ reader: broken }).audience(COMPANY, user("off-list"))).toEqual({ sees: "undecided" });
     expect(logs.length).toBeGreaterThan(0);
   });
 
-  it("a role that cannot be read in a need-to-know company counts as restricted: nothing, logged", async () => {
+  it("a role that cannot be read in a need-to-know company is undecided for everyone, owners too, logged", async () => {
     await writeNeedToKnow();
     roleFails = true;
-    expect(await visibility().audience(COMPANY, user("owner-1"))).toEqual({ sees: "none" });
+    for (const id of ["owner-1", "on-list"]) expect(await visibility().audience(COMPANY, user(id))).toEqual({ sees: "undecided" });
     expect(logs.length).toBeGreaterThan(0);
+  });
+
+  it("an answer that will not change is nothing, not undecided: no user id, or a caller that is not a person", async () => {
+    const broken: PolicyReader = { read: async () => { throw new Error("EIO"); }, anyNeedToKnow: async () => true, invalidate: () => {} };
+    expect(await visibility({ reader: broken }).audience(COMPANY, user(null))).toEqual({ sees: "none" });
+    expect(await visibility({ reader: broken }).audience(COMPANY, { kind: "system", id: null })).toEqual({ sees: "none" });
   });
 });
 
