@@ -317,3 +317,17 @@ ENV KYOUBE_VERSION=${KYOUBE_VERSION} \
 # everything it runs before the server.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/kyoube-entrypoint.sh"]
 CMD ["/usr/local/bin/node", "--import", "./server/node_modules/tsx/dist/loader.mjs", "server/dist/index.js"]
+
+# Decision 1 of the core 2026.1117 bump plan: keep starting the server from
+# server/dist/index.js through tsx. Upstream's own image now starts its
+# self-contained bundle, `node server/dist-runtime/index.mjs`, but every
+# server-side patch (docker/core-patches) and `kyoube doctor` target
+# server/dist, so a container started from the bundle would run unpatched
+# code. A RUN cannot read the CMD that precedes it, so this one bind-mounts
+# the Dockerfile being built and reads the real instruction lines: the build
+# fails if the ENTRYPOINT or the CMD ever names dist-runtime, or if the CMD no
+# longer names server/dist/index.js. The mount adds nothing to the image.
+RUN --mount=type=bind,source=docker/Dockerfile,target=/tmp/kyoube-Dockerfile \
+    test "$(grep -c '^CMD ' /tmp/kyoube-Dockerfile)" = 1 \
+ && ! grep -E '^(ENTRYPOINT|CMD) ' /tmp/kyoube-Dockerfile | grep -q 'dist-runtime' \
+ && grep '^CMD ' /tmp/kyoube-Dockerfile | grep -q 'server/dist/index\.js'
