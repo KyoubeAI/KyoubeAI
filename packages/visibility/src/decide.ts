@@ -197,7 +197,10 @@ export const UNCOVERED_BY_DESIGN = [
  *   (routes/connection-management-authz.js, authorization.js) filters rows by their task only for an
  *   agent. Behind `connections:read`, GET /chat-endpoints/:endpointId/conversations
  *   (routes/chat-channels.js:496) lists a chat endpoint's conversations with each task's identifier,
- *   title and status, unfiltered for a person: reported, not yet judged or gated.
+ *   title and status, and /github/reviews (:259, :271) whole GitHub review records with their task
+ *   and run, unfiltered for a person: the route gate's `chat_endpoint` kind refuses every GET under
+ *   /chat-endpoints/:id to a restricted person in the endpoint's company (route-gate.ts). The list
+ *   (GET /companies/:id/chat-endpoints, :103) carries no task content and stays open.
  */
 export const UNCLASSIFIED = [
   "runtime:manage",

@@ -21,11 +21,13 @@ export { toCanonicalUuid };
 /**
  * The paths that name a company-wide read rather than one task or project, by what names the company:
  * the path itself (`company`: GET /companies/:id/artifacts and /tools/action-requests), a tool
- * connection (GET /tool-connections/:id/activity) or a case (every GET under /cases/:id,
- * routes/cases.js and routes/case-handoffs.js). Core 2026.1117.0 has no pipeline routes, so the
- * pipeline case and pipeline kinds of 1.18.3 are gone.
+ * connection (GET /tool-connections/:id/activity), a case (every GET under /cases/:id,
+ * routes/cases.js and routes/case-handoffs.js) or a chat endpoint (every GET under
+ * /chat-endpoints/:id, routes/chat-channels.js, which checks only connections:read, a grant every
+ * member holds). Core 2026.1117.0 has no pipeline routes, so the pipeline case and pipeline kinds of
+ * 1.18.3 are gone.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case";
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint";
 
 /** `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks. */
 export type GateKind = "issue" | "project" | "tool_run" | CompanyWideKind;
@@ -64,6 +66,8 @@ export interface RouteGateDeps {
   runTasks?(runId: string, companyId: string): Promise<string[]>;
   /** The company of every case a ref names: by id, or by identifier in any company. Without it the lookup fails. */
   caseCompanies?(ref: string): Promise<string[]>;
+  /** The company of the chat endpoint a ref names, by id. Without it the lookup fails. */
+  chatEndpointCompanies?(ref: string): Promise<string[]>;
   /**
    * Asked only after a failed lookup or decision: false when need-to-know is off for the company
    * (null: for every company on the instance), so the request may go on. Without it, or when it
@@ -109,6 +113,7 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   company: { error: "Company scope is outside this actor's authorization boundary" },
   tool_connection: { error: "Tool connection activity is outside this actor's authorization boundary" },
   case: { error: "Case is outside this actor's authorization boundary" },
+  chat_endpoint: { error: "Chat endpoint is outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -130,6 +135,7 @@ const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   tool_connection: READS,
   tool_run: READS,
   case: READS,
+  chat_endpoint: READS,
 };
 
 /**
@@ -243,6 +249,8 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
     }
     case "case":
       return (await required(deps.caseCompanies, "case lookup")(ref)).map(companyScope);
+    case "chat_endpoint":
+      return (await required(deps.chatEndpointCompanies, "chat endpoint lookup")(ref)).map(companyScope);
     default:
       throw new Error(`the route gate has no kind ${String(kind)}`);
   }
@@ -312,7 +320,7 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
 export interface CoreLookupInput {
   db: any;
   /** Without a table (or `and`) a lookup that needs it fails, so the gate answers 503 where need-to-know may be on. */
-  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any };
+  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any };
   ops: { eq: any; and?: any };
   /** projectService(db).resolveByReference; without it a project shortname finds nothing. */
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
@@ -327,10 +335,10 @@ export interface CoreLookupInput {
  */
 export function coreLookups({
   db,
-  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases },
+  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints },
   ops: { eq, and },
   resolveProjectReference,
-}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies">> {
+}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies">> {
   return {
     async findIssues(ref) {
       const select = (where: unknown): Promise<GateIssue[]> =>
@@ -383,6 +391,16 @@ export function coreLookups({
       // The core reads a ref by id or identifier when it is a UUID and by identifier otherwise,
       // trimmed and upper-cased (routes/cases.js loadCaseByIdOrIdentifier); every company found.
       const rows = [...(id === null ? [] : await select(eq(table.id, id))), ...(await select(eq(table.identifier, ref.toUpperCase())))];
+      return [...new Set(rows.map((row) => row.companyId))];
+    },
+    async chatEndpointCompanies(ref) {
+      const table = required(chatEndpoints, "chat endpoints table");
+      // The core reads the ref as the endpoint's id and nothing else (routes/chat-channels.js
+      // endpointId, services/chat-channels.js get: chat_endpoints.id, packages/db/src/schema/
+      // chat_channels.ts:38-45), which Postgres reads in any spelling of the UUID; no other ref names one.
+      const id = toCanonicalUuid(ref);
+      if (id === null) return [];
+      const rows: Array<{ companyId: string }> = await db.select({ companyId: table.companyId }).from(table).where(eq(table.id, id));
       return [...new Set(rows.map((row) => row.companyId))];
     },
   };

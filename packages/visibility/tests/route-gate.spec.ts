@@ -277,6 +277,13 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Case is outside this actor's authorization boundary",
     },
+    {
+      kind: "chat_endpoint",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: (rows, calls) => ({ chatEndpointCompanies: async (ref: string) => { calls.push(["chat_endpoint", ref]); return rows[ref] ?? []; } }),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Chat endpoint is outside this actor's authorization boundary",
+    },
   ];
   type Kind = (typeof KINDS)[number];
 
@@ -388,7 +395,7 @@ describe("routeGate on the company-wide reads", () => {
     });
   }
 
-  it("answers 503 when a tool connection's or a case's lookup fails where any company may be need-to-know or the policy cannot be read, and goes on where none is", async () => {
+  it("answers 503 when a tool connection's, a case's or a chat endpoint's lookup fails where any company may be need-to-know or the policy cannot be read, and goes on where none is", async () => {
     for (const spec of KINDS.filter(({ kind }) => kind !== "company")) {
       const { ref } = spec.named(C);
       const cases: Array<[() => Promise<boolean>, unknown]> = [
@@ -456,13 +463,36 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["case", "company", "issue", "project", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["case", "company", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["case", "chat_endpoint", "company", "issue", "project", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["case", "chat_endpoint", "company", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
-    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "findIssues", "findProjects", "runTasks", "toolConnectionCompanies"]);
+    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "findIssues", "findProjects", "runTasks", "toolConnectionCompanies"]);
     // The paths the removed entries named are mounted by nothing.
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /pipeline|case-events/.test(at))).toEqual([]);
+  });
+
+  // visibility-route-gate mounts the chat endpoint gate with api.use at /chat-endpoints/:kyoubeRef, which
+  // Express matches as a prefix, as for a case.
+  it("chat_endpoint: refuses every read under /chat-endpoints/<id>, the endpoint and each page under it, and passes every write under it on", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.startsWith("/chat-endpoints"))).toEqual([["chat_endpoint", "/chat-endpoints/:kyoubeRef"]]);
+    const under = (ref: string, method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/chat-endpoints/${ref}`, originalUrl: `/api/chat-endpoints/${ref}${rest === "/" ? "" : rest}` });
+    const spec = KINDS.find(({ kind }) => kind === "chat_endpoint")!;
+    const { ref, rows } = spec.named(C);
+    // Every GET routes/chat-channels.js serves under /chat-endpoints/:endpointId in 2026.1117.0 (:121-:560).
+    const reads = ["/", "/github/configuration", "/github/reviews/r1", "/github/reviews", "/github/personal-connections", "/github/repositories", "/test-status", "/resources", "/principals", "/conversations", "/activity", "/conversations/c1/publications/p1/status"];
+    for (const rest of reads) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(ref, under(ref, "GET", rest)), `GET ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+      expect(await wideGate(spec, { rows, answer: allowed }).send(ref, under(ref, "GET", rest)), `GET ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
+    }
+    for (const [method, rest] of [["PATCH", "/"], ["POST", "/test"], ["PUT", "/resources"], ["POST", "/github/identity"], ["DELETE", "/principals/p1/link"], ["POST", "/deliveries/d1/replay"]]) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(ref, under(ref, method!, rest!)), `${method} ${rest}`).toEqual({ sent: [], nexts: 1 });
+      expect(made.asked).toEqual([]);
+    }
   });
 
   it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
@@ -479,6 +509,7 @@ describe("routeGate on the company-wide reads", () => {
       projects: { id: "projects.id" },
       toolConnections: { id: "tool_connections.id", uid: "tool_connections.uid", companyId: "tool_connections.company_id" },
       cases: { id: "cases.id", identifier: "cases.identifier", companyId: "cases.company_id" },
+      chatEndpoints: { id: "chat_endpoints.id", companyId: "chat_endpoints.company_id" },
     };
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
