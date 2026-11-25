@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs module without types
 import { ROUTE_GATE_PATHS } from "../../../docker/core-patches/patches.mjs";
+import { COVERED_ACTIONS } from "../src/decide.js";
 import { judgesMethod, refOf, type GateKind } from "../src/route-gate.js";
 
 /**
@@ -75,18 +76,31 @@ function gateEntriesFor(route: CoreRoute): string[] {
 }
 
 /**
- * The findings left open for a ruling (task 3c of the core 2026.1117.0 bump stopped at more than
- * about twenty-five; its report gives what each returns and what would close it). This list may
- * only shrink: a new finding fails the test, and each one closed comes off it, until it is empty.
+ * Exactly the findings a ruling leaves open, each with the ruling: the test fails on any other
+ * finding, and on one of these that is no longer a finding until it comes off the list.
  */
 const OPEN_FINDINGS = [
-  // user-profiles.js: another member's recent tasks and activity
+  // routes/user-profiles.js: any member's profile with the tasks that member was last involved in
+  // and their latest activity, hidden tasks included. Ruled a stop in task 3d of the core 2026.1117.0
+  // bump: closing it means filtering the profile's tasks per task, which no gate kind does.
   "GET /companies/:companyId/users/:userSlug/profile",
 ];
 
 /** A pathless `use` is listed at its router's mount path, so several files, and several lines of one, can serve `USE /`: the file and that line are part of the key. */
 const key = (r: CoreRoute) => `${r.mount} ${r.method} ${r.path} (${r.file}${r.line === undefined ? "" : `:${r.line}`})`;
 const squash = (text: string) => text.replace(/\s+/g, " ");
+
+/** SECURITY.md's Visibility section, from its heading to the next top-level section, whitespace squashed. */
+async function visibilitySection(): Promise<string> {
+  const text = await readFile(new URL("../../../SECURITY.md", import.meta.url), "utf8");
+  const start = text.indexOf("\n### Visibility\n");
+  const end = text.indexOf("\n## ", start + 1);
+  if (start < 0 || end < 0) throw new Error("SECURITY.md has no Visibility section followed by another section");
+  return squash(text.slice(start, end));
+}
+
+/** A whole word of the evidence, so `issue:read` does not stand for `issue:read_all`. */
+const names = (evidence: string, action: string) => new RegExp(`(?<![\\w:])${action}(?![\\w:])`).test(evidence);
 
 /**
  * The inventory and its classes for the core the build pins (CORE_VERSION in
@@ -198,14 +212,20 @@ describe("core route classes", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("quote, for each residual and plugin route, a sentence SECURITY.md has", async () => {
+  it("quote, for each residual and plugin route, at least a full clause (40 characters) of SECURITY.md's Visibility section", async () => {
     const { classes } = await pinned();
-    const security = squash(await readFile(new URL("../../../SECURITY.md", import.meta.url), "utf8"));
-    const missing = classes.routes.filter((r) => (r.class === "residual" || r.class === "plugin") && (r.security === undefined || r.security.trim() === "" || !security.includes(squash(r.security))));
+    const section = await visibilitySection();
+    const missing = classes.routes.filter((r) => (r.class === "residual" || r.class === "plugin") && (r.security === undefined || squash(r.security).trim().length < 40 || !section.includes(squash(r.security).trim())));
     expect(missing.map((r) => `${key(r)}: ${JSON.stringify(r.security)}`)).toEqual([]);
   });
 
-  it("leave no finding beyond the ones awaiting a ruling", async () => {
+  it("name, for each decision route, an action the decision covers (COVERED_ACTIONS)", async () => {
+    const { classes } = await pinned();
+    const unnamed = classes.routes.filter((r) => r.class === "decision" && !COVERED_ACTIONS.some((action) => names(r.evidence, action)));
+    expect(unnamed.map((r) => `${key(r)}: ${r.evidence}`)).toEqual([]);
+  });
+
+  it("leave as findings exactly the ones a ruling leaves open", async () => {
     const { classes } = await pinned();
     const findings = classes.routes.filter((r) => r.class === "finding").map((r) => `${r.method} ${r.path}`).sort();
     expect(findings).toEqual([...OPEN_FINDINGS].sort());

@@ -129,7 +129,7 @@ describe("extract-core-routes", () => {
     expect(() => extractCoreRoutes(dist, NO_TABLES)).toThrow(/routes\/orphan\.js:4: a registration outside every factory app\.js mounts/);
   });
 
-  it("fails on something app.js mounts that is neither known middleware nor a route factory", async () => {
+  it("lists something app.js mounts that is neither known middleware nor a route factory as a route of app.js, so it gets a class; and fails when the gate's anchor is gone", async () => {
     const dist = await core({ "server/dist/app.js": APP.replace("api.use(boardMutationGuard());", "api.use(boardMutationGuard());\n    api.use(someNewThing);") });
     expect(() => extractCoreRoutes(dist, NO_TABLES)).not.toThrow();
     expect(extractCoreRoutes(dist, NO_TABLES)).toContainEqual({ method: "USE", path: "/", file: "app.js", mount: "api", line: 22 });
