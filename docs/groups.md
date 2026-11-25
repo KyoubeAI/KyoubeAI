@@ -198,7 +198,10 @@ Some lists that any member, viewers included, could read before are refused too:
 - the company's list of feedback traces (a task's own traces follow the task);
 - the decision receipts in their own chat with an agent (the resolved decisions of that conversation,
   with titles, chosen options and tasks, which the core picks without need-to-know). The decisions
-  themselves stay in their Inbox.
+  themselves stay in their Inbox;
+- Routines: the Routines page, a project's routines and every routine's page, with creating, changing
+  or running a routine and changing its triggers. Every routine is refused, those of projects they see
+  included.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

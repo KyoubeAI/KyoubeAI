@@ -311,6 +311,26 @@ describe("routeGate on the company-wide reads", () => {
       method: "POST",
       every: true,
     },
+    {
+      // Every request under /routines/:id (routes/routines.js), by the routine's company.
+      kind: "routine",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("routine"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Routines are outside this actor's authorization boundary",
+      method: "GET",
+      every: true,
+    },
+    {
+      // Every request under /routine-triggers/:id (routes/routines.js), by the trigger's company.
+      kind: "routine_trigger",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("routine_trigger"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Routines are outside this actor's authorization boundary",
+      method: "PATCH",
+      every: true,
+    },
   ];
   /** Kinds whose path names the company itself, so they need no lookup. */
   const LOOKED_UP = KINDS.filter(({ kind }) => kind !== "company" && kind !== "company_write");
@@ -478,6 +498,9 @@ describe("routeGate on the company-wide reads", () => {
       // Core 2026.1117.0 (routes/companies.js:404): every feedback trace in the company, with payloads on
       // request, membership only.
       "/companies/:kyoubeCompanyId/feedback-traces",
+      // Core 2026.1117.0 (routes/routines.js): the company's routines with their projects, descriptions
+      // and their runs' tasks, membership only; refused, with the create (company_write).
+      "/companies/:kyoubeCompanyId/routines",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -550,9 +573,9 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets serves the Inbox filter (attention.ts), not the gate.
     expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "runTasks", "toolConnectionCompanies"]);
@@ -570,6 +593,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/export"],
       ["company_write", "/companies/:kyoubeCompanyId/exports"],
       ["company_write", "/companies/:kyoubeCompanyId/imports"],
+      ["company_write", "/companies/:kyoubeCompanyId/routines"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
@@ -673,6 +697,41 @@ describe("routeGate on the company-wide reads", () => {
     }
   });
 
+  it("routine and routine_trigger: refuse a restricted person every request under /routines/<id> and /routine-triggers/<id>, and the company's routine list and its create", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /routine/.test(at))).toEqual([
+      ["company", "/companies/:kyoubeCompanyId/routines"],
+      ["company_write", "/companies/:kyoubeCompanyId/routines"],
+      ["routine", "/routines/:kyoubeRef"],
+      ["routine_trigger", "/routine-triggers/:kyoubeRef"],
+    ]);
+    // Every route routes/routines.js serves under /routines/:id and /routine-triggers/:id in
+    // 2026.1117.0 (:184-:584), each finding the routine with membership alone (:104-117, getAccessibleResource).
+    const served: Array<[string, string, string]> = [
+      ["routine", "GET", "/"], ["routine", "PATCH", "/"], ["routine", "GET", "/revisions"], ["routine", "POST", "/revisions/r1/restore"],
+      ["routine", "GET", "/description/annotations"], ["routine", "POST", "/description/annotations"], ["routine", "GET", "/description/annotations/t1"],
+      ["routine", "PATCH", "/description/annotations/t1"], ["routine", "POST", "/description/annotations/t1/comments"], ["routine", "GET", "/runs"],
+      ["routine", "POST", "/run"], ["routine", "POST", "/triggers"],
+      ["routine_trigger", "PATCH", "/"], ["routine_trigger", "DELETE", "/"], ["routine_trigger", "POST", "/rotate-secret"],
+    ];
+    for (const [kind, method, rest] of served) {
+      const spec = KINDS.find((each) => each.kind === kind)!;
+      const { ref, rows } = spec.named(C);
+      const req = { method, path: rest };
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(ref, req), `${kind} ${method} ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.calls).toEqual([[kind, ref]]);
+      expect(await wideGate(spec, { rows, answer: allowed }).send(ref, req), `${kind} ${method} ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
+    }
+    // The public trigger fire (POST /routine-triggers/public/:publicId/fire) is a webhook: no board actor,
+    // and "public" names no row, so a person's request goes on to the core.
+    const trigger = KINDS.find(({ kind }) => kind === "routine_trigger")!;
+    const made = wideGate(trigger, { answer: restrictedIn(C) });
+    expect(await made.send("public", { method: "POST", path: "/p1/fire" })).toEqual({ sent: [], nexts: 1 });
+    expect(await made.send(ROW, { method: "POST", path: "/fire", actor: { type: "none" } })).toEqual({ sent: [], nexts: 1 });
+    expect(made.calls).toEqual([]);
+  });
+
   it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
     const spec = KINDS.find(({ kind }) => kind === "tool_connection")!;
     const uid = "github/main-5555eeee";
@@ -689,6 +748,8 @@ describe("routeGate on the company-wide reads", () => {
       cases: { id: "cases.id", identifier: "cases.identifier", companyId: "cases.company_id" },
       chatEndpoints: { id: "chat_endpoints.id", companyId: "chat_endpoints.company_id" },
       approvals: { id: "approvals.id", companyId: "approvals.company_id" },
+      routines: { id: "routines.id", companyId: "routines.company_id" },
+      routineTriggers: { id: "routine_triggers.id", companyId: "routine_triggers.company_id" },
     };
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
@@ -1300,6 +1361,8 @@ describe("coreLookups", () => {
   it("reads each row kind in the table and columns core 2026.1117.0 has (packages/db/src/schema)", () => {
     expect(ROW_COMPANY).toEqual({
       approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
+      routine: { table: "routines", idColumn: "id", companyColumn: "companyId" },
+      routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
     });
   });
 

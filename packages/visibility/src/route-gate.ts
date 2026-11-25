@@ -48,7 +48,7 @@ export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_end
  * names, in the table ROW_COMPANY gives for the kind, and the gate asks company scope there. Each is
  * judged on every method and answered 403 with its GATE_REFUSED answer.
  */
-export type RowCompanyKind = "approval";
+export type RowCompanyKind = "approval" | "routine" | "routine_trigger";
 
 /**
  * Where `rowCompanies` reads each row kind's company: the core's table (its key in the
@@ -57,9 +57,15 @@ export type RowCompanyKind = "approval";
  * packages/db/src/schema:
  * - `approval`: approvals.id (uuid, primary key) and approvals.company_id (approvals.ts:9-10), as the
  *   core reads one (routes/approvals.js requireApprovalAccess: svc.getById).
+ * - `routine`: routines.id (uuid, primary key) and routines.company_id (routines.ts:26-27), as the core
+ *   reads one (services/routines.js getRoutineById, :527).
+ * - `routine_trigger`: routine_triggers.id (uuid, primary key) and routine_triggers.company_id
+ *   (routines.ts:109-110), as the core reads one (services/routines.js getTriggerById, :596).
  */
 export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: string; companyColumn: string }> = {
   approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
+  routine: { table: "routines", idColumn: "id", companyColumn: "companyId" },
+  routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
 };
 
 const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY));
@@ -194,6 +200,9 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   issue_company: { error: "Company scope is outside this actor's authorization boundary" },
   // The core's own answer for approvals outside company scope (routes/approvals.js:146).
   approval: { error: "Approvals are outside this actor's authorization boundary" },
+  // The core has no answer of its own for these; worded as its company-scope answers are.
+  routine: { error: "Routines are outside this actor's authorization boundary" },
+  routine_trigger: { error: "Routines are outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */

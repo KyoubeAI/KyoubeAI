@@ -522,9 +522,29 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     task, as it does for a task. A person refused it gets the core's own 404 (`Feedback trace not
     found`). A trace whose task is gone, or of another company, is judged by company scope.
 
+    Some features the core checks with membership alone are refused to a restricted person whole,
+    reads and writes, with a 403, because they show or act on work across the company:
+    - approvals by id: every request under `/approvals/:approvalId` (`routes/approvals.js`). The core
+      already refuses the approval list and one approval as company scope; deciding one (approve,
+      reject, request a revision, resubmit) and its comments find it with membership alone. The answer
+      is the core's own ("Approvals are outside this actor's authorization boundary");
+    - routines: the company's list and creating one (`GET` and `POST /companies/:companyId/routines`),
+      and every request under `/routines/:routineId` and `/routine-triggers/:triggerId`
+      (`routes/routines.js`): a routine's detail, revisions, description annotations, runs and
+      triggers, changing or running it, and changing, deleting or rotating the secret of a trigger. A
+      routine names its project, assignee and parent task, and creates tasks when it runs. Every
+      routine is refused, those of projects the person sees included ("Routines are outside this
+      actor's authorization boundary"). The public trigger fire
+      (`POST /routine-triggers/public/:publicId/fire`) is a webhook with no person behind it and is not
+      judged.
+
+    Where such a path names one row (an approval, a routine, a trigger), the gate reads that row's
+    company with one read by the row's id (`ROW_COMPANY` in `packages/visibility`) and asks the decision
+    for company scope there. An id that is no UUID, or that names no row, goes on to the core.
+
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
-    `/decisions/:decisionId`, `/feedback-traces/:traceId` and the decision-queue routes above, where it
-    judges every method, and only writes on four more. The
+    `/decisions/:decisionId`, `/feedback-traces/:traceId`, the decision-queue routes and the features
+    refused whole above, where it judges every method, and only writes on four more. The
     first is changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
@@ -573,13 +593,14 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   covered actions include the agent-action and tool audits. Instance admins keep their access: the
   core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
-  run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks or a feedback
-  trace, then asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
+  run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks, a feedback
+  trace, or the company of an approval, a routine or a routine trigger, then asks the decision about
+  it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
   for a read, on the observability export, the company export and the import into the path's company
-  only for a change, and under a chat endpoint, one decision, a decision-queue item or a feedback trace
-  for every request.
+  only for a change, and under a chat endpoint, one decision, a decision-queue item, a feedback trace
+  or a feature refused whole for every request.
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -593,8 +614,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   - every live-events socket carries stripped events, owners' and admins' included;
   - every task and project route the gate covers answers 404 to every person, owners and admins
     included;
-  - every request under the company-wide reads' paths and the observability export's answers 403 to
-    every person, writes and reads included;
+  - every request under the company-wide reads' paths, the observability export's and the paths of
+    the features refused whole answers 403 to every person, writes and reads included;
   - every request for a run's tool decisions, every request under `/decisions/:decisionId` and
     `/feedback-traces/:traceId`, and every decision triage, retention and queue-item request (a
     queue's list of items included, whatever the item's kind), answers 404 to every person;
@@ -733,7 +754,10 @@ What is not covered:
   - the decision receipts of their own conversation with an agent (resolved decisions with their
     titles, chosen options and origin tasks), which the core picks without need-to-know. The
     decisions themselves stay reachable in the Inbox and at `/decisions/:decisionId`, judged by their
-    tasks.
+    tasks;
+  - Routines: the Routines page, a project's routines and every routine's page, and with them
+    creating, changing or running a routine and changing its triggers. Every routine is refused,
+    those of projects they see included.
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still
