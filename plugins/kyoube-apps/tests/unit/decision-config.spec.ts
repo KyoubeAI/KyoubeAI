@@ -206,6 +206,28 @@ describe("ProviderResolver outside a request (the fill job, a fill an action sta
     const r = new ProviderResolver({ getConfig: async () => { throw new Error("host went away"); }, resolveSecret: async () => "k" });
     await expect(r.settings("c1")).rejects.toThrow("host went away");
   });
+
+  it("reads the host's refusal while another request is open as no settings, as from a job alone", async () => {
+    const host = createHostScope();
+    const { r, logs } = resolverOn(host);
+    let release!: () => void;
+    const request = host.invoke("c2", () => new Promise<void>((resolve) => { release = resolve; }));
+    expect(await job(host, () => r.settings("c1"))).toBeNull();
+    release();
+    await request;
+    expect(logs).toEqual([expect.objectContaining({ level: "info", meta: expect.objectContaining({ error: expect.stringContaining("missing, expired, or unknown invocation scope") }) })]);
+  });
+
+  it("warns about and rethrows a refusal for another company than the request's, and does not remember it", async () => {
+    const host = createHostScope();
+    host.store("c1", config);
+    const { r, logs } = resolverOn(host);
+    for (const run of [() => host.invoke("c2", () => r.settings("c1")), () => host.invoke("c2", () => asBackgroundWork(() => r.settings("c1")))]) {
+      await expect(run()).rejects.toMatchObject({ message: expect.stringContaining('requested company "c1" but the current invocation is scoped to company "c2"') });
+    }
+    expect(logs.map((entry) => entry.level)).toEqual(["warn", "warn"]);
+    expect((await job(host, () => r.settings("c1")))?.provider).toBe("typesafe");
+  });
 });
 
 describe("manifest", () => {

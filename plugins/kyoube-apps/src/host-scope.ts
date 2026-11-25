@@ -14,6 +14,30 @@ export function isScopeRefusal(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === PLUGIN_RPC_ERROR_CODES.INVOCATION_SCOPE_DENIED;
 }
 
+/**
+ * The reasons the host gives a call made outside a request for a company it does not serve there
+ * (`resolveRequiredCompanyId` and `requireInvocationCompanyScope` in the SDK's
+ * host-client-factory.js, core 2026.1117.0 as in 2026.1023.0): "company context is required" when
+ * no request is open, the missing-scope reason while another one is. The refusal carries the code and
+ * the message `Plugin "<install id>" is not allowed to perform "<method>": <reason>` and nothing else,
+ * so the reason is read from the end of the message.
+ */
+const NO_BACKGROUND_ACCESS = [
+  "company context is required",
+  "the worker referenced a missing, expired, or unknown invocation scope",
+] as const;
+
+/**
+ * Whether a host call was refused because the company is not served outside a request. A scope
+ * refusal for any other reason (`requested company "X" but the current invocation is scoped to
+ * company "Y"`) is not this, and stays an error.
+ */
+export function isNoBackgroundAccess(error: unknown): boolean {
+  if (!isScopeRefusal(error)) return false;
+  const message = (error as { message?: unknown }).message;
+  return typeof message === "string" && NO_BACKGROUND_ACCESS.some((reason) => message.endsWith(`: ${reason}`));
+}
+
 const backgroundWork = new AsyncLocalStorage<true>();
 
 /**
@@ -64,10 +88,14 @@ export class BackgroundAccess {
   /**
    * Reads an error a host call for `companyId` failed with. Returns true when it is the host
    * withholding the company from work outside a request; the caller then goes on as for a company
-   * with nothing stored. Returns false for any other error, which the caller handles as before.
+   * with nothing stored. Returns false for any other error, which the caller rethrows; a scope
+   * refusal for another reason (a company other than the request's) is also logged as a warning.
    */
   refusal(companyId: string, method: string, error: unknown): boolean {
-    if (!isScopeRefusal(error)) return false;
+    if (!isNoBackgroundAccess(error)) {
+      if (isScopeRefusal(error)) this.log?.warn("the host refused a call for a company outside the request's scope", { companyId, method, error: String(error) });
+      return false;
+    }
     if (!inBackgroundWork()) {
       this.log?.warn("the host refused a call made outside the plugin's background work; read as no stored settings", { companyId, method, error: String(error) });
       return true;
