@@ -54,8 +54,11 @@ republish it.").
 
 ## What the agent receives
 
-The task is a normal task in the company's task list, created in `todo` for the named agent, titled
-with the filled title, created by the person who pressed the button. Its description is:
+The task is a normal task of the company, created in `todo` for the named agent, titled with the
+filled title, created by the person who pressed the button. Core 2026.1117.0 counts it as created by
+automation (its origin is the plugin, not a person typing it), so the core's task lists hide it until
+"Show agent-created tasks" is switched on; the link the app gets from `start` always opens it. Its
+description is:
 
 ```
 <filled instructions>

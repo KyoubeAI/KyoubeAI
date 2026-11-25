@@ -356,7 +356,9 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       const taskService = (deps.createTaskService ?? ((taskDeps) => new TaskService(taskDeps)))({
         store: taskStore,
         issues: {
-          // No `surfaceVisibility`: the task shows in the company's normal task list.
+          // No `surfaceVisibility`: a normal task, not a plugin operation. Its origin is `plugin:kyoube.apps`,
+          // so core 2026.1117.0 counts it as agent-created and its task lists hide it unless "Show
+          // agent-created tasks" is on (a UI filter; the API lists it by default, and `get` by id ignores it).
           create: (input) => ctx.issues.create({
             companyId: input.companyId, title: input.title, description: input.description, status: input.status,
             assigneeAgentId: input.assigneeAgentId, actor: { actorUserId: input.actor.actorUserId },
