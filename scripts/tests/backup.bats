@@ -112,8 +112,8 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   grep -Fx './instances/default/data/storage/5e3f724c/skill-packages/8cddde9b/files.tar.gz' <<<"$listing"
   grep -Fx './instances/default/data/storage/5e3f724c/skill-packages/8cddde9b/manifest.json' <<<"$listing"
   grep -Fx './instances/default/skills/5e3f724c/__packages__/' <<<"$listing"
-  ! grep -F '.cache' <<<"$listing"
-  ! grep -F '.npm' <<<"$listing"
+  [ -z "$(grep -F '.cache' <<<"$listing" || true)" ]
+  [ -z "$(grep -F '.npm' <<<"$listing" || true)" ]
 }
 
 @test "restore.sh extracts the whole home archive, so the file storage comes back with the database that points at it" {
