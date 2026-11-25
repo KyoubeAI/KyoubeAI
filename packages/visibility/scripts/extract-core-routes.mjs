@@ -29,8 +29,11 @@
 // nothing, a registration outside every mounted factory in any file that builds a router, a mounted
 // factory (or a function it hands its router to) that registers nothing on `router`, a `Router()`
 // anywhere under server/dist (tests aside) bound to another name than `router` and not listed in
-// ROUTER_BINDINGS, `Router` imported or taken under another name (`import { Router as R }`), a route
-// chain off a router (`router.route(path).get(…)`), a WebSocket upgrade handler not listed in
+// ROUTER_BINDINGS, any reference to Router in such a file but `Router` imported from express as
+// itself, a call `Router(` and a call `express.Router(` (an alias, `const R = express.Router`,
+// `exp.Router()`, `express["Router"]`, a Router from another module), express imported under another
+// name than `express`, as a namespace, by require() or import() or re-exported, the router package or
+// express's internals imported, a route chain off a router (`router.route(path).get(…)`), a WebSocket upgrade handler not listed in
 // UPGRADES, and an app.js that no longer mounts its routers as read here. Each failure names the file
 // and line, and the script exits 1.
 // Anything else app.js itself registers or mounts (an inline handler, a static file server, a
@@ -210,6 +213,66 @@ function skipBalanced(src, i) {
   throw new Error(`unclosed ${open} at ${i}`);
 }
 
+/**
+ * The source with every comment and the text of every string, template and regex literal blanked to
+ * spaces (newlines and offsets kept), so a scan for a name sees code only; a template's `${…}` stays
+ * code. With it, the [start, end) of each string literal, and of each template without `${…}`.
+ */
+function codeOnly(src) {
+  const blank = (text) => text.replace(/[^\n]/g, " ");
+  const parts = [];
+  const strings = [];
+  let start = 0;
+  let i = 0;
+  const literal = (end, text = blank(src.slice(i, end))) => {
+    parts.push(src.slice(start, i), text);
+    i = end;
+    start = end;
+  };
+  while (i < src.length) {
+    const c = src[i];
+    if (c === "/" && src[i + 1] === "/") {
+      const end = src.indexOf("\n", i);
+      literal(end < 0 ? src.length : end);
+    } else if (c === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      literal(end < 0 ? src.length : end + 2);
+    } else if (c === '"' || c === "'") {
+      const end = skipLiteral(src, i);
+      strings.push([i, end]);
+      literal(end);
+    } else if (c === "/" && regexStart(src, i)) {
+      literal(skipLiteral(src, i));
+    } else if (c === "`") {
+      let text = " ";
+      let j = i + 1;
+      let simple = true;
+      while (j < src.length && src[j] !== "`") {
+        if (src[j] === "\\") {
+          text += blank(src.slice(j, j + 2));
+          j += 2;
+        } else if (src[j] === "$" && src[j + 1] === "{") {
+          const close = skipBalanced(src, j + 1);
+          const inner = codeOnly(src.slice(j + 2, close - 1));
+          for (const [a, b] of inner.strings) strings.push([a + j + 2, b + j + 2]);
+          text += "  " + inner.code + " ";
+          simple = false;
+          j = close;
+        } else {
+          text += blank(src[j]);
+          j += 1;
+        }
+      }
+      const end = Math.min(j + 1, src.length);
+      if (end > j) text += " ";
+      if (simple) strings.push([i, end]);
+      literal(end, text);
+    } else i += 1;
+  }
+  parts.push(src.slice(start));
+  return { code: parts.join(""), strings };
+}
+
 /** The arguments of the call whose `(` is at i, as source text, split at top-level commas. */
 function readArgs(src, i) {
   const end = skipBalanced(src, i);
@@ -237,6 +300,66 @@ function splitTop(text, separator) {
 
 function lineOf(src, index) {
   return src.slice(0, index).split("\n").length;
+}
+
+/** An import declaration with bindings: its clause (`express, { Router }`) and module specifier. */
+const IMPORT = /(?<![\w$.])import\s*((?:[\w$]+\s*,\s*)?(?:\{[^{}]*\}|\*\s*as\s+[\w$]+)|[\w$]+)\s*from\s*(["'])([^"'\n]*)\2/g;
+
+/**
+ * Fails on any way to reach Router or express that the script does not read: express is to be imported
+ * as `express` (`import express from "express"`, with or without named imports), and Router named
+ * only as itself in an import from express, called as `Router(` or as `express.Router(`. So a namespace
+ * import, another default name, require() or import() of express, a re-export, the router package or
+ * express's internals, an alias (`Router as R`, `{ Router: R } = express`), Router held as a value
+ * (`const R = express.Router`, `const { Router } = express`, a parameter, an import from elsewhere),
+ * `x.Router` on anything but `express`, and the string "Router" (`express["Router"]`) fail. Comments and
+ * other strings are not read.
+ */
+function checkRouterForms(src, key) {
+  const { code, strings } = codeOnly(src);
+  const at = (index) => `${key}:${lineOf(src, index)}`;
+  const accepted = [];
+  let importsRouter = false;
+  for (const m of src.matchAll(IMPORT)) {
+    if (code.slice(m.index, m.index + 6) !== "import") continue;
+    const [, clause, , module] = m;
+    if (module === "router" || module.startsWith("router/") || module.startsWith("express/")) fail(`${at(m.index)}: imports \`${module}\`, which builds routers the script does not read`);
+    if (module !== "express") continue;
+    const namespace = /\*\s*as\s+([\w$]+)/.exec(clause);
+    if (namespace) fail(`${at(m.index)}: express is imported as a namespace, \`${namespace[1]}\`; the script follows it only as \`express\`, so routers built with it would be missed`);
+    const named = /\{([^{}]*)\}/.exec(clause)?.[1] ?? "";
+    const defaultName = /^\s*([\w$]+)/.exec(clause)?.[1] ?? null;
+    if (defaultName !== null && defaultName !== "express") fail(`${at(m.index)}: express is imported as \`${defaultName}\`; the script follows it only as \`express\`, so routers built with it would be missed`);
+    for (const spec of named.split(",").map((part) => part.trim()).filter(Boolean)) {
+      const [name, alias] = spec.split(/\s+as\s+/);
+      if (name === "default") fail(`${at(m.index)}: express is imported as \`${alias}\`; the script follows it only as \`express\`, so routers built with it would be missed`);
+      if (name === "Router" && alias !== undefined) fail(`${at(m.index)}: Router is imported or taken as \`${alias}\`; the script finds Router() only by that name, so routers built with it would be missed`);
+      if (name === "Router") importsRouter = true;
+      else if (alias === "Router") fail(`${at(m.index)}: \`${name}\` is imported from express as Router, which the script would read as Router()`);
+    }
+    accepted.push([m.index, m.index + m[0].length]);
+  }
+  for (const m of src.matchAll(/(?<![\w$.])(?:require|import)\s*\(\s*(["'])express(?:\/[^"'\n]*)?\1\s*\)|(?<![\w$.])export\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^{}]*\})\s*from\s*(["'])express(?:\/[^"'\n]*)?\2/g)) {
+    if (!/^(?:require|import|export)/.test(code.slice(m.index, m.index + 7))) continue;
+    fail(`${at(m.index)}: express is ${m[0].startsWith("export") ? "re-exported" : "taken by require() or import()"}; the script follows it only as \`import express from "express"\`, so routers built with it would be missed`);
+  }
+  for (const [start, end] of strings) {
+    if (src.slice(start + 1, end - 1) === "Router") fail(`${at(start)}: the string "Router", a property of express the script does not read as express.Router()`);
+  }
+  for (const m of code.matchAll(/(?<![\w$])Router(?![\w$])/g)) {
+    const i = m.index;
+    if (accepted.some(([start, end]) => i >= start && i < end)) continue;
+    const after = code[i + 6];
+    const before = code[i - 1];
+    const taken = /^\s*:\s*([\w$]+)/.exec(code.slice(i + 6, i + 80));
+    if (taken && /\{[^{}]*$/.test(code.slice(Math.max(0, i - 200), i))) fail(`${at(i)}: Router is imported or taken as \`${taken[1]}\`; the script finds Router() only by that name, so routers built with it would be missed`);
+    const call = after === "(";
+    const viaExpress = before === "." && code.slice(i - 8, i) === "express." && !/[\w$.]/.test(code[i - 9] ?? "");
+    if (call && (viaExpress || (before !== "." && importsRouter))) continue;
+    const lineStart = src.lastIndexOf("\n", i) + 1;
+    const lineEnd = src.indexOf("\n", i);
+    fail(`${at(i)}: a reference to Router the script does not read: ${src.slice(lineStart, lineEnd < 0 ? src.length : lineEnd).trim().slice(0, 120)}; it reads only \`Router\` imported from express as itself, \`Router(\` and \`express.Router(\``);
+  }
 }
 
 // ── Modules, functions and constants ──
@@ -553,11 +676,9 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
   for (const file of walk(DIST)) {
     const src = source(file);
     const key = rel(file);
-    // Router imported or taken under another name (`import { Router as R }`, `const { Router: R } =
-    // express`) builds routers the Router() check below cannot see.
-    for (const m of src.matchAll(/(?<![\w$.])Router\s+as\s+([\w$]+)|\{[^{}]*?(?<![\w$.])Router\s*:\s*([\w$]+)/g)) {
-      fail(`${key}:${lineOf(src, m.index + m[0].indexOf("Router"))}: Router is imported or taken as \`${m[1] ?? m[2]}\`; the script finds Router() only by that name, so routers built with it would be missed`);
-    }
+    // The Router() check below finds routers only in the forms it reads, so every other way to reach
+    // Router or express fails here.
+    checkRouterForms(src, key);
     // A route chain off a router (`router.route(path).get(…)`, Express's other way to register) puts
     // its verbs after the path, where the script does not read them.
     const routerNames = new Set(["router", ...(tables.routerBindings[key] ?? []), ...(key === "app.js" ? ["app"] : [])]);

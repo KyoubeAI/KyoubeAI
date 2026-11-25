@@ -165,6 +165,41 @@ describe("extract-core-routes", () => {
     expect(() => extractCoreRoutes(destructured, NO_TABLES)).toThrow(/services\/sub\.js:2: Router is imported or taken as `Make`/);
   });
 
+  it("fails on express taken under another name than `express`, as a namespace, by require or import(), or re-exported, and on the router package or express's internals", async () => {
+    const sub = (text: string) => core({ "server/dist/services/sub.js": text });
+    const cases: Array<[string, RegExp]> = [
+      ['import exp from "express";\nexport const sub = exp.Router();\nsub.get("/hidden", (req, res) => res.end());\n', /services\/sub\.js:1: express is imported as `exp`/],
+      ['import * as ex from "express";\nexport const sub = ex.Router();\nsub.get("/hidden", (req, res) => res.end());\n', /services\/sub\.js:1: express is imported as a namespace, `ex`/],
+      ['import { default as exp } from "express";\nexport const sub = exp.Router();\n', /services\/sub\.js:1: express is imported as `exp`/],
+      ['import exp, { Router } from "express";\nexport const sub = exp.Router();\n', /services\/sub\.js:1: express is imported as `exp`/],
+      ['const exp = require("express");\nexport const sub = exp.Router();\n', /services\/sub\.js:1: express is taken by require\(\) or import\(\)/],
+      ['export const load = async () => (await import("express")).default;\n', /services\/sub\.js:1: express is taken by require\(\) or import\(\)/],
+      ['export { Router as Make } from "express";\n', /services\/sub\.js:1: express is re-exported/],
+      ['import makeRouter from "router";\nexport const sub = makeRouter();\n', /services\/sub\.js:1: imports `router`, which builds routers the script does not read/],
+      ['import Layer from "express/lib/router/layer.js";\nexport const l = Layer;\n', /services\/sub\.js:1: imports `express\/lib\/router\/layer\.js`, which builds routers the script does not read/],
+    ];
+    for (const [text, error] of cases) await expect(sub(text).then((dist) => extractCoreRoutes(dist, NO_TABLES)), text).rejects.toThrow(error);
+  });
+
+  it("fails on any reference to Router but `Router` imported from express as itself, a call `Router(` and a call `express.Router(`, comments and strings aside", async () => {
+    const sub = (text: string) => core({ "server/dist/services/sub.js": text });
+    const cases: Array<[string, RegExp]> = [
+      ['import express from "express";\nconst R3 = express.Router;\nexport const sub = R3();\nsub.get("/hidden", (req, res) => res.end());\n', /services\/sub\.js:2: a reference to Router the script does not read: const R3 = express\.Router;/],
+      ['import express from "express";\nconst e = express;\nexport const sub = e.Router();\n', /services\/sub\.js:3: a reference to Router the script does not read/],
+      ['import express from "express";\nexport const sub = express["Router"]();\n', /services\/sub\.js:2: the string "Router", a property of express the script does not read/],
+      ['import { Router } from "express";\nconst Make = Router;\nexport const sub = Make();\n', /services\/sub\.js:2: a reference to Router the script does not read/],
+      ['import express from "express";\nconst { Router } = express;\nexport const router = Router();\n', /services\/sub\.js:2: a reference to Router the script does not read/],
+      ['import { Router } from "./my-router.js";\nexport function f() {\n    const router = Router();\n    return router;\n}\n', /services\/sub\.js:1: a reference to Router the script does not read/],
+      ['export function f(Router) {\n    const router = Router();\n    return router;\n}\n', /services\/sub\.js:1: a reference to Router the script does not read/],
+      ['import express from "express";\nexport const sub = express.Router ();\n', /services\/sub\.js:2: a reference to Router the script does not read/],
+    ];
+    for (const [text, error] of cases) await expect(sub(text).then((dist) => extractCoreRoutes(dist, NO_TABLES)), text).rejects.toThrow(error);
+    const quiet = await sub('// Router\n/* the Router */\nexport const message = "Router application could not be created";\nexport const t = `a ${"Router app"} Router`;\nexport const re = /Router/;\n');
+    expect(() => extractCoreRoutes(quiet, NO_TABLES)).not.toThrow();
+    const forms = await sub('import express, { Router, json } from "express";\nimport { Router as Unused } from "./elsewhere.js";\n');
+    expect(() => extractCoreRoutes(forms, NO_TABLES)).toThrow(/services\/sub\.js:2: a reference to Router the script does not read/);
+  });
+
   it("fails on a route chain off a router (`router.route(path).get(…)`), whose verbs the script would not read", async () => {
     const chained = await core({ "server/dist/routes/things.js": THINGS.replace('router.get("/things/:id",', 'router.route("/things/:id").get(') });
     expect(() => extractCoreRoutes(chained, NO_TABLES)).toThrow(/routes\/things\.js:5: `router\.route\(…\)` chains its verbs off a path/);
