@@ -20,7 +20,19 @@ export interface EnsurePluginsResult {
   installed: string[];
   upgraded: string[];
   skipped: string[];
+  /** Rows still in the transient status `installed` at another version than the bundle's: their upgrade has to wait. */
+  deferred: DeferredUpgrade[];
 }
+
+export interface DeferredUpgrade {
+  pluginKey: string;
+  installedVersion: string;
+  bundleVersion: string;
+}
+
+/** How long `--watch` waits before looking again at a plugin whose upgrade is deferred, and how many looks it gives it. */
+export const DEFERRED_RETRY_MS = 10_000;
+export const DEFERRED_MAX_TRIES = 10;
 
 /**
  * Whether a failed upgrade was rejected because the new manifest declares
@@ -89,12 +101,16 @@ async function upgradeBundledPlugin(
 export async function ensurePlugins(deps: EnsurePluginsDeps): Promise<EnsurePluginsResult> {
   const local = await deps.scan();
   const installed = await deps.client.listPlugins();
-  const result: EnsurePluginsResult = { installed: [], upgraded: [], skipped: [] };
+  const result: EnsurePluginsResult = { installed: [], upgraded: [], skipped: [], deferred: [] };
   for (const plan of planPluginInstalls(local, installed)) {
     const key = plan.bundle.pluginKey;
     if (plan.action === "skip") {
       deps.log(`kyoube: ${key} skip (${plan.reason})`);
       result.skipped.push(key);
+      // `installed` is not ready, and the planner leaves a version change to a later pass (plugins.ts).
+      if (plan.installed?.status === "installed" && plan.installed.version !== plan.bundle.version) {
+        result.deferred.push({ pluginKey: key, installedVersion: plan.installed.version, bundleVersion: plan.bundle.version });
+      }
       continue;
     }
     deps.log(`kyoube: ${key} ${plan.action} from ${plan.bundle.dir} (${plan.reason})`);
@@ -147,6 +163,7 @@ export async function runEnsurePlugins(
   const watch = flags.watch === true;
   const explicitKey = typeof flags["api-key"] === "string" ? flags["api-key"] : undefined;
   const keyPath = resolveBoardKeyPath(config);
+  const deferredTries = new Map<string, number>();
 
   while (true) {
     try {
@@ -169,6 +186,25 @@ export async function runEnsurePlugins(
         scan: () => scanPluginRoot(config.pluginRoot),
         log,
       });
+      // A row that has not settled cannot be upgraded yet. Watching looks again shortly, a bounded
+      // number of times per plugin; a one-shot run says so and exits non-zero.
+      for (const key of [...deferredTries.keys()]) {
+        if (!result.deferred.some((entry) => entry.pluginKey === key)) deferredTries.delete(key);
+      }
+      const waiting = result.deferred.filter((entry) => {
+        const tries = (deferredTries.get(entry.pluginKey) ?? 0) + 1;
+        deferredTries.set(entry.pluginKey, tries);
+        return tries < DEFERRED_MAX_TRIES;
+      });
+      if (watch && waiting.length > 0) {
+        log(`kyoube: ${waiting.map((entry) => entry.pluginKey).join(", ")} not ready yet at the old version; looking again in ${DEFERRED_RETRY_MS / 1000} s`);
+        await sleep(DEFERRED_RETRY_MS);
+        continue;
+      }
+      for (const entry of result.deferred) {
+        const message = `${entry.pluginKey} is not ready (status installed): installed ${entry.installedVersion}, bundle ${entry.bundleVersion}`;
+        log(watch ? `kyoube: giving up on ${message}; run kyoube ensure-plugins again once it settles` : `kyoube: ${message}; upgrade not done, run kyoube ensure-plugins again once it settles`);
+      }
       log(
         `kyoube: plugins ok (installed ${result.installed.length}, upgraded ${result.upgraded.length}, skipped ${result.skipped.length})`,
       );
@@ -192,7 +228,7 @@ export async function runEnsurePlugins(
       // company's skill library from its own start-up code, so this is how a
       // company that already existed gets the Kyoube skills after an upgrade.
       await ensureKyoubeSkills(client, { sleep, log });
-      return 0;
+      return !watch && result.deferred.length > 0 ? 1 : 0;
     } catch (error) {
       log(`kyoube: ensure-plugins failed: ${error instanceof Error ? error.message : String(error)}`);
       if (!watch) return 1;

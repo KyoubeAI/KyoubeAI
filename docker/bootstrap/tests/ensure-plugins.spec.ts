@@ -155,7 +155,7 @@ describe("ensurePlugins", () => {
     // The outdated plugin goes through /upgrade, never a re-install (which the
     // registry would reject with "Plugin already installed").
     expect(calls).toEqual(["upgrade id-1", `install ${TERMINAL_DIR}`]);
-    expect(result).toEqual({ installed: ["kyoube.terminal"], upgraded: ["kyoube.apps"], skipped: ["kyoube.other"] });
+    expect(result).toEqual({ installed: ["kyoube.terminal"], upgraded: ["kyoube.apps"], skipped: ["kyoube.other"], deferred: [] });
     expect(rows.find((row) => row.pluginKey === "kyoube.apps")).toMatchObject({ version: "0.2.0", status: "ready" });
     expect(lines.some((line) => line.includes("kyoube.terminal"))).toBe(true);
   });
@@ -420,5 +420,63 @@ describe("runEnsurePlugins", () => {
     );
     expect(code).toBe(NO_KEY_EXIT_CODE);
     expect(sleeps).toEqual([]);
+  });
+});
+
+describe("runEnsurePlugins with a row still in status installed at another version", () => {
+  /** One bundle on disk, `kyoube.terminal` at 0.2.0, under a throwaway plugin root. */
+  async function configWithTerminalBundle(): Promise<KyoubeConfig> {
+    const root = path.join(await mkdtemp(path.join(os.tmpdir(), "kyoube-ensure-deferred-")), "plugins");
+    await mkdir(path.join(root, "terminal", "dist"), { recursive: true });
+    await writeFile(path.join(root, "terminal", "dist", "manifest.js"), 'export default { id: "kyoube.terminal", version: "0.2.0" };\n');
+    return { ...fakeConfig(), pluginRoot: root };
+  }
+
+  const settling = (version: string, status: string): InstalledPlugin => ({ id: "id-1", pluginKey: "kyoube.terminal", version, status, packagePath: "/x" });
+
+  it("--watch sleeps and tries again until the row is ready, then upgrades it", async () => {
+    const config = await configWithTerminalBundle();
+    const answers = [settling("0.1.0", "installed"), settling("0.1.0", "installed"), settling("0.1.0", "ready")];
+    let lists = 0;
+    const upgrades: string[] = [];
+    const client: CoreClient = {
+      ...fakeRunClient(async () => ({ status: "ok" })),
+      listPlugins: async () => [answers[Math.min(lists++, answers.length - 1)]!],
+      upgradePlugin: async (id) => { upgrades.push(id); return settling("0.2.0", "ready"); },
+    };
+    const sleeps: number[] = [];
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ watch: true, "api-key": "k" }, {}, { readConfig: async () => config, createClient: () => client, sleep: async (ms) => { sleeps.push(ms); }, log: (line) => lines.push(line) });
+    expect(code).toBe(0);
+    expect(lists).toBe(3);
+    expect(upgrades).toEqual(["id-1"]);
+    expect(sleeps.filter((ms) => ms === 10_000)).toHaveLength(2);
+  });
+
+  it("--watch gives up on that plugin after 10 tries, says so once, and finishes the pass", async () => {
+    const config = await configWithTerminalBundle();
+    let lists = 0;
+    const client: CoreClient = {
+      ...fakeRunClient(async () => ({ status: "ok" })),
+      listPlugins: async () => { lists += 1; return [settling("0.1.0", "installed")]; },
+    };
+    const sleeps: number[] = [];
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ watch: true, "api-key": "k" }, {}, { readConfig: async () => config, createClient: () => client, sleep: async (ms) => { sleeps.push(ms); }, log: (line) => lines.push(line) });
+    expect(code).toBe(0);
+    expect(lists).toBe(10);
+    expect(sleeps.filter((ms) => ms === 10_000)).toHaveLength(9);
+    expect(lines.filter((line) => line.includes("giving up on kyoube.terminal"))).toHaveLength(1);
+  });
+
+  it("a one-shot run exits non-zero and names the plugin and both versions", async () => {
+    const config = await configWithTerminalBundle();
+    const client: CoreClient = { ...fakeRunClient(async () => ({ status: "ok" })), listPlugins: async () => [settling("0.1.0", "installed")] };
+    const sleeps: number[] = [];
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ "api-key": "k" }, {}, { readConfig: async () => config, createClient: () => client, sleep: async (ms) => { sleeps.push(ms); }, log: (line) => lines.push(line) });
+    expect(code).toBe(1);
+    expect(lines.some((line) => line.includes("kyoube.terminal") && line.includes("0.1.0") && line.includes("0.2.0") && line.includes("not ready"))).toBe(true);
+    expect(sleeps.filter((ms) => ms === 10_000)).toHaveLength(0);
   });
 });
