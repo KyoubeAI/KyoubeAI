@@ -773,10 +773,10 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "ui/dist/assets/index-5zyW-AFc.js"), FULL_BUNDLE_2026_916_1);
   await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), WIZARD_2026_1117_0);
   await writeFile(path.join(root, "server/dist/services/issue-thread-interactions.js"), INTERACTION_CREATE_2026_1012_0);
-  await writeFile(path.join(root, "server/dist/services/authorization.js"), AUTHZ_BOARD_2026_1012_0);
+  await writeFile(path.join(root, "server/dist/services/authorization.js"), AUTHZ_BOARD_2026_1117_0);
   await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1012_0);
   await mkdir(path.join(root, "server", "dist", "realtime"), { recursive: true });
-  await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1023_0);
+  await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1117_0);
   await mkdir(path.join(root, "server", "dist", "auth"), { recursive: true });
   await writeFile(path.join(root, "server/dist/auth/better-auth.js"), BETTER_AUTH_2026_916_1);
   await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
@@ -1288,195 +1288,29 @@ describe("agent-questions-ask-level", () => {
   });
 });
 
-// Excerpts of core 2026.1012.0's server/dist, copied verbatim from the pristine
-// image (ghcr.io/paperclipai/paperclip:2026.1012.0). Each is whole statements, so
-// the parse test can compile it inside a function, with at least ten lines
-// either side of its anchor wherever the code has them.
+// Excerpts of the core's server/dist, copied verbatim from the pristine image
+// (ghcr.io/paperclipai/paperclip:<version>). Each is whole statements, so the
+// parse test can compile it inside a function, with at least ten lines either
+// side of its anchor wherever the code has them.
 
-// services/authorization.js lines 1218-1273, the board branch of decideBase: the
-// cloud-tenant member allows, the unauthenticated deny, then the board
-// tasks:assign rule. The visibility check goes between the last two.
-const AUTHZ_BOARD_2026_1012_0 =
-  "            if (input.actor.source === \"cloud_tenant\" && input.actor.userId) {\n" +
-  "                const membership = await getActiveMembership(companyId, \"user\", input.actor.userId);\n" +
-  "                if (membership) {\n" +
-  "                    if (input.action === \"agent:read\" ||\n" +
-  "                        input.action === \"company_scope:read\" ||\n" +
-  "                        input.action === \"decision_queue:read\" ||\n" +
-  "                        input.action === \"issue:read\" ||\n" +
-  "                        input.action === \"project:read\") {\n" +
-  "                        return allow({\n" +
-  "                            action: input.action,\n" +
-  "                            reason: \"allow_company_member\",\n" +
-  "                            explanation: \"Allowed by active cloud tenant company membership.\",\n" +
-  "                        });\n" +
-  "                    }\n" +
-  "                    if ((input.action === \"issue:comment\" ||\n" +
-  "                        input.action === \"issue:mutate\" ||\n" +
-  "                        input.action === \"decision_queue:manage\" ||\n" +
-  "                        input.action === \"decision_triage:manage\") &&\n" +
-  "                        membership.membershipRole !== \"viewer\") {\n" +
-  "                        return allow({\n" +
-  "                            action: input.action,\n" +
-  "                            reason: \"allow_company_member\",\n" +
-  "                            explanation: \"Allowed by active cloud tenant company membership.\",\n" +
-  "                        });\n" +
-  "                    }\n" +
-  "                }\n" +
-  "            }\n" +
-  "            if (!input.actor.userId) {\n" +
-  "                return deny({\n" +
-  "                    action: input.action,\n" +
-  "                    reason: \"deny_unauthenticated\",\n" +
-  "                    explanation: \"Board user id is required.\",\n" +
-  "                });\n" +
-  "            }\n" +
-  "            if (input.action === \"tasks:assign\") {\n" +
-  "                if (!(await assignmentTargetIsInCompany(input.resource))) {\n" +
-  "                    return deny({\n" +
-  "                        action: input.action,\n" +
-  "                        reason: \"deny_company_boundary\",\n" +
-  "                        explanation: \"Task assignment target agent is not active in the target company.\",\n" +
-  "                    });\n" +
-  "                }\n" +
-  "                const policyEffect = await assignmentPolicyEffect(input.resource);\n" +
-  "                taskAssignmentPolicyEffect = policyEffect;\n" +
-  "                const policyDeny = await denyForAssignmentPolicyIfNeeded(policyEffect);\n" +
-  "                if (policyDeny)\n" +
-  "                    return policyDeny;\n" +
-  "                const membership = await getActiveMembership(companyId, \"user\", input.actor.userId);\n" +
-  "                if (policyEffect.kind === \"none\" && membership && membership.membershipRole !== \"viewer\") {\n" +
-  "                    return allow({\n" +
-  "                        action: input.action,\n" +
-  "                        reason: \"allow_simple_company_member\",\n" +
-  "                        explanation: \"Allowed by simple mode company-wide task assignment default.\",\n" +
-  "                    });\n" +
-  "                }\n" +
-  "            }\n";
+// services/authorization.js lines 1501-1590 of core 2026.1117.0, the board branch of
+// decideBase, verbatim (`sed -n '1501,1590p'`): the cloud-tenant member allows, the
+// unauthenticated deny, the connection-management rule (new in 2026.1117.0), then the
+// board task assignment rule. The visibility check goes between the deny and the
+// connection-management rule, so it still runs right after the deny.
+const AUTHZ_BOARD_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "visibility-authorization-board-2026.1117.0.js"), "utf8");
 
-// realtime/live-events-ws.js lines 161-279: the ping loop and the connection
-// handler, whose listener sends each company event through the core's own
-// privacy check (visibleEvent) on a delivery chain that logs any failure.
-const LIVE_WS_SEND_2026_1023_0 =
-  "    const pingInterval = setInterval(() => {\n" +
-  "        for (const socket of wss.clients) {\n" +
-  "            if (!aliveByClient.get(socket)) {\n" +
-  "                socket.terminate();\n" +
-  "                continue;\n" +
-  "            }\n" +
-  "            aliveByClient.set(socket, false);\n" +
-  "            socket.ping();\n" +
-  "        }\n" +
-  "    }, 30000);\n" +
-  "    wss.on(\"connection\", (socket, req) => {\n" +
-  "        const context = req.paperclipUpgradeContext;\n" +
-  "        if (!context) {\n" +
-  "            socket.close(1008, \"missing context\");\n" +
-  "            return;\n" +
-  "        }\n" +
-  "        const access = authorizationService(db);\n" +
-  "        async function visibleEvent(event) {\n" +
-  "            if (context.actor.source === \"local_implicit\") {\n" +
-  "                if (event.type === \"activity.logged\" && event.payload.entityType === \"issue\") {\n" +
-  "                    return { ...event, payload: { ...event.payload,\n" +
-  "                            ...await activityToastIdentity(db, event.companyId, event.payload) } };\n" +
-  "                }\n" +
-  "                return event;\n" +
-  "            }\n" +
-  "            if (context.apiKeyId) {\n" +
-  "                const active = await db.select({ id: agentApiKeys.id }).from(agentApiKeys)\n" +
-  "                    .where(and(eq(agentApiKeys.id, context.apiKeyId), isNull(agentApiKeys.revokedAt))).limit(1);\n" +
-  "                if (!active.length)\n" +
-  "                    return null;\n" +
-  "            }\n" +
-  "            else {\n" +
-  "                const membership = await db.select({ id: companyMemberships.id }).from(companyMemberships)\n" +
-  "                    .where(and(eq(companyMemberships.companyId, context.companyId), eq(companyMemberships.principalType, \"user\"), eq(companyMemberships.principalId, context.actorId), eq(companyMemberships.status, \"active\"))).limit(1);\n" +
-  "                const admin = context.actor.source !== \"cloud_tenant\" && await db.select({ id: instanceUserRoles.id }).from(instanceUserRoles)\n" +
-  "                    .where(and(eq(instanceUserRoles.userId, context.actorId), eq(instanceUserRoles.role, \"instance_admin\"))).limit(1).then(rows => rows.length > 0);\n" +
-  "                if (!membership.length && !admin)\n" +
-  "                    return null;\n" +
-  "            }\n" +
-  "            const payload = event.payload;\n" +
-  "            const issueId = typeof payload.issueId === \"string\" ? payload.issueId\n" +
-  "                : payload.entityType === \"issue\" && typeof payload.entityId === \"string\" ? payload.entityId : null;\n" +
-  "            if (issueId) {\n" +
-  "                const [issue] = await db.select({ id: issues.id }).from(issues)\n" +
-  "                    .where(and(eq(issues.id, issueId), eq(issues.companyId, event.companyId))).limit(1);\n" +
-  "                if (!issue || !(await access.decide({ actor: context.actor, action: \"issue:read\",\n" +
-  "                    resource: { type: \"issue\", companyId: event.companyId, issueId } })).allowed)\n" +
-  "                    return null;\n" +
-  "            }\n" +
-  "            if (payload.entityType === \"project\" && typeof payload.entityId === \"string\") {\n" +
-  "                const [project] = await db.select({ id: projects.id }).from(projects)\n" +
-  "                    .where(and(eq(projects.id, payload.entityId), eq(projects.companyId, event.companyId))).limit(1);\n" +
-  "                if (!project || !(await access.decide({ actor: context.actor, action: \"project:read\",\n" +
-  "                    resource: { type: \"project\", companyId: event.companyId, projectId: project.id } })).allowed)\n" +
-  "                    return null;\n" +
-  "            }\n" +
-  "            const runId = typeof payload.runId === \"string\" ? payload.runId\n" +
-  "                : payload.entityType === \"heartbeat_run\" && typeof payload.entityId === \"string\" ? payload.entityId : null;\n" +
-  "            if (runId) {\n" +
-  "                const [run] = await db.select().from(heartbeatRuns).where(and(eq(heartbeatRuns.id, runId), eq(heartbeatRuns.companyId, event.companyId)));\n" +
-  "                if (!run || !(await canActorReadHeartbeatRun(db, access, context.actor, run)))\n" +
-  "                    return null;\n" +
-  "            }\n" +
-  "            if (event.type.startsWith(\"heartbeat.run.\"))\n" +
-  "                return runId ? event : null;\n" +
-  "            if (event.type === \"agent.session.goal.changed\")\n" +
-  "                return issueId ? event : null;\n" +
-  "            // Company-wide invalidations carry no task-derived content. Authorized\n" +
-  "            // clients obtain details through viewer-filtered HTTP reads.\n" +
-  "            if (event.type === \"activity.logged\")\n" +
-  "                return { ...event, payload: {\n" +
-  "                        action: payload.action, entityType: payload.entityType, entityId: payload.entityId,\n" +
-  "                        // The task read check above authorizes attribution, but not arbitrary details.\n" +
-  "                        ...(issueId ? await activityToastIdentity(db, event.companyId, payload) : {}),\n" +
-  "                    } };\n" +
-  "            if (event.type === \"agent.status\")\n" +
-  "                return { ...event, payload: { agentId: payload.agentId, status: payload.status } };\n" +
-  "            if (event.type === \"external_object.updated\")\n" +
-  "                return { ...event, payload: { externalObjectId: payload.externalObjectId } };\n" +
-  "            if (event.type.startsWith(\"plugin.\"))\n" +
-  "                return event;\n" +
-  "            return null;\n" +
-  "        }\n" +
-  "        let delivery = Promise.resolve();\n" +
-  "        let pending = 0;\n" +
-  "        const unsubscribe = subscribeCompanyLiveEvents(context.companyId, (event) => {\n" +
-  "            if (socket.readyState !== WebSocket.OPEN)\n" +
-  "                return;\n" +
-  "            if (++pending > 1000) {\n" +
-  "                socket.close(1013, \"event backlog\");\n" +
-  "                return;\n" +
-  "            }\n" +
-  "            delivery = delivery.then(async () => {\n" +
-  "                if (socket.readyState !== WebSocket.OPEN)\n" +
-  "                    return;\n" +
-  "                // Check at delivery time, including after a grant is revoked while the\n" +
-  "                // subscription remains open. Never cache successful privacy decisions.\n" +
-  "                const visible = await visibleEvent(event);\n" +
-  "                if (visible && socket.readyState === WebSocket.OPEN)\n" +
-  "                    socket.send(JSON.stringify(visible));\n" +
-  "            }).catch(err => logger.warn({ err, companyId: context.companyId }, \"live event authorization failed\"))\n" +
-  "                .finally(() => { pending -= 1; });\n" +
-  "        });\n" +
-  "        cleanupByClient.set(socket, unsubscribe);\n" +
-  "        aliveByClient.set(socket, true);\n" +
-  "        socket.on(\"pong\", () => {\n" +
-  "            aliveByClient.set(socket, true);\n" +
-  "        });\n" +
-  "        socket.on(\"close\", () => {\n" +
-  "            const cleanup = cleanupByClient.get(socket);\n" +
-  "            if (cleanup)\n" +
-  "                cleanup();\n" +
-  "            cleanupByClient.delete(socket);\n" +
-  "            aliveByClient.delete(socket);\n" +
-  "        });\n" +
-  "        socket.on(\"error\", (err) => {\n" +
-  "            logger.warn({ err, companyId: context.companyId }, \"live websocket client error\");\n" +
-  "        });\n" +
-  "    });\n";
+// realtime/live-events-ws.js lines 168-332 of core 2026.1117.0, verbatim (`sed -n
+// '168,332p'`): the ping loop and the connection handler. Each company event goes
+// through the core's delivery queue (realtime/live-event-delivery.js, below), whose
+// `authorize` runs the core's own privacy check (visibleEvent) and whose `decorate`
+// adds `toastEligible` before it sends.
+const LIVE_WS_SEND_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "visibility-live-events-ws-2026.1117.0.js"), "utf8");
+
+// realtime/live-event-delivery.js of core 2026.1117.0, the whole file verbatim: the
+// queue the connection handler sends through. The live-events tests run the patched
+// handler on it, with its one import pointed at a stand-in.
+const LIVE_DELIVERY_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "live-event-delivery-2026.1117.0.js"), "utf8");
 
 // routes/issues.js lines 5534-5617: the search/extract route and the company
 // search route, whole. Both refuse a company-scope denial with the same 403
@@ -1666,8 +1500,8 @@ describe("visibility patches", () => {
   const byId = (id) => PATCHES.find((patch) => patch.id === id);
   it("anchors once each on the four core sites and inserts the marker and module path", () => {
     for (const [id, excerpt, file] of [
-      ["visibility-board-decide", AUTHZ_BOARD_2026_1012_0, "server/dist/services/authorization.js"],
-      ["visibility-live-events", LIVE_WS_SEND_2026_1023_0, "server/dist/realtime/live-events-ws.js"],
+      ["visibility-board-decide", AUTHZ_BOARD_2026_1117_0, "server/dist/services/authorization.js"],
+      ["visibility-live-events", LIVE_WS_SEND_2026_1117_0, "server/dist/realtime/live-events-ws.js"],
       ["visibility-search-scope", SEARCH_SCOPE_2026_1023_0, "server/dist/routes/issues.js"],
       ["visibility-search-filter", SEARCH_RESULT_2026_1023_0, "server/dist/routes/issues.js"],
     ]) {
@@ -1685,19 +1519,22 @@ describe("visibility patches", () => {
       expect(countMatches(text, patch.pattern)).toBe(0); // a second apply matches nothing
     }
   });
-  it("the board patch runs after the unauthenticated deny and before the board tasks:assign rule", () => {
-    const { text } = applyToText(AUTHZ_BOARD_2026_1012_0, byId("visibility-board-decide"));
+  it("the board patch runs right after the unauthenticated deny, before the connection-management and task assignment rules", () => {
+    const { text } = applyToText(AUTHZ_BOARD_2026_1117_0, byId("visibility-board-decide"));
     expect(text.indexOf("Board user id is required.")).toBeLessThan(text.indexOf("kyoube-visibility"));
-    expect(text.indexOf("kyoube-visibility")).toBeLessThan(text.indexOf('if (input.action === "tasks:assign") {'));
+    // Nothing of the core's runs between the deny and the check.
+    expect(text).toContain('                    explanation: "Board user id is required.",\n                });\n            }\n            /* kyoube-visibility (docs/groups.md) */ {');
+    expect(text.indexOf("kyoube-visibility")).toBeLessThan(text.indexOf('if (isConnectionManagementAction(input.action) && input.resource.type === "connection_management") {'));
+    expect(text.indexOf("kyoube-visibility")).toBeLessThan(text.indexOf("if (taskAssignmentAction) {"));
     expect(text).toContain("deny_kyoube_visibility_unavailable");
     expect(text).toContain("helpers: { getActiveMembership, db, tables: { issues }, ops: { and, eq, inArray, sql } }");
   });
   it("the patched board decision refuses operators without the module, keeps owners on the core's rules, and logs once a minute", async () => {
     const stamp = `${process.pid}-${Math.random().toString(36).slice(2)}`;
     const file = path.join(HERE, `.board-under-test-${stamp}.mjs`);
-    const patched = applyToText(AUTHZ_BOARD_2026_1012_0, byId("visibility-board-decide")).text.replace(VISIBILITY_MODULE, pathToFileURL(path.join(HERE, `no-such-module-${stamp}.mjs`)).href);
+    const patched = applyToText(AUTHZ_BOARD_2026_1117_0, byId("visibility-board-decide")).text.replace(VISIBILITY_MODULE, pathToFileURL(path.join(HERE, `no-such-module-${stamp}.mjs`)).href);
     await writeFile(file,
-      "export default async ({ input, companyId, getActiveMembership, deny, allow, db, issues, and, eq, inArray, sql, assignmentTargetIsInCompany, assignmentPolicyEffect, denyForAssignmentPolicyIfNeeded }) => {\n" +
+      "export default async ({ input, companyId, getActiveMembership, deny, allow, db, issues, and, eq, inArray, sql, isConnectionManagementAction, decidePrincipalGrant, permissionKey, taskAssignmentAction, assignmentTargetIsInCompany, requestedAssignmentPolicy, denyForAssignmentPolicyIfNeeded }) => {\n" +
       `let taskAssignmentPolicyEffect;\n${patched}return { reached: "the core's own rules" };\n};\n`);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     delete globalThis.__kyoubeVisibilityLastLog;
@@ -1710,6 +1547,8 @@ describe("visibility patches", () => {
         deny: (denied) => ({ allowed: false, ...denied }),
         allow: (allowed) => ({ allowed: true, ...allowed }),
         db: {}, issues: {}, and: () => ({}), eq: () => ({}), inArray: () => ({}), sql: () => ({}),
+        // Past the check, the core's next two rules (connection management, task assignment) apply to none of these actions.
+        isConnectionManagementAction: () => false, taskAssignmentAction: false,
       });
       for (let i = 0; i < 2; i += 1) expect(await ask("operator")).toMatchObject({ allowed: false, reason: "deny_kyoube_visibility_unavailable" });
       expect(await ask("owner")).toEqual({ reached: "the core's own rules" });
@@ -1731,35 +1570,54 @@ describe("visibility patches", () => {
       await rm(file, { force: true });
     }
   });
-  it("the live-events patch filters what the core's own check lets through, on the core's delivery chain", () => {
-    const { text } = applyToText(LIVE_WS_SEND_2026_1023_0, byId("visibility-live-events"));
-    // The filter is set up once per socket, before the core subscribes.
-    expect(text.indexOf("const kyoubeFilter = ")).toBeLessThan(text.indexOf("const unsubscribe = subscribeCompanyLiveEvents"));
+  it("the live-events patch filters what the core's own check lets through, on the core's delivery queue", () => {
+    const { text } = applyToText(LIVE_WS_SEND_2026_1117_0, byId("visibility-live-events"));
+    // The filter is set up once per socket, before the core makes the socket's delivery queue and subscribes.
+    expect(text.indexOf("const kyoubeFilter = ")).toBeLessThan(text.indexOf("const delivery = createLiveEventDelivery("));
+    expect(text.indexOf("const delivery = createLiveEventDelivery(")).toBeLessThan(text.indexOf("const unsubscribe = subscribeCompanyLiveEvents"));
     expect(text).toContain('context.actorType === "board"');
-    expect(text).toContain("const kyoubeVisible = await visibleEvent(event);\n                const visible = kyoubeVisible && kyoubeFilter ? await (await kyoubeFilter)(kyoubeVisible) : kyoubeVisible;\n                if (visible && socket.readyState === WebSocket.OPEN)\n                    socket.send(JSON.stringify(visible));");
-    // The core's backlog limit and failure logging stay as they are.
-    expect(text).toContain("if (++pending > 1000) {");
-    expect(text).toContain('.catch(err => logger.warn({ err, companyId: context.companyId }, "live event authorization failed"))');
+    // It runs on what the core's own check lets through, before the core's run-event redaction and
+    // before `decorate` (toastEligible) and the send.
+    expect(text).toContain(
+      "        const delivery = createLiveEventDelivery({ socket, authorize: async (event) => {\n" +
+        "                const kyoubeVisible = await visibleEvent(event);\n" +
+        "                const visible = kyoubeVisible && kyoubeFilter ? await (await kyoubeFilter)(kyoubeVisible) : kyoubeVisible;\n" +
+        "                if (!visible || visible.type !== \"heartbeat.run.event\")\n" +
+        "                    return visible;\n",
+    );
+    // The core's failure logging stays as it is.
+    expect(text).toContain('onError: err => logger.warn({ err, companyId: context.companyId }, "live event authorization failed"),');
   });
   /**
    * Opens one socket on the patched connection handler, as the core would, with the module path
    * pointed at a stand-in liveEventFilter (marks what it filtered, or rejects with `filterRejects`)
    * or at no file (`moduleMissing`). The core's own check (visibleEvent) runs on a stand-in
-   * database that finds the person's membership and the agent's key. Resolves to the subscribed
-   * listener, what the socket sent and what the core's logger was told.
+   * database that finds the person's membership and the agent's key, and the socket sends through
+   * the core's own delivery queue (LIVE_DELIVERY_2026_1117_0, its idle-work import stood in for),
+   * whose `decorate` adds `toastEligible` (stood in: false). Resolves to the subscribed listener,
+   * what the socket sent and what the core's logger was told.
    */
   async function runPatchedLive({ actorType = "board", moduleMissing = false, filterRejects = false, send } = {}) {
     const stamp = `${process.pid}-${Math.random().toString(36).slice(2)}`;
     const moduleFile = path.join(HERE, `.live-visibility-under-test-${stamp}.mjs`);
     const handlerFile = path.join(HERE, `.live-under-test-${stamp}.mjs`);
-    const excerpt = LIVE_WS_SEND_2026_1023_0.slice(LIVE_WS_SEND_2026_1023_0.indexOf('    wss.on("connection"'));
+    const deliveryFile = path.join(HERE, `.live-delivery-under-test-${stamp}.mjs`);
+    const idleFile = path.join(HERE, `.live-idle-under-test-${stamp}.mjs`);
+    const excerpt = LIVE_WS_SEND_2026_1117_0.slice(LIVE_WS_SEND_2026_1117_0.indexOf('    wss.on("connection"'));
     const patched = applyToText(excerpt, byId("visibility-live-events")).text.replace(VISIBILITY_MODULE, pathToFileURL(moduleFile).href);
     if (!moduleMissing) {
       await writeFile(moduleFile, filterRejects
         ? "export function liveEventFilter() { return async () => { throw new Error(\"filter broke\"); }; }\n"
         : "export function liveEventFilter({ userId }) { return async (event) => ({ ...event, payload: {}, filteredFor: userId }); }\n");
     }
-    await writeFile(handlerFile, "export default ({ wss, subscribeCompanyLiveEvents, WebSocket, cleanupByClient, aliveByClient, logger, db, instanceUserRoles, companyMemberships, agentApiKeys, heartbeatRuns, issues, projects, and, eq, isNull, authorizationService, activityToastIdentity, canActorReadHeartbeatRun }) => {\n" + patched + "};\n");
+    const idleImport = 'import { beginIdleTrackedWork } from "../services/task-admission.js";';
+    expect(LIVE_DELIVERY_2026_1117_0.split(idleImport)).toHaveLength(2);
+    await writeFile(idleFile, "export function beginIdleTrackedWork() { return () => {}; }\n");
+    // The stand-in copy drops the trailing source-map comment, whose map is not beside it.
+    await writeFile(deliveryFile, LIVE_DELIVERY_2026_1117_0.replace(idleImport, `import { beginIdleTrackedWork } from ${JSON.stringify(pathToFileURL(idleFile).href)};`).replace(/\n\/\/# sourceMappingURL=\S+\s*$/, "\n"));
+    await writeFile(handlerFile,
+      `import { createLiveEventDelivery } from ${JSON.stringify(pathToFileURL(deliveryFile).href)};\n` +
+      "export default ({ wss, subscribeCompanyLiveEvents, cleanupByClient, aliveByClient, logger, db, opts, instanceUserRoles, companyMemberships, agentApiKeys, heartbeatRuns, projects, and, eq, isNull, authorizationService, activityToastIdentity, issueActivityChangesTaskIdentity, canActorReadCase, getHeartbeatRunReadDecisions, skillAccessService, redactRunEvent, taskToastEligible }) => {\n" + patched + "};\n");
     try {
       const { default: register } = await import(pathToFileURL(handlerFile).href);
       let onConnection;
@@ -1769,22 +1627,27 @@ describe("visibility patches", () => {
       register({
         wss: { on: (_name, handler) => { onConnection = handler; } },
         subscribeCompanyLiveEvents: (_companyId, subscribed) => { listener = subscribed; return () => {}; },
-        WebSocket: { OPEN: 1 },
         cleanupByClient: new Map(),
         aliveByClient: new Map(),
         logger: { warn: (...args) => warnings.push(args) },
         db: { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ id: "row" }] }) }) }) },
-        instanceUserRoles: {}, companyMemberships: {}, agentApiKeys: {}, heartbeatRuns: {}, issues: {}, projects: {},
+        opts: {},
+        instanceUserRoles: {}, companyMemberships: {}, agentApiKeys: {}, heartbeatRuns: {}, projects: {},
         and: () => ({}), eq: () => ({}), isNull: () => ({}),
         authorizationService: () => ({ decide: async () => ({ allowed: true }) }),
         activityToastIdentity: async () => ({}),
-        canActorReadHeartbeatRun: async () => true,
+        issueActivityChangesTaskIdentity: () => false,
+        canActorReadCase: async () => true,
+        getHeartbeatRunReadDecisions: async (_db, _access, _actor, bindings) => bindings.map(() => true),
+        skillAccessService: () => ({ assertSkill: async () => {}, assertSource: async () => {} }),
+        redactRunEvent: async (event) => event,
+        taskToastEligible: async () => false,
       });
-      const socket = { readyState: 1, send: send ?? ((frame) => sent.push(JSON.parse(frame))), on: () => {}, close: () => {} };
+      const socket = { readyState: 1, send: send ?? ((frame, done) => { sent.push(JSON.parse(frame)); done?.(); }), on: () => {}, close: () => {} };
       onConnection(socket, { paperclipUpgradeContext: actorType === "board"
         ? { companyId: "c1", actorType, actorId: "u1", actor: { type: "board", userId: "u1", source: "session" } }
         : { companyId: "c1", actorType, actorId: "a1", apiKeyId: "k1", actor: { type: "agent", agentId: "a1", companyId: "c1", source: "agent_key" } } });
-      return { listener, sent, warnings, cleanup: () => rm(moduleFile, { force: true }) };
+      return { listener, sent, warnings, cleanup: () => Promise.all([moduleFile, deliveryFile, idleFile].map((at) => rm(at, { force: true }))) };
     } finally {
       await rm(handlerFile, { force: true });
     }
@@ -1792,7 +1655,8 @@ describe("visibility patches", () => {
   // The core passes plugin events whole to anyone it lets through, so one shows what our filter adds.
   it("the patched live-events listener sends a person the filtered event and an agent what the core sends", async () => {
     const event = { type: "plugin.kyoube-apps.progress", companyId: "c1", createdAt: "t", payload: { title: "secret" } };
-    for (const [actorType, expected] of [["board", { ...event, payload: {}, filteredFor: "u1" }], ["agent", event]]) {
+    // The core's `decorate` adds toastEligible to every event it sends that is not a run transcript.
+    for (const [actorType, expected] of [["board", { ...event, payload: {}, filteredFor: "u1", toastEligible: false }], ["agent", { ...event, toastEligible: false }]]) {
       const live = await runPatchedLive({ actorType });
       try {
         expect(live.listener(event)).toBeUndefined();
@@ -1804,10 +1668,14 @@ describe("visibility patches", () => {
     }
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const missing = await runPatchedLive({ moduleMissing: true });
-    missing.listener(event);
-    await vi.waitFor(() => expect(missing.sent).toEqual([{ type: event.type, companyId: "c1", createdAt: "t", payload: {} }]));
-    expect(error).toHaveBeenCalledWith("[kyoube] visibility module unavailable", expect.anything());
-    error.mockRestore();
+    try {
+      missing.listener(event);
+      await vi.waitFor(() => expect(missing.sent).toEqual([{ type: event.type, companyId: "c1", createdAt: "t", payload: {}, toastEligible: false }]));
+      expect(error).toHaveBeenCalledWith("[kyoube] visibility module unavailable", expect.anything());
+    } finally {
+      error.mockRestore();
+      await missing.cleanup();
+    }
   });
   it("a failed filter or send lands in the core's own log and sends nothing", async () => {
     const event = { type: "plugin.kyoube-apps.progress", companyId: "c1", payload: {} };
@@ -1905,11 +1773,11 @@ describe("visibility patches", () => {
     try {
       const search = applyToText(applyToText(SEARCH_ROUTES_2026_1023_0, byId("visibility-search-scope")).text, byId("visibility-search-filter")).text;
       const excerpts = [
-        ["core-authorization", AUTHZ_BOARD_2026_1012_0],
-        ["core-live-events", LIVE_WS_SEND_2026_1023_0],
+        ["core-authorization", AUTHZ_BOARD_2026_1117_0],
+        ["core-live-events", LIVE_WS_SEND_2026_1117_0],
         ["core-search", SEARCH_ROUTES_2026_1023_0],
-        ["visibility-board-decide", applyToText(AUTHZ_BOARD_2026_1012_0, byId("visibility-board-decide")).text],
-        ["visibility-live-events", applyToText(LIVE_WS_SEND_2026_1023_0, byId("visibility-live-events")).text],
+        ["visibility-board-decide", applyToText(AUTHZ_BOARD_2026_1117_0, byId("visibility-board-decide")).text],
+        ["visibility-live-events", applyToText(LIVE_WS_SEND_2026_1117_0, byId("visibility-live-events")).text],
         ["visibility-search-scope", applyToText(SEARCH_SCOPE_2026_1023_0, byId("visibility-search-scope")).text],
         ["visibility-search-filter", applyToText(SEARCH_RESULT_2026_1023_0, byId("visibility-search-filter")).text],
         ["visibility-search-both", search],

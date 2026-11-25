@@ -576,11 +576,16 @@ export const PATCHES = [
     title: "work-object visibility: a board decision on a covered action asks KyoubeAI first",
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/services/authorization.js"],
-    // `explanation: "Board user id is required.",` occurs once in authorization.js (2026.1012.0): the
-    // unauthenticated deny in decideBase's board branch, after the local-board and instance-admin
-    // allows, directly followed by the board `if (input.action === "tasks:assign") {` rule. Once
-    // patched, the marker sits between the two, so a second apply matches nothing.
-    pattern: /(\n( *)explanation: "Board user id is required\.",\n *\}\);\n( *)\}\n)(?! *\/\* kyoube-visibility)( *if \(input\.action === "tasks:assign"\) \{)/g,
+    // `explanation: "Board user id is required.",` occurs once in authorization.js (2026.1117.0): the
+    // unauthenticated deny in decideBase's board branch, after the local-board, instance-admin,
+    // owner-stop confirmation and cloud-tenant rules, directly followed by the board
+    // connection-management rule (`if (isConnectionManagementAction(input.action) &&
+    // input.resource.type === "connection_management") {`, new in 2026.1117.0; it answers only the
+    // `connections:*` actions, none of them covered) and then the task assignment rule. The check
+    // goes between the deny and the connection-management rule, so it still runs before every board
+    // rule that follows the deny. Once patched, the marker sits between the two, so a second apply
+    // matches nothing.
+    pattern: /(\n( *)explanation: "Board user id is required\.",\n *\}\);\n( *)\}\n)(?! *\/\* kyoube-visibility)( *if \(isConnectionManagementAction\(input\.action\) && input\.resource\.type === "connection_management"\) \{)/g,
     replacement:
       "$1$3/* kyoube-visibility (docs/groups.md) */ { " +
       'const kyoubeVisibility = await import("/opt/kyoube/visibility/decide.mjs").then(' +
@@ -598,16 +603,18 @@ export const PATCHES = [
     title: "work-object visibility: a restricted person's live events carry no titles or details",
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/realtime/live-events-ws.js"],
-    // `const visible = await visibleEvent(event);` occurs once in live-events-ws.js (2026.1023.0),
-    // inside the connection handler's listener: the core's own privacy check (visibleEvent) has
-    // already dropped events for tasks, projects and runs the person may not read, and trims what
-    // it sends. The core still passes plugin events whole and run events in full, so a restricted
-    // person's events go on through our filter as well. The filter is set up once per socket, just
-    // before the core subscribes (`const unsubscribe = subscribeCompanyLiveEvents(...)`); the match
-    // stops at the first `});` so it cannot run past the listener. A filter failure lands in the
-    // core's own `.catch`, which logs it and sends nothing. Once patched, `const visible =` takes
-    // the filtered event, so a second apply matches nothing.
-    pattern: /\n( *)(const unsubscribe = subscribeCompanyLiveEvents\(context\.companyId, \(event\) => \{\n(?:(?!\n *\}\);)[\s\S])*?\n)( *)const visible = await visibleEvent\(event\);/g,
+    // `const visible = await visibleEvent(event);` occurs once in live-events-ws.js (2026.1117.0),
+    // as the first statement of the `authorize` step of the socket's delivery queue
+    // (`const delivery = createLiveEventDelivery({ socket, authorize: async (event) => {`,
+    // realtime/live-event-delivery.js, new in 2026.1117.0): the core's own privacy check
+    // (visibleEvent) has already dropped events for tasks, projects, runs and cases the person may
+    // not read, and trims what it sends. The core still passes plugin events whole and run status
+    // events with their payload, so a restricted person's events go on through our filter as well,
+    // before the core's run-event redaction, its `decorate` step (which adds only `toastEligible`)
+    // and the send. The filter is set up once per socket, just before the queue is made. A filter
+    // failure lands in the queue's own catch, which logs it through `onError` and sends nothing.
+    // Once patched, `const visible =` takes the filtered event, so a second apply matches nothing.
+    pattern: /\n( *)(const delivery = createLiveEventDelivery\(\{ socket, authorize: async \(event\) => \{\n)( *)const visible = await visibleEvent\(event\);/g,
     replacement:
       "\n$1/* kyoube-visibility (docs/groups.md) */ " +
       'const kyoubeFilter = context.actorType === "board" ? import("/opt/kyoube/visibility/decide.mjs").then(' +
