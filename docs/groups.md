@@ -211,7 +211,9 @@ Some lists that any member, viewers included, could read before are refused too:
   session, for their own tasks too. Operators held these; viewers never did. The rest of an agent's
   page stays;
 - sending email from a task, their own tasks included (the core sends any task's attachments with
-  it, checking only membership).
+  it, checking only membership);
+- on the Skills page, browsing project folders and scanning project workspaces for skills, their own
+  projects included (the core lists any project's files there).
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

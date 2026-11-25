@@ -157,7 +157,10 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * alone): writes only, judged by the run's tasks as `tool_run` judges a run's tool decisions, answered
  * the core's own "Heartbeat run not found". Sending email from a task (`company_write` at
  * /companies/:companyId/email/send, routes/email.js:172: queues an email from the task the body names,
- * with that task's attachments, out of the instance, checking only membership).
+ * with that task's attachments, out of the instance, checking only membership). Browsing or scanning
+ * project workspaces for skills (`company_write` at /companies/:companyId/skills/browse-project and
+ * /skills/scan-projects, routes/company-skills.js:1519-1525: any project's workspace files, hidden
+ * projects' included, for whoever may import skills).
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -205,6 +208,8 @@ export const ROUTE_GATE_PATHS = [
   ["agent_runtime", "/agents/:kyoubeRef/runtime-state"],
   ["run_request", "/heartbeat-runs/:kyoubeRef/runtime-requests"],
   ["company_write", "/companies/:kyoubeCompanyId/email/send"],
+  ["company_write", "/companies/:kyoubeCompanyId/skills/browse-project"],
+  ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
 ];
 
 /**

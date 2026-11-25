@@ -628,6 +628,23 @@ describe("routeGate on the company-wide reads", () => {
     ]);
   });
 
+  it("company_write: refuses a restricted person browsing or scanning any project's workspace for skills, and leaves the rest of the skills routes alone", async () => {
+    // Core 2026.1117.0, routes/company-skills.js:1519 and :1525: POST /companies/:companyId/skills/
+    // browse-project lists any project workspace's files, and …/scan-projects reads every project's
+    // workspace for skills, both allowed to whoever may import skills (assertCanMutateCompanySkills).
+    const spec = KINDS.find(({ kind }) => kind === "company_write")!;
+    for (const at of ["browse-project", "scan-projects"]) {
+      const restricted = wideGate(spec, { answer: restrictedIn(C) });
+      expect(await restricted.send(C, { method: "POST", path: "/", baseUrl: `/api/companies/${C}/skills/${at}` }), at).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(await wideGate(spec, { answer: allowed }).send(C, { method: "POST", path: "/" }), at).toEqual({ sent: [], nexts: 1 });
+    }
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/skills"))).toEqual([
+      ["company_write", "/companies/:kyoubeCompanyId/skills/browse-project"],
+      ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
+    ]);
+  });
+
   it("company_write: refuses a restricted person every change to company-wide observability export, and leaves its settings page and everyone else alone", async () => {
     // Core 2026.1117.0, routes/agent-observability.js: PUT and DELETE /companies/:companyId/observability
     // and POST …/observability/test, authorised by canManageAiConnections (connections:configure, which
@@ -642,6 +659,8 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/status-cards"],
       ["company_write", "/companies/:kyoubeCompanyId/summary-slots"],
       ["company_write", "/companies/:kyoubeCompanyId/email/send"],
+      ["company_write", "/companies/:kyoubeCompanyId/skills/browse-project"],
+      ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });

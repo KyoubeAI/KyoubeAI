@@ -79,9 +79,6 @@ const OPEN_FINDINGS = [
   "GET /companies/:companyId/secret-proposals",
   "POST /companies/:companyId/secret-proposals/:id/approve",
   "POST /companies/:companyId/secret-proposals/:id/reject",
-  // company-skills.js: any project's workspace files
-  "POST /companies/:companyId/skills/browse-project",
-  "POST /companies/:companyId/skills/scan-projects",
   // user-profiles.js: another member's recent tasks and activity
   "GET /companies/:companyId/users/:userSlug/profile",
   // plugins.js: what a plugin's own routes answer

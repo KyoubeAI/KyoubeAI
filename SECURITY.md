@@ -567,7 +567,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       queues an email from the task the body names, with that task's attachments, out of the
       instance, and checks only membership. Only sending is refused (the 403 for company-wide
       settings); a task's email thread follows the task, and the email connections, inboxes and a
-      delivery keep the core's checks.
+      delivery keep the core's checks;
+    - browsing or scanning project workspaces for skills (`POST /companies/:companyId/skills/
+      browse-project` and `…/skills/scan-projects`, `routes/company-skills.js`), which list any
+      project's workspace files, a hidden project's included, to whoever may import skills. The rest
+      of the Skills page keeps the core's checks (the 403 for company-wide settings).
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent), the
     gate reads that row's company with one read by the row's id (`ROW_COMPANY` in
@@ -798,7 +802,9 @@ What is not covered:
   - an agent's runtime state and task sessions on its page, the assigned agent's provider rate limits
     on a task's page, and resetting an agent's session, for their own tasks too (operators held
     these; viewers never did);
-  - sending email from a task, their own tasks included.
+  - sending email from a task, their own tasks included;
+  - on the Skills page, browsing project folders and scanning project workspaces for skills, their
+    own projects included.
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still
