@@ -31,11 +31,20 @@ case "$*" in
   "image inspect -f {{.Id}} "*) [ -z "${STUB_NO_IMAGE:-}" ] || exit 1; echo "${STUB_IMAGE_ID:-sha256:stub}" ;;
   "image inspect -f {{.Created}} "*) [ -z "${STUB_NO_IMAGE:-}" ] || exit 1; echo "${STUB_IMAGE_CREATED:-}" ;;
   "image inspect "*) [ -z "${STUB_NO_IMAGE:-}" ] || exit 1 ;;
-  "pull "*) [ -z "${STUB_FAIL_PULL:-}" ] || exit 1 ;;
+  "pull "*)
+    [ -z "${STUB_FAIL_PULL:-}" ] || exit 1
+    # STUB_PULL_FAILS=N: the first N pulls fail, the next one works.
+    if [ -n "${STUB_PULL_FAILS:-}" ]; then
+      echo x >> "$STUB_LOG.pulls"
+      [ "$(wc -l < "$STUB_LOG.pulls")" -gt "$STUB_PULL_FAILS" ] || exit 1
+    fi ;;
 esac
 exit 0
 EOF
   chmod +x "$STUB_BIN/docker"
+  # A pull that is retried waits between tries; the tests do not.
+  printf '#!/bin/sh\necho "$*" >> "$STUB_LOG.sleeps"\n' > "$STUB_BIN/sleep"
+  chmod +x "$STUB_BIN/sleep"
 
   # origin: v1.1.0, an untagged commit, v1.2.0 (main sits on it). backup.sh and restore.sh are stubs that log; the
   # backup has a SHA256SUMS like a real one, and the restore fails once when STUB_FAIL_RESTORE is set.
@@ -1193,4 +1202,22 @@ stayed_put() {
   [ "$status" -ne 0 ]
   [ "$(call_line "compose stop app")" -lt "$(call_line "backup.sh ran")" ]
   [ -n "$(call_line "compose start app")" ]
+}
+
+@test "update.sh tries the image download three times before it gives up, and nothing was changed" {
+  STUB_NO_IMAGE=1 STUB_FAIL_PULL=1 run_update --yes
+  [ "$status" -ne 0 ]
+  [ "$(grep -c '^pull ghcr.io/kyoubeai/kyoubeai:1.2.0$' "$STUB_LOG")" = 3 ]
+  [[ "$output" == *"attempt 3 of 3"* ]]
+  [[ "$output" == *"could not download ghcr.io/kyoubeai/kyoubeai:1.2.0"* ]]
+  [ ! -e "$MARKS/backups" ]
+  [ ! -e "$INST/.kyoube/update-state" ]
+  ! grep -E '^compose (up|build|stop|exec)' "$STUB_LOG" || false
+}
+
+@test "update.sh goes on when the image download works on the third try" {
+  STUB_NO_IMAGE=1 STUB_PULL_FAILS=2 run_update --yes
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^pull ghcr.io/kyoubeai/kyoubeai:1.2.0$' "$STUB_LOG")" = 3 ]
+  [ "$(backups_taken)" = 1 ]
 }

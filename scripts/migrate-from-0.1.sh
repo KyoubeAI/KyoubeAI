@@ -176,7 +176,8 @@ fi
 if role_exists kyoubeai kyoubeai && role_exists kyoubeai kyoube_migrator; then
   log "re-applying the kyoubeai password and dropping the temporary superuser"
   docker compose exec -T db sh -c \
-    ': "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set in the db container}"; exec psql -U kyoube_migrator -d postgres -q -v ON_ERROR_STOP=1 -v pw="$POSTGRES_PASSWORD" -f -' <<'SQL'
+    ': "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set in the db container}"; exec psql -U kyoube_migrator -d postgres -q -v ON_ERROR_STOP=1 -f -' <<'SQL'
+\getenv pw POSTGRES_PASSWORD
 ALTER ROLE kyoubeai PASSWORD :'pw';
 SQL
   psql_q kyoubeai postgres "DROP ROLE kyoube_migrator" >/dev/null

@@ -4,7 +4,9 @@
 set -euo pipefail
 : "${KYOUBE_DB_PASSWORD:?KYOUBE_DB_PASSWORD must be set}"
 
-psql -v ON_ERROR_STOP=1 -v pw="$KYOUBE_DB_PASSWORD" -v core="$POSTGRES_DB" --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'EOSQL'
+psql -v ON_ERROR_STOP=1 -v core="$POSTGRES_DB" --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'EOSQL'
+  -- The password comes from the environment, not the command line, where `ps` would show it.
+  \getenv pw KYOUBE_DB_PASSWORD
   -- CREATEROLE is needed because the apps plugin creates one NOLOGIN role per company.
   CREATE ROLE kyoube LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT;
   CREATE DATABASE kyoube OWNER kyoube;

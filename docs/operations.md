@@ -201,8 +201,9 @@ It runs in this order, and the order matters:
    exists is expected — `kyoube` is recreated by `docker/postgres-init/01-kyoube.sh` on any fresh
    volume, and on a same-cluster restore every company role is still there. Then
    `ALTER ROLE kyoube PASSWORD …` re-applies the password, read inside the `db` container from its
-   own `KYOUBE_DB_PASSWORD` and passed as a psql variable — the same mechanism the init script
-   uses, so the secret never reaches the host's process list or the script's output. The app's
+   own `KYOUBE_DB_PASSWORD` by psql itself (`\getenv`, PostgreSQL 15 or later) — the same mechanism the
+   init script uses, so the secret is on no command line and never reaches the host's process list or
+   the script's output. The app's
    `KYOUBE_DATABASE_URL` therefore keeps working after a restore onto a brand-new cluster.
 3. **`kyoubeai`**, restored `--no-owner`: everything in that database belongs to the superuser.
 4. **`kyoube`**, restored **with** its owners, so each `c_<hex>` schema and all its tables go back to

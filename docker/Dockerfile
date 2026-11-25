@@ -116,6 +116,10 @@ RUN chmod 0440 /etc/sudoers.d/kyoube \
 ENV PATH=/kyoubeai/.local/bin:${PATH} \
     NPM_CONFIG_PREFIX=/kyoubeai/.local
 
+# Everything the compose healthcheck, the entrypoints and CMD start by absolute path must still be in the core image
+# (a core bump that moves one fails here, not at the first start). The last two are relative to the core's /app.
+RUN test -x /usr/bin/curl && test -x /usr/bin/tini && test -x /usr/sbin/gosu && test -x /usr/local/bin/docker-entrypoint.sh && test -x /usr/local/bin/node && test -f /app/server/dist/index.js && test -f /app/server/node_modules/tsx/dist/loader.mjs
+
 # ---------------------------------------------------------------------------
 # Core patches: fixes to upstream bugs applied to the pristine core layer while
 # the same fix is on its way upstream (docker/core-patches/patches.mjs, one

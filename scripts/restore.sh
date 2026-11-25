@@ -129,12 +129,13 @@ echo "restore: restoring the kyoube cluster roles"
 docker compose exec -T db psql -U kyoubeai -d postgres -v ON_ERROR_STOP=0 -f - < "$SRC/roles.sql"
 # roles.sql carries no password (backup.sh dumps with --no-role-passwords), so
 # re-apply the one this deployment is configured with. The value is read inside
-# the container from the db service's own KYOUBE_DB_PASSWORD and passed as a
-# psql variable, exactly as docker/postgres-init/01-kyoube.sh does, so it never
-# reaches the host's process list or this script's output.
+# the container from the db service's own KYOUBE_DB_PASSWORD, by psql itself
+# (\getenv), exactly as docker/postgres-init/01-kyoube.sh does, so it is on
+# no command line and never reaches the host's process list or this script's output.
 echo "restore: re-applying the kyoube role password from the db container environment"
 docker compose exec -T db sh -c \
-  ': "${KYOUBE_DB_PASSWORD:?KYOUBE_DB_PASSWORD is not set in the db container}"; exec psql -U kyoubeai -d postgres -q -v ON_ERROR_STOP=1 -v pw="$KYOUBE_DB_PASSWORD" -f -' <<'SQL'
+  ': "${KYOUBE_DB_PASSWORD:?KYOUBE_DB_PASSWORD is not set in the db container}"; exec psql -U kyoubeai -d postgres -q -v ON_ERROR_STOP=1 -f -' <<'SQL'
+\getenv pw KYOUBE_DB_PASSWORD
 ALTER ROLE kyoube PASSWORD :'pw';
 SQL
 
