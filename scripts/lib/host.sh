@@ -17,7 +17,7 @@ KYOUBE_IMAGE_LEGACY="ghcr.io/jknigel/kyoubeai"
 # be, and update.sh --rollback only ever restores data from before the update.
 KYOUBE_ROLLBACK_FLOOR="1.19.0"
 KYOUBE_ROLLBACK_FLOOR_CORE="2026.1117.0"
-KYOUBE_FLOOR_WHY="KyoubeAI $KYOUBE_ROLLBACK_FLOOR (core $KYOUBE_ROLLBACK_FLOOR_CORE) moved the skill packages out of the database, and an older image cannot read them"
+KYOUBE_FLOOR_WHY="KyoubeAI $KYOUBE_ROLLBACK_FLOOR (core $KYOUBE_ROLLBACK_FLOOR_CORE) copies the files of the skill packages that did not come with the core into its file storage and then empties them in the database, so an older image finds those skills without their files"
 # The first release that ships install.sh and update.sh; older tags are never
 # installed or updated to by them.
 KYOUBE_MIN_RELEASE="1.1.0"

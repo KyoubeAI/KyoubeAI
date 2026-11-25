@@ -1373,7 +1373,7 @@ manifest_for() {
   run_update --rollback --yes
   [ "$status" -ne 0 ]
   [[ "$output" == *"skill packages"* ]]
-  [[ "$output" == *"older image cannot read"* ]]
+  [[ "$output" == *"older image finds those skills without their files"* ]]
   [[ "$output" == *"1.19.0"* ]]
   [[ "$output" == *"nothing was changed"* ]]
   [[ "$output" == *"bash scripts/restore.sh"* ]]
