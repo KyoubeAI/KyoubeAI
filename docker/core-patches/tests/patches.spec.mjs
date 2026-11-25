@@ -312,91 +312,6 @@ describe("hermes-quiet-default", () => {
   });
 });
 
-// runChildProcess's deferred prompt write, packages/adapter-utils/src/server-utils.ts (2026.1023.0,
-// lines 4911-4918; TypeScript source, which the server runs through tsx).
-const CHILD_STDIN_2026_1023_0 =
-  "        const stdin = child.stdin;\n" +
-  "        if (opts.stdin != null && stdin) {\n" +
-  "          void spawnPersistPromise.finally(() => {\n" +
-  "            if (child.killed || stdin.destroyed) return;\n" +
-  "            stdin.write(opts.stdin as string);\n" +
-  "            stdin.end();\n" +
-  "          });\n" +
-  "        }\n";
-
-// The same lines with upstream PR #14057 applied (abridged to the statements the marker reads).
-const CHILD_STDIN_UPSTREAM_FIX =
-  "        const stdin = child.stdin;\n" +
-  "        if (opts.stdin != null && stdin) {\n" +
-  "          let stdinFailureHandled = false;\n" +
-  "          const handleStdinFailure = (err: unknown) => {};\n" +
-  '          stdin.on("error", handleStdinFailure);\n' +
-  "          void spawnPersistPromise.then(() => {\n" +
-  "            stdin.write(opts.stdin as string, handleStdinFailure);\n" +
-  "            stdin.end();\n" +
-  "          });\n" +
-  "        }\n";
-
-const childStdinPatch = patch("child-stdin-closed-early");
-
-/**
- * Runs the (patched or unpatched) block with a stand-in child whose stdin is a plain stream, then
- * has that stream fail as a pipe the child closed does. Returns what reached onLogError.
- */
-async function runChildStdin(code, failure) {
-  const { PassThrough } = await import("node:stream");
-  const stdin = new PassThrough();
-  const child = { stdin, killed: false };
-  const logged = [];
-  const onLogError = (err, runId, message) => logged.push({ code: err.code, runId, message });
-  const block = new Function("child", "opts", "spawnPersistPromise", "onLogError", "runId", code.replace(/ as [A-Za-z.]+/g, ""));
-  block(child, { stdin: "Respond with hello." }, Promise.resolve(), onLogError, "run-1");
-  await new Promise((resolve) => setImmediate(resolve));
-  stdin.emit("error", Object.assign(new Error(failure), { code: failure }));
-  return logged;
-}
-
-describe("child-stdin-closed-early", () => {
-  it("is declared with the safety fields every patch needs, against upstream PR #14057", () => {
-    declaredSafely(childStdinPatch);
-    expect(childStdinPatch.upstream).toBe("https://github.com/paperclipai/paperclip/pull/14057");
-    expect(childStdinPatch.files).toEqual(["packages/adapter-utils/src/server-utils.ts"]);
-  });
-
-  it("unpatched, a child that closed its stdin takes the whole server down (issue #7755)", async () => {
-    await expect(runChildStdin(CHILD_STDIN_2026_1023_0, "EPIPE")).rejects.toThrow("EPIPE");
-  });
-
-  it("patched, a closed stdin is ignored and any other stdin failure is logged for the run", async () => {
-    const patched = applyToText(CHILD_STDIN_2026_1023_0, childStdinPatch);
-    expect(patched.count).toBe(1);
-    expect(await runChildStdin(patched.text, "EPIPE")).toEqual([]);
-    expect(await runChildStdin(patched.text, "ERR_STREAM_DESTROYED")).toEqual([]);
-    expect(await runChildStdin(patched.text, "EIO")).toEqual([{ code: "EIO", runId: "run-1", message: "failed to write child process stdin" }]);
-  });
-
-  it("still writes the prompt and closes stdin", async () => {
-    const { PassThrough } = await import("node:stream");
-    const stdin = new PassThrough();
-    const code = applyToText(CHILD_STDIN_2026_1023_0, childStdinPatch).text.replace(/ as [A-Za-z.]+/g, "");
-    new Function("child", "opts", "spawnPersistPromise", "onLogError", "runId", code)(
-      { stdin, killed: false }, { stdin: "Respond with hello." }, Promise.resolve(), () => {}, "run-1");
-    let written = "";
-    stdin.on("data", (chunk) => (written += chunk));
-    await new Promise((resolve) => stdin.on("end", resolve));
-    expect(written).toBe("Respond with hello.");
-  });
-
-  it("does not match again once applied, and recognises upstream's own fix only", () => {
-    const once = applyToText(CHILD_STDIN_2026_1023_0, childStdinPatch).text;
-    expect(applyToText(once, childStdinPatch).count).toBe(0);
-    expect(countMatches(once, childStdinPatch.upstreamFix)).toBe(0);
-    expect(countMatches(CHILD_STDIN_2026_1023_0, childStdinPatch.upstreamFix)).toBe(0);
-    expect(countMatches(CHILD_STDIN_UPSTREAM_FIX, childStdinPatch.upstreamFix)).toBe(1);
-    expect(applyToText(CHILD_STDIN_UPSTREAM_FIX, childStdinPatch).count).toBe(0);
-  });
-});
-
 /** Feeds Hermes stdout lines through the (patched or unpatched) parser tail, merging deltas as the UI does. */
 function runHermesLines(code, lines) {
   const sw = (line) => line.includes("💭");
@@ -698,14 +613,12 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/routes/issues.js"), CHAT_OPEN_2026_1005_0 + CHAT_MESSAGE_2026_1005_0 + SEARCH_ROUTES_2026_1023_0 + CREATE_ROUTE_2026_1012_0 + CHILD_ROUTE_2026_1012_0 + PLAN_ROUTE_2026_1012_0);
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });
   await writeFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), HERMES_QUIET_2026_916_1);
-  await mkdir(path.join(root, "packages", "adapter-utils", "src"), { recursive: true });
-  await writeFile(path.join(root, "packages/adapter-utils/src/server-utils.ts"), CHILD_STDIN_2026_1023_0);
   // The Claude sign-in files the setup-token-* patches change, verbatim (tests/setup-token.spec.mjs).
   await mkdir(path.join(root, "packages", "adapters", "claude-local", "src", "server"), { recursive: true });
   for (const [name, target] of [
-    ["setup-token-parse-2026.1023.0.ts", "packages/adapters/claude-local/src/server/setup-token-parse.ts"],
-    ["setup-token-runner-2026.1023.0.ts", "packages/adapters/claude-local/src/server/setup-token-runner.ts"],
-    ["local-ai-browser-login-2026.1023.0.js", "server/dist/services/local-ai-browser-login.js"],
+    ["setup-token-parse-2026.1117.0.ts", "packages/adapters/claude-local/src/server/setup-token-parse.ts"],
+    ["setup-token-runner-2026.1117.0.ts", "packages/adapters/claude-local/src/server/setup-token-runner.ts"],
+    ["local-ai-browser-login-2026.1117.0.js", "server/dist/services/local-ai-browser-login.js"],
   ]) {
     await writeFile(path.join(root, target), await readFile(path.join(HERE, "fixtures", name), "utf8"));
   }

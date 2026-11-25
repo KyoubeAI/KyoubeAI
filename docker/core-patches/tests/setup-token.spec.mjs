@@ -1,8 +1,7 @@
-// The `setup-token-*` core patches: Claude subscription sign-in on core 2026.1023.0 with the
-// Claude Code the image ships (upstream issue #17868). Every test runs the core's own code,
-// copied verbatim into fixtures/, before and after the patches, against what Claude Code 2.1.306
-// printed through the core's PTY bridge in the KyoubeAI image (fixtures/claude-2.1.306-*.json,
-// with every per-attempt URL value replaced by a fake).
+// The `setup-token-*` core patches: Claude subscription sign-in on core 2026.1117.0 (upstream
+// issue #17868). Every test runs the core's own code, copied verbatim into fixtures/, before and
+// after the patches, against the screens Claude Code 2.1.3xx draws: the sign-in prompt, then the
+// success screen redrawn by difference (diffRedraw below, as upstream PR #17276's test).
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,11 +15,9 @@ import { renderTerminalScreen } from "../setup-token-screen.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(HERE, "fixtures");
 const fixture = (name) => readFile(path.join(FIXTURES, name), "utf8");
-const capture = async (name) => JSON.parse(await fixture(name)).output;
 
 const patch = (id) => PATCHES.find((entry) => entry.id === id);
 const IDS = [
-  "setup-token-copy-hint",
   "setup-token-rendered-screen",
   "setup-token-rendered-runner-import",
   "setup-token-rendered-runner-capture",
@@ -28,7 +25,7 @@ const IDS = [
   "setup-token-rendered-runner-declare",
   "setup-token-pty-window",
 ];
-const PARSE_IDS = ["setup-token-copy-hint", "setup-token-rendered-screen"];
+const PARSE_IDS = ["setup-token-rendered-screen"];
 const RUNNER_IDS = IDS.filter((id) => id.startsWith("setup-token-rendered-runner-"));
 
 function applyAll(text, ids) {
@@ -50,12 +47,12 @@ let dir;
 const modules = {};
 beforeAll(async () => {
   dir = await mkdtemp(path.join(HERE, ".setup-token-under-test-"));
-  const parse = await fixture("setup-token-parse-2026.1023.0.ts");
-  const runner = (await fixture("setup-token-runner-2026.1023.0.ts")).replace(
+  const parse = await fixture("setup-token-parse-2026.1117.0.ts");
+  const runner = (await fixture("setup-token-runner-2026.1117.0.ts")).replace(
     'from "@paperclipai/adapter-utils";',
     'from "./login-runner-lifecycle.ts";',
   );
-  await writeFile(path.join(dir, "login-runner-lifecycle.ts"), await fixture("login-runner-lifecycle-2026.1023.0.ts"));
+  await writeFile(path.join(dir, "login-runner-lifecycle.ts"), await fixture("login-runner-lifecycle-2026.1117.0.ts"));
   for (const [variant, parseText, runnerText] of [
     ["unpatched", parse, runner],
     ["patched", applyAll(parse, PARSE_IDS), applyAll(runner, RUNNER_IDS)],
@@ -78,19 +75,18 @@ describe("setup-token-* declarations", () => {
     for (const id of IDS) {
       const entry = patch(id);
       expect(entry, id).toBeDefined();
-      expect(entry.upstream, id).toMatch(/^https:\/\/github\.com\/paperclipai\/paperclip\/pull\/(15550|17276)$/);
+      expect(entry.upstream, id).toBe("https://github.com/paperclipai/paperclip/pull/17276");
       expect(entry.expect, id).toBe(1);
       expect(entry.pattern.flags, id).toContain("g");
       expect(entry.upstreamFix, id).toBeInstanceOf(RegExp);
     }
-    expect(patch("setup-token-copy-hint").upstream).toContain("/pull/15550");
   });
 
-  it("match the 2026.1023.0 files exactly once each, and not again once applied", async () => {
+  it("match the 2026.1117.0 files exactly once each, and not again once applied", async () => {
     const files = {
-      "packages/adapters/claude-local/src/server/setup-token-parse.ts": await fixture("setup-token-parse-2026.1023.0.ts"),
-      "packages/adapters/claude-local/src/server/setup-token-runner.ts": await fixture("setup-token-runner-2026.1023.0.ts"),
-      "server/dist/services/local-ai-browser-login.js": await fixture("local-ai-browser-login-2026.1023.0.js"),
+      "packages/adapters/claude-local/src/server/setup-token-parse.ts": await fixture("setup-token-parse-2026.1117.0.ts"),
+      "packages/adapters/claude-local/src/server/setup-token-runner.ts": await fixture("setup-token-runner-2026.1117.0.ts"),
+      "server/dist/services/local-ai-browser-login.js": await fixture("local-ai-browser-login-2026.1117.0.js"),
     };
     for (const id of IDS) {
       const entry = patch(id);
@@ -105,9 +101,10 @@ describe("setup-token-* declarations", () => {
     }
   });
 
-  // The 1023 files with upstream's diffs applied (`patch -p1`): PR #15550 alone, as the next core
-  // will likely carry it, and with PR #17276 too. What apply.mjs then needs from each entry: its
-  // pattern matches nothing and its marker exactly once ("already fixed upstream").
+  // The 2026.1023.0 files with upstream PRs #15550 and #17276 applied (`patch -p1`). 2026.1117.0
+  // carries #15550 (its parser is the 1023 one with #15550 applied, byte for byte), so this is
+  // the core once it carries #17276 too. What apply.mjs then needs from each entry: its pattern
+  // matches nothing and its marker exactly once ("already fixed upstream").
   it("on a core with upstream's fixes, each entry finds nothing to do and recognises the fix once", async () => {
     const upstream = {
       "packages/adapters/claude-local/src/server/setup-token-parse.ts": await fixture("setup-token-parse-upstream-15550-17276.ts"),
@@ -120,42 +117,6 @@ describe("setup-token-* declarations", () => {
       expect(countMatches(text, entry.pattern), id).toBe(0);
       expect(countMatches(text, entry.upstreamFix), id).toBe(1);
     }
-  });
-
-  it("on a core with only upstream PR #15550, the copy hint is skipped and the screen renderer still applies", async () => {
-    const text = await fixture("setup-token-parse-upstream-15550.ts");
-    expect(countMatches(text, patch("setup-token-copy-hint").pattern)).toBe(0);
-    expect(countMatches(text, patch("setup-token-copy-hint").upstreamFix)).toBe(1);
-    expect(applyToText(text, patch("setup-token-rendered-screen")).count).toBe(1);
-  });
-});
-
-describe("setup-token-copy-hint", () => {
-  it("unpatched, the core finds no sign-in link in what Claude 2.1.306 prints, with or without a window size", async () => {
-    for (const name of ["claude-2.1.306-setup-token-prompt-no-window.json", "claude-2.1.306-setup-token-prompt-1000-cols.json"]) {
-      expect(modules.unpatched.parse.parseSetupTokenPrompt(await capture(name)), name).toBeNull();
-    }
-  });
-
-  it("patched, it finds the link and the code prompt in both captures", async () => {
-    for (const name of ["claude-2.1.306-setup-token-prompt-no-window.json", "claude-2.1.306-setup-token-prompt-1000-cols.json"]) {
-      const prompt = modules.patched.parse.parseSetupTokenPrompt(await capture(name));
-      expect(prompt, name).not.toBeNull();
-      expect(prompt.url).toMatch(/^https:\/\/claude\.com\/cai\/oauth\/authorize\?code=true&client_id=00000000-/);
-      expect(prompt.url).toContain("state=" + "S".repeat(43));
-      expect(prompt.prompt).toBe("Paste code here if prompted");
-    }
-  });
-
-  it("skips only that hint: any other line between the link and the prompt still fails closed", async () => {
-    const text = (await capture("claude-2.1.306-setup-token-prompt-1000-cols.json")).replace("Hold\x1b[7GShift", "Type\x1b[7GHere");
-    expect(text).not.toContain("Hold");
-    expect(modules.patched.parse.parseSetupTokenPrompt(text)).toBeNull();
-  });
-
-  it("recognises upstream's own fix", () => {
-    const entry = patch("setup-token-copy-hint");
-    expect(countMatches("    if (COPY_HINT_LINE_RE.test(trimmed)) continue;\n", entry.upstreamFix)).toBe(1);
   });
 });
 
@@ -227,9 +188,8 @@ describe("setup-token-rendered-*", () => {
   });
 
   it("unpatched, the pasted code ends in a failed sign-in and the token is lost (issue #17868, finding 4)", async () => {
-    // The unpatched prompt parser needs the hint gone to get this far, as with #15550 alone.
-    const frame = PROMPT_FRAME.filter((line) => !line.includes("Hold Shift"));
-    const run = await runLogin(modules.unpatched.runner, [`${frame.join("\r\n")}\r\n`, diffRedraw(frame, SUCCESS_FRAME)]);
+    // The core's own prompt parser gets this far (it skips the copy hint since 2026.1117.0).
+    const run = await runLogin(modules.unpatched.runner, [`${PROMPT_FRAME.join("\r\n")}\r\n`, redraw]);
     expect(run.prompts).toHaveLength(1);
     expect(run.writes).toEqual(["browser-code#state", "\r"]);
     expect(run.outcome).not.toBe("success");
@@ -305,11 +265,11 @@ describe("setup-token-pty-window", () => {
   }
 
   it("unpatched, the sign-in CLI gets a 0×0 terminal", async () => {
-    expect(await windowOf(bridgeOf(await fixture("local-ai-browser-login-2026.1023.0.js")))).toBe("0 0");
+    expect(await windowOf(bridgeOf(await fixture("local-ai-browser-login-2026.1117.0.js")))).toBe("0 0");
   });
 
   it("patched, it gets 50 rows by 1000 columns, and the bridge still forwards the output", async () => {
-    const patched = applyToText(await fixture("local-ai-browser-login-2026.1023.0.js"), patch("setup-token-pty-window"));
+    const patched = applyToText(await fixture("local-ai-browser-login-2026.1117.0.js"), patch("setup-token-pty-window"));
     expect(patched.count).toBe(1);
     expect(await windowOf(bridgeOf(patched.text))).toBe("50 1000");
   });

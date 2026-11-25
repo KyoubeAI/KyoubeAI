@@ -260,48 +260,15 @@ export const PATCHES = [
     expect: 1,
     upstreamFix: /const useQuiet = cfgBoolean\(config\.quiet\) !== false;/g,
   },
-  // runChildProcess writes a run's prompt to the harness CLI's stdin with no `error` listener on
-  // that stream, so a CLI that exits or closes stdin before reading it (a broken or empty
-  // install, a crash at start) raises an unhandled EPIPE that kills the whole server; since
-  // 2026.1023 the agent lifecycle retries a failed hello probe every minute, so it crashes again
-  // each minute. The listener ignores the closed pipe, as upstream PR #14057 does, and logs any
-  // other stdin failure for the run; the run's result still comes from the child's exit.
-  {
-    id: "child-stdin-closed-early",
-    title: "Harness runs: a CLI that closes its stdin early no longer crashes the server",
-    upstream: "https://github.com/paperclipai/paperclip/pull/14057",
-    files: ["packages/adapter-utils/src/server-utils.ts"],
-    pattern: /(\n( *)if \(opts\.stdin != null && stdin\) \{\n)( *)(void spawnPersistPromise\.finally\(\(\) => \{\n *if \(child\.killed \|\| stdin\.destroyed\) return;\n *stdin\.write\(opts\.stdin as string\);)/g,
-    replacement:
-      '$1$3stdin.on("error", (err) => { const code = (err as NodeJS.ErrnoException)?.code; ' +
-      'if (code === "EPIPE" || code === "ERR_STREAM_DESTROYED") return; ' +
-      'onLogError(err, runId, "failed to write child process stdin"); }); // KyoubeAI core patch child-stdin-closed-early\n$3$4',
-    expect: 1,
-    upstreamFix: /stdin\.on\("error", handleStdinFailure\);/g,
-  },
   // Claude subscription sign-in (Connections → Claude subscription), upstream issue #17868. The
   // server runs `claude setup-token` in a PTY and reads its screen twice: for the sign-in link,
-  // then, after the person pastes the code, for the token. With the Claude Code the image ships
-  // (2.1.306) both reads fail on 2026.1023.0, so the link never appears ("Preparing browser
-  // sign-in…" for ever) and, once it does, the pasted code ends in "Sign-in ended before the
-  // account was connected". The `setup-token-*` entries fix it, each upstream's own change:
+  // then, after the person pastes the code, for the token. With Claude Code 2.1.306 (the one core
+  // 2026.1023.0's image shipped) both reads failed: the link never appeared ("Preparing browser
+  // sign-in…" for ever) and, once it did, the pasted code ended in "Sign-in ended before the
+  // account was connected". The core fixes the first read since 2026.1117.0 (upstream PR #15550
+  // skips Claude's "Hold Shift…" copy hint, which KyoubeAI patched as `setup-token-copy-hint`
+  // until then). The `setup-token-*` entries below fix the second, each upstream's own change:
   //
-  // `setup-token-copy-hint`: Claude prints "Hold Shift while selecting to use your terminal's
-  // native copy" between the link and "Paste code here if prompted", and the prompt parser
-  // accepted nothing in between. Upstream PR #15550 (merged 2026-11-02, after 1023.0) skips that
-  // exact line.
-  {
-    id: "setup-token-copy-hint",
-    title: "Claude sign-in: the link appears although Claude prints a copy hint before the code prompt",
-    upstream: "https://github.com/paperclipai/paperclip/pull/15550",
-    files: ["packages/adapters/claude-local/src/server/setup-token-parse.ts"],
-    // Not again after itself, nor after upstream's own skip.
-    pattern: /(\n( *)if \(trimmed\.replace\(TRAILING_PUNCTUATION_RE, ""\) === url\) continue;\n)(?! *if \((?:COPY_HINT_LINE_RE|\/\^Hold))/g,
-    replacement:
-      "$1$2if (/^Hold\\s+Shift\\s+while\\s+selecting\\s+to\\s+use\\s+your\\s+terminal['’]s\\s+native\\s+copy\\.?$/i.test(trimmed)) continue; // KyoubeAI core patch setup-token-copy-hint\n",
-    expect: 1,
-    upstreamFix: /if \(COPY_HINT_LINE_RE\.test\(trimmed\)\) continue;/g,
-  },
   // `setup-token-rendered-screen` and the four `-runner-*` entries: Claude redraws its
   // success screen by difference, so the raw stream never holds the token's anchor lines whole.
   // The runner now also keeps the whole sign-in stream (bounded like its own buffers, dropped once

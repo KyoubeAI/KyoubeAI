@@ -5,7 +5,7 @@ import path from "node:path";
 import { runSetupTokenLogin } from "@paperclipai/adapter-claude-local/server";
 import { runDeviceLogin } from "@paperclipai/adapter-codex-local/server";
 import { ensureCommandResolvable, resolveCommandForLogs } from "@paperclipai/adapter-utils/server-utils";
-import { resolveCodexCommand } from "../vendor/paperclip-runner/index.js";
+import { resolveCodexCommand, startAntigravityBrowserLogin } from "../vendor/paperclip-runner/index.js";
 // Node has no built-in PTY API. Python's standard-library pty module supplies
 // the terminal required by both CLIs. The Docker image already includes
 // python3. This bridge forwards only bytes; provider output is never logged.
@@ -37,6 +37,8 @@ sys.exit(os.waitstatus_to_exitcode(status))
 `;
 /** Run the same browser-code login used by sandbox connections on the local host. */
 export function startLocalBrowserLogin(provider, home) {
+    if (provider === "google")
+        return startAntigravityBrowserLogin(home);
     const controller = new AbortController();
     const state = { abort: () => controller.abort() };
     const args = provider === "anthropic" ? ["setup-token"] : ["login", "--device-auth"];
@@ -45,10 +47,8 @@ export function startLocalBrowserLogin(provider, home) {
         async start(_command, onData) {
             let executable = "claude";
             if (provider === "openai") {
-                // Linux ARM64 retains its supported legacy CLI path; it is not a
-                // qualified native runner target. Other hosts prefer the installed
-                // dependency, then an existing CLI when the dependency is absent.
-                const legacyPlatform = process.platform === "linux" && process.arch === "arm64";
+                const legacyPlatform = !((process.platform === "linux" || process.platform === "darwin")
+                    && (process.arch === "x64" || process.arch === "arm64"));
                 try {
                     if (legacyPlatform) {
                         await ensureCommandResolvable("codex", home, process.env);
@@ -60,8 +60,8 @@ export function startLocalBrowserLogin(provider, home) {
                 }
                 catch {
                     state.error = legacyPlatform
-                        ? "Codex browser sign-in requires the Codex CLI on this platform. Install Codex on this execution host and ensure codex is on KyoubeAI's PATH, then start sign-in again."
-                        : "Codex browser sign-in requires an installed Codex CLI. Install Codex on this execution host or restore KyoubeAI's runtime dependencies, then start sign-in again.";
+                        ? "Codex browser sign-in requires the Codex CLI on this platform. Install Codex on this execution host and ensure codex is on Paperclip's PATH, then start sign-in again."
+                        : "Codex browser sign-in requires an installed Codex CLI. Install Codex on this execution host or restore Paperclip's runtime dependencies, then start sign-in again.";
                     throw new Error("Browser login runtime unavailable");
                 }
             }
