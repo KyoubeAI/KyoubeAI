@@ -131,17 +131,20 @@ describe("decideBoard", () => {
     const other = { id: "m", parentId: null, projectId: "p2", createdByUserId: "bob", assigneeUserId: null, responsibleUserId: null, conversationUserId: null };
     await everyInstant(other, (decision, now) => expect(decision, `at ${now} ms`).toMatchObject({ reason: "deny_kyoube_visibility" }));
   });
-  it("refuses the agent-action audit and the tool audit to a restricted person, as company scope, and leaves everyone else to the core", async () => {
-    for (const action of ["audit:view_agent_actions", "tools:view_audit"]) {
-      expect(await decide("ann", action, { type: "company", companyId: C }), action).toEqual({ reason: "deny_kyoube_visibility", explanation: expect.any(String) });
-      expect(await decide("ann", action, { type: "company", companyId: C }), action).toEqual(await decide("ann", "company_scope:read", { type: "company", companyId: C }));
-      expect(await decide("boss", action, { type: "company", companyId: C }), action).toBeNull();
-      expect(await decide("own", action, { type: "company", companyId: C }), action).toBeNull();
+  it("refuses the agent-action audit, the tool audits and agent commentary to a restricted person, as company scope, and leaves everyone else to the core", async () => {
+    // Core 2026.1117.0 asks connections:audit with a connection_management resource (routes/connection-management-authz.js), the others with the company.
+    const resources: Record<string, Record<string, unknown>> = { "connections:audit": { type: "connection_management", companyId: C, operation: "GET /tool-connections/:connectionId/activity" } };
+    for (const action of ["audit:view_agent_actions", "tools:view_audit", "connections:audit", "commentary:view"]) {
+      const resource = resources[action] ?? { type: "company", companyId: C };
+      expect(await decide("ann", action, resource), action).toEqual({ reason: "deny_kyoube_visibility", explanation: expect.any(String) });
+      expect(await decide("ann", action, resource), action).toEqual(await decide("ann", "company_scope:read", { type: "company", companyId: C }));
+      expect(await decide("boss", action, resource), action).toBeNull();
+      expect(await decide("own", action, resource), action).toBeNull();
     }
     // A company that is open: nothing changes for anyone.
     const D = "2222bbbb-2222-4222-8222-22222222bbbb";
     await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }, { companyId: D, mode: "open" }], "y"), companies: [compileCompanyPolicy({ companyId: C, mode: "need_to_know", groups: [{ seesAll: false, members: ["ann"], projects: ["p1"] }], writtenAt: "y" })!] });
-    for (const action of ["audit:view_agent_actions", "tools:view_audit"]) {
+    for (const action of ["audit:view_agent_actions", "tools:view_audit", "connections:audit", "commentary:view"]) {
       expect(await decideBoard({ actor: board("ann"), action, resource: { type: "company", companyId: D }, companyId: D, helpers: helpers(roles).helpers }), action).toBeNull();
     }
   });

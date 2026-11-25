@@ -26,6 +26,17 @@ describe("extract-core-actions", () => {
     const { stdout } = await run(process.execPath, [SCRIPT, authorization, constants]);
     expect(JSON.parse(stdout)).toEqual(["agents:suggest-changes", "issue:read", "runtime:manage", "tools:use"]);
   });
+  it("adds the action names of each further file: core 2026.1117.0's decision asks the connection-management actions authorization.js imports", async () => {
+    // services/connection-management-policy.js (2026.1117.0) names connections:audit and connections:runtime, which authorization.js never spells out.
+    const [authorization, constants] = await files('if (isConnectionManagementAction(input.action)) {} "issue:read"', 'export const PERMISSION_KEYS = ["tools:use"];\n');
+    const policy = path.join(path.dirname(authorization), "connection-management-policy.js");
+    await writeFile(policy, 'export const CONNECTION_MANAGEMENT_PERMISSIONS = {\n    "connections:read": "tools:manage_connections",\n    "connections:audit": "tools:view_audit",\n};\n');
+    const { stdout } = await run(process.execPath, [SCRIPT, authorization, constants, policy]);
+    expect(JSON.parse(stdout)).toEqual(["connections:audit", "connections:read", "issue:read", "tools:manage_connections", "tools:use", "tools:view_audit"]);
+    const empty = path.join(path.dirname(authorization), "empty.js");
+    await writeFile(empty, "nothing here");
+    await expect(run(process.execPath, [SCRIPT, authorization, constants, empty])).rejects.toMatchObject({ code: 1 });
+  });
   it("refuses without the constants file, or when either file names nothing", async () => {
     const [authorization, constants] = await files('"issue:read"', "export const OTHER = [];\n");
     await expect(run(process.execPath, [SCRIPT, authorization])).rejects.toMatchObject({ code: 2 });

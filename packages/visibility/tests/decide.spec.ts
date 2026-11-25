@@ -119,12 +119,14 @@ describe("taskVisible", () => {
 });
 
 describe("covered actions, messages and restrictedPeople", () => {
-  it("names exactly the eight covered actions, the two audits among them", () => {
-    const covered = ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign", "audit:view_agent_actions", "tools:view_audit"];
+  it("names exactly the ten covered actions, the two audits, the connection audit and agent commentary among them", () => {
+    // Core 2026.1117.0 asks connections:audit (routes behind it: tool-access.js:2074 and :2327, tool-gateway.js:690,
+    // chat-channels.js:501) and commentary:view (agent-commentary.js:31) of a person for company-wide reads of tasks' content.
+    const covered = ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign", "audit:view_agent_actions", "tools:view_audit", "connections:audit", "commentary:view"];
     for (const action of covered) expect(isCoveredAction(action)).toBe(true);
     expect([...COVERED_ACTIONS].sort()).toEqual([...covered].sort());
-    for (const action of ["agent:read", "issue:delete", "secrets:propose", "pipelines:write", ""]) expect(isCoveredAction(action)).toBe(false);
-    for (const action of ["audit:view_agent_actions", "tools:view_audit"]) expect(UNCLASSIFIED as readonly string[], action).not.toContain(action);
+    for (const action of ["agent:read", "issue:delete", "secrets:propose", "connections:read", ""]) expect(isCoveredAction(action)).toBe(false);
+    for (const action of ["audit:view_agent_actions", "tools:view_audit", "connections:audit", "commentary:view"]) expect(UNCLASSIFIED as readonly string[], action).not.toContain(action);
   });
   it("the board patch refuses exactly the covered actions when the module cannot be loaded", async () => {
     // visibility-board-decide carries its own copy for when this module is missing (docker/core-patches/patches.mjs).

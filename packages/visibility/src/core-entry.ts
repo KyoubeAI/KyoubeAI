@@ -254,6 +254,8 @@ async function restrictedDecision(ctx: Restricted, action: string, resource: Rec
     case "company_scope:read":
     case "audit:view_agent_actions":
     case "tools:view_audit":
+    case "connections:audit":
+    case "commentary:view":
       return HIDDEN;
     case "project:read":
       return projectOnList(ctx, resource.projectId) ? null : HIDDEN;

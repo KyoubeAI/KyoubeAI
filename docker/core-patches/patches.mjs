@@ -570,7 +570,7 @@ export const PATCHES = [
     // owner-stop confirmation and cloud-tenant rules, directly followed by the board
     // connection-management rule (`if (isConnectionManagementAction(input.action) &&
     // input.resource.type === "connection_management") {`, new in 2026.1117.0; it answers only the
-    // `connections:*` actions, none of them covered) and then the task assignment rule. The check
+    // `connections:*` actions, of which connections:audit is covered) and then the task assignment rule. The check
     // goes between the deny and the connection-management rule, so it still runs before every board
     // rule that follows the deny. Once patched, the marker sits between the two, so a second apply
     // matches nothing.
@@ -581,7 +581,7 @@ export const PATCHES = [
       "(m) => m.decideBoard({ actor: input.actor, action: input.action, resource: input.resource, companyId, helpers: { getActiveMembership, db, tables: { issues }, ops: { and, eq, inArray, sql } } }), " +
       // Every decision lands here while the module is missing, so the log line is kept to once a minute.
       'async (error) => { const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } ' +
-      'if (!companyId || !["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign", "audit:view_agent_actions", "tools:view_audit"].includes(input.action)) return null; ' +
+      'if (!companyId || !["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign", "audit:view_agent_actions", "tools:view_audit", "connections:audit", "commentary:view"].includes(input.action)) return null; ' +
       'const kyoubeMembership = await getActiveMembership(companyId, "user", input.actor.userId); const kyoubeRole = String(kyoubeMembership?.membershipRole ?? "").toLowerCase(); ' +
       'return kyoubeRole === "owner" || kyoubeRole === "admin" ? null : { reason: "deny_kyoube_visibility_unavailable", explanation: "KyoubeAI could not check work visibility, so this is refused. An instance admin can run kyoube doctor to see why." }; }); ' +
       "if (kyoubeVisibility) return deny({ action: input.action, reason: kyoubeVisibility.reason, explanation: kyoubeVisibility.explanation }); }\n$4",
