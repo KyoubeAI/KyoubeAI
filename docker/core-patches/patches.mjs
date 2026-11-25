@@ -369,49 +369,71 @@ export const PATCHES = [
     expect: 1,
   },
   // ── onboarding: "Skip for now" under a failed Connect step ──────────────
-  // Step 2 of the first-run agent wizard ("Connect a model") will not hire the
-  // agent until the chosen harness is signed in. On a fresh KyoubeAI install
-  // nothing is: the server runs in `authenticated` mode, where the wizard's
-  // Claude/OpenAI subscription sign-in ends in "Only the local operator can
-  // connect this machine's CLI account" (upstream only lets the implicit local
-  // operator of a `local_trusted` instance finish it), and the Terminal page
-  // where `claude login` works sits behind the wizard, which has no close
-  // button. An API key still works; a subscription has no way forward.
+  // The first-run agent wizard's Connect step ("Connect a model") hires no
+  // agent until the chosen harness passes two checks: the subscription
+  // sign-in through the server, where the server offers it, and the
+  // environment test. On a fresh KyoubeAI install nothing is signed in yet.
+  // Core 2026.1117.0 offers that sign-in to an `authenticated` instance only
+  // when it is not exposed publicly (server/dist/services/
+  // local-ai-login-policy.js); without it the environment test ends in "No
+  // working authentication was found", and with it a failed sign-in stops the
+  // step as well. An API key still works; for a subscription the wizard has
+  // no way forward, and the Terminal page, where `claude login` works, is
+  // outside it.
   //
   // Four patches, one feature. The footer gets a "Skip for now" button while
-  // the Connect step (the wizard's internal step 4) shows an error; it calls the step's primary action with `true`,
-  // which goes straight to the hire handler with `true`, which then skips the
-  // two checks that need a signed-in harness (the local sign-in and the
+  // the Connect step (the wizard's internal step 4) shows an error; it calls
+  // the step's primary action with `true`, which goes straight to the hire
+  // handler with `true`, ahead of whatever the step is doing (a retry, a
+  // restart, a code to submit, the sign-in link), which then skips the two
+  // checks that need a signed-in harness (the local sign-in and the
   // environment test). Both handlers are plain function declarations, so
   // `arguments[0]` reads that flag without the pattern reaching a parameter
   // list, and every existing call passes nothing (or a click event), so only
   // the new button skips. The agent is created with the chosen harness and
   // no credential; signing in from the Terminal page afterwards is enough.
+  // Since 2026.1117.0 the wizard is a chunk of its own
+  // (ui/dist/assets/OnboardingWizard-*.js); each of the four matches there
+  // once, which is each `expect: 1`.
   {
     id: "onboarding-skip-harness-primary",
     title: "onboarding: the Connect step's primary action accepts a skip flag",
     upstream: "https://github.com/paperclipai/paperclip (ui/src/components/OnboardingWizard.tsx, handleConnectStepPrimary; feature request pending)",
+    // Anchors on the action's whole shape in 2026.1117.0: a pending retry, a
+    // restart into "loading", a code to submit while "ready" or "waiting", the
+    // sign-in link while "ready", and otherwise, unless "connecting" or a
+    // browser sign-in is under way, the hire handler ($6). The body is
+    // re-emitted verbatim ($2) after the skip.
     files: ["ui/dist/assets/*.js"],
-    pattern: /function ([\w$]+)\(\)\{if\(([\w$]+)==="ready"&&([\w$]+)\)\{([\w$]+)&&window\.open\(\4,"_blank","noreferrer,noopener"\),([\w$]+)\("waiting"\);return\}\2!=="connecting"&&\(([\w$]+)\|\|([\w$]+)\(\)\)\}/g,
-    replacement: 'function $1(){if(arguments[0]===!0){$7(!0);return}if($2==="ready"&&$3){$4&&window.open($4,"_blank","noreferrer,noopener"),$5("waiting");return}$2!=="connecting"&&($6||$7())}',
+    pattern: /function ([\w$]+)\(\)\{(if\([\w$]+\)\{[^{}]*?return\}if\(([\w$]+)\)\{[^{}]*?\("loading"\),\3\(\);return\}if\(\(([\w$]+)==="ready"\|\|\4==="waiting"\)&&([\w$]+)\)\{\5\(\);return\}if\(\4==="ready"&&[\w$]+\)\{[\w$]+\(\);return\}\4!=="connecting"&&\([\w$]+\|\|([\w$]+)\(\)\))\}/g,
+    replacement: "function $1(){if(arguments[0]===!0){$6(!0);return}$2}",
     expect: 1,
   },
   {
     id: "onboarding-skip-harness-login",
     title: "onboarding: a skipped hire does not start the subscription sign-in",
     upstream: "https://github.com/paperclipai/paperclip (ui/src/components/OnboardingWizard.tsx, handleGiveHeartbeat, localLogin.connect(); feature request pending)",
+    // Anchors on the sign-in's condition (not an API key, no stored login)
+    // and on the subscription it binds once connected; only the condition
+    // changes. A skipped hire binds no subscription, so the subscription
+    // selection that follows in the handler has nothing to select.
     files: ["ui/dist/assets/*.js"],
-    pattern: /if\(([\w$]+)!=="api"&&([\w$]+)&&([\w$]+)&&!([\w$]+)\(\)&&!([\w$]+)&&!([\w$]+)\.storedLogin\.data\)\{if\(await ([\w$]+)\.connect\(\),/g,
-    replacement: 'if(arguments[0]!==!0&&$1!=="api"&&$2&&$3&&!$4()&&!$5&&!$6.storedLogin.data){if(await $7.connect(),',
+    pattern: /if\(([\w$]+)!=="api"&&([\w$]+)&&([\w$]+)&&!([\w$]+)\(\)&&!([\w$]+)&&!([\w$]+)\.storedLogin\.data\)\{(const ([\w$]+)=await [\w$]+\.connect\(\);if\(![\w$]+\(\)\)return;[\w$]+\.current=\{companyId:[\w$]+,binding:\{provider:\3,method:"subscription",mode:"responsible_user"\},grantId:\8\.grantId\}\})/g,
+    replacement: 'if(arguments[0]!==!0&&$1!=="api"&&$2&&$3&&!$4()&&!$5&&!$6.storedLogin.data){$7',
     expect: 1,
   },
   {
     id: "onboarding-skip-harness-gate",
     title: "onboarding: a skipped hire does not run the environment test",
     upstream: "https://github.com/paperclipai/paperclip (ui/src/components/OnboardingWizard.tsx, handleGiveHeartbeat, blocksAgentCreate gate; feature request pending)",
+    // Anchors on the gate's shape (a reused or fresh test result, no result
+    // or a superseded attempt returns, a blocking result sets the error) and
+    // on upstream's two messages; only the condition changes. The handler
+    // starts only once the harness's default runner is known, so a skipped
+    // test still hires with that runner.
     files: ["ui/dist/assets/*.js"],
-    pattern: /if\(([\w$]+)\)\{const ([\w$]+)=(\([^;]*?\))\?\?await ([\w$]+)\(([\w$,]*)\);if\(!\2\|\|!([\w$]+)\(\)\)return;if\(([\w$]+)\(\2\)\)\{([\w$]+)\(\2\.status==="fail"\?"The environment test failed\. Fix the reported checks before you hire this agent\.":"No working authentication was found\. Fix the reported checks before you hire this agent\."\);return\}\}/g,
-    replacement: 'if($1&&arguments[0]!==!0){const $2=$3??await $4($5);if(!$2||!$6())return;if($7($2)){$8($2.status==="fail"?"The environment test failed. Fix the reported checks before you hire this agent.":"No working authentication was found. Fix the reported checks before you hire this agent.");return}}',
+    pattern: /if\(([\w$]+)\)\{(const ([\w$]+)=\([^;]*?\)\?\?await [\w$]+\([^;]*?\);if\(!\3\|\|![\w$]+\(\)\)return;if\([\w$]+\(\3\)\)\{[^;]*;[\w$]+\([^;]*?\3\.status==="fail"\?[^;]*?"The environment test failed\. Fix the reported checks before you hire this agent\.":"No working authentication was found\. Fix the reported checks before you hire this agent\."\)\);return\}\})/g,
+    replacement: "if($1&&arguments[0]!==!0){$2",
     expect: 1,
   },
   {

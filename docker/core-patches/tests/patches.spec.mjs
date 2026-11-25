@@ -15,7 +15,8 @@ const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 
 // Excerpts of core 2026.916.1's minified UI, copied verbatim. The pi parser
 // lives in a code-split chunk (AiConnectionCredentialStep-DHV6zd1f.js); the
-// onboarding wizard in the main bundle (index-5zyW-AFc.js).
+// onboarding wizard was then in the main bundle (index-5zyW-AFc.js), and is a
+// chunk of its own in 2026.1117.0 (WIZARD_2026_1117_0 below).
 
 // The agent_end through message_end branches of the pi transcript parser, then
 // the head of tool_execution_start, so the patterns are proven to anchor on
@@ -44,19 +45,31 @@ const HERMES_QUIET_2026_916_1 =
 // Upstream PR #12016's version of that line.
 const HERMES_QUIET_UPSTREAM_FIX = '  const useQuiet = cfgBoolean(config.quiet) !== false;\n';
 
-// The Connect step's primary action (`handleConnectStepPrimary`).
-const CONNECT_PRIMARY_2026_916_1 =
-  'function pn(){if(Je==="ready"&&Ft){It&&window.open(It,"_blank","noreferrer,noopener"),qe("waiting");return}Je!=="connecting"&&(zs||ma())}';
+// The first-run wizard of core 2026.1117.0, the whole chunk verbatim
+// (ui/dist/assets/OnboardingWizard-CbeNL0SV.js): every onboarding-skip-harness-*
+// patch changes it, and the four are proven together on it below.
+const WIZARD_2026_1117_0_CHUNK = "OnboardingWizard-CbeNL0SV.js";
+const WIZARD_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "onboarding-wizard-2026.1117.0.js"), "utf8");
 
-// The subscription sign-in inside the hire handler (`handleGiveHeartbeat`, `ma`).
-const LOCAL_LOGIN_2026_916_1 =
-  'if(Le!=="api"&&vr&&gt&&!lt()&&!bt&&!Oe.storedLogin.data){if(await qn.connect(),!es())return;ze.current={companyId:$e,binding:{provider:gt,method:"subscription",mode:"responsible_user"}}}';
+// Excerpts of that chunk, verbatim (a test finds each in it exactly once).
+// The Connect step's primary action (`handleConnectStepPrimary`, `Xt`).
+const CONNECT_PRIMARY_2026_1117_0 =
+  'function Xt(){if(Qn){$n(!1),_r(e=>e+1),L(null);return}if(xn){on(null),Rt(null),It(null),ve.current=null,pn(!1),J("loading"),xn();return}if((m==="ready"||m==="waiting")&&Hn){Hn();return}if(m==="ready"&&Ie){Qr();return}m!=="connecting"&&(Vr||or())}';
+
+// The subscription sign-in inside the hire handler (`handleGiveHeartbeat`, `or`).
+const LOCAL_LOGIN_2026_1117_0 =
+  'if(y!=="api"&&Yt&&D&&!z()&&!W&&!M.storedLogin.data){const w=await Je.connect();if(!c())return;Ae.current={companyId:r,binding:{provider:D,method:"subscription",mode:"responsible_user"},grantId:w.grantId}}';
 
 // The environment-test gate further down the same handler.
-const ENV_GATE_2026_916_1 =
-  'if(ct){const pr=(De&&Wt.current===yr&&!sH(De)?De:null)??await wn(Sa,yr,es);if(!pr||!es())return;if(sH(pr)){P(pr.status==="fail"?"The environment test failed. Fix the reported checks before you hire this agent.":"No working authentication was found. Fix the reported checks before you hire this agent.");return}}';
+const ENV_GATE_2026_1117_0 =
+  'if(Fr){const w=(!aa({adapterType:n,runner:R,savedAgentId:N,environment:qe})&&ee&&Yn.current===Ze&&!Ea(ee)?ee:null)??await Jr(Be,Ze,c,(Ne,V,gn)=>{Be=Ne,b={adapters:V,environmentId:gn}},C);if(!w||!c())return;if(Ea(w)){const Ne=n==="codex_local"&&w.adapterType==="paperclip_runner"?w.checks.find(V=>V.level==="error")?.message:void 0;L(Ne||(w.status==="fail"?Pe?"Paperclip couldn\'t finish connecting this agent. Try connecting again.":"The environment test failed. Fix the reported checks before you hire this agent.":"No working authentication was found. Fix the reported checks before you hire this agent."));return}}';
 
-// The wizard's error line followed by its footer navigation: two array
+// The wizard's error line followed by its footer navigation.
+const ERROR_AND_FOOTER_2026_1117_0 =
+  'Xr&&(0,a.jsx)("div",{className:"mt-3",children:(0,a.jsx)("p",{className:"text-xs text-destructive",children:Xr})}),' +
+  '(ir||l===1)&&(0,a.jsx)(ui,{onBack:l===4&&m!=="idle"?lo:xi({currentStep:l,entryStep:de})?()=>B(vo(l)):void 0,primaryLabel:l===1?"Continue":l===5?"Get started":l===4?Zt.label:"Next",primaryIcon:l===4?Zt.icon:void 0,loadingLabel:l===1?"Creating...":l===4?"Connecting":"Launching...",loading:l===3||l===4?!1:P,primaryDisabled:l===1?!_e.trim()||P:l===3?!q.trim():l===4?Zt.disabled||P:P||Zr,onPrimary:i(()=>{l===1?ar():l===3?B(4):l===4?Xt():Yr()},"onPrimary")})';
+
+// The same error line and footer in core 2026.916.1 (main bundle): two array
 // children of the step body.
 const ERROR_AND_FOOTER_2026_916_1 =
   'tn&&(0,t.jsx)("div",{className:"mt-3",children:(0,t.jsx)("p",{className:"text-xs text-destructive",children:tn})}),' +
@@ -101,10 +114,12 @@ const piStreamPatch = patch("pi-transcript-once-stream");
 const hermesQuietPatch = patch("hermes-quiet-default");
 const hermesLinesPatch = patch("hermes-transcript-one-message");
 
-/** A bundle fragment carrying every region the declared patches target, once each. */
+/**
+ * A main-bundle fragment carrying the pi and Hermes parsers the declared patches target, once
+ * each. The wizard the onboarding patches target is a chunk of its own (WIZARD_2026_1117_0).
+ */
 const FULL_BUNDLE_2026_916_1 =
-  `const x=1;function vw(r,n,t){${PI_HANDLER_2026_916_1}}function hw(n,t){${HERMES_TAIL_2026_916_1}}${CONNECT_PRIMARY_2026_916_1}` +
-  `async function ma(){try{${LOCAL_LOGIN_2026_916_1}${ENV_GATE_2026_916_1}}catch{}}const y=[${ERROR_AND_FOOTER_2026_916_1}];`;
+  `const x=1;function vw(r,n,t){${PI_HANDLER_2026_916_1}}function hw(n,t){${HERMES_TAIL_2026_916_1}}`;
 
 function declaredSafely(entry) {
   expect(entry).toBeDefined();
@@ -375,92 +390,111 @@ describe("hermes-transcript-one-message", () => {
 });
 
 /** Runs the (patched or unpatched) Connect primary action with the wizard's state stubbed. */
-function runConnectPrimary(code, { phase = "idle", needsLogin = false, loggingIn = false, arg } = {}) {
-  const calls = { hires: [], opened: [], phases: [] };
-  const window = { open: (...args) => calls.opened.push(args) };
-  const pn = new Function("Je", "Ft", "It", "qe", "zs", "ma", "window", `${code};return pn`)(
-    phase, needsLogin, "https://claude.example/auth", (next) => calls.phases.push(next), loggingIn,
-    (...args) => { calls.hires.push(args); }, window,
+function runConnectPrimary(code, { phase = "idle", authUrl = false, retryPending = false, restart = false, submitCode = false, loggingIn = false, arg } = {}) {
+  const calls = { hires: [], opened: 0, phases: [], retries: 0, restarts: 0, submits: 0 };
+  const Xt = new Function(
+    "Qn", "$n", "_r", "L", "xn", "on", "Rt", "It", "ve", "pn", "J", "m", "Hn", "Ie", "Qr", "Vr", "or",
+    `${code};return Xt`,
+  )(
+    retryPending, () => { calls.retries += 1; }, () => {}, () => {},
+    restart ? () => { calls.restarts += 1; } : null, () => {}, () => {}, () => {}, { current: null }, () => {}, (next) => calls.phases.push(next),
+    phase, submitCode ? () => { calls.submits += 1; } : null, authUrl, () => { calls.opened += 1; }, loggingIn,
+    (...args) => { calls.hires.push(args); },
   );
-  if (arg === undefined) pn(); else pn(arg);
+  if (arg === undefined) Xt(); else Xt(arg);
   return calls;
 }
 
 describe("onboarding-skip-harness-primary", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(primaryPatch));
 
-  it("matches the 2026.916.1 primary action exactly once, whatever the minifier called the identifiers", () => {
-    const { count, text } = applyToText(CONNECT_PRIMARY_2026_916_1, primaryPatch);
+  it("matches the 2026.1117.0 primary action exactly once, whatever the minifier called the identifiers", () => {
+    const { count, text } = applyToText(CONNECT_PRIMARY_2026_1117_0, primaryPatch);
     expect(count).toBe(1);
-    expect(text).toContain("function pn(){if(arguments[0]===!0){ma(!0);return}");
-    const renamed = CONNECT_PRIMARY_2026_916_1.replaceAll("Je", "$q").replaceAll("ma()", "Zz()").replaceAll("pn", "Aa");
+    expect(text).toBe(CONNECT_PRIMARY_2026_1117_0.replace("function Xt(){", "function Xt(){if(arguments[0]===!0){or(!0);return}"));
+    const renamed = CONNECT_PRIMARY_2026_1117_0.replaceAll("Qn", "$q").replaceAll("xn", "Zz").replaceAll("Hn", "H$").replaceAll("m===", "$m===").replaceAll("m!==", "$m!==").replaceAll("or()", "Yy()").replaceAll("Xt", "Aa");
     expect(applyToText(renamed, primaryPatch).count).toBe(1);
   });
 
   it("does not match again once applied", () => {
-    const once = applyToText(CONNECT_PRIMARY_2026_916_1, primaryPatch).text;
+    const once = applyToText(CONNECT_PRIMARY_2026_1117_0, primaryPatch).text;
     expect(applyToText(once, primaryPatch).count).toBe(0);
   });
 
-  it("hands an explicit `true` straight to the hire handler, and otherwise behaves as before — proven by running the patched code", () => {
-    const after = applyToText(CONNECT_PRIMARY_2026_916_1, primaryPatch).text;
-    // The skip goes to the hire, even mid sign-in.
-    expect(runConnectPrimary(after, { arg: true, phase: "ready", needsLogin: true }).hires).toEqual([[true]]);
-    expect(runConnectPrimary(after, { arg: true, phase: "connecting" }).hires).toEqual([[true]]);
-    // No argument: upstream's behaviour, unchanged.
+  it("hands an explicit `true` straight to the hire handler, whatever the step is doing, and otherwise behaves as before — proven by running the patched code", () => {
+    const after = applyToText(CONNECT_PRIMARY_2026_1117_0, primaryPatch).text;
+    const states = [{}, { phase: "ready", authUrl: true }, { phase: "waiting", submitCode: true }, { phase: "connecting" }, { retryPending: true }, { restart: true }, { loggingIn: true }];
+    // The skip goes to the hire, even mid sign-in, while a code is awaited or a retry is pending.
+    for (const state of states) {
+      expect(runConnectPrimary(after, { ...state, arg: true }), JSON.stringify(state)).toEqual({ hires: [[true]], opened: 0, phases: [], retries: 0, restarts: 0, submits: 0 });
+    }
+    // No argument, or a click event: upstream's behaviour, unchanged (unpatched, `true` is ignored too).
+    for (const state of states) {
+      for (const arg of [undefined, { type: "click" }]) {
+        expect(runConnectPrimary(after, { ...state, arg }), JSON.stringify(state)).toEqual(runConnectPrimary(CONNECT_PRIMARY_2026_1117_0, { ...state, arg }));
+      }
+      expect(runConnectPrimary(CONNECT_PRIMARY_2026_1117_0, { ...state, arg: true })).toEqual(runConnectPrimary(CONNECT_PRIMARY_2026_1117_0, state));
+    }
     expect(runConnectPrimary(after, {}).hires).toEqual([[]]);
-    const signIn = runConnectPrimary(after, { phase: "ready", needsLogin: true });
-    expect(signIn.hires).toEqual([]);
-    expect(signIn.opened).toHaveLength(1);
-    expect(signIn.phases).toEqual(["waiting"]);
+    expect(runConnectPrimary(after, { phase: "ready", authUrl: true })).toMatchObject({ hires: [], opened: 1 });
+    expect(runConnectPrimary(after, { phase: "waiting", submitCode: true })).toMatchObject({ hires: [], submits: 1 });
+    expect(runConnectPrimary(after, { retryPending: true })).toMatchObject({ hires: [], retries: 1 });
+    expect(runConnectPrimary(after, { restart: true })).toMatchObject({ hires: [], restarts: 1, phases: ["loading"] });
     expect(runConnectPrimary(after, { phase: "connecting" }).hires).toEqual([]);
     expect(runConnectPrimary(after, { loggingIn: true }).hires).toEqual([]);
-    // A click event is not a skip.
-    expect(runConnectPrimary(after, { arg: { type: "click" } }).hires).toEqual([[]]);
   });
 });
 
 /** Runs the (patched or unpatched) sign-in block inside a plain async function, as the hire handler holds it. */
-async function runLocalLogin(code, { mode = "subscription", arg } = {}) {
+async function runLocalLogin(code, { mode = "subscription", signIn = "fails", arg } = {}) {
   const calls = { connects: 0 };
+  const Ae = { current: null };
   const fn = new Function(
-    "Le", "vr", "gt", "lt", "bt", "Oe", "qn", "es", "ze", "$e",
-    `return async function ma(){${code}return "hired"}`,
+    "y", "Yt", "D", "z", "W", "M", "Je", "c", "Ae", "r",
+    `return async function or(){${code}return "hired"}`,
   )(
-    mode, true, "anthropic", () => null, null, { storedLogin: { data: null } },
-    { connect: async () => { calls.connects += 1; throw new Error("Only the local operator can connect this machine's CLI account."); } },
-    () => true, { current: null }, "company-1",
+    mode, true, "anthropic", () => undefined, undefined, { storedLogin: { data: null } },
+    {
+      connect: async () => {
+        calls.connects += 1;
+        if (signIn === "fails") throw new Error("Sign-in ended before the account was connected. Start sign-in again.");
+        return { grantId: "grant-1" };
+      },
+    },
+    () => true, Ae, "company-1",
   );
   let outcome;
   try { outcome = arg === undefined ? await fn() : await fn(arg); } catch (error) { outcome = `threw: ${error.message}`; }
-  return { ...calls, outcome };
+  return { ...calls, outcome, bound: Ae.current?.grantId ?? null };
 }
 
 describe("onboarding-skip-harness-login", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(loginPatch));
 
-  it("matches the 2026.916.1 sign-in block exactly once, whatever the minifier called the identifiers", () => {
-    const { count, text } = applyToText(LOCAL_LOGIN_2026_916_1, loginPatch);
+  it("matches the 2026.1117.0 sign-in block exactly once, whatever the minifier called the identifiers", () => {
+    const { count, text } = applyToText(LOCAL_LOGIN_2026_1117_0, loginPatch);
     expect(count).toBe(1);
-    expect(text).toContain('if(arguments[0]!==!0&&Le!=="api"&&vr&&gt&&!lt()&&!bt&&!Oe.storedLogin.data){if(await qn.connect(),');
-    const renamed = LOCAL_LOGIN_2026_916_1.replaceAll("Le", "$k").replaceAll("qn.", "Ww.").replaceAll("Oe.", "Uu.");
+    expect(text).toBe(LOCAL_LOGIN_2026_1117_0.replace('if(y!=="api"', 'if(arguments[0]!==!0&&y!=="api"'));
+    const renamed = LOCAL_LOGIN_2026_1117_0.replaceAll("y!==", "$k!==").replaceAll("Je.", "Ww.").replaceAll("M.", "Uu.").replaceAll("w.grantId", "$g.grantId").replaceAll("const w=", "const $g=").replaceAll("D&&", "Dd&&").replaceAll("provider:D", "provider:Dd");
     expect(applyToText(renamed, loginPatch).count).toBe(1);
   });
 
   it("does not match again once applied", () => {
-    const once = applyToText(LOCAL_LOGIN_2026_916_1, loginPatch).text;
+    const once = applyToText(LOCAL_LOGIN_2026_1117_0, loginPatch).text;
     expect(applyToText(once, loginPatch).count).toBe(0);
   });
 
   it("skips the sign-in only on an explicit `true` — proven by running the patched code", async () => {
-    const after = applyToText(LOCAL_LOGIN_2026_916_1, loginPatch).text;
-    const blocked = await runLocalLogin(LOCAL_LOGIN_2026_916_1);
-    expect(blocked).toEqual({ connects: 1, outcome: "threw: Only the local operator can connect this machine's CLI account." });
+    const after = applyToText(LOCAL_LOGIN_2026_1117_0, loginPatch).text;
+    const blocked = await runLocalLogin(LOCAL_LOGIN_2026_1117_0);
+    expect(blocked).toEqual({ connects: 1, outcome: "threw: Sign-in ended before the account was connected. Start sign-in again.", bound: null });
     expect(await runLocalLogin(after)).toEqual(blocked);
     expect(await runLocalLogin(after, { arg: { type: "click" } })).toEqual(blocked);
-    expect(await runLocalLogin(after, { arg: true })).toEqual({ connects: 0, outcome: "hired" });
+    expect(await runLocalLogin(after, { arg: true })).toEqual({ connects: 0, outcome: "hired", bound: null });
+    // A sign-in that works still binds the subscription it connected.
+    expect(await runLocalLogin(after, { signIn: "works" })).toEqual({ connects: 1, outcome: "hired", bound: "grant-1" });
     // An API key never signs in, skip or not.
-    expect(await runLocalLogin(after, { mode: "api" })).toEqual({ connects: 0, outcome: "hired" });
+    expect(await runLocalLogin(after, { mode: "api" })).toEqual({ connects: 0, outcome: "hired", bound: null });
   });
 });
 
@@ -469,11 +503,11 @@ async function runEnvGate(code, { envResult, arg } = {}) {
   const calls = { probes: 0, errors: [] };
   const blocks = (result) => result.status === "fail" || result.authMissing === true;
   const fn = new Function(
-    "ct", "De", "Wt", "yr", "sH", "wn", "Sa", "es", "P",
-    `return async function ma(){${code}return "hired"}`,
+    "Fr", "aa", "n", "R", "N", "qe", "ee", "Yn", "Ze", "Ea", "Jr", "Be", "c", "b", "C", "L", "Pe",
+    `return async function or(){${code}return "hired"}`,
   )(
-    true, null, { current: false }, false, blocks,
-    async () => { calls.probes += 1; return envResult; }, {}, () => true, (message) => calls.errors.push(message),
+    true, () => false, "claude_local", "auto", null, undefined, null, { current: false }, false, blocks,
+    async () => { calls.probes += 1; return envResult; }, {}, () => true, undefined, undefined, (message) => calls.errors.push(message), false,
   );
   const outcome = arg === undefined ? await fn() : await fn(arg);
   return { ...calls, outcome };
@@ -482,31 +516,30 @@ async function runEnvGate(code, { envResult, arg } = {}) {
 describe("onboarding-skip-harness-gate", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(gatePatch));
 
-  it("matches the 2026.916.1 gate exactly once, whatever the minifier called the identifiers", () => {
-    const { count, text } = applyToText(ENV_GATE_2026_916_1, gatePatch);
+  it("matches the 2026.1117.0 gate exactly once, whatever the minifier called the identifiers", () => {
+    const { count, text } = applyToText(ENV_GATE_2026_1117_0, gatePatch);
     expect(count).toBe(1);
-    expect(text).toContain("if(ct&&arguments[0]!==!0){const pr=(De&&Wt.current===yr&&!sH(De)?De:null)??await wn(Sa,yr,es);");
-    // Upstream's own messages are kept.
-    expect(text).toContain('"The environment test failed. Fix the reported checks before you hire this agent."');
-    const renamed = ENV_GATE_2026_916_1.replaceAll("ct", "$c").replaceAll("pr", "Rr").replaceAll("sH(", "Ss(").replaceAll("P(", "Pp(");
+    // Only the condition changes; upstream's probe and its messages are kept.
+    expect(text).toBe(ENV_GATE_2026_1117_0.replace("if(Fr){", "if(Fr&&arguments[0]!==!0){"));
+    const renamed = ENV_GATE_2026_1117_0.replaceAll("Fr", "$f").replaceAll("const w=", "const Ww=").replaceAll("(w)", "(Ww)").replaceAll("!w||", "!Ww||").replaceAll("w.", "Ww.").replaceAll("Ea(", "E$(").replaceAll("L(Ne", "Ll(Ne").replaceAll("c())", "Cc())");
     expect(applyToText(renamed, gatePatch).count).toBe(1);
   });
 
   it("does not match again once applied", () => {
-    const once = applyToText(ENV_GATE_2026_916_1, gatePatch).text;
+    const once = applyToText(ENV_GATE_2026_1117_0, gatePatch).text;
     expect(applyToText(once, gatePatch).count).toBe(0);
   });
 
   it("still blocks a failed probe, and skips the probe only on an explicit `true` — proven by running the patched code", async () => {
-    const after = applyToText(ENV_GATE_2026_916_1, gatePatch).text;
-    const fail = { status: "fail" };
-    const before = await runEnvGate(ENV_GATE_2026_916_1, { envResult: fail });
+    const after = applyToText(ENV_GATE_2026_1117_0, gatePatch).text;
+    const fail = { status: "fail", checks: [] };
+    const before = await runEnvGate(ENV_GATE_2026_1117_0, { envResult: fail });
     expect(before).toEqual({ probes: 1, errors: ["The environment test failed. Fix the reported checks before you hire this agent."], outcome: undefined });
     expect(await runEnvGate(after, { envResult: fail })).toEqual(before);
     expect(await runEnvGate(after, { envResult: fail, arg: { type: "click" } })).toEqual(before);
-    expect(await runEnvGate(after, { envResult: { status: "warn", authMissing: true } })).toEqual({ probes: 1, errors: ["No working authentication was found. Fix the reported checks before you hire this agent."], outcome: undefined });
+    expect(await runEnvGate(after, { envResult: { status: "warn", authMissing: true, checks: [] } })).toEqual({ probes: 1, errors: ["No working authentication was found. Fix the reported checks before you hire this agent."], outcome: undefined });
     expect(await runEnvGate(after, { envResult: fail, arg: true })).toEqual({ probes: 0, errors: [], outcome: "hired" });
-    expect(await runEnvGate(after, { envResult: { status: "pass" } })).toEqual({ probes: 1, errors: [], outcome: "hired" });
+    expect(await runEnvGate(after, { envResult: { status: "pass", checks: [] } })).toEqual({ probes: 1, errors: [], outcome: "hired" });
   });
 });
 
@@ -562,6 +595,33 @@ describe("onboarding-skip-harness-button", () => {
     expect(render(text, 3, "x")[1]).toBeFalsy();
   });
 
+  it("matches the 2026.1117.0 footer, and the skip control calls the Connect step's primary action with `true`, disabled while a hire is in flight", () => {
+    const { count, text } = applyToText(ERROR_AND_FOOTER_2026_1117_0, buttonPatch);
+    expect(count).toBe(1);
+    expect(text).toContain(ERROR_AND_FOOTER_2026_1117_0.slice(ERROR_AND_FOOTER_2026_1117_0.indexOf("(ir||")));
+    expect(text).toContain('l===4&&Xr&&(0,a.jsx)("div",{className:"mt-2"');
+    expect(text).toContain("disabled:P,onClick:()=>Xt(!0)");
+    expect(applyToText(text, buttonPatch).count).toBe(0);
+    const a = { jsx: (type, props) => ({ type, props }) };
+    const connect = [];
+    const render = (code, step, error, loading = false) => new Function(
+      "a", "Xr", "ir", "ui", "m", "lo", "xi", "de", "B", "vo", "l", "Zt", "P", "_e", "q", "Zr", "ar", "Xt", "Yr", "i",
+      `return [${code}]`,
+    )(a, error, true, "FooterNav", "idle", () => {}, () => true, 3, () => {}, (n) => n - 1, step,
+      { label: "Connect", icon: "arrow", disabled: false }, loading, { trim: () => "Co" }, { trim: () => "Ada" }, false,
+      () => {}, (...args) => { connect.push(args); }, () => {}, (fn) => fn);
+    const [, skip, footer] = render(text, 4, "No working authentication was found. Fix the reported checks before you hire this agent.");
+    expect(skip.props.children.props.children).toBe(SKIP_HARNESS_LABEL);
+    expect(skip.props.children.props.disabled).toBe(false);
+    skip.props.children.props.onClick();
+    expect(connect).toEqual([[true]]);
+    footer.props.onPrimary();
+    expect(connect).toEqual([[true], []]);
+    expect(render(text, 3, "x")[1]).toBeFalsy();
+    expect(render(text, 4, null)[1]).toBeFalsy();
+    expect(render(text, 4, "x", true)[1].props.children.props.disabled).toBe(true);
+  });
+
   it("does not match again once applied", () => {
     const once = applyToText(ERROR_AND_FOOTER_2026_916_1, buttonPatch).text;
     expect(applyToText(once, buttonPatch).count).toBe(0);
@@ -597,11 +657,121 @@ describe("onboarding-skip-harness-button", () => {
   });
 });
 
-/** Writes every file the declared patches target, each holding its 2026.916.1 excerpt once. */
+/**
+ * A function of the 2026.1117.0 wizard as the bundle declares it, found by the name esbuild's
+ * keepNames gives it (`i(<id>,"<name>")` right after the declaration).
+ */
+function wizardFunction(text, name) {
+  const naming = new RegExp(`[\\w$]+\\(([\\w$]+),"${name}"\\)`).exec(text);
+  const id = naming[1];
+  let start = text.lastIndexOf(`function ${id}(`, naming.index);
+  if (text.slice(start - "async ".length, start) === "async ") start -= "async ".length;
+  return { id, source: text.slice(start, naming.index) };
+}
+
+/** Evaluates a function cut from the wizard, with every name it reads from the component taken from `scope` (a name missing there throws). */
+function inWizardScope(source, scope) {
+  return new Function("scope", `with (scope) { return (${source}); }`)(new Proxy(scope, { has: (target, key) => key in target }));
+}
+
+/** The wizard's state for a subscription hire of a Claude agent whose sign-in fails, and records of what the hire did. */
+function hireScope(calls, { signIn = true, envResult = { status: "fail", checks: [] } } = {}) {
+  return {
+    i: (fn) => fn, r: "company-1", Qe: true, N: null, Er: true, Jn: { current: new Map() }, D: "anthropic", Wn: { current: null },
+    wr: "selection", Ye: true, De: { current: null }, wn: { current: 0 }, n: "claude_local", R: "auto", Qt: { current: 0 },
+    In: { current: null }, be: () => true, Tr: { current: 1 }, Vt: 1, $e: { current: false }, U: (busy) => calls.busy.push(busy),
+    L: (message) => message && calls.errors.push(message), y: "subscription", H: undefined, ye: "", Yt: signIn, z: () => undefined,
+    W: undefined, M: { storedLogin: { data: null } },
+    Je: { connect: async () => { calls.connects += 1; throw new Error("Sign-in ended before the account was connected. Start sign-in again."); } },
+    Ae: { current: null }, go: async () => {},
+    te: { getClaudeOAuthTokenStatus: async () => null, list: async () => [], hire: async (_companyId, body) => { calls.hires.push(body.adapterType); return { agent: { id: "agent-1" } }; } },
+    Q: (type) => type, On: () => ({}), ds: () => false, Sr: () => {}, Fr: true, aa: () => false, qe: undefined, ee: null,
+    Yn: { current: false }, Ea: (result) => result.status === "fail", Jr: async () => { calls.probes += 1; return envResult; }, Pe: false,
+    je: "general", q: "Ada", ft: {}, An: { current: Promise.resolve() }, ne: null, j: null, tn: {}, tr: () => ({}), Bt: () => {},
+    I: { invalidateQueries: () => {}, setQueryData: () => {} },
+    O: { agents: { list: () => [], detail: () => [] }, approvals: { list: () => [] }, adapters: { availability: () => [] } },
+    B: (step) => calls.steps.push(step), _n: () => {}, Nn: false, ve: { current: null }, on: () => {}, J: () => {},
+  };
+}
+
+describe("onboarding-skip-harness-* on the 2026.1117.0 wizard", () => {
+  const ids = ["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-button"];
+  const patchWizard = () => ids.reduce((text, id) => {
+    const result = applyToText(text, patch(id));
+    expect(result.count, id).toBe(1);
+    return result.text;
+  }, WIZARD_2026_1117_0);
+
+  it("holds every excerpt above verbatim, once", () => {
+    for (const excerpt of [CONNECT_PRIMARY_2026_1117_0, LOCAL_LOGIN_2026_1117_0, ENV_GATE_2026_1117_0, ERROR_AND_FOOTER_2026_1117_0]) {
+      expect(WIZARD_2026_1117_0.split(excerpt)).toHaveLength(2);
+    }
+  });
+
+  it("takes each of the four patches exactly once, in order, and the patched chunk still parses", async () => {
+    const patched = patchWizard();
+    for (const id of ids) expect(applyToText(patched, patch(id)).count, id).toBe(0);
+    const dir = await mkdtemp(path.join(tmpdir(), "core-patches-wizard-"));
+    try {
+      const file = path.join(dir, "wizard.mjs");
+      await writeFile(file, patched);
+      await expect(promisify(execFile)(process.execPath, ["--check", file])).resolves.toBeDefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the skip control calls the Connect step's primary action, which hands `true` to the hire handler — proven by running the patched wizard's own functions", () => {
+    const patched = patchWizard();
+    const primary = wizardFunction(patched, "handleConnectStepPrimary");
+    const hire = wizardFunction(patched, "handleGiveHeartbeat");
+    expect(patched).toContain(`onClick:()=>${primary.id}(!0),children:${JSON.stringify(SKIP_HARNESS_LABEL)}`);
+    // Mid sign-in, with the authorization link ready: the skip still goes to the hire.
+    const handed = [];
+    const state = { Qn: false, $n: () => {}, _r: () => {}, L: () => {}, xn: null, on: () => {}, Rt: () => {}, It: () => {}, ve: { current: null }, pn: () => {}, J: () => {}, m: "ready", Hn: null, Ie: true, Qr: () => handed.push("opened the sign-in link"), Vr: false, [hire.id]: (...args) => handed.push(args) };
+    inWizardScope(primary.source, state)(true);
+    expect(handed).toEqual([[true]]);
+    inWizardScope(primary.source, state)();
+    expect(handed).toEqual([[true], "opened the sign-in link"]);
+  });
+
+  it("the hire handler hires without the sign-in and the environment test only on `true` — proven by running the patched wizard's own handler", async () => {
+    const hireOf = (text) => wizardFunction(text, "handleGiveHeartbeat").source;
+    const run = async (source, arg, options) => {
+      const calls = { connects: 0, probes: 0, hires: [], steps: [], errors: [], busy: [] };
+      const handler = inWizardScope(source, hireScope(calls, options));
+      await (arg === undefined ? handler() : handler(arg));
+      return calls;
+    };
+    const patched = hireOf(patchWizard());
+    const unpatched = hireOf(WIZARD_2026_1117_0);
+    const failedSignIn = { connects: 1, probes: 0, hires: [], steps: [], errors: ["Sign-in ended before the account was connected. Start sign-in again."], busy: [true, false] };
+    const hired = { connects: 0, probes: 0, hires: ["claude_local"], steps: [5], errors: [], busy: [true, false] };
+    // Where the server offers the sign-in, a failed one stops the hire, unless skipped.
+    expect(await run(unpatched)).toEqual(failedSignIn);
+    expect(await run(unpatched, true)).toEqual(failedSignIn);
+    expect(await run(patched)).toEqual(failedSignIn);
+    expect(await run(patched, { type: "click" })).toEqual(failedSignIn);
+    expect(await run(patched, true)).toEqual(hired);
+    // Where it does not (an authenticated instance exposed publicly), the environment test stops it, unless skipped.
+    const failedTest = { connects: 0, probes: 1, hires: [], steps: [], errors: ["The environment test failed. Fix the reported checks before you hire this agent."], busy: [true, false] };
+    expect(await run(unpatched, true, { signIn: false })).toEqual(failedTest);
+    expect(await run(patched, undefined, { signIn: false })).toEqual(failedTest);
+    expect(await run(patched, true, { signIn: false })).toEqual(hired);
+    // A passing test hires as before.
+    expect(await run(patched, undefined, { signIn: false, envResult: { status: "pass", checks: [] } })).toEqual({ ...hired, probes: 1 });
+  });
+});
+
+/**
+ * Writes every file the declared patches target: excerpts (2026.916.1 and later, named by core)
+ * holding each targeted region once, and verbatim files where a test has one.
+ */
 async function writeFullCore(root) {
   await mkdir(path.join(root, "ui", "dist", "assets"), { recursive: true });
   await mkdir(path.join(root, "server", "dist", "services"), { recursive: true });
   await writeFile(path.join(root, "ui/dist/assets/index-5zyW-AFc.js"), FULL_BUNDLE_2026_916_1);
+  await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), WIZARD_2026_1117_0);
   await writeFile(path.join(root, "server/dist/services/issue-thread-interactions.js"), INTERACTION_CREATE_2026_1012_0);
   await writeFile(path.join(root, "server/dist/services/authorization.js"), AUTHZ_BOARD_2026_1012_0);
   await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1012_0);
@@ -796,11 +966,13 @@ describe("applyPatches", () => {
     await writeFullCore(root);
     const report = await applyPatches(root, PATCHES);
     expect(report.map((entry) => entry.matched)).toEqual(PATCHES.map((entry) => entry.expect));
-    expect(report.find((entry) => entry.id === buttonPatch.id).files).toEqual(["ui/dist/assets/index-5zyW-AFc.js"]);
-    const patched = await readFile(file, "utf8");
-    expect(patched).toContain('.role!=="assistant")return[]');
-    expect(patched).toContain("arguments[0]!==!0");
-    expect(patched).toContain(SKIP_HARNESS_LABEL);
+    for (const id of ["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-button"]) {
+      expect(report.find((entry) => entry.id === id).files, id).toEqual([`ui/dist/assets/${WIZARD_2026_1117_0_CHUNK}`]);
+    }
+    expect(await readFile(file, "utf8")).toContain('.role!=="assistant")return[]');
+    const wizard = await readFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), "utf8");
+    expect(wizard).toContain("arguments[0]!==!0");
+    expect(wizard).toContain(SKIP_HARNESS_LABEL);
     expect(await readFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), "utf8")).toContain("cfgBoolean(config.quiet) ?? true");
     const auth = await readFile(path.join(root, "server/dist/auth/better-auth.js"), "utf8");
     expect(auth).toContain("KyoubeLicenseAPIError");
@@ -822,9 +994,10 @@ describe("applyPatches", () => {
     await expect(applyPatches(root, PATCHES)).rejects.toThrow(/matched 0 time\(s\).*expected 1/);
     await writeFile(file, FULL_BUNDLE_2026_916_1 + FULL_BUNDLE_2026_916_1);
     await expect(applyPatches(root, PATCHES)).rejects.toThrow(/matched 2 time\(s\).*expected 1/);
-    // A bundle that carries only the transcript parsers still fails the build
-    // on the others, so a core that moved one of them cannot ship half a fix.
-    await writeFile(file, `function vw(r,n,t){${PI_HANDLER_2026_916_1}}function hw(n,t){${HERMES_TAIL_2026_916_1}}`);
+    // A core whose transcript parsers still match but whose wizard changed
+    // still fails the build on the wizard, so it cannot ship half a fix.
+    await writeFile(file, FULL_BUNDLE_2026_916_1);
+    await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), "a wizard upstream rewrote");
     await expect(applyPatches(root, PATCHES)).rejects.toThrow(/onboarding-skip-harness-primary.*matched 0 time\(s\)/);
   });
 
@@ -834,6 +1007,7 @@ describe("applyPatches", () => {
     const report = await applyPatches(root, PATCHES, { dryRun: true });
     expect(report.map((entry) => entry.matched)).toEqual(PATCHES.map((entry) => entry.expect));
     expect(await readFile(file, "utf8")).toBe(FULL_BUNDLE_2026_916_1);
+    expect(await readFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), "utf8")).toBe(WIZARD_2026_1117_0);
   });
 
   it("dry-run matches each patch against the text the patches before it would have written", async () => {
