@@ -352,6 +352,17 @@ describe("routeGate on the company-wide reads", () => {
       method: "GET",
       every: true,
     },
+    {
+      // GET /secrets/:id/usage (routes/secrets.js:870-879): every binding of a company secret with its
+      // target's label (a project's name, a routine's title, an agent's name), by the secret's company;
+      // reads only.
+      kind: "secret_usage",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("secret_usage"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Secret usage is outside this actor's authorization boundary",
+      method: "GET",
+    },
   ];
   /** Kinds whose path names the company itself, so they need no lookup. */
   const LOOKED_UP = KINDS.filter(({ kind }) => kind !== "company" && kind !== "company_write");
@@ -615,9 +626,9 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "skill_test_run"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "skill_test_run", "status_card", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "status_card", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "skill_test_run", "secret_usage"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "skill_test_run", "status_card", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets serves the Inbox filter (attention.ts), not the gate.
     expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "rowTask", "runTasks", "toolConnectionCompanies"]);
@@ -852,6 +863,13 @@ describe("routeGate on the company-wide reads", () => {
     }
   });
 
+  it("secret_usage: refuses a restricted person a secret's usage, reads only, and nothing else under /secrets/<id>", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    // Only the usage: the secret's own record, rotation, access events and the company's list of
+    // secrets stay as the core has them.
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("secrets/"))).toEqual([["secret_usage", "/secrets/:kyoubeRef/usage"]]);
+  });
+
   it("agent_runtime: reads the agent ref as the core does: an id when it passes the core's UUID test once trimmed, a shortname in the companyId query's company otherwise", async () => {
     const spec = KINDS.find(({ kind }) => kind === "agent_runtime")!;
     const rows = { [ROW]: [C] };
@@ -903,6 +921,7 @@ describe("routeGate on the company-wide reads", () => {
       routineTriggers: { id: "routine_triggers.id", companyId: "routine_triggers.company_id" },
       statusCards: { id: "status_cards.id", companyId: "status_cards.company_id" },
       agents: { id: "agents.id", companyId: "agents.company_id" },
+      companySecrets: { id: "company_secrets.id", companyId: "company_secrets.company_id" },
     };
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
@@ -1715,6 +1734,7 @@ describe("coreLookups", () => {
       routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
       status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
       agent_runtime: { table: "agents", idColumn: "id", companyColumn: "companyId" },
+      secret_usage: { table: "companySecrets", idColumn: "id", companyColumn: "companyId" },
     });
   });
 

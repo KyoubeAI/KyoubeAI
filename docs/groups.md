@@ -216,6 +216,8 @@ Some lists that any member, viewers included, could read before are refused too:
   projects included (the core lists any project's files there);
 - agents' secret proposals (each names the task it came from): the list and approving or rejecting
   one, their own tasks' included;
+- where a secret is used (its usage), which names the projects, routines and agents it is bound to,
+  hidden ones included. The list of secrets and a secret's own page stay;
 - accounting (the ledger's health and inspection, invoices and cost adjustments), as Costs already
   was;
 - a skill's test runs, the list and each run's page (with its harness task's documents, attachments,
@@ -294,7 +296,7 @@ cases that reach owners too. Until the image is fixed:
 The second case is a database error while checking one of these, in a company that is need-to-know:
 one task or project, a run's tasks (also when answering its runtime request), a decision's tasks
 (also when triaging or archiving it), a feedback trace's or a skill test run's task, the company of
-an approval, a routine, a status card or an agent, one of those lists, or a change to the
+an approval, a routine, a status card, an agent or a secret, one of those lists, or a change to the
 observability export, a company export or an import.
 When the error leaves the company unknown, it is enough that any company on the instance is
 need-to-know. That page or action (for a list or a run's panel, only reading it; for the

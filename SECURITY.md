@@ -587,19 +587,26 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     - agents' secret proposals (`/companies/:companyId/secret-proposals`, `routes/secrets.js`): the
       list, each with its justification, origin task and run, which the core shows to any member, and
       approving or rejecting one (the 403 for a company-wide page, or for company-wide settings);
+    - a secret's usage (`GET /secrets/:secretId/usage`, `routes/secrets.js`), which labels every place
+      the secret is bound with its target's name: a project's, a hidden one's included, a routine's
+      title or an agent's name. The core checks only membership in the secret's company. The gate
+      refuses the read ("Secret usage is outside this actor's authorization boundary"); the list of
+      secrets, a secret's own record and its changes keep the core's checks;
     - accounting (`/companies/:companyId/accounting/…`, `routes/costs.js`): the ledger's health and
       inspection, invoices and cost adjustments (run, agent and cost-event ids with token and cost
       amounts), which the core allows to any member while its Costs pages ask company scope, and
       repairing, retrying, importing or adjusting them.
 
-    Where such a path names one row (an approval, a routine, a trigger, a status card, an agent), the
+    Where such a path names one row (an approval, a routine, a trigger, a status card, an agent, a
+    secret), the
     gate reads that row's company with one read by the row's id (`ROW_COMPANY` in
     `packages/visibility`) and asks the decision for company scope there. An id that is no UUID (an
     agent's shortname aside), or that names no row, goes on to the core.
 
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
-    `/decisions/:decisionId`, `/feedback-traces/:traceId`, the decision-queue routes and the features
-    refused whole above, where it judges every method, and only writes under a run's runtime
+    `/decisions/:decisionId`, `/feedback-traces/:traceId`, one skill test run, the decision-queue
+    routes and the features refused whole above (a secret's usage, a read, aside), where it judges
+    every method, and only writes under a run's runtime
     requests, on the email send and the skills browse and scan above, and on four more. The first is
     changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
@@ -651,13 +658,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
   run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks, a feedback
   trace, a skill test run's task, or the company of an approval, a routine, a routine trigger, a
-  status card or an agent, then asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
+  status card, an agent or a secret, then asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
   for a read; on a run's runtime requests, the email send, the skills browse and scan, the
   observability export, the company export and the import into the path's company only for a change;
   and under a chat endpoint, one decision, a decision-queue item, a feedback trace, a skill test run
-  or a feature refused whole for every request.
+  or a feature refused whole for every request (a secret's usage only for a read).
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -856,6 +863,8 @@ What is not covered:
   - on the Skills page, browsing project folders and scanning project workspaces for skills, their
     own projects included;
   - agents' secret proposals: the list and approving or rejecting one, their own tasks' included;
+  - where a secret is used (its usage), which names the projects, routines and agents it is bound
+    to, hidden ones included;
   - accounting (the ledger's health and inspection, invoices and cost adjustments), as the Costs
     pages already were;
   - a skill's test runs, the list and each run's page, which show their harness tasks' documents,

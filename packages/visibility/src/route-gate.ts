@@ -46,9 +46,10 @@ export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_end
  * The kinds that refuse a restricted person every request under a path that names one row, by the
  * row's company: one generic lookup (`rowCompanies`) reads the company of the row the path's id
  * names, in the table ROW_COMPANY gives for the kind, and the gate asks company scope there. Each is
- * judged on every method and answered 403 with its GATE_REFUSED answer.
+ * judged on every method, except `secret_usage` (reads only, JUDGED_METHODS), and answered 403 with its
+ * GATE_REFUSED answer.
  */
-export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card" | "agent_runtime";
+export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card" | "agent_runtime" | "secret_usage";
 
 /**
  * Where `rowCompanies` reads each row kind's company: the core's table (its key in the
@@ -66,6 +67,9 @@ export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "statu
  * - `agent_runtime`: agents.id (uuid, primary key) and agents.company_id (agents.ts:20-21), as the core
  *   reads one (services/agents.js getById). Only for an agent's task sessions and runtime state; the
  *   ref is read as the core reads an agent ref (asksFor).
+ * - `secret_usage`: company_secrets.id (uuid, primary key) and company_secrets.company_id
+ *   (company_secrets.ts:13-14), as the core reads one (services/secrets.js getById, :605). Only for a
+ *   secret's usage (routes/secrets.js:870-879), which labels every binding with its target's name.
  */
 export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: string; companyColumn: string }> = {
   approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
@@ -73,6 +77,7 @@ export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: stri
   routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
   status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
   agent_runtime: { table: "agents", idColumn: "id", companyColumn: "companyId" },
+  secret_usage: { table: "companySecrets", idColumn: "id", companyColumn: "companyId" },
 };
 
 const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY));
@@ -238,6 +243,7 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   routine_trigger: { error: "Routines are outside this actor's authorization boundary" },
   status_card: { error: "Status cards are outside this actor's authorization boundary" },
   agent_runtime: { error: "Agent runtime state is outside this actor's authorization boundary" },
+  secret_usage: { error: "Secret usage is outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -259,7 +265,8 @@ const WRITES: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  * (routes/chat-channels.js:544-558, publications/requests.js:47-94) answers any comment's body and
  * posts it to the external chat, checking only membership in the endpoint's company, and a
  * restricted person loses every read there already. Under a run's runtime requests only writes are
- * judged: the core serves nothing else there (routes/agents.js:6160, resolving one).
+ * judged: the core serves nothing else there (routes/agents.js:6160, resolving one). A secret's usage
+ * is a read (routes/secrets.js:870); nothing else is under its path.
  */
 const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company: READS,
@@ -269,6 +276,7 @@ const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   case: READS,
   company_write: WRITES,
   issue_company: READS,
+  secret_usage: READS,
 };
 
 /**
