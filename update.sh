@@ -89,6 +89,16 @@ floor_note() {
   if below_floor "$1" && is_release_version "$2" && ! below_floor "$2"; then printf ' %s.' "$KYOUBE_FLOOR_WHY"; fi
 }
 
+# rollback_crosses_floor TARGET FROM: true when a rollback from release FROM to TARGET may go from at or above the
+# rollback floor to below it, so a backup taken since the floor must not be restored on TARGET. A version that is not
+# a release (dev, a branch commit) cannot be placed, so it counts as crossing: the warning is then said once too often
+# rather than once too few.
+rollback_crosses_floor() {
+  if is_release_version "$1" && ! below_floor "$1"; then return 1; fi
+  if below_floor "$2"; then return 1; fi
+  return 0
+}
+
 # harness_types_in_use: one "adapter_type count" line per kind of agent that is not terminated; nothing when the database cannot be read.
 harness_types_in_use() {
   docker compose exec -T db psql -U kyoubeai -d kyoubeai -Atc \
@@ -587,10 +597,10 @@ resume_update() {
 }
 
 do_rollback() {
-  local mode ref branch backup from again previous sums attempt notes="" target
+  local mode ref branch backup from to again previous sums attempt notes="" target
   [ -f "$STATE" ] || die "there is no update to roll back. To restore any backup: bash scripts/restore.sh backups/<timestamp>"
   mode="$(env_get "$STATE" mode)"; ref="$(env_get "$STATE" ref)"; branch="$(env_get "$STATE" branch)"
-  backup="$(env_get "$STATE" backup)"; from="$(env_get "$STATE" from)"
+  backup="$(env_get "$STATE" backup)"; from="$(env_get "$STATE" from)"; to="$(env_get "$STATE" to)"
   if [ -z "$ref" ] || [ -z "$backup" ] || [ ! -f "$ENV_BEFORE" ]; then
     die "$STATE is incomplete. To restore a backup by hand: bash scripts/restore.sh backups/<timestamp>"
   fi
@@ -661,6 +671,11 @@ do_rollback() {
   fi
   rm -f "$STATE" "$ENV_BEFORE"
   say "rolled back to $from"
+  # The restore.sh now checked out is the older release's, which may not check a backup's version (1.18.2's does not).
+  if rollback_crosses_floor "$target" "${to#v}"; then
+    warn "backups taken while this instance ran $KYOUBE_ROLLBACK_FLOOR or later must not be restored on $from, and the scripts/restore.sh here may not refuse them."
+    say "    To get that data back, update to $KYOUBE_ROLLBACK_FLOOR or later first (./update.sh), then restore that backup (bash scripts/restore.sh <backup dir>)."
+  fi
   [ -z "$notes" ] || say "$notes"
 }
 

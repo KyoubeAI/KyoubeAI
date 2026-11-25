@@ -732,8 +732,8 @@ What that means in practice:
 - **After a rollback to 1.18.2, nothing checks.** `--rollback` puts the checkout back on 1.18.2, so
   the `scripts/restore.sh` you run after it is 1.18.2's, and that one checks no version: it restores
   a backup taken on 1.19 and starts 1.18.2 on it, with skill versions that have no files. Never
-  restore a backup taken on 1.19 or later there. To get one back, run `./update.sh` to return to 1.19
-  or later first, then restore it.
+  restore a backup taken on 1.19 or later there; `./update.sh --rollback` says so too when it
+  finishes. To get one back, run `./update.sh` to return to 1.19 or later first, then restore it.
 - **Setting `KYOUBE_VERSION` in `.env` back by hand and running `docker compose up` is not a
   rollback.** Nothing stops it, and skill versions come up without their files, on a database the
   newer core has migrated. Restore the pre-update backup first.

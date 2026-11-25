@@ -1418,6 +1418,58 @@ manifest_for() {
   grep -Fx "KYOUBE_VERSION=1.19.0" "$INST/.env"
 }
 
+# floor_repo_on VERSION: floor_repo, with origin also holding v1.18.1 and v1.18.2 (before v1.18.3), and the stack on
+# VERSION.
+floor_repo_on() {
+  for v in 1.18.1 1.18.2; do
+    git -C "$SEED" commit -q --allow-empty -m "release $v" && git -C "$SEED" tag "v$v"
+  done
+  floor_repo
+  printf 'KYOUBE_VERSION=%s\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' "$1" > "$INST/.env"
+}
+
+FLOOR_WARNING="backups taken while this instance ran 1.19.0 or later must not be restored on"
+
+@test "a rollback from 1.19.0 to 1.18.2 warns that backups taken on 1.19.0 or later must not be restored there, and still succeeds" {
+  floor_repo_on 1.18.2
+  run_update --version 1.19.0 --yes
+  [ "$status" -eq 0 ]
+  manifest_for 1.18.2 2026.1023.0
+  run_update --rollback --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolled back to v1.18.2"* ]]
+  [[ "$output" == *"$FLOOR_WARNING v1.18.2"* ]]
+  [[ "$output" == *"update to 1.19.0 or later first (./update.sh), then restore"* ]]
+  [ "$(cat "$MARKS/restores")" = "$MARKS/backup-dir" ]
+  grep -Fx "KYOUBE_VERSION=1.18.2" "$INST/.env"
+  [ ! -e "$INST/.kyoube/update-state" ]
+}
+
+@test "a rollback that stays at or above 1.19.0 does not warn about restoring backups" {
+  floor_repo_on 1.19.0
+  run_update --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "KYOUBE_VERSION=1.19.1" "$INST/.env"
+  manifest_for 1.19.0
+  run_update --rollback --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolled back to v1.19.0"* ]]
+  [[ "$output" != *"$FLOOR_WARNING"* ]]
+}
+
+@test "a rollback that stays below 1.19.0 does not warn about restoring backups" {
+  floor_repo_on 1.18.1
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.18.1
+  run_update --version 1.18.2 --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "KYOUBE_VERSION=1.18.2" "$INST/.env"
+  manifest_for 1.18.1 2026.1023.0
+  run_update --rollback --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolled back to v1.18.1"* ]]
+  [[ "$output" != *"$FLOOR_WARNING"* ]]
+}
+
 @test "--version below 1.19.0 on a stack that runs 1.19.0 is refused as a downgrade, naming the skill packages, before any backup" {
   floor_repo
   printf 'KYOUBE_VERSION=1.19.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"

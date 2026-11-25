@@ -10,11 +10,13 @@ KYOUBE_IMAGE_DEFAULT="ghcr.io/kyoubeai/kyoubeai"
 # there, and later ones too while the release workflow mirrors them); update.sh moves an install that names it to
 # KYOUBE_IMAGE_DEFAULT.
 KYOUBE_IMAGE_LEGACY="ghcr.io/jknigel/kyoubeai"
-# The rollback floor. KyoubeAI 1.19.0 runs core 2026.1117.0, which moves skill package contents out of PostgreSQL into
-# the core's file storage (migration 0415 adds the columns, and a background job at the next server start converts
-# the rows and clears the originals). An older image finds the database without the contents and cannot read the
-# storage. So data written by 1.19.0 or later must never be started under an older image; data written before it can
-# be, and update.sh --rollback only ever restores data from before the update.
+# The rollback floor. KyoubeAI 1.19.0 runs core 2026.1117.0, which keeps the files of the skill versions that did not
+# come with the core in its file storage (migration 0415 adds the columns, and a background job once the server is up
+# copies each such version's files there, reads them back, and then empties them in PostgreSQL). The versions of the
+# core's bundled skills keep their files in the database, and so does each skill's current text. An older image finds
+# the other versions without their files and cannot read the storage. So data written by 1.19.0 or later must never
+# be started under an older image; data written before it can be, and update.sh --rollback only ever restores data
+# from before the update.
 KYOUBE_ROLLBACK_FLOOR="1.19.0"
 KYOUBE_ROLLBACK_FLOOR_CORE="2026.1117.0"
 KYOUBE_FLOOR_WHY="KyoubeAI $KYOUBE_ROLLBACK_FLOOR (core $KYOUBE_ROLLBACK_FLOOR_CORE) copies the files of the skill packages that did not come with the core into its file storage and then empties them in the database, so an older image finds those skills without their files"
