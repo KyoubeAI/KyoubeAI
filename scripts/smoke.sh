@@ -111,6 +111,19 @@ grep -q '{label:"Connectors",href:"/apps"}' "$TMP/main.js" || { echo "the core's
 ! grep -q '{label:"Apps",href:"/apps"}' "$TMP/main.js" || { echo "a core breadcrumb still calls the Connectors area Apps" >&2; exit 1; }
 echo "    $THEME_CSS is linked after the core stylesheet; fonts, dark default and renames are in place"
 
+echo "==> every Tailwind class the plugin UIs use has a rule in the core's stylesheet"
+# The plugins ship no Tailwind: a class the core's build has no rule for does nothing, silently. The bundles
+# are the ones the image ships, the stylesheet the one it serves (scripts/plugin-css-check.mjs).
+mkdir -p "$TMP/plugin-ui"
+# shellcheck disable=SC2016  # expanded by the shell inside the container
+for PLUGIN_DIR in $(compose exec -T app sh -c 'for d in /opt/kyoube/plugins/*/dist/ui/index.js; do basename "$(dirname "$(dirname "$(dirname "$d")")")"; done' | tr -d '\r'); do
+  mkdir -p "$TMP/plugin-ui/$PLUGIN_DIR/dist/ui"
+  compose exec -T app cat "/opt/kyoube/plugins/$PLUGIN_DIR/dist/ui/index.js" >"$TMP/plugin-ui/$PLUGIN_DIR/dist/ui/index.js"
+done
+# shellcheck disable=SC2016  # expanded by the shell inside the container
+compose exec -T app sh -c 'cat /app/ui/dist/assets/index-*.css' >"$TMP/core.css"
+node "$ROOT/scripts/plugin-css-check.mjs" "$TMP/core.css" --plugins "$TMP/plugin-ui" || { echo "a plugin UI uses a class the core's stylesheet has no rule for (listed above)" >&2; exit 1; }
+
 echo "==> home and database names"
 # shellcheck disable=SC2016  # expanded by the shell inside the container
 APP_HOME="$(compose exec -T app sh -c 'echo "$HOME:$PAPERCLIP_HOME:$HERMES_HOME"; getent passwd node | cut -d: -f6; test -e /paperclip && echo LEGACY_PATH_PRESENT || echo no-legacy-path' | tr -d '\r')"
