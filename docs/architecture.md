@@ -458,14 +458,19 @@ server the same way.
 
 ### Plugin hot reload
 
-Kyoube's plugins are installed from a local path, so the core hot-reloads them from `dist/` without a
-server restart. The entrypoint starts `kyoube ensure-plugins --watch` in the background
-(`docker/bootstrap/src/commands/ensure-plugins.ts`), which compares the plugin versions already installed
-in the core against the versions on disk in the running image: a plain version bump goes through
-`POST /api/plugins/:id/upgrade`; a manifest that adds a new **capability** cannot be upgraded that way
-(upstream requires board approval for a capability escalation), so for Kyoube's own bundled plugins the
-bootstrap instead soft-uninstalls (`DELETE`, no `purge`, so plugin-scoped data survives) and re-installs
-the same path, which reactivates the same row under the new manifest.
+Kyoube's plugins are installed from a local path, so the core's plugin watcher restarts a plugin's
+worker when files in its folder change, without a server restart, and the core reads each plugin's
+manifest from its folder again when it activates it at start. After an update the plugins therefore
+come up at the versions the new image ships without anything calling the core. The entrypoint also
+starts `kyoube ensure-plugins --watch` in the background
+(`docker/bootstrap/src/commands/ensure-plugins.ts`), which compares the plugin versions installed in
+the core against the versions on disk in the running image. After an update it usually finds every
+plugin current and skips it (`plugins ok (installed 0, upgraded 0, skipped 7)`). It installs a plugin
+the image adds, and upgrades one the core has not loaded at the image's version: a plain version bump
+goes through `POST /api/plugins/:id/upgrade`; a manifest that adds a new **capability** cannot be
+upgraded that way (upstream requires board approval for a capability escalation), so for Kyoube's own
+bundled plugins the bootstrap instead soft-uninstalls (`DELETE`, no `purge`, so plugin-scoped data
+survives) and re-installs the same path, which reactivates the same row under the new manifest.
 
 The entrypoint also starts `kyoube agent-rules --watch` in the background
 (`docker/bootstrap/src/commands/agent-rules.ts`), which keeps the agent working rules in force
