@@ -122,8 +122,8 @@ const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
  * handoffs), which core 2026.1117.0 checks with its own case access (routes/cases.js
  * assertCaseAccess, services/case-access.js: the decision about every task and project the case
  * retains as a source, or company scope for a case with none) and, for an agent, its write rule.
- * Linking a task to a case (POST /cases/:id/links) is checked against the case, not the task: a
- * residual in SECURITY.md.
+ * Linking a task to a case (POST /cases/:id/links) is checked against the task too: from 2026.1117.0
+ * the core asks issue:read on it through the decision (routes/cases.js:1179), so need-to-know applies.
  */
 const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company: READS,

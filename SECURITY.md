@@ -531,7 +531,10 @@ What is not covered:
   delivery needs an owner or admin, so it has no such gap.
 - **Residual: a visible task names hidden work.** A task the person can see still shows the titles of
   its hidden ancestors, the name of its project when that project is hidden, and its blocked-by and
-  blocks relations. Search keeps an artifact of a visible task with its `issueTitle` and `projectName`.
+  blocks relations. Search keeps an artifact of a visible task with its `issueTitle` and `projectName`,
+  and, from core 2026.1117.0, a visible task's `blockerAttention` (services/company-search.js): its
+  blocker state and counts of unresolved, covered, stalled and attention-needing blockers, hidden
+  blockers included, with no blocker's title, id or identifier.
 - **Residual: search reads a fixed number of matches of each kind, and finds no typos.** The core's
   search reads at most 251 tasks, 251 agents, 251 projects and 100 artifacts for a query, each kind in
   the core's own order for that kind (tasks as the search ranks them, the others most recently changed

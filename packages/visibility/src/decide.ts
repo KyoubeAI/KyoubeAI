@@ -145,7 +145,7 @@ export const UNCOVERED_BY_DESIGN = [
   "tools:manage_profiles",
   // Asked only by routes under /projects/:id (routes/projects.js assertProjectWorkspaceWriteAllowed: workspaces, repositories, git authorization), which the route gate judges with project:read first; the write is the core's tasks:assign grant.
   "project:write_workspace",
-  // Asked on the company by the recovery actions under /issues/:id (routes/issues.js confirm-controller-stopped and confirm-owner-gone), which the route gate judges by the task; owners and admins only (authorization.js).
+  // Asked on the company by three recovery actions under /issues/:id (routes/issues.js resume-workspace-finalization :7196, confirm-controller-stopped :7208, confirm-owner-gone :7220), which the route gate judges by the task; owners and admins only (authorization.js).
   "runtime:confirm_owner_stop",
   // Invites (routes/access.js): no work content, and an invited role carrying joins:approve or users:manage_permissions needs them, so an operator invites only people need-to-know restricts too.
   "users:invite",
