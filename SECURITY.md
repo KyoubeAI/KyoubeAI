@@ -679,9 +679,13 @@ same as they are to every agent that runs there. Keep secrets an agent needs in 
 in the project folder, and keep `readRoles` no wider than the people who should see the project's work.
 
 **Which folders it will not open.** The core lets anyone who may edit a project (any company member
-but a viewer, and any of the company's agents) set its workspace's local folder to any absolute path,
-so the plugin does not trust the folder. On every action, before touching the disk, it refuses a folder
-that is `/`, or that is one of these or inside one:
+but a viewer, and any of the company's agents) set its workspace's local folder to any text it likes,
+so the plugin does not trust the folder. On every action, before touching the disk, it first requires a
+plain absolute path: absolute, with no `.` or `..` segment and no empty segment except one trailing
+slash. Only such a path means what it says: in `/var/run/../x` the system follows the link `/var/run`
+first and then goes up from wherever it leads. The plugin then follows every link in the path, as the
+system will, and refuses the folder if either the path as written or the folder it leads to is `/`,
+or is one of these or inside one:
 
 - `/proc`, `/sys`, `/dev`, `/etc` and `/run`: process memory and environment, devices, the system's
   configuration and mounted secrets;
@@ -691,18 +695,23 @@ that is `/`, or that is one of these or inside one:
   the harnesses keep their credentials and transcripts;
 - `<home>/instances`, the core's own folder. `instances/<id>/secrets/master.key` decrypts every secret
   the core stores, and the folder also holds the database, stored attachments, agents' workspaces and
-  every company's project folders. The one exception is the company's own project folders,
-  `<home>/instances/<id>/projects/<companyId>/…`, where the core puts a project's managed folder.
-  Another company's are refused (ids compared without regard to case).
+  every project's managed folders. The one exception is the project's own folder,
+  `<home>/instances/<id>/projects/<companyId>/<projectId>/…`, where the core puts that project's
+  managed checkouts and their worktrees. Every other project's is refused, in this company or another
+  (ids compared without regard to case). So in a need-to-know company, a restricted person who may
+  edit a project they can see cannot reach the managed folder of a project hidden from them by
+  pointing their project's folder at it.
 
-The check follows links, so a link to any of these is refused too. The Files tab and the assistant
-connections' files tools answer `forbidden` without naming the folder, and `kyoube doctor` warns for each
-project configured that way.
+The folder the plugin then opens is the one the links led to, so what was checked is what is opened.
+The Files tab and the assistant connections' files tools answer `forbidden` without naming the
+folder, and `kyoube doctor` warns for each project configured that way.
 
 What this does not cover: any other folder the server's user can read is still opened if someone who
 may edit the project sets its folder there (for example, another application's data mounted into the
 container). So who may edit projects matters, and `readRoles` should be no wider than the people
-trusted with whatever a project's folder can reach. Agents that run in a project's folder are not
+trusted with whatever a project's folder can reach. The check is made on each action against the
+folder as it is at that moment; a link put in place of one of the folder's parents in the instant
+between the check and the action is not caught. Agents that run in a project's folder are not
 confined by this rule at all: it protects people browsing, not the agent runtime (see
 [Trust zones](#trust-zones)).
 

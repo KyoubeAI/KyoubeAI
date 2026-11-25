@@ -10,7 +10,7 @@ import { PLUGIN_ID, PLUGIN_VERSION } from "./constants.js";
 import { joinRelative, normalizeRelativePath, validateEntryName } from "./paths.js";
 import { resolveSettings, type FilesSettings } from "./settings.js";
 import { projectVisibleFor } from "./visibility.js";
-import { readKyoubeHome, refusedWorkspaceRoot } from "./workspace-roots.js";
+import { judgeWorkspaceRoot, readKyoubeHome } from "./workspace-roots.js";
 
 export interface FilesPluginDeps {
   now?: () => number;
@@ -138,11 +138,13 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
        * The checks behind both the Files tab and the assistant connections,
        * for a person already known to be a signed-in user of `companyId`.
        * Any non-viewer member or agent of the company may set a project's
-       * local folder in the core, so a folder that would open the server's own
-       * files or another company's (`refusedWorkspaceRoot`) is refused here,
-       * before it is touched, without naming it. The project is in `companyId`
-       * (`getPrimaryWorkspace` answers only then), so that is the company whose
-       * managed folders under the core's instance folder may be opened.
+       * local folder in the core, so the folder is judged as the disk resolves
+       * it (`judgeWorkspaceRoot`): one that is not a plain absolute path, or
+       * would open the server's own files or another project's, is refused
+       * without naming it, and the service is opened on the resolved folder,
+       * so what was judged is what is opened. The project is in `companyId`
+       * (`getPrimaryWorkspace` answers only then); only its own managed folders
+       * under the core's instance folder may be opened.
        */
       async function authorizePerson(person: { companyId: string; userId: string }, projectId: string, folderId: string | null, need: "read" | "write"): Promise<Authorized> {
         const { companyId, userId } = person;
@@ -154,9 +156,9 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
         const workspaces = await resolveWorkspaces(ctx.projects, projectId, companyId);
         const workspace = folderId ? workspaces.find((item) => item.id === folderId) : workspaces[0];
         if (!workspace) throw new FilesError("not_found", folderId ? "no such workspace in this project" : "this project has no folder");
-        const refused = await refusedWorkspaceRoot(workspace.path, await kyoubeHome(), companyId);
-        if (refused) throw new FilesError("forbidden", `this project's folder is ${refused}, which project files never open; set the project's folder to one of its own`);
-        const files = createFiles(workspace.path, { maxReadBytes: settings.maxDownloadMb * MB, maxWriteBytes: settings.maxUploadMb * MB });
+        const judged = await judgeWorkspaceRoot(workspace.path, await kyoubeHome(), companyId, projectId);
+        if ("refused" in judged) throw new FilesError("forbidden", `this project's folder is ${judged.refused}, which project files never open; set the project's folder to one of its own`);
+        const files = createFiles(judged.root, { maxReadBytes: settings.maxDownloadMb * MB, maxWriteBytes: settings.maxUploadMb * MB });
         return { companyId, userId, role, settings, projectId, workspace, files };
       }
 

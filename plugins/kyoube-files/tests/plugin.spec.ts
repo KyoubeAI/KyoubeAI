@@ -7,6 +7,7 @@ import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFile
 import type { Project } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import manifest, { PLUGIN_VERSION } from "../src/manifest.js";
+import { WorkspaceFiles } from "../src/fs-service.js";
 import { createFilesPlugin, resolveWorkspaces } from "../src/plugin.js";
 
 const COMPANY = "11111111-1111-4111-8111-111111111111";
@@ -396,10 +397,15 @@ describe("workspace folders the plugin will not open", () => {
       projects: [project(PROJECT, COMPANY, "Smoke")],
       projectWorkspaces: [{ id: "ws-1", projectId: PROJECT, name: "Smoke", path: folder, repoUrl: null, repoRef: null, defaultRef: null, isPrimary: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" }],
     });
-    const plugin = createFilesPlugin({ policyReader: createPolicyReader({ dir: policyDir, checkMs: 0 }), kyoubeHome: async () => home });
+    const opened: string[] = [];
+    const plugin = createFilesPlugin({
+      policyReader: createPolicyReader({ dir: policyDir, checkMs: 0 }),
+      kyoubeHome: async () => home,
+      createFiles: (root, opts) => { opened.push(root); return new WorkspaceFiles(root, opts); },
+    });
     await plugin.definition.setup(harness.ctx);
     const act = <T,>(key: string, params: Record<string, unknown>) => harness.performAction<T>(key, { projectId: PROJECT, ...params }, { actor: ADMIN, companyId: COMPANY });
-    return { act, plugin };
+    return { act, plugin, opened };
   }
 
   it("refuses /, the Kyoube home, a folder above it, <home>/kyoube and a dot-folder of the home, as written or through a link", async () => {
@@ -451,7 +457,7 @@ describe("workspace folders the plugin will not open", () => {
     ];
     for (const folder of refused) {
       const { act } = await withFolder(folder);
-      await expect(act("files.list", { path: "" }), folder).rejects.toThrow("forbidden: this project's folder is the core's own folder, outside this company's project folders");
+      await expect(act("files.list", { path: "" }), folder).rejects.toThrow("forbidden: this project's folder is the core's own folder, outside this project's own folders");
       await expect(act("files.read", { path: "master.key" }), folder).rejects.toThrow("forbidden: ");
       await expect(act("files.write", { path: "planted.txt", content: "x" }), folder).rejects.toThrow("forbidden: ");
     }
@@ -460,6 +466,52 @@ describe("workspace folders the plugin will not open", () => {
     // (Company ids in another case are in the shared case table; this company's id has no letters.)
     const { act } = await withFolder(own);
     expect(await act("files.read", { path: "notes.md" })).toMatchObject({ content: "ours" });
+  });
+
+  it("refuses a folder spelled as a link followed by .., which the disk resolves into the secrets folder, and lists nothing", async () => {
+    const secrets = path.join(home, "instances", "default", "secrets");
+    await mkdir(secrets, { recursive: true });
+    await writeFile(path.join(secrets, "master.key"), "the key to every secret");
+    // As in the image, where /var/run is a link to /run: <base>/var/run/.. is <base> on disk.
+    await mkdir(path.join(base, "run"));
+    await mkdir(path.join(base, "var"));
+    await symlink("../run", path.join(base, "var", "run"));
+    const folder = `${base}/var/run/../home/instances/default/secrets`;
+    const { act, opened } = await withFolder(folder);
+    await expect(act("files.list", { path: "" })).rejects.toThrow("forbidden: this project's folder is not a plain absolute path");
+    await expect(act("files.read", { path: "master.key" })).rejects.toThrow("forbidden: ");
+    expect(opened).toEqual([]);
+  });
+
+  it("opens this project's own managed folders, and refuses another project's in the same company", async () => {
+    const projects = path.join(home, "instances", "default", "projects", COMPANY);
+    const otherProject = "44444444-4444-4444-8444-444444444444";
+    const allowed = [
+      path.join(projects, PROJECT, "_default"),
+      path.join(projects, PROJECT, "some-repo"),
+      path.join(projects, PROJECT, "some-repo", ".paperclip", "worktrees", "x"),
+    ];
+    for (const folder of allowed) {
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "notes.md"), folder);
+      const { act } = await withFolder(folder);
+      expect(await act("files.read", { path: "notes.md" }), folder).toMatchObject({ content: folder });
+    }
+    const theirs = path.join(projects, otherProject, "_default");
+    await mkdir(theirs, { recursive: true });
+    await writeFile(path.join(theirs, "hidden.md"), "a project the caller may not see");
+    const { act } = await withFolder(theirs);
+    await expect(act("files.read", { path: "hidden.md" })).rejects.toThrow("forbidden: this project's folder is the core's own folder, outside this project's own folders");
+  });
+
+  it("opens the folder a link leads to, so what was checked is what is listed", async () => {
+    const work = path.join(base, "work");
+    await mkdir(work);
+    await writeFile(path.join(work, "real.txt"), "r");
+    await symlink(work, path.join(base, "work-link"));
+    const { act, opened } = await withFolder(path.join(base, "work-link"));
+    expect(await act("files.list", { path: "" })).toMatchObject({ exists: true, entries: [expect.objectContaining({ name: "real.txt" })] });
+    expect(opened).toEqual([work]);
   });
 
   it("refuses the server's system folders", async () => {

@@ -143,16 +143,28 @@ export async function pushTestEndpointCheck(home: string, env: NodeJS.ProcessEnv
   return { name: "push test endpoint", ok: true, warn: true, detail: `${file} exists, so notifications may also go to a test receiver; delete it unless this is the smoke test` };
 }
 
+/** `p` without one trailing slash; `/` stays `/`. */
+function withoutTrailingSlash(p: string): string {
+  return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
+}
+
+function sameId(segment: string | undefined, id: string): boolean {
+  return id !== "" && segment !== undefined && segment.toLowerCase() === id.toLowerCase();
+}
+
 /**
- * Whether the Files plugin refuses `folder` as a project's folder in `companyId`: `/`; `/proc`,
- * `/sys`, `/dev`, `/etc`, `/run`; the home or a folder above it; `<home>/kyoube`; a hidden folder
- * directly under the home; `<home>/instances` except `<home>/instances/<id>/projects/<companyId>/…`
- * (ids compared without regard to case), each with what is inside it.
+ * Whether the Files plugin refuses `folder` as the folder of project `projectId` in `companyId`:
+ * a path that is not plain (absolute, no `.`/`..` or empty segment but one trailing slash); `/`;
+ * `/proc`, `/sys`, `/dev`, `/etc`, `/run`; the home or a folder above it; `<home>/kyoube`; a hidden
+ * folder directly under the home; `<home>/instances` except
+ * `<home>/instances/<id>/projects/<companyId>/<projectId>/…` (ids compared without regard to case),
+ * each with what is inside it.
  * A copy of `refusedRootReason` in plugins/kyoube-files/src/workspace-roots.ts; both are held to
  * plugins/kyoube-files/tests/fixtures/workspace-root-cases.json.
  */
-export function refusedProjectFolder(folder: string, home: string, companyId: string): boolean {
-  const target = path.posix.resolve(folder);
+export function refusedProjectFolder(folder: string, home: string, companyId: string, projectId: string): boolean {
+  if (!path.posix.isAbsolute(folder) || withoutTrailingSlash(path.posix.normalize(folder)) !== withoutTrailingSlash(folder)) return true;
+  const target = withoutTrailingSlash(folder);
   const base = path.posix.resolve(home);
   if (target === "/" || ["/proc", "/sys", "/dev", "/etc", "/run"].some((system) => target === system || target.startsWith(`${system}/`))) return true;
   if (target === base || base.startsWith(`${target}/`)) return true;
@@ -162,12 +174,11 @@ export function refusedProjectFolder(folder: string, home: string, companyId: st
   const first = segments[0]!;
   if (first === "kyoube" || first.startsWith(".")) return true;
   if (first !== "instances") return false;
-  return !(segments.length >= 4 && segments[2] === "projects" && companyId !== "" && segments[3]!.toLowerCase() === companyId.toLowerCase());
+  return !(segments.length >= 5 && segments[2] === "projects" && sameId(segments[3], companyId) && sameId(segments[4], projectId));
 }
 
-/** `p` with the links in the part of it that exists followed, as the plugin resolves a folder. */
-async function resolvedAsFarAsExists(p: string): Promise<string> {
-  const absolute = path.posix.resolve(p);
+/** A plain absolute path with the links in the part of it that exists followed, as the plugin resolves a folder; never collapses `..` as text. */
+async function resolvedAsFarAsExists(absolute: string): Promise<string> {
   const rest: string[] = [];
   for (let head = absolute; ; head = path.posix.dirname(head)) {
     try {
@@ -179,11 +190,12 @@ async function resolvedAsFarAsExists(p: string): Promise<string> {
   }
 }
 
-/** `refusedProjectFolder` for the folder and the home as written and with links followed, as the plugin checks them. */
-export async function refusedProjectFolderOnDisk(folder: string, home: string, companyId: string): Promise<boolean> {
-  const folders = [folder, await resolvedAsFarAsExists(folder)];
-  const homes = [home, await resolvedAsFarAsExists(home)];
-  return folders.some((candidate) => homes.some((base) => refusedProjectFolder(candidate, base, companyId)));
+/** `refusedProjectFolder` for the folder as written and as the disk resolves it, against the home as written and resolved, as the plugin judges it. */
+export async function refusedProjectFolderOnDisk(folder: string, home: string, companyId: string, projectId: string): Promise<boolean> {
+  if (refusedProjectFolder(folder, home, companyId, projectId)) return true;
+  const folders = [folder, await resolvedAsFarAsExists(withoutTrailingSlash(folder))];
+  const homes = [home, await resolvedAsFarAsExists(path.posix.resolve(home))];
+  return folders.some((candidate) => homes.some((base) => refusedProjectFolder(candidate, base, companyId, projectId)));
 }
 
 /** WARN for the project folders the Files tab refuses (`refused`, out of `total` configured). */
@@ -192,7 +204,7 @@ export function projectFoldersCheck(total: number, refused: Array<ProjectFolder 
   if (refused.length === 0) return { name, ok: true, detail: `${total} configured, none on KyoubeAI's own or the system's folders` };
   const named = refused.slice(0, 3).map((folder) => `${folder.company} / ${folder.projectName} (${folder.cwd})`).join(", ");
   const more = refused.length > 3 ? ` and ${refused.length - 3} more` : "";
-  return { name, ok: true, warn: true, detail: `${named}${more}: a system folder, the KyoubeAI home or above it, its kyoube or a hidden folder, or the core's instance folder outside the company's own project folders; the Files tab will not open them — give each project a folder of its own` };
+  return { name, ok: true, warn: true, detail: `${named}${more}: not a plain absolute path, a system folder, the KyoubeAI home or above it, its kyoube or a hidden folder, or the core's instance folder outside the project's own folders; the Files tab will not open them — give each project a folder of its own` };
 }
 
 export async function projectFoldersDoctorCheck(home: string, client: Pick<CoreClient, "listCompanies" | "listProjectFolders">): Promise<Check> {
@@ -202,7 +214,7 @@ export async function projectFoldersDoctorCheck(home: string, client: Pick<CoreC
     for (const company of await client.listCompanies()) {
       for (const folder of await client.listProjectFolders(company.id)) {
         total += 1;
-        if (await refusedProjectFolderOnDisk(folder.cwd, home, company.id)) refused.push({ ...folder, company: company.name });
+        if (await refusedProjectFolderOnDisk(folder.cwd, home, company.id, folder.projectId)) refused.push({ ...folder, company: company.name });
       }
     }
     return projectFoldersCheck(total, refused);

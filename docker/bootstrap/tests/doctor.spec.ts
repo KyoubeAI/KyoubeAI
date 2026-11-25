@@ -406,30 +406,38 @@ describe("licenceCheck", () => {
 });
 
 /** The case table the Files plugin's rule (plugins/kyoube-files/src/workspace-roots.ts) is held to: doctor's copy must agree with it. */
-interface RootCase { path: string; companyId: string; home: string; refused: boolean; why: string }
+interface RootCase { path: string; companyId: string; projectId: string; home: string; refused: boolean; why: string }
 const rootCases = JSON.parse(readFileSync(new URL("../../../plugins/kyoube-files/tests/fixtures/workspace-root-cases.json", import.meta.url), "utf8")) as RootCase[];
 
 describe("refusedProjectFolder", () => {
-  it.each(rootCases)("$path for company '$companyId' in $home: refused=$refused ($why)", (rootCase) => {
-    expect(refusedProjectFolder(rootCase.path, rootCase.home, rootCase.companyId)).toBe(rootCase.refused);
+  it.each(rootCases)("'$path' for project '$projectId' of company '$companyId' in $home: refused=$refused ($why)", (rootCase) => {
+    expect(refusedProjectFolder(rootCase.path, rootCase.home, rootCase.companyId, rootCase.projectId)).toBe(rootCase.refused);
   });
 
-  it("follows links, as the plugin does", async () => {
+  it("follows links, as the plugin does, and refuses a link followed by ..", async () => {
     const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "kyoube-doctor-roots-")));
     try {
       const company = "6f1c0a2e-5b7d-4c3e-9a1f-2b3c4d5e6f70";
+      const project = "8a7b6c5d-4e3f-4a2b-9c1d-0e1f2a3b4c5d";
       const home = path.join(base, "home");
+      const projects = path.join(home, "instances", "default", "projects", company);
       await mkdir(path.join(home, "instances", "default", "secrets"), { recursive: true });
-      await mkdir(path.join(home, "instances", "default", "projects", company), { recursive: true });
+      await mkdir(path.join(projects, project, "_default"), { recursive: true });
       await mkdir(path.join(base, "srv"), { recursive: true });
+      await mkdir(path.join(base, "run"), { recursive: true });
+      await mkdir(path.join(base, "var"), { recursive: true });
+      // As in the image, where /var/run is a link to /run.
+      await symlink("../run", path.join(base, "var", "run"));
       await symlink(path.join(home, "instances", "default", "secrets"), path.join(base, "srv", "keys"));
-      await symlink(path.join(home, "instances", "default", "secrets"), path.join(home, "instances", "default", "projects", company, "p2"));
+      await symlink(path.join(home, "instances", "default", "secrets"), path.join(projects, project, "_default", "keys"));
       await symlink(home, path.join(base, "home-link"));
-      expect(await refusedProjectFolderOnDisk(path.join(base, "srv", "keys"), home, company)).toBe(true);
-      expect(await refusedProjectFolderOnDisk(path.join(home, "instances", "default", "projects", company, "p2"), home, company)).toBe(true);
-      expect(await refusedProjectFolderOnDisk(path.join(base, "home-link", ".claude"), home, company)).toBe(true);
-      expect(await refusedProjectFolderOnDisk(path.join(home, "instances", "default", "projects", company, "p1", "_default"), home, company)).toBe(false);
-      expect(await refusedProjectFolderOnDisk(path.join(base, "srv"), home, company)).toBe(false);
+      expect(await realpath(`${base}/var/run/../home/instances/default/secrets`)).toBe(path.join(home, "instances", "default", "secrets"));
+      expect(await refusedProjectFolderOnDisk(`${base}/var/run/../home/instances/default/secrets`, home, company, project)).toBe(true);
+      expect(await refusedProjectFolderOnDisk(path.join(base, "srv", "keys"), home, company, project)).toBe(true);
+      expect(await refusedProjectFolderOnDisk(path.join(projects, project, "_default", "keys"), home, company, project)).toBe(true);
+      expect(await refusedProjectFolderOnDisk(path.join(base, "home-link", ".claude"), home, company, project)).toBe(true);
+      expect(await refusedProjectFolderOnDisk(path.join(projects, project, "_default"), home, company, project)).toBe(false);
+      expect(await refusedProjectFolderOnDisk(path.join(base, "srv"), home, company, project)).toBe(false);
     } finally {
       await rm(base, { recursive: true, force: true });
     }
@@ -462,15 +470,16 @@ describe("projectFoldersCheck", () => {
 describe("projectFoldersDoctorCheck", () => {
   const own = (company: string) => `/kyoubeai/instances/default/projects/${company}/p1/_default`;
 
-  it("reads every company's project folders from the core and judges each for its own company", async () => {
+  it("reads every company's project folders from the core and judges each for its own project", async () => {
     const client = {
       listCompanies: async () => [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }],
       listProjectFolders: async (companyId: string) => companyId === "c1"
-        ? [{ projectId: "p1", projectName: "Site", workspaceName: "main", cwd: own("c1") }]
+        ? [{ projectId: "p1", projectName: "Site", workspaceName: "main", cwd: own("c1") }, { projectId: "p2", projectName: "Blog", workspaceName: "main", cwd: own("c1") }]
         : [{ projectId: "p9", projectName: "Ops", workspaceName: "main", cwd: own("c1") }, { projectId: "p8", projectName: "Notes", workspaceName: "main", cwd: "/kyoubeai/.hermes" }],
     };
     const check = await projectFoldersDoctorCheck("/kyoubeai", client);
     expect(check).toMatchObject({ name: "project folders", warn: true });
+    expect(check.detail).toContain(`Acme / Blog (${own("c1")})`);
     expect(check.detail).toContain(`Beta / Ops (${own("c1")})`);
     expect(check.detail).toContain("Beta / Notes (/kyoubeai/.hermes)");
     expect(check.detail).not.toContain("Acme / Site");
