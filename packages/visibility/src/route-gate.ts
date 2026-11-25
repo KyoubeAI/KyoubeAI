@@ -202,6 +202,12 @@ export interface GateRequest {
   /** `companyIds`: the person's companies, as the core's auth middleware sets them (environment_lease_list). */
   actor?: { type?: string; companyIds?: unknown } | null;
   method?: string;
+  /**
+   * The path under the entry's mount path, as Express sets `req.path` in a `use`: "/" at the mount path
+   * itself (a trailing slash included). Read only for a decision queue's items, whose POST takes its
+   * source in the body; a request without one is read as one at the mount path.
+   */
+  path?: string;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   /** The JSON body, which the core parses before its API router (app.js jsonBodyParser). */
@@ -559,8 +565,12 @@ async function decisionAsks(deps: RouteGateDeps, ref: string, inCompany: string 
 export function refOf(kind: GateKind, req: GateRequest): string | null {
   if (kind === "company" || kind === "company_write") return text(req.params?.kyoubeCompanyId);
   const inPath = text(req.params?.kyoubeRef);
-  // Only POST …/decision-queues/:key/items names its source in the body.
+  // Only POST …/decision-queues/:key/items itself names its source in the body (routes/decision-queues.js:83).
+  // Under it the core serves DELETE …/items/:sourceKind/:sourceId alone, so any other POST there gets the
+  // core's "API route not found" whatever the body names: reading the body would answer a hidden decision
+  // the gate's 404 instead.
   if (inPath !== null || kind !== "decision_source" || String(req.method ?? "").toUpperCase() !== "POST") return inPath;
+  if ((req.path ?? "/") !== "/") return null;
   const body = req.body !== null && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
   return text(body.sourceId);
 }

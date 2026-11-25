@@ -1485,8 +1485,21 @@ describe("routeGate on one decision", () => {
     /** A request under a decision-queue route naming a source in the path (or, with `inBody`, in the body). */
     const sourceReq = (kind: string, ref: string, method: string, inBody = false, companyId = C) =>
       inBody
-        ? { method, params: { kyoubeCompanyId: companyId, kyoubeQueueKey: "prs" }, body: { sourceKind: kind, sourceId: ref } }
-        : { method, params: { kyoubeCompanyId: companyId, kyoubeSourceKind: kind, kyoubeRef: ref } };
+        ? { method, path: "/", params: { kyoubeCompanyId: companyId, kyoubeQueueKey: "prs" }, body: { sourceKind: kind, sourceId: ref } }
+        : { method, path: "/", params: { kyoubeCompanyId: companyId, kyoubeSourceKind: kind, kyoubeRef: ref } };
+
+    it("reads a source from the body only on a POST to a queue's items themselves: a POST to a path under them passes on, unlooked-at", async () => {
+      // POST …/decision-queues/:key/items is the only route that takes its source in the body; under it the
+      // core serves DELETE …/items/:sourceKind/:sourceId and nothing else, so it answers any other POST its
+      // own "API route not found", whatever the body names.
+      for (const [path, judged] of [["/", true], ["/x", false], ["/decision/" + DECISION, false], ["/x/y/z", false]] as Array<[string, boolean]>) {
+        const { res, next, sent } = exchange();
+        const lookedUp: string[] = [];
+        const gate = routeGate({ decide: async (input) => hiding([TARGET])(input) as never, findIssues: async (ref) => tasks.filter(({ id }) => id === ref), findProjects: async () => [], findDecision: async (id) => { lookedUp.push(id); return id === DECISION ? about(VISIBLE, [TARGET]) : null; } });
+        await gate("decision_source" as never, { actor: person, ...sourceReq("decision", DECISION, "POST", true), path } as never, res, next);
+        expect([sent, next.mock.calls.length, lookedUp.length], path).toEqual(judged ? [SOURCE_NOT_FOUND, 0, 1] : [[], 1, 0]);
+      }
+    });
 
     it("refuses a restricted person every triage, retention and queue-item request for a decision aimed at a hidden task, on every method, with the core's own not-found", async () => {
       for (const [method, inBody] of [["GET", false], ["PUT", false], ["PATCH", false], ["POST", false], ["DELETE", false], ["POST", true]] as Array<[string, boolean]>) {

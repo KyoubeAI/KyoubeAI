@@ -57,21 +57,23 @@ export function gateMatch(gatePath: string, routePath: string): { aligned: boole
 }
 
 /**
- * Whether the gate reads, on a request of this method under this gate path, the ref its kind judges
- * (route-gate.ts `refOf`): the request gets the path's parameters, and a body naming a source, as a
- * POST to a decision queue's items does. Where the gate reads none it passes the request on unjudged,
- * so the entry covers the route without judging it.
+ * Whether the gate reads, on a request of this method under this gate path to this route, the ref its
+ * kind judges (route-gate.ts `refOf`): the request gets the path's parameters, the rest of the route's
+ * path under the gate's (Express `req.path` in a `use`, "/" for the gate path itself), and a body
+ * naming a source, as a POST to a decision queue's items does. Where the gate reads none it passes the
+ * request on unjudged, so the entry covers the route without judging it.
  */
-export function readsRef(kind: GateKind, gatePath: string, method: string): boolean {
+export function readsRef(kind: GateKind, gatePath: string, method: string, routePath: string = gatePath): boolean {
   const params = Object.fromEntries(gatePath.split("/").filter((segment) => segment.startsWith(":")).map((segment) => [segment.slice(1), "x"]));
-  return refOf(kind, { method, params, body: { sourceId: "x" } } as never) !== null;
+  const under = "/" + routePath.split("/").filter(Boolean).slice(gatePath.split("/").filter(Boolean).length).join("/");
+  return refOf(kind, { method, params, path: under, body: { sourceId: "x" } } as never) !== null;
 }
 
 /** The ROUTE_GATE_PATHS entries that judge every request this route answers, as `kind path`. */
 function gateEntriesFor(route: CoreRoute): string[] {
   if (route.mount !== "api") return [];
   return (ROUTE_GATE_PATHS as [GateKind, string][])
-    .filter(([kind, gatePath]) => gateMatch(gatePath, route.path)?.aligned === true && judgesMethod(kind, route.method) && readsRef(kind, gatePath, route.method))
+    .filter(([kind, gatePath]) => gateMatch(gatePath, route.path)?.aligned === true && judgesMethod(kind, route.method) && readsRef(kind, gatePath, route.method, route.path))
     .map(([kind, gatePath]) => `${kind} ${gatePath}`);
 }
 
@@ -211,9 +213,13 @@ describe("readsRef", () => {
     expect(readsRef("decision_source", "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items", "POST")).toBe(true);
   });
 
-  it("is false where the gate reads no ref and passes the request on: a queue's list of items", () => {
-    expect(readsRef("decision_source", "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items", "GET")).toBe(false);
+  it("is false where the gate reads no ref and passes the request on: a queue's list of items, and a POST under the queue's items other than to the items themselves", () => {
+    const items = "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items";
+    expect(readsRef("decision_source", items, "GET")).toBe(false);
     expect(readsRef("issue", "/issues", "GET")).toBe(false);
+    expect(readsRef("decision_source", items, "POST", "/companies/:companyId/decision-queues/:key/items/x")).toBe(false);
+    expect(readsRef("decision_source", items, "POST", "/companies/:companyId/decision-queues/:key/items/:sourceKind/:sourceId")).toBe(false);
+    expect(readsRef("decision_source", items, "POST", "/companies/:companyId/decision-queues/:key/items")).toBe(true);
   });
 });
 
