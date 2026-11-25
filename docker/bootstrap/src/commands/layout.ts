@@ -88,13 +88,11 @@ export async function runLayout(
     deps.log("kyoube: layout: off (KYOUBE_CLASSIC_LAYOUT=off); people keep the layout the core gives them");
     return 0;
   }
-  const recordFile = resolveRecordPath(await deps.dir());
-
   if (flags.watch === true) {
     let lastError: string | null = null;
     for (let pass = 1; deps.maxPasses === undefined || pass <= deps.maxPasses; pass += 1) {
       try {
-        const result = await layoutPass(deps.openDb(), recordFile, deps.now());
+        const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now());
         if (result.status === "done" && result.changed > 0) deps.log(changedLine(result.changed));
         lastError = null;
       } catch (error) {
@@ -109,7 +107,7 @@ export async function runLayout(
   }
 
   try {
-    const result = await layoutPass(deps.openDb(), recordFile, deps.now());
+    const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now());
     if (result.status === "waiting") deps.log("kyoube: layout: the core's database is not set up yet; nothing done");
     else if (result.changed > 0) deps.log(changedLine(result.changed));
     return 0;

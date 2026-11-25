@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { classicLayoutEnabled, layoutPass, runLayout, type LayoutDeps } from "../src/commands/layout.js";
 import { LAYOUT_LOCK_KEY, LIST_USER_IDS_SQL, openLayoutDb, READY_SQL, SET_CLASSIC_SQL, type LayoutDb, type LayoutTx } from "../src/layout/core-db.js";
-import { resolveRecordPath } from "../src/layout/record.js";
+import { readRecord, resolveRecordPath, writeRecord } from "../src/layout/record.js";
 
 const NOW = new Date("2026-11-26T10:00:00Z");
 
@@ -155,6 +155,36 @@ describe("layoutPass", () => {
   });
 });
 
+describe("the record file", () => {
+  it("is synced to disk before the rename, and its directory after it", async () => {
+    const calls: string[] = [];
+    const real = await import("node:fs/promises");
+    const fsOps = {
+      mkdir: real.mkdir,
+      open: async (target: string, flags: string, mode?: number) => {
+        const handle = await real.open(target, flags, mode);
+        return {
+          writeFile: (data: string) => handle.writeFile(data),
+          sync: async () => { calls.push(target.endsWith(".tmp") ? "sync file" : "sync dir"); await handle.sync(); },
+          close: () => handle.close(),
+        };
+      },
+      rename: async (from: string, to: string) => { calls.push("rename"); await real.rename(from, to); },
+    };
+    await writeRecord(file, { version: 1, handled: { a: "t" } }, fsOps);
+    expect(calls).toEqual(["sync file", "rename", "sync dir"]);
+    expect(JSON.parse(await readFile(file, "utf8")).handled).toEqual({ a: "t" });
+  });
+
+  it("refuses an empty file with the way out, instead of guessing", async () => {
+    await writeFile(file, "");
+    await expect(readRecord(file)).rejects.toThrow(/is empty.*restore it from a backup.*delete it/s);
+    const core = new FakeCore(["a"]);
+    await expect(layoutPass(core, file, NOW)).rejects.toThrow("is empty");
+    expect(core.writes).toEqual([]);
+  });
+});
+
 describe("kyoube layout", () => {
   function deps(db: LayoutDb, extra: Partial<LayoutDeps> = {}): Partial<LayoutDeps> {
     return { dir: async () => dir, openDb: () => db, now: () => NOW, log: (line) => lines.push(line), sleep: async () => {}, ...extra };
@@ -228,6 +258,17 @@ describe("kyoube layout", () => {
     core.ready = true;
     core.failSetClassic = true;
     expect(await runLayout({ once: true }, {}, deps(core))).toBe(1);
+  });
+
+  it("keeps going when the config cannot be read on the first pass, and does its work on the second", async () => {
+    const core = new FakeCore(["a"]);
+    let reads = 0;
+    const dirFn = async () => { reads += 1; if (reads === 1) throw new Error("config.json missing"); return dir; };
+    expect(await runLayout({ watch: true }, {}, deps(core, { dir: dirFn, maxPasses: 3 }))).toBe(0);
+    expect(lines).toEqual([
+      "kyoube: layout: could not put new people on the Classic layout: config.json missing",
+      "kyoube: layout: put 1 person on the Classic layout (their own choice stands from now on)",
+    ]);
   });
 
   it("needs a flag", async () => {

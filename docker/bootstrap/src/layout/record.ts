@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 /**
@@ -27,6 +27,10 @@ export async function readRecord(file: string): Promise<LayoutRecord> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, handled: {} };
     throw error;
   }
+  if (raw.trim() === "") {
+    // What a power loss between a rename and the disk can leave. Never read it as "nobody handled yet".
+    throw new Error(`${file} is empty; restore it from a backup, or delete it to let the next pass move everyone not on Classic once`);
+  }
   let parsed: Partial<LayoutRecord> | null;
   try {
     parsed = JSON.parse(raw) as Partial<LayoutRecord> | null;
@@ -39,10 +43,43 @@ export async function readRecord(file: string): Promise<LayoutRecord> {
   return { version: 1, handled: { ...parsed.handled } };
 }
 
-/** Written to a temporary file and renamed, so a crash never leaves half a file. */
-export async function writeRecord(file: string, record: LayoutRecord): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true });
+interface FileHandleLike { writeFile(data: string): Promise<void>; sync(): Promise<void>; close(): Promise<void> }
+
+/** The file system calls `writeRecord` makes; a seam for tests. */
+export interface RecordFs {
+  mkdir: (dir: string, options: { recursive: true }) => Promise<unknown>;
+  open: (file: string, flags: string, mode?: number) => Promise<FileHandleLike>;
+  rename: (from: string, to: string) => Promise<void>;
+}
+
+const realFs: RecordFs = { mkdir, open, rename };
+
+/**
+ * Written to a temporary file, synced to disk, renamed into place, and the directory synced, so
+ * neither a crash nor a power loss leaves half a file, an empty one or the old one after a commit
+ * that relied on the new one.
+ */
+export async function writeRecord(file: string, record: LayoutRecord, fs: RecordFs = realFs): Promise<void> {
+  const dir = path.dirname(file);
+  await fs.mkdir(dir, { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, file);
+  try {
+    const handle = await fs.open(temporary, "w", 0o600);
+    try {
+      await handle.writeFile(`${JSON.stringify(record, null, 2)}\n`);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+  const dirHandle = await fs.open(dir, "r");
+  try {
+    await dirHandle.sync();
+  } finally {
+    await dirHandle.close();
+  }
 }
