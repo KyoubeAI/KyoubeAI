@@ -9,7 +9,7 @@ import type { DecisionServiceDeps } from "../../src/decisions/service.js";
 import type { AiColumnHooks } from "../../src/data/ai-hooks.js";
 import { DataError } from "../../src/data/errors.js";
 import { asBackgroundWork } from "../../src/host-scope.js";
-import { createHostScope } from "../host-scope.js";
+import { createHostScope, createScopedHarness } from "../host-scope.js";
 import manifest from "../../src/manifest.js";
 import { actorFromAction, createAppsPlugin, visibilityPolicyDir } from "../../src/plugin.js";
 import { VISIBILITY_DIR as CORE_VISIBILITY_DIR } from "@kyoube/visibility";
@@ -36,7 +36,7 @@ function appsApiRequest(overrides: Partial<PluginApiRequestInput> = {}): PluginA
 }
 
 async function setup(opts: { rulesTokenPath?: string; before?: (harness: ReturnType<typeof createTestHarness>) => void } = {}) {
-  const harness = createTestHarness({ manifest });
+  const harness = createScopedHarness({ manifest });
   opts.before?.(harness);
   harness.seed({
     accessMembers: [{ id: "m1", companyId: COMPANY, principalType: "user", principalId: "admin-1", status: "active", membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }],
@@ -73,7 +73,7 @@ async function setup(opts: { rulesTokenPath?: string; before?: (harness: ReturnT
       return new TaskService(deps);
     },
   });
-  await plugin.definition.setup(harness.ctx);
+  await harness.host.outside(() => plugin.definition.setup(harness.ctx));
   // Setup itself calls the data service (`attach`, for the guardrail and AI columns); the tests
   // count only what the actions and reads they make reach.
   stub.calls.length = 0;
@@ -89,7 +89,7 @@ type ActionHandler = (params: Record<string, unknown>, context: PluginPerformAct
  * `params.companyId` that contradicts the host's scope is only reachable from here.
  */
 async function setupRaw() {
-  const harness = createTestHarness({ manifest });
+  const harness = createScopedHarness({ manifest });
   const handlers = new Map<string, ActionHandler>();
   const stub = createStubService();
   const ctx = { ...harness.ctx, actions: { register: (key: string, handler: ActionHandler) => void handlers.set(key, handler) } };
@@ -101,7 +101,7 @@ async function setupRaw() {
     migrate: async () => [],
     createService: () => stub.service,
   });
-  await plugin.definition.setup(ctx);
+  await harness.host.outside(() => plugin.definition.setup(ctx));
   stub.calls.length = 0;
   const context = (companyId: string | null): PluginPerformActionContext => ({
     actor: { type: "user", userId: "admin-1", agentId: null, runId: null, companyId },
@@ -327,7 +327,7 @@ describe("kyoube.apps plugin wiring", () => {
   });
 
   it("still answers the access read when the skill install fails, and retries on the next read", async () => {
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     harness.seed({ accessMembers: [{ id: "m1", companyId: COMPANY, principalType: "user", principalId: "admin-1", status: "active", membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }] });
     const managed = harness.ctx.skills.managed;
     const warnings: string[] = [];
@@ -340,7 +340,7 @@ describe("kyoube.apps plugin wiring", () => {
       skills: { managed: { ...managed, reconcile: async (key: string, companyId: string) => { if (storeDown) throw new Error("skill store down"); return managed.reconcile(key, companyId); } } },
     };
     const plugin = createAppsPlugin({ loadKyoubeConfig: async () => KYOUBE_CONFIG, migrationsDir: "/nowhere", visibilityDir: VISIBILITY_DIR, createPool: () => ({ query: async () => ({ rows: [] }), end: async () => {} }) as never, migrate: async () => [], createService: () => createStubService().service });
-    await plugin.definition.setup(ctx as never);
+    await harness.host.outside(() => plugin.definition.setup(ctx as never));
     const read = dataHandlers.get("data.access")!;
     expect(await read({ companyId: COMPANY, userId: "admin-1" })).toMatchObject({ level: "write" });
     expect(warnings.some((message) => message.includes("skill"))).toBe(true);
@@ -351,11 +351,11 @@ describe("kyoube.apps plugin wiring", () => {
   });
 
   it("answers a failed skills.install route call with a 5xx and no raw error", async () => {
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     const managed = harness.ctx.skills.managed;
     const ctx = { ...harness.ctx, skills: { managed: { ...managed, reconcile: async () => { throw new Error("pg: connection refused at 10.0.0.9"); } } } };
     const plugin = createAppsPlugin({ loadKyoubeConfig: async () => KYOUBE_CONFIG, migrationsDir: "/nowhere", visibilityDir: VISIBILITY_DIR, createPool: () => ({ query: async () => ({ rows: [] }), end: async () => {} }) as never, migrate: async () => [], createService: () => createStubService().service });
-    await plugin.definition.setup(ctx as never);
+    await harness.host.outside(() => plugin.definition.setup(ctx as never));
     const response = await plugin.definition.onApiRequest?.(apiRequest({ routeKey: "skills.install", method: "POST", path: "/skills/install", body: { companyId: COMPANY } }));
     expect(response?.status).toBe(500);
     expect(JSON.stringify(response?.body)).not.toContain("10.0.0.9");
@@ -585,7 +585,8 @@ describe("kyoube.apps plugin wiring", () => {
       migrate: async () => [],
       createService: () => createStubService().service,
     });
-    await plugin.definition.setup(createTestHarness({ manifest }).ctx);
+    const harness = createScopedHarness({ manifest });
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
     await expect(plugin.definition.onShutdown?.()).rejects.toThrow("pool stuck");
     expect(await plugin.definition.onApiRequest?.(apiRequest())).toMatchObject({ status: 503 });
     expect(await plugin.definition.onHealth?.()).toMatchObject({ status: "degraded" });
@@ -659,7 +660,7 @@ describe("kyoube.apps plugin wiring", () => {
     purgeTrash: (companyId: string) => Promise<{ droppedTables: string[]; droppedColumns: string[] }>,
     aiCells?: { rowIds: string[]; existing: string[]; deleted: unknown[][] },
   ) {
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     const query = async (sql: string, params: unknown[] = []) => {
       if (sql.includes("FROM kyoube_meta.fields")) {
         return { rows: aiCells && params[0] === COMPANY ? [{ field_id: AI_FIELD, table_id: AI_FIELD, table_name: "tickets", field_name: "refund", kind: "boolean", decision: {} }] : [] };
@@ -679,7 +680,7 @@ describe("kyoube.apps plugin wiring", () => {
       migrate: async () => [],
       createService: () => ({ purgeTrash, attach: () => {}, existingRowIds: async () => aiCells?.existing ?? [] }) as unknown as DataService,
     });
-    await plugin.definition.setup(harness.ctx);
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
     return harness;
   }
 
@@ -855,7 +856,7 @@ describe("kyoube.apps group agent access: the agent listing the prune believes",
 
   async function agentAccess(list: (input: ListInput) => Promise<unknown[]>) {
     const statements: Array<{ sql: string; params: unknown[] }> = [];
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     harness.seed({ accessMembers: [{ id: "m1", companyId: COMPANY, principalType: "user", principalId: "admin-1", status: "active", membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }] });
     harness.ctx.agents.list = list as never;
     const plugin = createAppsPlugin({
@@ -866,7 +867,7 @@ describe("kyoube.apps group agent access: the agent listing the prune believes",
       migrate: async () => [],
       createService: () => createStubService().service,
     });
-    await plugin.definition.setup(harness.ctx);
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
     statements.length = 0;
     const response = await plugin.definition.onApiRequest!(apiRequest({ routeKey: "groups.agent_access", method: "POST", path: "/groups/agent-access", body: { companyId: COMPANY } }));
     return { response, agentPrunes: statements.filter((statement) => statement.sql.includes("DELETE FROM kyoube_meta.group_agents")).map((statement) => statement.params[1]) };
@@ -893,7 +894,7 @@ describe("kyoube.apps group agent access: the agent listing the prune believes",
 describe("kyoube.apps visibility policy (docs/groups.md)", () => {
   /** The plugin over a fake pool that answers `query`, with one admin, two projects (one archived) and no apps. */
   async function setupVisibility(query: (sql: string) => Promise<{ rows: unknown[] }>, visibilityDir = VISIBILITY_DIR, config = KYOUBE_CONFIG) {
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     harness.seed({
       accessMembers: [{ id: "m1", companyId: COMPANY, principalType: "user", principalId: "admin-1", status: "active", membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }],
       projects: [
@@ -912,7 +913,7 @@ describe("kyoube.apps visibility policy (docs/groups.md)", () => {
       createAppService: () => ({ list: async () => [] }) as never,
       licence: { unlocked: async () => true },
     });
-    await plugin.definition.setup(harness.ctx);
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
     return harness;
   }
 

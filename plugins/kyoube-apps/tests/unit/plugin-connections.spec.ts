@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import { createScopedHarness } from "../host-scope.js";
 import type { AppServiceDeps } from "../../src/apps/service.js";
 import type { ConnectionServiceDeps } from "../../src/connections/service.js";
 import type { DecisionServiceDeps } from "../../src/decisions/service.js";
@@ -18,7 +18,7 @@ const VISIBILITY_DIR = mkdtempSync(path.join(os.tmpdir(), "kyoube-apps-visibilit
 const REF = { type: "secret_ref", secretId: "22222222-2222-4222-8222-222222222222", version: "latest" };
 
 async function setup() {
-  const harness = createTestHarness({ manifest });
+  const harness = createScopedHarness({ manifest });
   const data = createStubService();
   const invalidated: Array<string | null | undefined> = [];
   let connectionDeps: ConnectionServiceDeps | null = null;
@@ -35,7 +35,7 @@ async function setup() {
     createDecisionService: (deps) => { decisionDeps = deps; return createStubService().service as never; },
     createConnectionService: (deps) => { connectionDeps = deps; return { invalidate: (companyId?: string | null) => { invalidated.push(companyId); } } as never; },
   });
-  await plugin.definition.setup(harness.ctx);
+  await harness.host.outside(() => plugin.definition.setup(harness.ctx));
   return { harness, plugin, data, invalidated, deps: () => connectionDeps!, appDeps: () => appDeps!, decisionDeps: () => decisionDeps! };
 }
 

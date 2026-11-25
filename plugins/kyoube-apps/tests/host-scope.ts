@@ -2,6 +2,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { JsonRpcCallError, PLUGIN_RPC_ERROR_CODES } from "@paperclipai/plugin-sdk";
+import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 
 /** The install id the host names the plugin by in its refusals (never the plugin key). */
 export const PLUGIN_INSTALL_ID = "23fcbe99-8e1c-47e9-94a3-00c936950986";
@@ -37,19 +38,24 @@ export function createHostScope(pluginId = PLUGIN_INSTALL_ID) {
   };
   const MISSING = "the worker referenced a missing, expired, or unknown invocation scope";
 
-  /** Throws as the host does when `method` may not act on `companyId` from the caller's context. */
-  function verdict(method: string, companyId: string): void {
+  /**
+   * Throws as the host does when `method` may not act on `companyId` (null: the call names no
+   * company) from the caller's context. A call that names no company passes the host's gate anywhere,
+   * except `config.get` and `secrets.resolve`, which always need a company scope.
+   */
+  function verdict(method: string, companyId: string | null): void {
     const context = tagged.getStore();
     if (!context) return;
+    if (companyId === null && !NEEDS_COMPANY.has(method)) return;
     if ("outside" in context) {
-      if (stored.has(companyId)) return;
+      if (companyId !== null && stored.has(companyId)) return;
       refuse(method, open.size > 0 ? MISSING : "company context is required");
     }
     const scoped = open.get((context as { id: string }).id);
     if (scoped === undefined) refuse(method, MISSING);
-    if (scoped !== companyId) refuse(method, `requested company "${companyId}" but the current invocation is scoped to company "${scoped}"`);
+    if (companyId !== null && scoped !== companyId) refuse(method, `requested company "${companyId}" but the current invocation is scoped to company "${scoped}"`);
   }
-  function check(method: string, companyId: string): void {
+  function check(method: string, companyId: string | null): void {
     try {
       verdict(method, companyId);
       made.push({ method, companyId, refused: false });
@@ -88,9 +94,9 @@ export function createHostScope(pluginId = PLUGIN_INSTALL_ID) {
       return stored.get(companyId) ?? {};
     },
     /** Wraps any company-scoped host call in the same check. */
-    gate<A extends unknown[], R>(method: string, companyOf: (...args: A) => string, fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+    gate<A extends unknown[], R>(method: string, companyOf: (...args: A) => string | null | undefined, fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
       return async (...args: A) => {
-        check(method, companyOf(...args));
+        check(method, companyOf(...args) || null);
         return fn(...args);
       };
     },
@@ -98,3 +104,59 @@ export function createHostScope(pluginId = PLUGIN_INSTALL_ID) {
 }
 
 export type HostScope = ReturnType<typeof createHostScope>;
+
+const NEEDS_COMPANY = new Set(["config.get", "secrets.resolve"]);
+
+type AnyFn = (...args: any[]) => any;
+/**
+ * The company-scoped host calls the plugin makes: the `ctx` path, the method the worker SDK sends
+ * (`worker-rpc-host.js`, core 2026.1117.0) and the company its params name (`params.companyId`,
+ * which is what the host's gate reads).
+ */
+const COMPANY_SCOPED: Array<[path: string, method: string, companyOf: AnyFn]> = [
+  ["config.get", "config.get", (companyId) => companyId],
+  ["secrets.resolve", "secrets.resolve", (_ref, options) => options?.companyId],
+  ["activity.log", "activity.log", (entry) => entry?.companyId],
+  ["companies.get", "companies.get", (companyId) => companyId],
+  ["agents.list", "agents.list", (input) => input?.companyId],
+  ["agents.get", "agents.get", (_agentId, companyId) => companyId],
+  ["access.members.list", "access.members.list", (input) => input?.companyId],
+  ["projects.list", "projects.list", (input) => input?.companyId],
+  ["skills.managed.reconcile", "skills.managed.reconcile", (_skillKey, companyId) => companyId],
+  ["issues.get", "issues.get", (_issueId, companyId) => companyId],
+  ["issues.create", "issues.create", (input) => input?.companyId],
+  ["issues.update", "issues.update", (_issueId, _patch, companyId) => companyId],
+  ["issues.requestWakeup", "issues.requestWakeup", (_issueId, companyId) => companyId],
+  ["issues.requestConfirmation", "issues.createInteraction", (_issueId, _interaction, companyId) => companyId],
+  ["issues.listInteractions", "issues.listInteractions", (_issueId, companyId) => companyId],
+  ["issues.listComments", "issues.listComments", (_issueId, companyId) => companyId],
+  ["authorization.policies.previewAssignment", "authorization.policies.previewAssignment", (input) => input?.companyId],
+];
+
+/**
+ * The SDK's test harness with the host's invocation-scope gate on the company-scoped calls the
+ * plugin makes (COMPANY_SCOPED). `runJob` runs as the host runs a job, with no invocation; a test
+ * runs `setup` the same way with `harness.host.outside(() => plugin.definition.setup(harness.ctx))`.
+ * There, a call is admitted only if it names a company with stored plugin settings
+ * (`harness.host.store`, none by default) or names no company; `config.get` and `secrets.resolve`
+ * always need one. A test that replaces one of these `ctx` methods keeps the gate in front of it.
+ *
+ * Actions, data reads, API requests and events are not wrapped in an invocation here, so the gate
+ * lets their calls through (tests/host-scope.ts, `verdict`); `harness.host.invoke` models one.
+ */
+export function createScopedHarness(options: Parameters<typeof createTestHarness>[0], host: HostScope = createHostScope()) {
+  const harness = createTestHarness(options);
+  for (const [path, method, companyOf] of COMPANY_SCOPED) {
+    const keys = path.split(".");
+    const name = keys.pop()!;
+    const owner = keys.reduce<Record<string, any>>((node, key) => node[key], harness.ctx as unknown as Record<string, any>);
+    // Each function put here gets its own gate, so a replacement that calls the one it replaced
+    // (gated already) is checked twice rather than calling itself.
+    const wrap = (fn: AnyFn) => host.gate(method, companyOf, async (...args: unknown[]) => fn.apply(owner, args));
+    let gated = wrap(owner[name]);
+    Object.defineProperty(owner, name, { get: () => gated, set: (fn: AnyFn) => { gated = wrap(fn); }, enumerable: true, configurable: true });
+  }
+  const runJob = harness.runJob;
+  harness.runJob = (jobKey, partial) => host.outside(() => runJob(jobKey, partial));
+  return Object.assign(harness, { host });
+}

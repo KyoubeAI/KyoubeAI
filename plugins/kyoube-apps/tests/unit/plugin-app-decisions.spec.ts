@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import { createScopedHarness } from "../host-scope.js";
 import type { AppServiceDeps } from "../../src/apps/service.js";
 import manifest from "../../src/manifest.js";
 import { createAppsPlugin } from "../../src/plugin.js";
@@ -16,7 +16,7 @@ const KYOUBE_CONFIG = { home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes", data
 const VISIBILITY_DIR = mkdtempSync(path.join(os.tmpdir(), "kyoube-apps-visibility-"));
 
 async function setup() {
-  const harness = createTestHarness({ manifest });
+  const harness = createScopedHarness({ manifest });
   harness.seed({ accessMembers: [{ id: "m1", companyId: COMPANY, principalType: "user", principalId: "admin-1", status: "active", membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }] });
   const appsStub = createStubService();
   const decisionStub = createStubService();
@@ -31,7 +31,7 @@ async function setup() {
     createDecisionService: () => decisionStub.service as never,
     createAppService: (deps) => { appDeps = deps; return appsStub.service as never; },
   });
-  await plugin.definition.setup(harness.ctx);
+  await harness.host.outside(() => plugin.definition.setup(harness.ctx));
   return { harness, calls: appsStub.calls, decisionService: decisionStub.service, appDeps: () => appDeps! };
 }
 

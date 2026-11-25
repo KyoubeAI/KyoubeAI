@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import { createScopedHarness } from "../host-scope.js";
 import type { AppServiceDeps } from "../../src/apps/service.js";
 import { DataError } from "../../src/data/errors.js";
 import type { GuardAgentAction } from "../../src/decisions/guardrail.js";
@@ -24,7 +24,7 @@ describe("plugin wiring for the guardrail", () => {
   });
 
   it("hands the same guard to DataService and AppService", async () => {
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     const data = createStubService();
     let appDeps: AppServiceDeps | null = null;
     const plugin = createAppsPlugin({
@@ -37,7 +37,7 @@ describe("plugin wiring for the guardrail", () => {
       createAppService: (deps) => { appDeps = deps; return createStubService().service as never; },
       createDecisionService: () => createStubService().service as never,
     });
-    await plugin.definition.setup(harness.ctx);
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
     const attached = data.calls.filter((call) => call.method === "attach").map((call) => call.args[0] as Record<string, unknown>);
     const guard = attached.find((hooks) => typeof hooks.guardAgentAction === "function")?.guardAgentAction;
     expect(typeof guard).toBe("function");
@@ -45,7 +45,7 @@ describe("plugin wiring for the guardrail", () => {
   });
 
   it("raises the card on the agent's task through ctx.issues, within the declared capabilities", async () => {
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     harness.seed({
       issues: [{ id: "issue-1", companyId: COMPANY, title: "Tidy the CRM", description: null, assigneeAgentId: "agent-1" } as never],
       agents: [{ id: "agent-1", companyId: COMPANY, name: "Builder", status: "idle" } as never],
@@ -72,7 +72,7 @@ describe("plugin wiring for the guardrail", () => {
       createAppService: () => createStubService().service as never,
       createDecisionService: () => decisions as never,
     });
-    await plugin.definition.setup(harness.ctx);
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
     const check = data.calls.map((call) => call.args[0] as { guardAgentAction?: GuardAgentAction }).find((hooks) => hooks?.guardAgentAction)!.guardAgentAction!;
     const held = await check({ companyId: COMPANY, actor: { kind: "agent", id: "agent-1", runId: "run-1" }, operation: "drop_table", table: "t", params: { table: "t" }, guard: { issueId: "issue-1" } }).catch((error: unknown) => error);
     expect(held).toMatchObject({ code: "held" });
@@ -85,7 +85,7 @@ describe("plugin wiring for the guardrail", () => {
   // An agent can call the UI actions too (actorFromAction accepts agents), so the covered ones take
   // the guard ids as well; a person's call, which carries none, reaches the services unchanged.
   it("passes guard ids from the covered UI actions", async () => {
-    const harness = createTestHarness({ manifest });
+    const harness = createScopedHarness({ manifest });
     const stub = createStubService();
     const plugin = createAppsPlugin({
       loadKyoubeConfig: async () => KYOUBE_CONFIG,
@@ -97,7 +97,7 @@ describe("plugin wiring for the guardrail", () => {
       createAppService: () => stub.service as never,
       createDecisionService: () => createStubService().service as never,
     });
-    await plugin.definition.setup(harness.ctx);
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
     stub.calls.length = 0;
     const agent = { actor: { type: "agent" as const, agentId: "agent-1", runId: "run-1" }, companyId: COMPANY };
     const guard = { issueId: "i-1", confirmationId: "card-1" };

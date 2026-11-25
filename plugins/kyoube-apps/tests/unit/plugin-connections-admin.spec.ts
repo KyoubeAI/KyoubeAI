@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import { createScopedHarness } from "../host-scope.js";
 import { AppService } from "../../src/apps/service.js";
 import manifest from "../../src/manifest.js";
 import { createAppsPlugin } from "../../src/plugin.js";
@@ -41,7 +41,7 @@ const pool = {
 
 const agentRow = (id: string, name: string, status: string) => ({ id, companyId: COMPANY, name, status });
 async function setup(level = "read") {
-  const harness = createTestHarness({ manifest });
+  const harness = createScopedHarness({ manifest });
   harness.seed({ accessMembers: [member("admin-1", "admin"), member("member-1", "operator")], agents: [agentRow("agent-1", "Ada", "idle"), agentRow("agent-2", "Bobby", "idle"), agentRow("agent-9", "Zed", "terminated")] as never });
   const service = {
     levelFor: async (_c: string, actor: { kind: string }) => {
@@ -60,7 +60,7 @@ async function setup(level = "read") {
     // The group filter is the real thing's job; here one app is hidden from everyone.
     createAppService: (deps) => new AppService({ ...deps, hiddenApps: async () => new Set(["app-2"]) }),
   });
-  await plugin.definition.setup(harness.ctx);
+  await harness.host.outside(() => plugin.definition.setup(harness.ctx));
   const run = (key: string, params: Record<string, unknown>, actor: typeof ADMIN | typeof MEMBER | typeof AGENT) => harness.performAction(key, params, { actor, companyId: COMPANY });
   return { harness, run };
 }
