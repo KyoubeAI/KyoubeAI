@@ -506,7 +506,8 @@ describe("routeGate on the company-wide reads", () => {
     expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["case", "chat_endpoint", "company", "company_write", "issue", "project", "tool_connection", "tool_run"]);
     expect(Object.keys(GATE_REFUSED).sort()).toEqual(["case", "chat_endpoint", "company", "company_write", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
-    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "findIssues", "findProjects", "runTasks", "toolConnectionCompanies"]);
+    // decisionTargets serves the Inbox filter (attention.ts), not the gate.
+    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findIssues", "findProjects", "runTasks", "toolConnectionCompanies"]);
     // The paths the removed entries named are mounted by nothing.
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /pipeline|case-events/.test(at))).toEqual([]);
   });

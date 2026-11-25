@@ -156,8 +156,9 @@ A match the person may see that is not among those is not found by search, howev
 Hidden matches change what search finds only when one kind has more matches than that: they can push
 a visible match out of reach, and when past 101 work products that match is a work product, its file
 can then show up as an attachment instead. Lists and links still reach what search does not find.
-The Inbox is built from the items whose tasks the person may see: its list, counts, badge and pages
-come from those items alone, and they do not get the items that name no task and are addressed to
+The Inbox is built from the items whose tasks the person may see (for an agent's decision, the task it
+came from and every task it would act on): its list, counts, badge and pages come from those items
+alone, and they do not get the items that name no task and are addressed to
 nobody in particular (approvals, join requests, budget and agent-error alerts), a review the core
 marks stalled, a blocker holding up other tasks, the blocker named on a blocked task's request, or
 the Inbox history page.

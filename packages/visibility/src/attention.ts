@@ -7,6 +7,7 @@
 // dependencies: bundled into decide.mjs.
 
 import { decideEach, type Subject } from "./decide-each.js";
+import { toCanonicalUuid } from "./ids.js";
 
 /** The kinds the core's feed counts, in its order (services/attention.js:18-30, ATTENTION_SOURCE_KINDS). */
 export const ATTENTION_SOURCE_KINDS = [
@@ -49,8 +50,9 @@ function id(value: unknown): string | null {
  * - an interaction (subject `interaction`) is about its task (metadata.issueId); one addressed to
  *   the person still needs that task, and the core gives a person only interactions addressed to them
  *   or to nobody;
- * - a decision (subject `decision`) about its origin task (metadata.originIssueId; a bundle's
- *   decisions share it, services/decisions.js createBundle);
+ * - a decision (subject `decision`, its id a UUID) about its origin task (metadata.originIssueId; a
+ *   bundle's decisions share it, services/decisions.js createBundle) and every task its options act
+ *   on, which the item does not carry: `filterAttentionFeed` adds them from decision_target_issues;
  * - a recovery action (subject `recovery_action`) about the task recovered and the recovery task
  *   (metadata.sourceIssueId, recoveryIssueId);
  * - a failed run (subject `run`) about the task it ran for (metadata.issueId);
@@ -86,7 +88,7 @@ export function attentionTasks(item: unknown): string[] | null {
       about = [metadata.issueId];
       break;
     case "decision":
-      if (subject.kind !== "decision") return null;
+      if (subject.kind !== "decision" || toCanonicalUuid(subject.id) === null) return null;
       about = [metadata.originIssueId];
       break;
     case "recovery_action":
@@ -200,6 +202,12 @@ export interface AttentionInput {
    */
   fetchFeed: () => Promise<unknown>;
   decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }>;
+  /**
+   * Every decision_target_issues row of the decisions asked about (coreLookups.decisionTargets): the
+   * tasks each decision's options act on, with the row's company. Asked once, only when the feed
+   * holds a decision; without it such a feed answers an empty Inbox.
+   */
+  decisionTargets?: (decisionIds: string[]) => Promise<Array<{ decisionId: string; issueId: string; companyId: string }>>;
   now: () => number;
   report: (error: unknown) => void;
 }
@@ -213,7 +221,7 @@ export interface AttentionInput {
  * other failure answers an empty Inbox. Never rejects.
  */
 export async function filterAttentionFeed(input: AttentionInput): Promise<AttentionOutcome> {
-  const { route, companyId, options, fetchFeed, decide, now, report } = input;
+  const { route, companyId, options, fetchFeed, decide, decisionTargets, now, report } = input;
   try {
     let feed: unknown;
     try {
@@ -248,6 +256,28 @@ export async function filterAttentionFeed(input: AttentionInput): Promise<Attent
     }
 
     const tasks = read.items.map(attentionTasks);
+    // A decision is judged by its targets too (services/decisions.js:166 lets its maker aim it only at
+    // tasks they may read; decision-history.js:120 refuses one with any target the reader may not):
+    // one read for every decision in the feed. A row of another company leaves its decision out.
+    const decisionIds = new Map<string, number[]>();
+    read.items.forEach((each, index) => {
+      if (tasks[index] === null || each?.sourceKind !== "decision") return;
+      const decision = toCanonicalUuid(each.subject.id)!;
+      decisionIds.set(decision, [...(decisionIds.get(decision) ?? []), index]);
+    });
+    if (decisionIds.size > 0) {
+      if (decisionTargets === undefined) throw new Error("the Inbox filter has no decision target lookup");
+      const rows = await decisionTargets([...decisionIds.keys()]);
+      if (!Array.isArray(rows)) throw new Error("the decision target lookup came back without rows");
+      for (const row of rows) {
+        const decision = toCanonicalUuid(row?.decisionId);
+        for (const index of (decision === null ? undefined : decisionIds.get(decision)) ?? []) {
+          const target = id(row.issueId);
+          const sameCompany = typeof row.companyId === "string" && row.companyId.toLowerCase() === companyId.toLowerCase();
+          tasks[index] = tasks[index] === null || target === null || !sameCompany ? null : [...new Set([...tasks[index]!, target])];
+        }
+      }
+    }
     const subjects = new Map<string, Subject>();
     for (const each of tasks) {
       for (const issueId of each ?? []) {

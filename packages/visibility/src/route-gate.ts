@@ -328,8 +328,8 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
 export interface CoreLookupInput {
   db: any;
   /** Without a table (or `and`) a lookup that needs it fails, so the gate answers 503 where need-to-know may be on. */
-  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any };
-  ops: { eq: any; and?: any };
+  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any; decisionTargetIssues?: any };
+  ops: { eq: any; and?: any; inArray?: any };
   /** projectService(db).resolveByReference; without it a project shortname finds nothing. */
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
 }
@@ -343,10 +343,12 @@ export interface CoreLookupInput {
  */
 export function coreLookups({
   db,
-  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints },
-  ops: { eq, and },
+  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisionTargetIssues },
+  ops: { eq, and, inArray },
   resolveProjectReference,
-}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies">> {
+}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies">> & {
+  decisionTargets(decisionIds: string[]): Promise<Array<{ decisionId: string; issueId: string; companyId: string }>>;
+} {
   return {
     async findIssues(ref) {
       const select = (where: unknown): Promise<GateIssue[]> =>
@@ -410,6 +412,17 @@ export function coreLookups({
       if (id === null) return [];
       const rows: Array<{ companyId: string }> = await db.select({ companyId: table.companyId }).from(table).where(eq(table.id, id));
       return [...new Set(rows.map((row) => row.companyId))];
+    },
+    async decisionTargets(decisionIds) {
+      // The tasks each decision's options act on, as the core records them when it creates the
+      // decision (services/decisions.js:248; decision_target_issues, packages/db/src/schema/
+      // decisions.ts:86-96, indexed by decision_id), with each row's company for the caller to check.
+      // Ids that are no UUID name no decision and are never compared with the uuid column.
+      const table = required(decisionTargetIssues, "decision target issues table");
+      const any = required(inArray, "inArray");
+      const ids = [...new Set(decisionIds.map(toCanonicalUuid).filter((value): value is string => value !== null))];
+      if (ids.length === 0) return [];
+      return db.select({ decisionId: table.decisionId, issueId: table.issueId, companyId: table.companyId }).from(table).where(any(table.decisionId, ids));
     },
   };
 }

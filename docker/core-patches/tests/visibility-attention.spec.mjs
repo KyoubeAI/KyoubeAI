@@ -46,11 +46,16 @@ async function load({ scope, moduleMissing = false, filtered } = {}) {
     "../services/decision-history.js": 'export function decisionHistoryService(db) { return { list: async (companyId, options) => { db.calls.push(["history", companyId, options]); return db.answers.history; } }; }\n',
     "../errors.js": "export class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }\nexport const badRequest = (message) => new HttpError(400, message);\n",
     "./authz.js": "export function assertBoard() {}\nexport function assertCompanyAccess() {}\n",
+    // The core's tables and drizzle's operators, which the patch imports itself for the decision target lookup.
+    "@paperclipai/db": 'export const issues = { name: "issues" };\nexport const projects = { name: "projects" };\nexport const decisionTargetIssues = { name: "decision_target_issues" };\n',
+    "drizzle-orm": "export const eq = () => \"eq\";\nexport const and = () => \"and\";\nexport const inArray = () => \"inArray\";\n",
     "../services/authorization.js": "export function authorizationService(db) { return { decide: async (input) => { db.decisions.push(input); return db.decide(input); } }; }\n",
     [VISIBILITY_MODULE]: moduleMissing ? null :
-      "export const given = [];\n" +
+      "export const given = [];\nexport const lookups = [];\n" +
+      "export function coreLookups(input) { return { decisionTargets: async (ids) => { lookups.push({ input, ids }); return [{ decisionId: ids[0], issueId: \"t2\", companyId: \"c1\" }]; } }; }\n" +
       "export async function filterAttention(input) { given.push(input); const feed = await input.fetchFeed(); const decision = await input.decide(\"issue:read\", { type: \"issue\", companyId: input.companyId, issueId: \"t1\" });\n" +
-      "  return globalThis.__kyoubeAttentionAnswer({ ...input, feed, decision }); }\n",
+      "  const targets = await input.decisionTargets([\"d1\"]);\n" +
+      "  return globalThis.__kyoubeAttentionAnswer({ ...input, feed, decision, targets }); }\n",
   };
   const files = Object.fromEntries(Object.keys(stubs).map((specifier, index) => [specifier, file(`import${index}`)]));
   let patched = applyToText(ATTENTION_ROUTES_2026_1117_0, entry).text.replace(/\n\/\/# sourceMappingURL=.*\n?$/, "\n");
@@ -77,8 +82,12 @@ async function load({ scope, moduleMissing = false, filtered } = {}) {
         return { res, error };
       }
     };
-    const given = async () => (moduleMissing ? null : (await import(pathToFileURL(files[VISIBILITY_MODULE]).href)).given);
-    return { db, actor, request, given, cleanup };
+    const stub = async () => (moduleMissing ? null : await import(pathToFileURL(files[VISIBILITY_MODULE]).href));
+    const given = async () => (await stub())?.given ?? null;
+    const lookups = async () => (await stub())?.lookups ?? null;
+    const schema = async () => import(pathToFileURL(files["@paperclipai/db"]).href);
+    const orm = async () => import(pathToFileURL(files["drizzle-orm"]).href);
+    return { db, actor, request, given, lookups, schema, orm, cleanup };
   } catch (error) {
     await cleanup();
     throw error;
@@ -170,6 +179,20 @@ describe("visibility-attention-filter", () => {
         ]);
       }
     }
+  });
+
+  it("hands the module a decision target lookup over the routes' database, the core's tables and drizzle's inArray", async () => {
+    const made = await start({ scope: { allowed: false, reason: "deny_kyoube_visibility" }, filtered: ({ targets }) => ({ answer: { targets } }) });
+    const { res } = await made.request(ROUTES.list);
+    expect(res.body).toEqual({ targets: [{ decisionId: "d1", issueId: "t2", companyId: "c1" }] });
+    const [{ input, ids }] = await made.lookups();
+    expect(ids).toEqual(["d1"]);
+    expect(input.db).toBe(made.db);
+    const schema = await made.schema();
+    const orm = await made.orm();
+    expect(input.tables).toEqual({ issues: schema.issues, projects: schema.projects, decisionTargetIssues: schema.decisionTargetIssues });
+    expect(input.tables.decisionTargetIssues).toBe(schema.decisionTargetIssues);
+    expect(input.ops).toEqual({ eq: orm.eq, and: orm.and, inArray: orm.inArray });
   });
 
   it("answers the module's 400 as the core's own bad request", async () => {

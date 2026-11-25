@@ -385,7 +385,10 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     index (`/attention/tasks`), which check only membership and filter with the core's own
     private-task condition. For a restricted person the core reads the person's whole feed once and
     the decision module keeps an item only when the person may read every task it names or derives
-    from (the decision's `issue:read`, each task asked once). It leaves out every item that names no
+    from (the decision's `issue:read`, each task asked once). For an agent's decision that is its
+    origin task and every task its options would act on, which the Inbox item does not carry: the
+    module reads them from `decision_target_issues` in one query, and a decision aimed at a task the
+    person may not read is left out, as the core's own decision history leaves it out. It leaves out every item that names no
     task (approvals, join requests, budget and agent-error alerts, and a decision or failed run with
     no task); no such item can be addressed to one person, and every item that is (a question, a
     recovery action, a blocked task's request) names its task. It also leaves out a review the core

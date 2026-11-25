@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { ATTENTION_SOURCE_KINDS, filterAttention, _internals } from "../dist/decide.mjs";
+import { ATTENTION_SOURCE_KINDS, coreLookups, filterAttention, _internals } from "../dist/decide.mjs";
 
 // The Inbox of core 2026.1117.0 (routes/attention.js, services/attention.js) for a restricted person.
 // tests/fixtures/core-attention-2026.1117.0.js is server/dist/services/attention.js copied verbatim
@@ -45,8 +46,19 @@ function item(sourceKind: string, dedupKey: string, subject: Item, extra: Item =
 const other = (kind: string, id: string, metadata: Item = {}) => ({ kind, id, companyId: C, title: `${kind} ${id}`, identifier: null, status: "open", href: null, metadata });
 const interaction = (task: string, n = "1", extra: Item = {}) =>
   item("issue_thread_interaction", `interaction:${task}-${n}`, other("interaction", `${task}-${n}`, { kind: "ask_user_questions", issueId: task, createdByAgentId: null, isPlanTarget: false, targetDocumentKey: null }), { relatedIssue: issue(task), ...extra });
-const decision = (task: string | null, n = "1") =>
-  item("decision", `decision:${task}-${n}`, other("decision", `d-${task}-${n}`, { originIssueId: task, originAgentId: "ag", bundleId: "b1", bundleTitle: "Bundle" }), { relatedIssue: task ? issue(task) : null });
+/** A decision's id: a UUID, as the core's are, made from its task and number. */
+function decisionId(task: string | null, n: string): string {
+  const hex = createHash("sha1").update(`decision ${task} ${n}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+/** Each decision's target tasks by decision id, as decision_target_issues holds them (packages/db/src/schema/decisions.ts:86-96). */
+const TARGETS = new Map<string, string[]>();
+/** A decision about `task` (its origin), its effects aimed at `targets`. */
+const decision = (task: string | null, n = "1", targets: string[] = []) => {
+  const id = decisionId(task, n);
+  TARGETS.set(id, targets);
+  return item("decision", `decision:${task}-${n}`, other("decision", id, { originIssueId: task, originAgentId: "ag", bundleId: "b1", bundleTitle: "Bundle" }), { relatedIssue: task ? issue(task) : null });
+};
 const recovery = (source: string, recovered: string | null, ownerUserId: string | null = null) =>
   item("recovery_action", `recovery:stranded:${source}:cause:f`, other("recovery_action", `rec-${source}`, { kind: "stranded", cause: "cause", ownerType: "user", ownerUserId, sourceIssueId: source, recoveryIssueId: recovered }), { relatedIssue: issue(source) });
 const review = (task: string, stalled = false) =>
@@ -82,11 +94,21 @@ function allowing(visible: string[]) {
   return { decide, asked };
 }
 
-async function run(route: Route, items: Item[], visible: string[], options: Item = {}) {
+type TargetRow = { decisionId: string; issueId: string; companyId: string };
+/** decision_target_issues as the lookup reads it: every row of the decisions asked about. */
+const targetsOf = async (decisionIds: string[]): Promise<TargetRow[]> =>
+  decisionIds.flatMap((id) => (TARGETS.get(id) ?? []).map((issueId) => ({ decisionId: id, issueId, companyId: C })));
+
+async function run(route: Route, items: Item[], visible: string[], options: Item = {}, lookup: (decisionIds: string[]) => Promise<TargetRow[]> = targetsOf) {
   const { decide, asked } = allowing(visible);
   const fetched: number[] = [];
-  const outcome: any = await filterAttention({ route, companyId: C, options, fetchFeed: async () => { fetched.push(1); return coreFeed(items, route !== "list"); }, decide });
-  return { outcome, asked, fetched };
+  const looked: string[][] = [];
+  const decisionTargets = async (decisionIds: string[]) => {
+    looked.push([...decisionIds]);
+    return lookup(decisionIds);
+  };
+  const outcome: any = await filterAttention({ route, companyId: C, options, fetchFeed: async () => { fetched.push(1); return coreFeed(items, route !== "list"); }, decide, decisionTargets });
+  return { outcome, asked, fetched, looked };
 }
 const ids = (outcome: any) => (outcome.answer.items as Item[]).map((each) => each.id);
 const zeroCounts = () => Object.fromEntries(ATTENTION_SOURCE_KINDS.map((kind: string) => [kind, 0]));
@@ -161,9 +183,10 @@ describe("filterAttention: which items a restricted person gets", () => {
 describe("filterAttention: nothing in an answer depends on hidden items", () => {
   // Two worlds with the same visible items in the same order, and different hidden ones, in number and place.
   const visible = ["v1", "v2", "v3", "v4"];
-  const shown = [interaction("v1"), decision("v2"), review("v3"), failedRun("v4"), blockedOwner("v1", "v2"), recovery("v2", null), interaction("v3", "2", { decideBy: "today" }), decision("v4", "2")];
-  const worldA = [...shown.slice(0, 2), interaction("h1"), terminalBlocker("v1", "h2", 9), ...shown.slice(2, 5), approval("v1"), ...shown.slice(5)];
-  const worldB = [decision("h3"), review("h4"), ...shown.slice(0, 3), joinRequest(), recovery("v1", "h5"), ...shown.slice(3), failedRun("h6"), agentError(), terminalBlocker("v2", "v3", 2)];
+  const shown = [interaction("v1"), decision("v2"), review("v3"), failedRun("v4"), blockedOwner("v1", "v2"), recovery("v2", null), interaction("v3", "2", { decideBy: "today" }), decision("v4", "2"), decision("v1", "3", ["v2", "v3"])];
+  // Decisions about visible tasks aimed at hidden ones: one in A; two, in other places, in B.
+  const worldA = [...shown.slice(0, 2), interaction("h1"), terminalBlocker("v1", "h2", 9), ...shown.slice(2, 5), approval("v1"), decision("v1", "a", ["h7"]), ...shown.slice(5)];
+  const worldB = [decision("h3"), review("h4"), decision("v2", "b", ["v1", "h8"]), ...shown.slice(0, 3), joinRequest(), recovery("v1", "h5"), ...shown.slice(3), failedRun("h6"), decision("v3", "c", ["h9"]), agentError(), terminalBlocker("v2", "v3", 2)];
 
   it("answers every route the same in both worlds: items, ranks, counts, the badge, task ids and cursors", async () => {
     const requests: Array<[Route, Item]> = [
@@ -203,8 +226,107 @@ describe("filterAttention: nothing in an answer depends on hidden items", () => 
 
   it("lists the task ids of the kept items only, as the core does: the related task, or the subject when it is a task", async () => {
     const { outcome } = await run("taskIndex", worldB, visible);
+    // The related task of each kept item, in order: a decision's target tasks are judged, not listed.
     expect(outcome.answer.taskIds).toEqual(["v1", "v2", "v3", "v4"]);
     expect(Object.keys(outcome.answer)).toEqual(["companyId", "generatedAt", "totalCount", "deskBadgeCount", "countsBySourceKind", "taskIds"]);
+  });
+});
+
+describe("filterAttention: a decision is judged by its origin task and every target task", () => {
+  // Core 2026.1117.0 records the tasks a decision's options act on in decision_target_issues
+  // (services/decisions.js:248); the Inbox item names its origin task only (services/attention.js:1016).
+  it("leaves out a decision about a visible task aimed at a hidden one, and keeps one whose targets are all visible", async () => {
+    const items = [
+      decision("v1", "1", ["h1"]), // Ann's case: she sees the origin, not the target
+      decision("v1", "2", ["v2"]),
+      decision("v1", "3", ["v2", "h1"]), // one of two targets hidden
+      decision("h1", "4", ["v1"]), // the origin hidden
+      decision("v1", "5"), // no target
+    ];
+    const { outcome, asked, looked } = await run("list", items, ["v1", "v2"], { all: true });
+    expect(ids(outcome)).toEqual(["decision:decision:v1-2", "decision:decision:v1-5"]);
+    // Each distinct task once, the targets with the origins.
+    expect(asked.map(({ resource }) => resource.issueId).sort()).toEqual(["h1", "v1", "v2"]);
+    // One lookup, for every decision in the feed, each once.
+    expect(looked).toEqual([items.map((each) => each.subject.id)]);
+    for (const route of ["summary", "taskIndex"] as Route[]) {
+      const { outcome: other } = await run(route, items, ["v1", "v2"]);
+      expect(other.answer.totalCount, route).toBe(2);
+      expect(other.answer.countsBySourceKind.decision, route).toBe(2);
+    }
+  });
+
+  it("does not look targets up for a feed without decisions", async () => {
+    const { looked } = await run("list", [interaction("v1"), review("v1")], ["v1"], { all: true });
+    expect(looked).toEqual([]);
+    // Nor is the lookup needed then.
+    const outcome: any = await filterAttention({ route: "list", companyId: C, options: { all: true }, fetchFeed: async () => coreFeed([interaction("v1")]), decide: allowing(["v1"]).decide });
+    expect(ids(outcome)).toEqual(["issue_thread_interaction:interaction:v1-1"]);
+  });
+
+  it("leaves out a decision when a target row is another company's, and a decision whose id is no UUID", async () => {
+    const kept = decision("v1", "6", ["v2"]);
+    const foreign = decision("v1", "7", ["v2"]);
+    const lookup = async (decisionIds: string[]) => (await targetsOf(decisionIds)).map((row) => (row.decisionId === foreign.subject.id ? { ...row, companyId: "2222bbbb-2222-4222-8222-22222222bbbb" } : row));
+    const { outcome } = await run("list", [kept, foreign], ["v1", "v2"], { all: true }, lookup);
+    expect(ids(outcome)).toEqual([kept.id]);
+    // The company is compared as Postgres compares a uuid, whatever its case.
+    const upper = async (decisionIds: string[]) => (await targetsOf(decisionIds)).map((row) => ({ ...row, companyId: row.companyId.toUpperCase(), decisionId: row.decisionId.toUpperCase() }));
+    expect(ids((await run("list", [kept], ["v1", "v2"], { all: true }, upper)).outcome)).toEqual([kept.id]);
+    const notUuid = { ...decision("v1", "8"), subject: { ...decision("v1", "8").subject, id: "d-v1-8" } };
+    const { outcome: dropped, looked } = await run("list", [notUuid], ["v1"], { all: true });
+    expect(ids(dropped)).toEqual([]);
+    expect(looked).toEqual([]);
+  });
+
+  it("answers an empty Inbox when the target lookup fails or was not handed over", async () => {
+    const items = [decision("v1", "9", ["v2"]), interaction("v1")];
+    const empty = (route: Route) => {
+      const summary = { companyId: C, generatedAt: new Date(NOW).toISOString(), totalCount: 0, deskBadgeCount: 0, countsBySourceKind: zeroCounts() };
+      return { answer: route === "list" ? { ...summary, nextCursor: null, items: [] } : route === "taskIndex" ? { ...summary, taskIds: [] } : summary };
+    };
+    for (const route of ["list", "summary", "taskIndex"] as Route[]) {
+      const { outcome } = await run(route, items, ["v1", "v2"], {}, async () => { throw new Error("db down"); });
+      expect(outcome, route).toEqual(empty(route));
+      const missing = await filterAttention({ route, companyId: C, options: {}, fetchFeed: async () => coreFeed(items, route !== "list"), decide: allowing(["v1", "v2"]).decide });
+      expect(missing, `${route} without a lookup`).toEqual(empty(route));
+    }
+    expect(errors).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.anything());
+  });
+});
+
+describe("coreLookups.decisionTargets", () => {
+  const tables = {
+    issues: {}, projects: {},
+    decisionTargetIssues: { decisionId: "decision_target_issues.decision_id", issueId: "decision_target_issues.issue_id", companyId: "decision_target_issues.company_id" },
+  };
+  const ops = { eq: (column: unknown, value: unknown) => ({ eq: [column, value] }), inArray: (column: unknown, values: unknown) => ({ inArray: [column, values] }) };
+  function fakeDb(rows: unknown[]) {
+    const queries: Array<{ columns: Record<string, unknown>; table: unknown; where: unknown }> = [];
+    const db = { select: (columns: Record<string, unknown>) => ({ from: (table: unknown) => ({ where: async (where: unknown) => { queries.push({ columns, table, where }); return rows; } }) }) };
+    return { db, queries };
+  }
+  const D1 = "3333cccc-3333-4333-8333-33333333cccc";
+  const D2 = "4444dddd-4444-4444-8444-44444444dddd";
+
+  it("reads decision_target_issues once, by the decisions' ids in canonical form, with each row's company", async () => {
+    const rows = [{ decisionId: D1, issueId: "t1", companyId: C }];
+    const { db, queries } = fakeDb(rows);
+    expect(await coreLookups({ db, tables, ops }).decisionTargets([D1, D2.toUpperCase(), D1, `{${D2}}`, "not-a-uuid"])).toEqual(rows);
+    expect(queries).toEqual([{
+      columns: { decisionId: tables.decisionTargetIssues.decisionId, issueId: tables.decisionTargetIssues.issueId, companyId: tables.decisionTargetIssues.companyId },
+      table: tables.decisionTargetIssues,
+      where: { inArray: [tables.decisionTargetIssues.decisionId, [D1, D2]] },
+    }]);
+  });
+
+  it("reads nothing for no decision, and fails without the table or inArray", async () => {
+    const { db, queries } = fakeDb([]);
+    expect(await coreLookups({ db, tables, ops }).decisionTargets([])).toEqual([]);
+    expect(await coreLookups({ db, tables, ops }).decisionTargets(["nope"])).toEqual([]);
+    expect(queries).toEqual([]);
+    await expect(coreLookups({ db, tables: { issues: {}, projects: {} }, ops }).decisionTargets([D1])).rejects.toThrow();
+    await expect(coreLookups({ db, tables, ops: { eq: ops.eq } }).decisionTargets([D1])).rejects.toThrow();
   });
 });
 

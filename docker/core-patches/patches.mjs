@@ -842,8 +842,12 @@ export const PATCHES = [
     // person in a need-to-know company, or a policy that cannot be read) hands the request to the
     // module's filterAttention with `fetchFeed`, the core's own list for the same person and filters
     // with every item in one read (all, no cursor or limit; summary-only for the summary and the task
-    // index, as the core's own summary reads it), and the core's decision; what it answers is the
-    // route's answer, and a `badRequest` it returns is the core's 400. Everyone else gets the core's
+    // index, as the core's own summary reads it), the core's decision, and `decisionTargets`, the
+    // module's own lookup of decision_target_issues over the routes' `db` (routes/attention.js imports
+    // neither the tables nor drizzle, so the patch imports @paperclipai/db, which exports
+    // decisionTargetIssues in 2026.1117.0, and drizzle-orm itself), so a decision is judged by every
+    // task it acts on; what it answers is the route's answer, and a `badRequest` it returns is the
+    // core's 400. Everyone else gets the core's
     // method and answer as before. The history route uses its own service and is refused to a
     // restricted person by the route gate (ROUTE_GATE_PATHS). Without the module a restricted person
     // gets an empty Inbox (ATTENTION_FALLBACK_KINDS at zero) and nothing is read; the failure is
@@ -859,10 +863,11 @@ export const PATCHES = [
       'const kyoubeAccess = (await import("../services/authorization.js")).authorizationService(db); ' +
       'const kyoubeScope = await kyoubeAccess.decide({ actor: options.actor, action: "company_scope:read", resource: { type: "company", companyId } }); ' +
       'if (kyoubeScope?.allowed === true || (kyoubeScope?.reason !== "deny_kyoube_visibility" && kyoubeScope?.reason !== "deny_kyoube_visibility_unavailable")) return kyoubeCore[route](companyId, options); ' +
-      'const kyoubeOutcome = await import("/opt/kyoube/visibility/decide.mjs").then(' +
-      "(m) => m.filterAttention({ route, companyId, options, " +
+      'const kyoubeOutcome = await Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
+      "([m, kyoubeSchema, kyoubeOrm]) => m.filterAttention({ route, companyId, options, " +
       'fetchFeed: () => kyoubeCore.list(companyId, { ...options, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }) }), ' +
-      "decide: (action, resource) => kyoubeAccess.decide({ actor: options.actor, action, resource }) }), " +
+      "decide: (action, resource) => kyoubeAccess.decide({ actor: options.actor, action, resource }), " +
+      "decisionTargets: (kyoubeIds) => m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, decisionTargetIssues: kyoubeSchema.decisionTargetIssues }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and, inArray: kyoubeOrm.inArray } }).decisionTargets(kyoubeIds) }), " +
       '(error) => { const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityAttentionLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityAttentionLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } ' +
       "return { answer: kyoubeEmpty(route, companyId) }; }); " +
       'if (typeof kyoubeOutcome?.badRequest === "string") throw badRequest(kyoubeOutcome.badRequest); ' +
