@@ -73,6 +73,30 @@ export function joinPath(dir: string, name: string): string {
   return dir ? `${dir}/${name}` : name;
 }
 
+export type LineEnding = "\n" | "\r\n";
+
+/**
+ * The line ending a text file is saved back with: `\r\n` when more of its lines end so than with a
+ * bare `\n`. A browser's textarea hands its text back with `\n` only, so the editor works in `\n`
+ * and puts this ending back on save. A file with mixed endings is saved with the one most of its
+ * lines use, untouched lines included: keeping each line's own ending would mean diffing the edit.
+ */
+export function lineEndingOf(text: string): LineEnding {
+  const crlf = text.match(/\r\n/g)?.length ?? 0;
+  const lf = (text.match(/\n/g)?.length ?? 0) - crlf;
+  return crlf > lf ? "\r\n" : "\n";
+}
+
+/** `text` as the editor holds it: every `\r\n` as `\n`. */
+export function toEditorText(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
+/** The editor's `\n` text with `ending` put back, for a save. */
+export function withLineEnding(text: string, ending: LineEnding): string {
+  return ending === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
+}
+
 /** Bytes → base64, chunked so a multi-megabyte upload does not blow the argument list of `String.fromCharCode`. */
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";

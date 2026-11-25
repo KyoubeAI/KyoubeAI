@@ -230,6 +230,13 @@ describe("files actions", () => {
     expect(harness.activity).toEqual([]);
   });
 
+  it("saves the editor's text as a new file only while the name is free", async () => {
+    const { act } = await setup();
+    expect(await act("files.write", { path: "gone.md", content: "kept", mustCreate: true })).toMatchObject({ path: "gone.md", size: 4 });
+    await expect(act("files.write", { path: "gone.md", content: "again", mustCreate: true })).rejects.toThrow("exists");
+    expect(await readFile(path.join(root, "gone.md"), "utf8")).toBe("kept");
+  });
+
   it("selects a workspace by id and refuses an unknown one", async () => {
     const { act } = await setup({}, { secondWorkspace: true });
     await writeFile(path.join(secondRoot, "only-here.txt"), "!");

@@ -248,7 +248,8 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
         const content = params.content;
         if (typeof content !== "string") throw new FilesError("invalid", "content must be a string");
         const path = normalizeRelativePath(params.path);
-        const result = await auth.files.write(path, content, { encoding: "utf8", baseMtimeMs: optionalNumber(params, "baseMtimeMs"), mustExist: params.mustExist === true });
+        // `mustCreate` is the editor's "Save as new" for a file deleted on disk: refused if it is back.
+        const result = await auth.files.write(path, content, { encoding: "utf8", baseMtimeMs: optionalNumber(params, "baseMtimeMs"), mustExist: params.mustExist === true, mustCreate: params.mustCreate === true });
         await audit(auth, "saved", path, { size: result.size });
         return result;
       });

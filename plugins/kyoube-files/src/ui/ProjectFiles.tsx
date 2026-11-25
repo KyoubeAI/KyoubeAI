@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarkdownBlock, usePluginAction, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import { errorCodeFrom, errorText } from "./error-code.js";
-import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, parentOf } from "./format.js";
+import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, toEditorText, withLineEnding, type LineEnding } from "./format.js";
 import { buildPreviewSrcdoc, imageMimeOf, inlineHtmlAssets, isHtml, isSvg } from "./html-preview.js";
 
 export const button = "rounded border px-2 py-1 text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -314,7 +314,11 @@ function NameForm(props: { label: string; initial?: string; submitLabel: string;
  * carries the mtime the file had when it was loaded, and the worker refuses it
  * (`conflict`) if the file changed since — the person then reloads (losing
  * their edit) or overwrites (losing the agent's). A file that changes while it
- * is open and *not* being edited is reloaded quietly on the next poll.
+ * is open and *not* being edited is reloaded quietly on the next poll; if the
+ * person starts typing before that reload answers, their text is kept and the
+ * change is reported instead. A file deleted on disk is reported too, with a
+ * way to save the open text as a new file. Text is edited with `\n` line
+ * endings and saved with the file's own (`lineEndingOf`).
  */
 function FileView(props: { scope: { projectId: string; workspaceId: string }; path: string; access: Access; notify: Notify; onClose: () => void; onChanged: () => void }) {
   const { scope, path, access, notify } = props;
@@ -327,6 +331,8 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [changedOnDisk, setChangedOnDisk] = useState(false);
+  const [deletedOnDisk, setDeletedOnDisk] = useState(false);
+  const [lineEnding, setLineEnding] = useState<LineEnding>("\n");
   const name = name0(path);
   const html = isHtml(name);
   const svg = isSvg(name);
@@ -340,12 +346,21 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
   const fileRef = useRef(file);
   fileRef.current = file;
 
-  const load = useCallback(async () => {
+  /** `background` is the poll's reload: it must not replace what the person typed while it was on its way. */
+  const load = useCallback(async (background = false) => {
     const result = (await read({ ...scope, path })) as ReadResult;
-    setFile(result);
-    setDraft(result.content ?? "");
+    if (background && dirtyRef.current) {
+      // Keep the text and the mtime it was loaded with, so a save is still checked against the disk.
+      setChangedOnDisk(true);
+      return;
+    }
+    const text = result.encoding === "utf8" && result.content !== null ? result.content : null;
+    setFile(text === null ? result : { ...result, content: toEditorText(text) });
+    setLineEnding(text === null ? "\n" : lineEndingOf(text));
+    setDraft(text === null ? result.content ?? "" : toEditorText(text));
     setConflict(false);
     setChangedOnDisk(false);
+    setDeletedOnDisk(false);
     setError(null);
     if (imageType && result.encoding !== "utf8" && result.size <= access.limits.maxDownloadBytes) {
       const raw = (await read({ ...scope, path, encoding: "base64" })) as ReadResult;
@@ -369,27 +384,34 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
       stat({ ...scope, path })
         .then((result) => {
           const current = result as { mtimeMs: number };
+          setDeletedOnDisk(false);
           if (current.mtimeMs === fileRef.current?.mtimeMs) return;
           if (dirtyRef.current) setChangedOnDisk(true);
-          else load().catch(() => undefined);
+          else load(true).catch(() => undefined);
         })
-        .catch(() => undefined);
+        .catch((err) => { if (errorCodeFrom(err) === "not_found") setDeletedOnDisk(true); });
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [stat, scope, path, load]);
 
-  const save = async (force: boolean) => {
+  /** `check` carries the loaded mtime (the worker refuses a changed file), `overwrite` does not, and `new` recreates a file deleted on disk, refusing if it is back. */
+  const save = async (mode: "check" | "overwrite" | "new") => {
     if (!file) return;
     setSaving(true);
     try {
-      const result = (await write({ ...scope, path, content: draft, baseMtimeMs: force ? null : file.mtimeMs, mustExist: true })) as { mtimeMs: number; size: number };
+      const content = withLineEnding(draft, lineEnding);
+      const target = mode === "new" ? { mustCreate: true } : { baseMtimeMs: mode === "overwrite" ? null : file.mtimeMs, mustExist: true };
+      const result = (await write({ ...scope, path, content, ...target })) as { mtimeMs: number; size: number };
       setFile({ ...file, content: draft, mtimeMs: result.mtimeMs, size: result.size });
       setConflict(false);
       setChangedOnDisk(false);
+      setDeletedOnDisk(false);
       notify(`Saved ${name}`);
       props.onChanged();
     } catch (err) {
-      if (errorCodeFrom(err) === "conflict") setConflict(true);
+      const code = errorCodeFrom(err);
+      if (code === "conflict") setConflict(true);
+      else if (code === "not_found" && mode !== "new") setDeletedOnDisk(true);
       else notify(errorText(err), "error");
     } finally {
       setSaving(false);
@@ -423,7 +445,7 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
         <span className="text-xs text-foreground/50">{formatBytes(file.size)} · {formatWhen(file.mtimeMs)}</span>
         <span className="flex-1" />
         {file.encoding === "utf8" && (isMarkdown(name) || html || svg) && <button type="button" className={button} onClick={() => setPreview((value) => !value)}>{preview ? (access.canWrite ? "Edit source" : "View source") : "Preview"}</button>}
-        {editable && <button type="button" className={button} disabled={!dirty || saving} onClick={() => void save(false)}>{saving ? "Saving…" : "Save"}</button>}
+        {editable && <button type="button" className={button} disabled={!dirty || saving} onClick={() => void save("check")}>{saving ? "Saving…" : "Save"}</button>}
         {editable && dirty && <button type="button" className={button} disabled={saving} onClick={() => { setDraft(file.content ?? ""); setConflict(false); }}>Revert</button>}
         <button type="button" className={button} onClick={() => void download()}>Download</button>
         <button type="button" className={button} onClick={props.onClose}>Close</button>
@@ -432,10 +454,16 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
         <div className="flex flex-wrap items-center gap-2 rounded border border-amber-500/60 bg-amber-500/10 p-2 text-sm">
           <span>This file changed on disk since you opened it — probably an agent wrote to it.</span>
           <button type="button" className={button} onClick={() => load().catch((err) => setError(errorText(err)))}>Reload (discard my edit)</button>
-          <button type="button" className={button} onClick={() => void save(true)}>Overwrite with my version</button>
+          <button type="button" className={button} onClick={() => void save("overwrite")}>Overwrite with my version</button>
         </div>
       )}
-      {!conflict && changedOnDisk && <div className="rounded border border-amber-500/60 bg-amber-500/10 p-2 text-sm">This file changed on disk while you were editing. Saving will ask before overwriting.</div>}
+      {deletedOnDisk && (
+        <div className="flex flex-wrap items-center gap-2 rounded border border-amber-500/60 bg-amber-500/10 p-2 text-sm">
+          <span>This file was deleted on disk.{editable ? " Its text is still open here." : ""}</span>
+          {editable && <button type="button" className={button} disabled={saving} onClick={() => void save("new")}>Save as new</button>}
+        </div>
+      )}
+      {!conflict && !deletedOnDisk && changedOnDisk && <div className="rounded border border-amber-500/60 bg-amber-500/10 p-2 text-sm">This file changed on disk while you were editing. Saving will ask before overwriting.</div>}
       {file.encoding === "utf8" && preview && html && <HtmlPreview key={path} html={draft} path={path} scope={scope} />}
       {file.encoding === "utf8" && preview && svg && <img src={`data:image/svg+xml;base64,${bytesToBase64(new TextEncoder().encode(draft))}`} alt={name} className="max-w-full rounded border bg-white" style={{ maxHeight: VIEWER_HEIGHT }} />}
       {file.encoding === "utf8" && preview && !html && !svg && <div className="overflow-auto rounded border p-4" style={{ minHeight: VIEWER_HEIGHT }}><MarkdownBlock content={draft} /></div>}
