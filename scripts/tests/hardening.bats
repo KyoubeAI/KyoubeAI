@@ -52,3 +52,22 @@ service_key() {
   [ "$(service_key app restart)" = "unless-stopped" ]
   [ "$(service_key db restart)" = "unless-stopped" ]
 }
+
+# The compose `environment` block is an allowlist: a core setting that is not in it cannot be set from .env.
+# name=default as the core reads them (core 2026.1117.0, server/dist/config.js and the services that read process.env).
+CORE_PASSTHROUGHS="PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=1 PAPERCLIP_WORKSPACE_COMPACTION_ENABLED=true PAPERCLIP_WORKSPACE_COMPACTION_DELAY_HOURS=1 PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED=true PAPERCLIP_CONTROLLER_INSTANCE_LEASE=on"
+
+@test "each core 2026.1117.0 setting an operator may need is passed through empty (the core's default), shown commented with its default in .env.example, and listed in docs/operations.md" {
+  for pair in $CORE_PASSTHROUGHS; do
+    name="${pair%%=*}"; default="${pair#*=}"
+    grep -Fx "      $name: \${$name:-}" "$ROOT/docker-compose.yml" || { echo "compose: $name"; return 1; }
+    grep -Fx "# $name=$default" "$ROOT/.env.example" || { echo ".env.example: $name"; return 1; }
+    grep -F "\`$name\`" "$ROOT/docs/operations.md" >/dev/null || { echo "operations.md: $name"; return 1; }
+  done
+}
+
+@test "the core's settings that .env.example only shows commented are not set to a value there" {
+  for pair in $CORE_PASSTHROUGHS; do
+    ! grep -E "^${pair%%=*}=" "$ROOT/.env.example" || { echo "${pair%%=*} is active in .env.example"; return 1; }
+  done
+}

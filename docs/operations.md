@@ -451,6 +451,18 @@ not want dependency folders cleared sets `PAPERCLIP_WORKSPACE_COMPACTION_ENABLED
 `PAPERCLIP_GIT_CACHE_EXPIRATION_ENABLED` and the like); they are off by default and not passed
 through here.
 
+### The settings
+
+| Setting in `.env` | Default | What it does |
+|---|---|---|
+| `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS` | `1` (`7` before core 2026.1117.0) | Days after a task's work is delivered before its finished worktree is removed. `0`: at the next sweep. |
+| `PAPERCLIP_WORKSPACE_COMPACTION_ENABLED` | `true` | `false` turns off the removal of `node_modules`, `dist`, `target` and similar folders from finished tasks' worktrees. |
+| `PAPERCLIP_WORKSPACE_COMPACTION_DELAY_HOURS` | `1` | Hours after a task tree finishes before that removal. `0`: at the next sweep. |
+| `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED` | `true` | `false` keeps skill contents in PostgreSQL. It exists for a rolling upgrade in which old and new servers run at the same time, which a single compose stack never does. Not a way back to an older image: see [Going back](upgrading.md#rolling-back). |
+| `PAPERCLIP_CONTROLLER_INSTANCE_LEASE` | `on` | `off` stops the server from exiting when it loses its instance lease (see [When the database goes away](#when-the-database-goes-away)). |
+
+A value that is empty, negative or not a number counts as unset for the first three.
+
 ## Licence commands
 
 Run these in the container or from the Terminal page; `docs/licensing.md` has the whole picture.
