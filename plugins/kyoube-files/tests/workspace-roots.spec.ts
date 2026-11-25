@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +30,11 @@ describe("refusedRootReason", () => {
     expect(reason("/kyoubeai/instances/default/secrets")).toBe("the core's own folder, outside this project's own folders");
     expect(reason(`/kyoubeai/instances/default/projects/${other}/p1`)).toBe("the core's own folder, outside this project's own folders");
     expect(reason("/proc/1")).toBe("a system folder of the server");
+    expect(reason("/app/server/dist")).toBe("the server's own program files or a folder above them");
+    expect(reason("/opt/kyoube/visibility")).toBe("the server's own program files or a folder above them");
+    expect(reason("/opt")).toBe("the server's own program files or a folder above them");
+    expect(reason("/kyoubeai/Instances/default/secrets")).toBe("the core's own folder, outside this project's own folders");
+    expect(reason("/kyoubeai/Kyoube")).toBe("KyoubeAI's own settings folder");
     for (const text of cases.map((rootCase) => refusedRootReason(rootCase.path, rootCase.home, rootCase.companyId, rootCase.projectId)).filter((text) => text !== null)) {
       expect(text).not.toMatch(/\/|[0-9a-f]{8}-/);
     }
@@ -119,6 +124,15 @@ describe("judgeWorkspaceRoot on disk", () => {
     await writeFile(path.join(base, "file.txt"), "not a folder");
     await expect(realpath(path.join(base, "file.txt", "x"))).rejects.toMatchObject({ code: "ENOTDIR" });
     expect(await judgeWorkspaceRoot(path.join(base, "file.txt", "x"), home, company, project)).toEqual({ refused: "a path that cannot be resolved" });
+  });
+
+  // The image's /opt is a real folder; so is the test machine's, where /opt/kyoube need not exist.
+  it.skipIf(!existsSync("/opt") || realpathSync("/opt") !== "/opt")("refuses a link that leads into the server's program files", async () => {
+    await symlink("/opt", path.join(base, "opt-link"));
+    expect(await judgeWorkspaceRoot(path.join(base, "opt-link", "kyoube", "visibility"), home, company, project)).toEqual({ refused: "the server's own program files or a folder above them" });
+    expect(await judgeWorkspaceRoot(path.join(base, "opt-link"), home, company, project)).toEqual({ refused: "the server's own program files or a folder above them" });
+    await symlink("/opt/kyoube/visibility", path.join(base, "visibility-link"));
+    expect(await judgeWorkspaceRoot(path.join(base, "visibility-link"), home, company, project)).toEqual({ refused: expect.any(String) });
   });
 
   it("refuses a folder through a link that leads nowhere yet, which could later lead anywhere", async () => {

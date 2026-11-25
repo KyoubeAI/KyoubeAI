@@ -818,6 +818,10 @@ inside one:
 
 - `/proc`, `/sys`, `/dev`, `/etc` and `/run`: process memory and environment, devices, the system's
   configuration and mounted secrets;
+- `/app` and `/opt/kyoube`, or a folder above them (`/opt`): the core's program, with the server
+  code the build-time patches are in, and KyoubeAI's (the plugins, the visibility module, the
+  `kyoube` CLI). The server's user owns the files in them, so a project folder there would let a
+  person rewrite code the server runs at its next start;
 - the KyoubeAI home (`/kyoubeai`, read from `kyoube/config.json`), or any folder above it;
 - `<home>/kyoube`: the config with the database URL, and the keys;
 - a hidden folder directly under the home (`.claude`, `.codex`, `.hermes`, `.ssh`, `.config`…): where
@@ -826,10 +830,12 @@ inside one:
   the core stores, and the folder also holds the database, stored attachments, agents' workspaces and
   every project's managed folders. The one exception is the project's own folder,
   `<home>/instances/<id>/projects/<companyId>/<projectId>/…`, where the core puts that project's
-  managed checkouts and their worktrees. Every other project's is refused, in this company or another
-  (ids compared without regard to case). So in a need-to-know company, a restricted person who may
-  edit a project they can see cannot reach the managed folder of a project hidden from them by
-  pointing their project's folder at it.
+  managed checkouts and their worktrees. Every other project's is refused, in this company or another.
+  So in a need-to-know company, a restricted person who may edit a project they can see cannot reach
+  the managed folder of a project hidden from them by pointing their project's folder at it.
+
+The names under the home (`kyoube`, `instances`, `projects`) and the ids are compared without regard
+to case, because a home kept on a macOS or Windows disk opens `Instances` as `instances`.
 
 The folder the plugin then opens is the one the links led to, with no link left in it, and just
 before opening it the plugin asks the disk again and refuses it unless it still resolves to itself,
@@ -837,10 +843,13 @@ so what was checked is what is opened.
 The Files tab and the assistant connections' files tools answer `forbidden` without naming the
 folder, and `kyoube doctor` warns for each project configured that way.
 
-What this does not cover: any other folder the server's user can read is still opened if someone who
-may edit the project sets its folder there (for example, another application's data mounted into the
-container). So who may edit projects matters, and `readRoles` should be no wider than the people
-trusted with whatever a project's folder can reach. The check is made on each action against the
+What this does not cover: the rule protects the places named above, not the whole file system. A
+person who may edit a project can still point its folder at any other folder the server's user can
+read or write, and the Files tab then opens it to everyone the role settings admit. That includes another project's
+configured folder when it is not under `<home>/instances`: in a need-to-know company, a hidden
+project's own folder outside the instance folder is not protected from a restricted person who may
+edit another project. So who may edit projects matters, and `readRoles` should be no wider than the
+people trusted with whatever a project's folder can reach. The check is made on each action against the
 folder as it is at that moment; a link put in place of one of the folder's parents in the instant
 between that last check and the action's own reads and writes is not caught. Agents that run in a project's folder are not
 confined by this rule at all: it protects people browsing, not the agent runtime (see

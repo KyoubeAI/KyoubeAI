@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -436,6 +436,12 @@ describe("refusedProjectFolder", () => {
       expect(await refusedProjectFolderOnDisk(path.join(base, "srv", "keys"), home, company, project)).toBe(true);
       expect(await refusedProjectFolderOnDisk(path.join(projects, project, "_default", "keys"), home, company, project)).toBe(true);
       expect(await refusedProjectFolderOnDisk(path.join(base, "home-link", ".claude"), home, company, project)).toBe(true);
+      // The image's /opt is a real folder, as the test machine's is; /opt/kyoube need not exist here.
+      if (existsSync("/opt") && realpathSync("/opt") === "/opt") {
+        await symlink("/opt", path.join(base, "opt-link"));
+        expect(await refusedProjectFolderOnDisk(path.join(base, "opt-link", "kyoube", "visibility"), home, company, project)).toBe(true);
+        expect(await refusedProjectFolderOnDisk(path.join(base, "opt-link", "other"), home, company, project)).toBe(false);
+      }
       expect(await refusedProjectFolderOnDisk(path.join(projects, project, "_default"), home, company, project)).toBe(false);
       expect(await refusedProjectFolderOnDisk(path.join(base, "srv"), home, company, project)).toBe(false);
     } finally {

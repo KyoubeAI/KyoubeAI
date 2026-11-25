@@ -23,6 +23,13 @@ export async function readKyoubeHome(filePath: string = process.env.KYOUBE_CONFI
 /** The server's own system folders: process memory and environment, devices, configuration, runtime secrets. */
 const SYSTEM_FOLDERS = ["/proc", "/sys", "/dev", "/etc", "/run"];
 
+/**
+ * The server's own program, which the server's user owns and so could rewrite: the core (`/app`,
+ * with the patched server code) and KyoubeAI's (`/opt/kyoube`: the plugins, the visibility module,
+ * the `kyoube` CLI). Rewritten, it would run in the server at the next restart.
+ */
+const PROGRAM_FOLDERS = ["/app", "/opt/kyoube"];
+
 /** `p` without one trailing slash; `/` stays `/`. */
 function withoutTrailingSlash(p: string): string {
   return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
@@ -49,6 +56,7 @@ function sameId(segment: string | undefined, id: string): boolean {
  * that would show the server's own files or another project's, is refused, each with everything
  * inside it:
  * - `/`, and the system folders `/proc`, `/sys`, `/dev`, `/etc` and `/run`;
+ * - the server's program folders `/app` and `/opt/kyoube`, or any folder above them (`/opt`);
  * - the KyoubeAI home or any folder above it;
  * - `<home>/kyoube` (the config, with the database URL, and the keys);
  * - any hidden folder directly under the home (`.claude`, `.codex`, `.hermes`, `.ssh`, `.config`…,
@@ -56,7 +64,11 @@ function sameId(segment: string | undefined, id: string): boolean {
  * - `<home>/instances` (the core's: `secrets/master.key` decrypts every stored secret, `db`,
  *   storage, agents' workspaces, every project's managed folders), except this project's own,
  *   `<home>/instances/<instance>/projects/<companyId>/<projectId>/…`, where the core puts the
- *   project's managed checkouts and their worktrees. Ids are compared without regard to case.
+ *   project's managed checkouts and their worktrees.
+ * The names under the home (`kyoube`, `instances`, `projects`) and the ids are compared without
+ * regard to case: a home on a macOS or Windows disk opens `Instances` as `instances`.
+ * These are named places, not the whole disk: any other folder the server's user may read or
+ * write can still be a project's folder.
  * This reads `folder` as text; `judgeWorkspaceRoot` applies it to the folder as the disk resolves
  * it too. The same rule, read from the same case table (tests/fixtures/workspace-root-cases.json),
  * is `kyoube doctor`'s, in docker/bootstrap/src/commands/doctor.ts.
@@ -67,15 +79,18 @@ export function refusedRootReason(folder: string, home: string, companyId: strin
   const base = path.posix.resolve(home);
   if (target === "/") return "the server's root folder";
   if (SYSTEM_FOLDERS.some((system) => target === system || target.startsWith(`${system}/`))) return "a system folder of the server";
+  if (PROGRAM_FOLDERS.some((program) => target === program || target.startsWith(`${program}/`) || program.startsWith(`${target}/`))) {
+    return "the server's own program files or a folder above them";
+  }
   if (target === base || base.startsWith(`${target}/`)) return "the KyoubeAI home or a folder above it";
   const inside = path.posix.relative(base, target);
   if (inside === ".." || inside.startsWith("../")) return null;
   const segments = inside.split("/");
-  const first = segments[0]!;
+  const first = segments[0]!.toLowerCase();
   if (first === "kyoube") return "KyoubeAI's own settings folder";
   if (first.startsWith(".")) return "a hidden folder of the KyoubeAI home";
   if (first === "instances") {
-    const ownProject = segments.length >= 5 && segments[2] === "projects" && sameId(segments[3], companyId) && sameId(segments[4], projectId);
+    const ownProject = segments.length >= 5 && segments[2]!.toLowerCase() === "projects" && sameId(segments[3], companyId) && sameId(segments[4], projectId);
     if (!ownProject) return "the core's own folder, outside this project's own folders";
   }
   return null;

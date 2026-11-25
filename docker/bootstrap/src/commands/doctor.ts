@@ -156,10 +156,10 @@ function sameId(segment: string | undefined, id: string): boolean {
 /**
  * Whether the Files plugin refuses `folder` as the folder of project `projectId` in `companyId`:
  * a path that is not plain (absolute, no `.`/`..` or empty segment but one trailing slash); `/`;
- * `/proc`, `/sys`, `/dev`, `/etc`, `/run`; the home or a folder above it; `<home>/kyoube`; a hidden
- * folder directly under the home; `<home>/instances` except
- * `<home>/instances/<id>/projects/<companyId>/<projectId>/…` (ids compared without regard to case),
- * each with what is inside it.
+ * `/proc`, `/sys`, `/dev`, `/etc`, `/run`; `/app`, `/opt/kyoube` or a folder above them; the home
+ * or a folder above it; `<home>/kyoube`; a hidden folder directly under the home;
+ * `<home>/instances` except `<home>/instances/<id>/projects/<companyId>/<projectId>/…` (the names
+ * under the home and the ids compared without regard to case), each with what is inside it.
  * A copy of `refusedRootReason` in plugins/kyoube-files/src/workspace-roots.ts; both are held to
  * plugins/kyoube-files/tests/fixtures/workspace-root-cases.json.
  */
@@ -168,14 +168,15 @@ export function refusedProjectFolder(folder: string, home: string, companyId: st
   const target = withoutTrailingSlash(folder);
   const base = path.posix.resolve(home);
   if (target === "/" || ["/proc", "/sys", "/dev", "/etc", "/run"].some((system) => target === system || target.startsWith(`${system}/`))) return true;
+  if (["/app", "/opt/kyoube"].some((program) => target === program || target.startsWith(`${program}/`) || program.startsWith(`${target}/`))) return true;
   if (target === base || base.startsWith(`${target}/`)) return true;
   const inside = path.posix.relative(base, target);
   if (inside === ".." || inside.startsWith("../")) return false;
   const segments = inside.split("/");
-  const first = segments[0]!;
+  const first = segments[0]!.toLowerCase();
   if (first === "kyoube" || first.startsWith(".")) return true;
   if (first !== "instances") return false;
-  return !(segments.length >= 5 && segments[2] === "projects" && sameId(segments[3], companyId) && sameId(segments[4], projectId));
+  return !(segments.length >= 5 && segments[2]!.toLowerCase() === "projects" && sameId(segments[3], companyId) && sameId(segments[4], projectId));
 }
 
 /**
@@ -226,7 +227,7 @@ export function projectFoldersCheck(total: number, refused: Array<ProjectFolder 
   if (refused.length === 0) return { name, ok: true, detail: `${total} configured, none on KyoubeAI's own or the system's folders` };
   const named = refused.slice(0, 3).map((folder) => `${folder.company} / ${folder.projectName} (${folder.cwd})`).join(", ");
   const more = refused.length > 3 ? ` and ${refused.length - 3} more` : "";
-  return { name, ok: true, warn: true, detail: `${named}${more}: not a plain absolute path or one that cannot be resolved, a system folder, the KyoubeAI home or above it, its kyoube or a hidden folder, or the core's instance folder outside the project's own folders; the Files tab will not open them — give each project a folder of its own` };
+  return { name, ok: true, warn: true, detail: `${named}${more}: not a plain absolute path or one that cannot be resolved, a system folder, the server's program folders or above them, the KyoubeAI home or above it, its kyoube or a hidden folder, or the core's instance folder outside the project's own folders; the Files tab will not open them — give each project a folder of its own` };
 }
 
 export async function projectFoldersDoctorCheck(home: string, client: Pick<CoreClient, "listCompanies" | "listProjectFolders">): Promise<Check> {
