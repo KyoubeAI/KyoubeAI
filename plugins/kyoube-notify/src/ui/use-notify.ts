@@ -21,7 +21,20 @@ export interface NotifyDevice {
   setPrefs(patch: Partial<NotifyPrefs>): Promise<void>;
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^\w+: /, "");
+/**
+ * The text of a failed action. A rejection from `usePluginAction` is a plain `{ code, message, details }`
+ * object (the SDK's `PluginBridgeError`), not an `Error`, so `String(error)` would read "[object Object]".
+ */
+export function errorMessage(error: unknown): string {
+  let text = "";
+  if (error instanceof Error) text = error.message;
+  else if (typeof error === "string") text = error;
+  else if (typeof error === "object" && error !== null) {
+    const candidate = (error as { message?: unknown }).message;
+    if (typeof candidate === "string") text = candidate;
+  }
+  return (text || "error").replace(/^\w+: /, "");
+}
 
 export function useNotifyDevice(): NotifyDevice {
   const actions = {
@@ -68,7 +81,7 @@ export function useNotifyDevice(): NotifyDevice {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    load().catch((err: unknown) => { if (!cancelled) setError(message(err)); }).finally(() => { if (!cancelled) setLoading(false); });
+    load().catch((err: unknown) => { if (!cancelled) setError(errorMessage(err)); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [load, attempt]);
 
@@ -79,7 +92,7 @@ export function useNotifyDevice(): NotifyDevice {
       await work();
       await load();
     } catch (err) {
-      setError(message(err));
+      setError(errorMessage(err));
       setEnv(readDeviceEnv());
     } finally {
       setBusy(false);
