@@ -363,6 +363,49 @@ describe("redactUrlPasswords", () => {
       expect(redactUrlPasswords(text)).toBe(text);
     }
   });
+
+  it("masks a URL whose scheme follows a digit, a dot, a plus or a minus", () => {
+    masked("1.https://u:pw1@h/x", "pw1", ["1.https://u:", "@h/x"]);
+    masked("v2-https://u:pw2@h", "pw2", ["v2-https://u:", "@h"]);
+    masked("git+https://bot:pw3@github.com/o/r.git", "pw3", ["git+https://bot:", "@github.com"]);
+  });
+
+  it("masks a password up to 2,048 characters long, and leaves a longer run up to an @ as it is", () => {
+    const long = "p".repeat(2048);
+    expect(redactUrlPasswords(`https://u:${long}@h/x`)).toBe("https://u:***REDACTED***@h/x");
+    const longer = "p".repeat(2049);
+    expect(redactUrlPasswords(`https://u:${longer}@h/x`)).toBe(`https://u:${longer}@h/x`);
+  });
+
+  // Prompts and task context reach this in the server process; anyone who can write a task can send any text.
+  it("finishes fast on long text built to make a URL pattern backtrack", () => {
+    for (const text of [
+      "a".repeat(1_000_000),
+      `a://${"a".repeat(1_000_000)}`,
+      `://${"a".repeat(1_000_000)}`,
+      "a://x:".repeat(50_000),
+      `${"a://x:".repeat(50_000)}@`,
+      "a1".repeat(500_000),
+      `@${"a://x:".repeat(50_000)}`,
+    ]) {
+      const started = performance.now();
+      redactUrlPasswords(text);
+      expect(performance.now() - started, text.slice(0, 12)).toBeLessThan(250);
+    }
+  });
+
+  it("masks what the earlier single pattern masked, on short mixed text", () => {
+    // The pattern before the time bounds, for passwords under the length limit.
+    const earlier = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*):[^\s?#"']*@/gi, "$1:***REDACTED***@");
+    const alphabet = ["a", "b", "h", "1", ".", "+", "-", ":", "/", "@", " ", "?", "#", '"', "'", "_", "://"];
+    let seed = 7;
+    const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed; };
+    for (let i = 0; i < 20_000; i++) {
+      let text = "";
+      for (let n = next() % 30; n > 0; n--) text += alphabet[next() % alphabet.length];
+      expect(redactUrlPasswords(text), JSON.stringify(text)).toBe(earlier(text));
+    }
+  });
 });
 
 describe("the CLI's other child processes", () => {

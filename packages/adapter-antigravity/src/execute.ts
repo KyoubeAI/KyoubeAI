@@ -31,13 +31,46 @@ const SENSITIVE_ENV_KEY = /(key|token|secret|password|passwd|authorization|cooki
 const REDACTED_VALUE = "***REDACTED***";
 // scheme://user:password@host -> the password is replaced; scheme, user (which may be empty,
 // as in redis://:secret@host) and host stay. The password runs up to the LAST `@` in the
-// run of text before whitespace, a quote, `?` or `#`, so a raw `@` or `/` inside it is covered.
+// run of text before whitespace, a quote, `?` or `#`, so a raw `@` or `/` inside it is covered,
+// and is at most MAX_URL_PASSWORD characters long (a longer run up to an `@` is left as it is).
 // Over-masking is accepted over leaking: `https://host:8080/a@b` reads as user `host`,
 // password `8080/a`, and is masked to `https://host:***REDACTED***@b`.
-const URL_PASSWORD = /([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*):[^\s?#"']*@/gi;
+//
+// This runs on prompts and task context in the server process, so it must stay linear in the
+// text: a URL is looked for only where a run of scheme characters begins (the lookbehind; the
+// scheme is the run from its first letter, so `1.https://` still counts), and the password's
+// `@` and the end of its run are found with lookups kept from one candidate URL to the next,
+// rather than by a pattern that would read the rest of the run again for every candidate.
+const URL_BEFORE_PASSWORD = /(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:/gi;
+const PASSWORD_RUN_END = /[\s?#"']/g;
+const MAX_URL_PASSWORD = 2048;
 
 export function redactUrlPasswords(text: string): string {
-  return text.replace(URL_PASSWORD, `$1:${REDACTED_VALUE}@`);
+  if (!text.includes("://")) return text;
+  const before = new RegExp(URL_BEFORE_PASSWORD);
+  const runEnd = new RegExp(PASSWORD_RUN_END);
+  let out = "";
+  let copied = 0;
+  let nextAt = 0; // the first `@` at or after `nextAt`'s search start, or -1 when there is none
+  let end = -1; // the first character that ends a password run at or after its search start
+  for (let match = before.exec(text); match; match = before.exec(text)) {
+    const from = before.lastIndex; // just after the `:` that starts the password
+    if (nextAt !== -1 && nextAt < from) nextAt = text.indexOf("@", from);
+    if (nextAt === -1) break; // no `@` left in the text: no password left to mask
+    if (end < from) {
+      runEnd.lastIndex = from;
+      end = runEnd.exec(text)?.index ?? text.length;
+    }
+    if (nextAt >= end || nextAt - from > MAX_URL_PASSWORD) {
+      before.lastIndex = match.index + 1;
+      continue;
+    }
+    const at = text.lastIndexOf("@", Math.min(end - 1, from + MAX_URL_PASSWORD));
+    out += `${text.slice(copied, from)}${REDACTED_VALUE}@`;
+    copied = at + 1;
+    before.lastIndex = at + 1;
+  }
+  return out + text.slice(copied);
 }
 
 /** A copy of `value` with the password of every URL in every string masked. */
