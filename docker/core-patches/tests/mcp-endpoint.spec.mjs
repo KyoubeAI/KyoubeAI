@@ -241,6 +241,17 @@ describe("the mcp-* entries", () => {
     expect(JSON.stringify(Object.keys(clients).map((client) => setupSteps(URL_, client)))).not.toMatch(/paperclip_|\b(add|login|auth|select) paperclip\b/);
   });
 
+  it("a configure connection reads the same in the setup page's list and on the connections page", async () => {
+    await applyPatches(root, MCP_PATCHES());
+    for (const chunk of ["AssistantConnection-CBb9tOW_.js", "McpConnect-B7zgdQmI.js"]) {
+      const text = await readFile(path.join(root, "ui/dist/assets", chunk), "utf8");
+      expect(text.split("Configure agents, projects, skills, tables and apps"), chunk).toHaveLength(2);
+      expect(text, chunk).not.toContain("Configure agents, projects and skills");
+      // Shown only for a connection that holds the configure scope.
+      expect(text, chunk).toMatch(/\.scopes\.includes\("paperclip:configure"\)(\?|&&\(0,[\w$]+\.jsx\)\("p",\{className:"[^"]*",children:)"[^"]*Configure agents, projects, skills, tables and apps"/);
+    }
+  });
+
   it("announces the server as kyoubeai on /mcp/kyoubeai, and leaves the Dot runner's name alone", async () => {
     const ROUTES = "server/dist/routes/public-mcp.js";
     const before = await readFile(path.join(root, ROUTES), "utf8");

@@ -908,8 +908,10 @@ export const PATCHES = [
     id: "mcp-ui-configure-label",
     title: "MCP connector: a configure connection reads \"Configure agents, projects, skills, tables and apps\"",
     standing: "KyoubeAI MCP connector",
-    files: ["ui/dist/assets/index-*.js"],
-    // The assistant connections list and the connection summary, in the main bundle.
+    files: ["ui/dist/assets/AssistantConnection-*.js", "ui/dist/assets/McpConnect-*.js"],
+    // Shown for a connection with the configure scope. 2026.1117.0 (both were in the main bundle in
+    // 2026.1023.0): the setup page's "Your connected assistants" list, AssistantConnection 1; the
+    // connections page (/assistant-connections), McpConnect 1.
     pattern: /Configure agents, projects and skills/g,
     replacement: "Configure agents, projects, skills, tables and apps",
     expect: 2,
@@ -939,10 +941,13 @@ export const PATCHES = [
     title: "MCP connector: the core's internal dispatch is handed to the KyoubeAI tool bridge",
     standing: "KyoubeAI MCP connector",
     files: ["server/dist/app.js"],
-    // In createApp, where the public MCP endpoint is set up (2026.1023.0). The bridge reads its tool
-    // catalogue through this dispatch, as the person. A bridge that cannot be loaded is logged and the
-    // core carries on with its own tools; the executor and the tool list then fail or fall back alone.
-    pattern: /(\n( *)const dispatch = createMcpApiDispatch\(api\);\n)(?! *\/\* kyoube-mcp)/g,
+    // In createApp, where the public MCP endpoint is set up (2026.1117.0, which also hands the dispatch
+    // the app's locals so a call that outlives the database pool during shutdown is recognised). The
+    // one dispatch the core builds: its executor, events and file transfers on /mcp/kyoubeai and the
+    // Dot runner's /mcp/runner all use it. The bridge reads its tool catalogue through it, as the
+    // person. A bridge that cannot be loaded is logged and the core carries on with its own tools; the
+    // executor and the tool list then fail or fall back alone.
+    pattern: /(\n( *)const dispatch = createMcpApiDispatch\(api, app\.locals\);\n)(?! *\/\* kyoube-mcp)/g,
     replacement:
       `$1$2${MCP_MARKER} import("${MCP_BRIDGE_MODULE}").then((kyoubeMcpBridge) => kyoubeMcpBridge.registerDispatch(dispatch), ` +
       '(error) => console.error("[kyoube] MCP bridge unavailable", error));\n',
@@ -963,10 +968,12 @@ export const PATCHES = [
     title: "MCP connector: the executor refuses the generic search and call API tools",
     standing: "KyoubeAI MCP connector",
     files: ["server/dist/services/public-mcp/capabilities.js"],
-    // The executor's call_api unwrapping, in createPublicMcpExecutor (2026.1023.0). The two generic
+    // The executor's call_api unwrapping, in createPublicMcpExecutor (2026.1117.0). The two generic
     // tools reach every operation by name, mixing reads and writes; the connector lists each tool on
     // its own instead, so neither is listed (`mcp-bridge-list`) and both are refused here, before the
-    // unwrapping. The unwrapping stays, unreachable, so the code after it is the core's.
+    // unwrapping. The unwrapping stays, unreachable, so the code after it is the core's. It anchors on
+    // the name `mcp-tool-names` gives the tool, so dry-run on its own against a pristine core it
+    // matches nothing; the build applies it after `mcp-tool-names`.
     pattern: /(?<!else )if \(name === "kyoubeai_call_api"\) \{/g,
     replacement:
       `${MCP_MARKER} if (${MCP_REMOVED_TOOLS}.includes(name)) throw new McpCapabilityError("Unknown KyoubeAI operation."); ` +
