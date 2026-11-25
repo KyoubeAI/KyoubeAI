@@ -178,6 +178,8 @@ channel's activity (its deliveries and publications, with their task links).
 
 Some lists that any member, viewers included, could read before are refused too:
 - the Inbox history page (resolved decisions and questions, with their tasks' titles);
+- the company's list of agent decisions and its counts (every decision's body, options and target
+  tasks); a restricted person finds their decisions in the Inbox;
 - every chat endpoint page: the endpoint, its setup, test status, resources, principals,
   conversations, activity, publication status and GitHub pages, which show chat-linked conversations
   and tasks. The list of chat endpoints stays open;
@@ -199,7 +201,9 @@ allow or decline a tool action there, including one for their own task. They can
 their own task's thread.
 
 A run's panel of tool decisions answers "Run not found" when a task the run worked for is hidden from
-the person, and opens as before for runs of tasks they may see.
+the person, and opens as before for runs of tasks they may see. One agent decision answers "Decision
+not found", to opening, deciding, dismissing or cancelling it alike, when it comes from or acts on a
+task hidden from the person.
 
 Approvals are refused the same way: a restricted person sees none and cannot decide one, including
 one on their own task. Anyone who needs these should be in a group that sees everything.
@@ -236,8 +240,8 @@ access. A refused state is read again at the next two-second check, so it heals 
 back. A decision module that does not load (a broken image; the build checks it) is one of three
 cases that reach owners too. Until the image is fixed:
 - live updates are stripped for everyone;
-- every page or action on one task or project, and every run's panel of tool decisions, answers
-  "not found" to every person;
+- every page or action on one task or project, every run's panel of tool decisions and every
+  action on one agent decision answers "not found" to every person;
 - the lists that refuse (listed under "What refuses") are refused to every person, along with every
   change made under them, and so is the observability export, its settings page included;
 - operators and viewers get an empty Inbox.
@@ -245,7 +249,8 @@ cases that reach owners too. Until the image is fixed:
 `kyoube doctor` shows it.
 
 The second case is a database error while checking one of these, in a company that is need-to-know:
-one task or project, a run's tasks, one of those lists, or a change to the observability export.
+one task or project, a run's tasks, a decision's tasks, one of those lists, or a change to the
+observability export.
 When the error leaves the company unknown, it is enough that any company on the instance is
 need-to-know. That page or action (for a list or a run's panel, only reading it; for the
 observability export, only changing it) is refused to everyone, owners included, with "try again in

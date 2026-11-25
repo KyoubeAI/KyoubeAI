@@ -437,6 +437,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       questions, with their tasks' identifiers, titles and projects (`services/decision-history.js`).
       Its search, filters and pages run in the database over every task, so it is refused rather
       than filtered like the rest of the Inbox.
+    - `GET /companies/:companyId/decisions` and `/decisions/stats` (`routes/decisions.js`): every
+      agent decision in the company with its title, body, options (each effect's target task), the
+      snapshots of its target tasks, its origin task and its executions, or counts over all of them.
+      Their filters and pages run in the database over every decision, so they are refused rather
+      than filtered; a restricted person reaches their decisions through the Inbox.
 
     There the gate asks the decision for company scope in the company the path names, or in the
     connection's, the case's or the chat endpoint's company. It answers a person it refuses with the
@@ -458,6 +463,15 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     for. A person refused any of them gets the core's own 404 for a run it does not find
     (`Run not found`), so the refusal reads as a missing run. A run of no task, or of another company
     than the path's, goes on to the core.
+
+    In front of every request under `/decisions/:decisionId` (reading one decision, and deciding,
+    dismissing or cancelling it, `routes/decisions.js`, which find it by company membership alone),
+    the gate asks the decision about the decision's origin task and every task its options act on
+    (`decision_target_issues`), as the Inbox filter does, on every method. A person refused any of
+    them gets the core's own 404 (`Decision not found`). A decision the gate cannot judge by its
+    tasks (none recorded, one gone, or one of another company) is judged by company scope in its
+    company, which refuses a restricted person and nobody else. An unknown id, or a decision of
+    another company, goes on to the core.
 
     The gate judges only reads on these paths, and only writes on one more: changes to the company's
     observability export (`PUT` and `DELETE /companies/:companyId/observability`, and
@@ -497,11 +511,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   covered actions include the agent-action and tool audits. Instance admins keep their access: the
   core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
-  run's tasks, a tool connection, a case or a chat endpoint, then asks the decision about
-  it. When either throws (a database error, say), the gate cannot tell whether the person may see
-  it. It then answers `503` to every person, owners and admins included, for as long as the failure
-  lasts. On the company-wide reads and a run's tool decisions above, it does this only for a read,
-  and on the observability export only for a change.
+  run's tasks, a tool connection, a case, a chat endpoint or a decision and its tasks, then asks the
+  decision about it. When either throws (a database error, say), the gate cannot tell whether the
+  person may see it. It then answers `503` to every person, owners and admins included, for as long
+  as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
+  for a read, and on the observability export only for a change.
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -517,7 +531,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     included;
   - every request under the company-wide reads' paths and the observability export's answers 403 to
     every person, writes and reads included;
-  - every request for a run's tool decisions answers 404 to every person;
+  - every request for a run's tool decisions, and every request under `/decisions/:decisionId`,
+    answers 404 to every person;
   - operators and viewers get an empty Inbox (the decision refuses them company scope), and nothing
     is read for it.
 
@@ -625,6 +640,8 @@ What is not covered:
 
   The route gate answers 403 on reads that any member, viewers included, could make before:
   - the Inbox history page, which lists resolved decisions and questions with their tasks' titles;
+  - the company's list of agent decisions and its counts, which show every decision's body, options
+    and target tasks;
   - every chat endpoint page (the endpoint, its setup, test status, resources, principals,
     conversations, activity, publication status and GitHub pages), which show chat-linked
     conversations and tasks. The list of chat endpoints stays open;
@@ -646,7 +663,9 @@ What is not covered:
   their own task's request from that task's thread, which carries its id.
 
   A run's tool decisions (the run panel) answer `Run not found` when a task the run worked for is
-  hidden from them, and open as before for runs of tasks they may see.
+  hidden from them, and open as before for runs of tasks they may see. One agent decision (opening
+  it, deciding, dismissing or cancelling it) answers `Decision not found` when it comes from or acts
+  on a task hidden from them, and opens as before otherwise.
 
   Decision queues are not refused: the core lists and counts a queue's items only where the person
   may read the item's source. A restricted person sees the items of tasks they may see, and agents'
