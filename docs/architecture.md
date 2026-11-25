@@ -97,8 +97,10 @@ Need-to-know visibility (`docs/groups.md`, "Visibility") reaches the core throug
 groups plugin writes each company's mode and, for a need-to-know company, who sees what, to
 `/kyoubeai/kyoube/visibility/` on the home volume (`index.json` and `<companyId>.json`), on every
 change, at worker start and from the `write-visibility` job every five minutes. `packages/visibility`
-builds into the decision module `/opt/kyoube/visibility/decide.mjs`, which nine standing core patches
-call. It reads the files with a two-second check, and the Files and notify plugins read them through
+builds into the decision module `/opt/kyoube/visibility/decide.mjs`, which the ten standing core
+patches `visibility-*` apply: five call it directly (the authorization decision, live events, the
+search filter, the route gate and the Inbox filter), four ask the core's patched decision where the
+core asks none (task creation and company import), and one sets how search reads its candidates. It reads the files with a two-second check, and the Files and notify plugins read them through
 the same package.
 
 ## Request paths
