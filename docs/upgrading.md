@@ -105,17 +105,23 @@ to a `json` field is stored.
   app running, writes a backup without a `MANIFEST` (which `--rollback` accepts), and waits 300
   seconds. If that script says KyoubeAI did not come back healthy, read `docker compose logs -f app`
   before you roll back: the first start may still be migrating, and the healthcheck gives it 600
-  seconds. Both scripts add `KYOUBE_CLASSIC_LAYOUT=on` and five core settings, commented out, to
-  `.env` ([Core settings you can change](operations.md#core-settings-you-can-change)).
+  seconds. That script stops without marking the update finished, and the checkout is already on
+  1.19.0. Once the instance answers (`docker compose ps` shows the app healthy), run `./update.sh`
+  again: 1.19's script resumes the unfinished update without a new backup, keeps the pre-update
+  backup for `--rollback`, runs `kyoube doctor` and marks the update finished. Both scripts add
+  `KYOUBE_CLASSIC_LAYOUT=on` and five core settings, commented out, to `.env`
+  ([Core settings you can change](operations.md#core-settings-you-can-change)).
 - **The first start.** The core runs 118 database migrations (`0334` to `0451`); none drops a table
   or a column. They take a few seconds to a few minutes, depending on how much the instance holds.
-  Once the server is up, the core copies the files of each skill version into its file storage in
-  the home volume, in the background. That copy is what makes 1.19.0 a floor. `scripts/backup.sh`
-  saves the storage with the home volume.
+  Once the server is up, the core copies the files of each skill version that did not come with the
+  core into its file storage in the home volume, in the background, checks them, and then empties
+  them in the database. That emptying is what makes 1.19.0 a floor. `scripts/backup.sh` saves the
+  storage with the home volume.
 - **Plugins.** The core loads the new plugin versions from the image itself, so `ensure-plugins`
-  logs `plugins ok (installed 0, upgraded 0, skipped 7)`. `kyoube doctor` lists `kyoube.apps` 0.16.2,
-  `kyoube.files` 0.5.2, `kyoube.license` 0.1.1 and `kyoube.notify` 0.3.0; the other plugins keep their
-  versions.
+  logs `plugins ok (installed 0, upgraded 0, skipped 7)`. From 1.18.3, `kyoube doctor` lists
+  `kyoube.apps` 0.16.2, `kyoube.files` 0.5.2, `kyoube.license` 0.1.1 and `kyoube.notify` 0.3.0, and
+  the other plugins keep their versions. From 1.18.2 every plugin moves: `kyoube.agent-rules` 0.3.3,
+  `kyoube.studio` 0.7.2 and `kyoube.terminal` 0.2.6 as well.
 - **The working rules are rewritten.** On the first start `kyoube agent-rules` replaces the v2 rules
   block in every agent's instructions with v3 and logs `kyoube: agent rules: <companies>, <changes>,
   …`. The rest of each agent's instructions stays as it was.
@@ -157,18 +163,27 @@ to a `json` field is stored.
   - **Chat** is always on and has its own link in the sidebar.
   - Files added in the New task dialog are still the task's first message, and also show in the
     task's **Artifacts** tab.
-  - Each subtask gets its own workspace, so it no longer works in its parent's checkout or branch. The
+  - A subtask no longer takes over its parent's task workspace: it starts one from the project's base,
+    as a top-level task does. Where each task gets its own Git worktree, the subtask gets its own
+    instead of working in its parent's checkout and branch. Where tasks work in the project's folder
+    itself, as on a plain managed folder with no Git repository, the subtask works there too. The
     Files tab still shows the project's folder. An agent that asks for a subtask of a subtask gets one
     beside it instead.
   - Pipelines are gone (pipeline boards, stages, case automation and review queues). Their records stay
     in the database; Cases and Routines remain.
-  - The core's built-in Google Workspace connector is off, and Google apps are offered through Composio
-    and Arcade instead. A Google connection made with that connector does not run while it is off; turn
-    it on under Settings → Experimental → **Google Workspace connector (KyoubeAI)**.
+  - The core's new **Google Workspace** connector, which connects Gmail, Drive, Docs, Sheets, Slides
+    and Calendar with one Google account, is off until Settings → Experimental → **Google Workspace
+    connector (KyoubeAI)** is turned on; while it is off the core neither sets up nor runs a connection
+    made with it, and its setting says Google apps are offered through Composio and Arcade instead.
+    1.18's core did not have it, so a Google connection made on 1.18 uses one of the per-service
+    connectors (Gmail, Google Drive, Google Calendar and the like), which the switch does not cover.
+    That such a connection runs on 1.19 as it did on 1.18 was not tried.
 - **Permissions to review, from the core.**
   - Migration `0423` gives existing active agents `agents:read`, so they can read other agents'
     configuration, skills and instructions. Remove it from any agent that should not.
-  - Every person, viewers included, now holds `commentary:view` and can open Audit → Commentary.
+  - Every person, viewers included, now holds `commentary:view` and can open Audit → Commentary,
+    except an operator or viewer whom a need-to-know company restricts, who is refused it
+    ([Visibility](groups.md#visibility)).
   - On 1.18 the core let a CEO agent create agents whatever its **Can create new agents** switch
     said. 1.19 honours the switch for a CEO, but only once it is turned off on 1.19: a CEO whose
     switch was off before shows it as on. If a CEO should not hire, turn the switch off again.
@@ -689,8 +704,13 @@ downgraded while the schema stayed migrated forward.
 
 KyoubeAI 1.19.0 runs core 2026.1117.0, which keeps the files of skill versions in the core's file
 storage (`instances/default/data/storage/<companyId>/skill-packages/` in the home volume) instead of
-PostgreSQL. Migration `0415` only adds columns and a table. The point of no return for skills is the
-first start that gets as far as the core's background job: it copies each skill version's files into
+PostgreSQL. Migration `0415` leaves every skill's files where they are and drops nothing but three
+triggers it creates again: it adds columns to `company_skill_versions` and
+`company_skill_repository_snapshots`, a `skill_package_deletions` table, indexes, a foreign key, and
+two functions with their triggers on `company_skills`, `company_skill_versions` and
+`company_skill_repository_snapshots`. Its new `migration_at` columns default to the time it runs,
+which marks every existing row for the conversion. The point of no return for skills is the first start that gets as far as the core's
+background job: it copies the files of each skill version that did not come with the core into
 storage, reads them back to check them, and only then empties that version's files in the database.
 The versions of the core's bundled skills keep their files in the database, and each skill's current
 text stays there too. From then on a **1.18.x or older image finds those skill versions with no
