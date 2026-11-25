@@ -774,13 +774,13 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), WIZARD_2026_1117_0);
   await writeFile(path.join(root, "server/dist/services/issue-thread-interactions.js"), INTERACTION_CREATE_2026_1012_0);
   await writeFile(path.join(root, "server/dist/services/authorization.js"), AUTHZ_BOARD_2026_1117_0);
-  await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1012_0);
+  await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1117_0);
   await mkdir(path.join(root, "server", "dist", "realtime"), { recursive: true });
   await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1117_0);
   await mkdir(path.join(root, "server", "dist", "auth"), { recursive: true });
   await writeFile(path.join(root, "server/dist/auth/better-auth.js"), BETTER_AUTH_2026_916_1);
   await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
-  await writeFile(path.join(root, "server/dist/routes/issues.js"), CHAT_OPEN_2026_1005_0 + CHAT_MESSAGE_2026_1005_0 + SEARCH_ROUTES_2026_1023_0 + CREATE_ROUTE_2026_1012_0 + CHILD_ROUTE_2026_1012_0 + PLAN_ROUTE_2026_1012_0);
+  await writeFile(path.join(root, "server/dist/routes/issues.js"), CHAT_OPEN_2026_1005_0 + CHAT_MESSAGE_2026_1005_0 + SEARCH_ROUTES_2026_1117_0 + CREATE_ROUTE_2026_1117_0 + CHILD_ROUTE_2026_1117_0 + PLAN_ROUTE_2026_1117_0);
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });
   await writeFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), HERMES_QUIET_2026_916_1);
   // The Claude sign-in files the setup-token-* patches change, verbatim (tests/setup-token.spec.mjs).
@@ -795,7 +795,7 @@ async function writeFullCore(root) {
   // The public MCP files the mcp-* patches change, verbatim (tests/mcp-endpoint.spec.mjs).
   await cp(path.join(HERE, "fixtures", "mcp-2026.1023.0"), root, { recursive: true });
   // Its app.js excerpt (the MCP dispatch) joins the visibility excerpt rather than replacing it.
-  await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1012_0 + await readFile(path.join(HERE, "fixtures", "mcp-2026.1023.0", "server/dist/app.js"), "utf8"));
+  await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1117_0 + await readFile(path.join(HERE, "fixtures", "mcp-2026.1023.0", "server/dist/app.js"), "utf8"));
 }
 
 const licenseImportPatch = patch("license-seat-limit-import");
@@ -1312,12 +1312,13 @@ const LIVE_WS_SEND_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "vis
 // handler on it, with its one import pointed at a stand-in.
 const LIVE_DELIVERY_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "live-event-delivery-2026.1117.0.js"), "utf8");
 
-// routes/issues.js lines 5534-5617: the search/extract route and the company
+// routes/issues.js lines 5786-5871 (core 2026.1117.0, verbatim; unchanged since
+// 2026.1023.0, lines 5534-5617 there): the search/extract route and the company
 // search route, whole. Both refuse a company-scope denial with the same 403
 // text, and extract ends in its own `res.json(result)`, so each route is the
 // context that proves the other's anchor is left alone: one fixture serves
 // both search patches.
-const SEARCH_ROUTES_2026_1023_0 =
+const SEARCH_ROUTES_2026_1117_0 =
   "    router.get(\"/companies/:companyId/search/extract\", async (req, res) => {\n" +
   "        const companyId = req.params.companyId;\n" +
   "        assertCompanyAccess(req, companyId);\n" +
@@ -1405,8 +1406,8 @@ const SEARCH_ROUTES_2026_1023_0 =
   "        res.json(result);\n" +
   "    });\n";
 
-const SEARCH_SCOPE_2026_1023_0 = SEARCH_ROUTES_2026_1023_0;
-const SEARCH_RESULT_2026_1023_0 = SEARCH_ROUTES_2026_1023_0;
+const SEARCH_SCOPE_2026_1117_0 = SEARCH_ROUTES_2026_1117_0;
+const SEARCH_RESULT_2026_1117_0 = SEARCH_ROUTES_2026_1117_0;
 
 const VISIBILITY_MODULE = "/opt/kyoube/visibility/decide.mjs";
 
@@ -1440,7 +1441,7 @@ async function runPatchedSearch({ scope, route = "/companies/:companyId/search",
   const moduleFile = path.join(HERE, `.visibility-under-test-${stamp}.mjs`);
   const routesFile = path.join(HERE, `.hook-under-test-${stamp}.mjs`);
   const patched = ["visibility-search-scope", "visibility-search-filter"]
-    .reduce((text, id) => applyToText(text, PATCHES.find((entry) => entry.id === id)).text, SEARCH_ROUTES_2026_1023_0)
+    .reduce((text, id) => applyToText(text, PATCHES.find((entry) => entry.id === id)).text, SEARCH_ROUTES_2026_1117_0)
     .replace(VISIBILITY_MODULE, pathToFileURL(moduleFile).href);
   if (!moduleMissing) {
     await writeFile(moduleFile,
@@ -1502,8 +1503,8 @@ describe("visibility patches", () => {
     for (const [id, excerpt, file] of [
       ["visibility-board-decide", AUTHZ_BOARD_2026_1117_0, "server/dist/services/authorization.js"],
       ["visibility-live-events", LIVE_WS_SEND_2026_1117_0, "server/dist/realtime/live-events-ws.js"],
-      ["visibility-search-scope", SEARCH_SCOPE_2026_1023_0, "server/dist/routes/issues.js"],
-      ["visibility-search-filter", SEARCH_RESULT_2026_1023_0, "server/dist/routes/issues.js"],
+      ["visibility-search-scope", SEARCH_SCOPE_2026_1117_0, "server/dist/routes/issues.js"],
+      ["visibility-search-filter", SEARCH_RESULT_2026_1117_0, "server/dist/routes/issues.js"],
     ]) {
       const patch = byId(id);
       expect(patch.standing).toContain("work-object visibility");
@@ -1691,11 +1692,11 @@ describe("visibility patches", () => {
     }
   });
   it("the search patches keep the 403 for everyone but a visibility denial, and filter that case", () => {
-    const scoped = applyToText(SEARCH_SCOPE_2026_1023_0, byId("visibility-search-scope")).text;
+    const scoped = applyToText(SEARCH_SCOPE_2026_1117_0, byId("visibility-search-scope")).text;
     expect(scoped).toContain('/* kyoube-visibility (docs/groups.md) */ if (!companyScopeDecision.allowed && companyScopeDecision.reason !== "deny_kyoube_visibility") {\n            res.status(403).json({');
     // The extract route refuses as before.
     expect(scoped).toContain("        if (!companyScopeDecision.allowed) {\n            res.status(403).json({\n                error: \"Company search is outside this actor's authorization boundary\",\n            });\n            return;\n        }\n        const parsedQuery = companySearchExtractQuerySchema.safeParse(req.query);\n");
-    const filtered = applyToText(SEARCH_RESULT_2026_1023_0, byId("visibility-search-filter")).text;
+    const filtered = applyToText(SEARCH_RESULT_2026_1117_0, byId("visibility-search-filter")).text;
     // A visibility denial skips the core's own search: its one search is the candidate read.
     expect(filtered).toContain(
       '        /* kyoube-visibility (docs/groups.md) */ const kyoubeSearchFiltered = companyScopeDecision.reason === "deny_kyoube_visibility";\n' +
@@ -1771,15 +1772,15 @@ describe("visibility patches", () => {
   it("every patched excerpt still parses", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "core-patches-visibility-"));
     try {
-      const search = applyToText(applyToText(SEARCH_ROUTES_2026_1023_0, byId("visibility-search-scope")).text, byId("visibility-search-filter")).text;
+      const search = applyToText(applyToText(SEARCH_ROUTES_2026_1117_0, byId("visibility-search-scope")).text, byId("visibility-search-filter")).text;
       const excerpts = [
         ["core-authorization", AUTHZ_BOARD_2026_1117_0],
         ["core-live-events", LIVE_WS_SEND_2026_1117_0],
-        ["core-search", SEARCH_ROUTES_2026_1023_0],
+        ["core-search", SEARCH_ROUTES_2026_1117_0],
         ["visibility-board-decide", applyToText(AUTHZ_BOARD_2026_1117_0, byId("visibility-board-decide")).text],
         ["visibility-live-events", applyToText(LIVE_WS_SEND_2026_1117_0, byId("visibility-live-events")).text],
-        ["visibility-search-scope", applyToText(SEARCH_SCOPE_2026_1023_0, byId("visibility-search-scope")).text],
-        ["visibility-search-filter", applyToText(SEARCH_RESULT_2026_1023_0, byId("visibility-search-filter")).text],
+        ["visibility-search-scope", applyToText(SEARCH_SCOPE_2026_1117_0, byId("visibility-search-scope")).text],
+        ["visibility-search-filter", applyToText(SEARCH_RESULT_2026_1117_0, byId("visibility-search-filter")).text],
         ["visibility-search-both", search],
       ];
       for (const [name, text] of excerpts) {
@@ -1793,13 +1794,13 @@ describe("visibility patches", () => {
   });
 });
 
-// routes/issues.js lines 8239-8261 (core 2026.1012.0, verbatim), POST /companies/:companyId/issues:
-// the assignment scope, the core's assignment check (an agent, or an assignee named), then the
-// environment check. The lines before the scope are the middle of one object literal.
-const CREATE_ROUTE_2026_1012_0 =
+// routes/issues.js lines 9445-9467 (core 2026.1117.0, verbatim), POST /companies/:companyId/issues:
+// the assignment scope (its parent the one the core places the task under), the core's assignment
+// check (an agent, or an assignee named), then the environment check.
+const CREATE_ROUTE_2026_1117_0 =
   "        const createAssignmentScope = {\n" +
   "            projectId: await resolveCreateAssignmentProjectId({ ...createBody, companyId }),\n" +
-  "            parentIssueId: createBody.parentId ?? null,\n" +
+  "            parentIssueId: parentPlacement.effectiveParentId ?? null,\n" +
   "            assigneeAgentId: createBody.assigneeAgentId ?? null,\n" +
   "            assigneeUserId: rawCreateBody.assigneeUserId ?? null,\n" +
   "        };\n" +
@@ -1821,9 +1822,9 @@ const CREATE_ROUTE_2026_1012_0 =
   "        }, actor);\n" +
   "        let deduplicationReason = null;\n";
 
-// routes/issues.js lines 8469-8510, POST /issues/:id/children: the same check for a subtask,
-// whose parent lookup checks only the company.
-const CHILD_ROUTE_2026_1012_0 =
+// routes/issues.js lines 9703-9766 (core 2026.1117.0, verbatim), POST /issues/:id/children: the same
+// check for a subtask, whose parent lookup checks only the company.
+const CHILD_ROUTE_2026_1117_0 =
   "        if (!sanitizedBody)\n" +
   "            return;\n" +
   "        const normalizedAssigneeAgentId = await normalizeIssueAssigneeAgentReference(parent.companyId, sanitizedBody.assigneeAgentId, { actorType: req.actor.type });\n" +
@@ -1839,9 +1840,31 @@ const CHILD_ROUTE_2026_1012_0 =
   "                ? { assigneeAgentId: normalizedAssigneeAgentId }\n" +
   "                : {}),\n" +
   "        };\n" +
+  "        // Board users nest freely, and watchdog follow-ups are located by parent.\n" +
+  "        // Other agents build at most parent → child trees: a child of a child is\n" +
+  "        // placed beside it instead (never rejected).\n" +
+  "        const childSerializationContext = await resolveWatchdogFollowUpSerializationContext(req, parent);\n" +
+  "        const childParentDepthPolicy = req.actor.type === \"board\" ||\n" +
+  "            childSerializationContext ||\n" +
+  "            (await resolveTaskWatchdogMutationScope(db, req.actor)).kind === \"watchdog\"\n" +
+  "            ? \"allow_nested\"\n" +
+  "            : \"flatten\";\n" +
+  "        const childPlacement = await resolveRouteParentPlacement(parent.companyId, parent.id, childParentDepthPolicy);\n" +
+  "        if (req.actor.type === \"agent\" &&\n" +
+  "            childPlacement.effectiveParentId &&\n" +
+  "            childPlacement.effectiveParentId !== parent.id) {\n" +
+  "            const placedParent = await svc.getById(childPlacement.effectiveParentId);\n" +
+  "            if (!placedParent ||\n" +
+  "                (!isTaskBridgeKeyActor(req) &&\n" +
+  "                    !(await assertIssueWriteInfluenceAllowed(req, res, placedParent)))) {\n" +
+  "                if (!res.headersSent)\n" +
+  "                    res.status(404).json({ error: \"Parent issue not found\" });\n" +
+  "                return;\n" +
+  "            }\n" +
+  "        }\n" +
   "        const childAssignmentScope = {\n" +
   "            projectId: await resolveCreateAssignmentProjectId({ ...createBody, companyId: parent.companyId, parentId: parent.id }),\n" +
-  "            parentIssueId: parent.id,\n" +
+  "            parentIssueId: childPlacement.effectiveParentId,\n" +
   "            assigneeAgentId: createBody.assigneeAgentId ?? null,\n" +
   "            assigneeUserId: createBody.assigneeUserId ?? null,\n" +
   "        };\n" +
@@ -1853,7 +1876,7 @@ const CHILD_ROUTE_2026_1012_0 =
   "        }\n" +
   "        await assertIssueEnvironmentSelection(parent.companyId, createBody.executionWorkspaceSettings?.environmentId);\n" +
   "        const actor = getActorInfo(req);\n" +
-  "        const serializationContext = await resolveWatchdogFollowUpSerializationContext(req, parent);\n" +
+  "        const serializationContext = childSerializationContext;\n" +
   "        const currentSerializedChild = serializationContext\n" +
   "            ? await findCurrentSerializedWatchdogChild(parent)\n" +
   "            : null;\n" +
@@ -1867,9 +1890,9 @@ const CHILD_ROUTE_2026_1012_0 =
   "            executionPolicy,\n" +
   "        }, actor);\n";
 
-// routes/issues.js lines 8636-8694, POST /issues/:id/accepted-plan-decompositions: each requested
-// child is checked only when it names an assignee.
-const PLAN_ROUTE_2026_1012_0 =
+// routes/issues.js lines 9899-9957 (core 2026.1117.0, verbatim; unchanged since 2026.1012.0), POST
+// /issues/:id/accepted-plan-decompositions: each requested child is checked only when it names an assignee.
+const PLAN_ROUTE_2026_1117_0 =
   "        const sourceIssueId = req.params.id;\n" +
   "        const sourceIssue = await getAccessibleResource(req, res, svc.getById(sourceIssueId), \"Issue not found\");\n" +
   "        if (!sourceIssue)\n" +
@@ -1949,6 +1972,10 @@ async function runPatchedCreateCheck(id, slice, { actor, body = {}, decision }) 
     companyId: "c1",
     createBody: body,
     rawCreateBody: body,
+    // From core 2026.1117.0 both scopes take the parent the core places the task under
+    // (resolveRouteParentPlacement): for a person, the one asked for.
+    parentPlacement: { effectiveParentId: body.parentId ?? null },
+    childPlacement: { effectiveParentId: "parent" },
     resolveCreateAssignmentProjectId: async (input) => input.projectId ?? null,
     assertTaskBridgeCreateAllowed: async () => {},
     assertCanAssignTasks: async (_req, companyId, scope) => { calls.push(["assertCanAssignTasks", companyId, scope]); },
@@ -1986,24 +2013,24 @@ describe("visibility create patches", () => {
   const SITES = [
     {
       id: "visibility-create-check",
-      excerpt: CREATE_ROUTE_2026_1012_0,
-      slice: statementsBetween(CREATE_ROUTE_2026_1012_0, "        const createAssignmentScope = {", "        const executionPolicy = "),
+      excerpt: CREATE_ROUTE_2026_1117_0,
+      slice: statementsBetween(CREATE_ROUTE_2026_1117_0, "        const createAssignmentScope = {", "        const executionPolicy = "),
       body: { title: "t", projectId: "p-hidden", parentId: "t-hidden" },
       where: { projectId: "p-hidden", parentIssueId: "t-hidden" },
       agentChecked: true,
     },
     {
       id: "visibility-create-child-check",
-      excerpt: CHILD_ROUTE_2026_1012_0,
-      slice: statementsBetween(CHILD_ROUTE_2026_1012_0, "        const childAssignmentScope = {", "        const actor = getActorInfo(req);"),
+      excerpt: CHILD_ROUTE_2026_1117_0,
+      slice: statementsBetween(CHILD_ROUTE_2026_1117_0, "        const childAssignmentScope = {", "        const actor = getActorInfo(req);"),
       body: { title: "t" },
       where: { projectId: null, parentIssueId: "parent" },
       agentChecked: true,
     },
     {
       id: "visibility-create-plan-check",
-      excerpt: PLAN_ROUTE_2026_1012_0,
-      slice: statementsBetween(PLAN_ROUTE_2026_1012_0, "        const requestedChildren = [];", "        const actor = getActorInfo(req);"),
+      excerpt: PLAN_ROUTE_2026_1117_0,
+      slice: statementsBetween(PLAN_ROUTE_2026_1117_0, "        const requestedChildren = [];", "        const actor = getActorInfo(req);"),
       body: { title: "t" },
       where: { projectId: "p-source", parentIssueId: "source" },
       // The core checks an agent's plan children only when one names an assignee.
@@ -2083,10 +2110,10 @@ describe("visibility create patches", () => {
   });
 });
 
-// app.js lines 460-492 (core 2026.1012.0, verbatim), in createApp: the plugin recovery hook, then the
+// app.js lines 503-537 (core 2026.1117.0, verbatim), in createApp: the plugin recovery hook, then the
 // API router made and its first routes mounted. The gate goes right after the board mutation guard,
 // before any task or project route.
-const APP_API_2026_1012_0 =
+const APP_API_2026_1117_0 =
   "    const managedBundledPluginKeys = managedAutoInstallKeys !== null\n" +
   "        ? bundledPluginInstalls.map((install) => install.pluginKey)\n" +
   "        : [];\n" +
@@ -2113,9 +2140,11 @@ const APP_API_2026_1012_0 =
   "    api.use(\"/companies\", companyRoutes(db, opts.storageService));\n" +
   "    api.use(llmRoutes(db));\n" +
   "    api.use(folderRoutes(db));\n" +
-  "    api.use(companySkillRoutes(db));\n" +
+  "    api.use(companySkillRoutes(db, { pluginWorkerManager: workerManager }));\n" +
   "    api.use(companySkillPolicyRoutes(db));\n" +
   "    api.use(inboxAgentPolicyRoutes(db));\n" +
+  "    api.use(agentCommentaryRoutes(db));\n" +
+  "    api.use(agentChatMessageRoutes(db));\n" +
   "    api.use(builtInAgentRoutes(db));\n" +
   "    api.use(summarySlotRoutes(db));\n" +
   "    api.use(statusCardRoutes(db));\n" +
@@ -2153,7 +2182,7 @@ async function runPatchedGate({ answer = { allowed: true, reason: "allow_company
     "drizzle-orm": "export const eq = (column, value) => ({ eq: [column, value] }); export const and = (...conditions) => ({ and: conditions });\n",
   };
   const files = Object.fromEntries(GATE_IMPORTS.map((specifier, index) => [specifier, file(`import${index}`)]));
-  let patched = applyToText(statementsBetween(APP_API_2026_1012_0, "    const api = Router();", "    api.use(openApiRoutes());"), PATCHES.find((entry) => entry.id === "visibility-route-gate")).text;
+  let patched = applyToText(statementsBetween(APP_API_2026_1117_0, "    const api = Router();", "    api.use(openApiRoutes());"), PATCHES.find((entry) => entry.id === "visibility-route-gate")).text;
   for (const specifier of GATE_IMPORTS) patched = patched.replace(`import(${JSON.stringify(specifier)})`, `import(${JSON.stringify(pathToFileURL(files[specifier]).href)})`);
   const appFile = file("app");
   for (const specifier of GATE_IMPORTS) if (stubs[specifier] !== null) await writeFile(files[specifier], stubs[specifier]);
@@ -2216,8 +2245,8 @@ describe("visibility route gate patch", () => {
     expect(gate.upstream).toBeUndefined();
     expect(gate.expect).toBe(1);
     expect(gate.files).toEqual(["server/dist/app.js"]);
-    expect(countMatches(APP_API_2026_1012_0, gate.pattern)).toBe(1);
-    const { text, count } = applyToText(APP_API_2026_1012_0, gate);
+    expect(countMatches(APP_API_2026_1117_0, gate.pattern)).toBe(1);
+    const { text, count } = applyToText(APP_API_2026_1117_0, gate);
     expect(count).toBe(1);
     expect(text.split("kyoube-visibility").length - 1).toBe(1);
     expect(text).toContain("    api.use(boardMutationGuard());\n    /* kyoube-visibility (docs/groups.md) */ {");
@@ -2244,7 +2273,7 @@ describe("visibility route gate patch", () => {
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
     expect(ROUTE_GATE_PATHS.slice(5)).toEqual(WIDE_PATHS.map(([kind, at]) => [kind, at]));
-    const { text, count } = applyToText(APP_API_2026_1012_0, gate);
+    const { text, count } = applyToText(APP_API_2026_1117_0, gate);
     expect(count).toBe(1);
     expect(text.split("kyoube-visibility").length - 1).toBe(1);
     for (const entry of ROUTE_GATE_PATHS.slice(5)) expect(text).toContain(JSON.stringify(entry).replaceAll(",", ", "));
@@ -2353,7 +2382,7 @@ describe("visibility route gate patch", () => {
   it("still parses", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "core-patches-visibility-gate-"));
     try {
-      for (const [name, text] of [["core-app", APP_API_2026_1012_0], ["visibility-route-gate", applyToText(APP_API_2026_1012_0, gate).text]]) {
+      for (const [name, text] of [["core-app", APP_API_2026_1117_0], ["visibility-route-gate", applyToText(APP_API_2026_1117_0, gate).text]]) {
         const at = path.join(dir, `${name}.mjs`);
         await writeFile(at, `async function f() {\n${text}}\n`);
         await promisify(execFile)(process.execPath, ["--check", at]);

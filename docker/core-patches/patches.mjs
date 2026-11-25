@@ -622,7 +622,7 @@ export const PATCHES = [
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/routes/issues.js"],
     // The company-scope refusal `if (!companyScopeDecision.allowed) {` with the 403 "Company search is
-    // outside this actor's authorization boundary" occurs twice in routes/issues.js (2026.1012.0): in
+    // outside this actor's authorization boundary" occurs twice in routes/issues.js (2026.1117.0): in
     // the search/extract route and in the company search route. The lookahead takes the search
     // route's alone, by the `companySearchQuerySchema` parse that follows it (extract parses with
     // `companySearchExtractQuerySchema`). The condition joins the `if` itself, so a visibility
@@ -638,7 +638,7 @@ export const PATCHES = [
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/routes/issues.js"],
     // `const result = await getSearchService().search(companyId, query, { issueReadCondition, projectReadCondition })`
-    // followed by `res.json(result);` occurs once in routes/issues.js (2026.1023.0), at the end of
+    // followed by `res.json(result);` occurs once in routes/issues.js (2026.1117.0), at the end of
     // the company search route (search/extract calls `.extract(...)`). The core's own read
     // conditions already leave out private tasks and projects; ours goes further for need-to-know. A
     // denied company scope reaches it only for a visibility denial (visibility-search-scope), and only
@@ -670,9 +670,10 @@ export const PATCHES = [
     files: ["server/dist/routes/issues.js"],
     // `await assertCanAssignTasks(req, companyId, createAssignmentScope);` inside the
     // `if (req.actor.type === "agent" || rawCreateBody.assigneeAgentId || rawCreateBody.assigneeUserId)`
-    // block occurs once in routes/issues.js (2026.1012.0), in POST /companies/:companyId/issues.
+    // block occurs once in routes/issues.js (2026.1117.0), in POST /companies/:companyId/issues.
     // `access`, `forbidden`, `authorizationDeniedDetails`, `companyId` and `createAssignmentScope`
-    // are in scope there. Once patched, the block's `}` is followed by the marker, so a second apply
+    // are in scope there; from 2026.1117.0 the scope's parent is the one the core places the task
+    // under (parentPlacement.effectiveParentId), which for a person is the one asked for. Once patched, the block's `}` is followed by the marker, so a second apply
     // matches nothing.
     pattern: /(\n( *)if \(req\.actor\.type === "agent" \|\|\n *rawCreateBody\.assigneeAgentId \|\|\n *rawCreateBody\.assigneeUserId\) \{\n *await assertCanAssignTasks\(req, companyId, createAssignmentScope\);\n *\})(?! \/\* kyoube-visibility)/g,
     replacement: "$1" + visibilityCreateCheck("companyId", "createAssignmentScope"),
@@ -684,7 +685,7 @@ export const PATCHES = [
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/routes/issues.js"],
     // The same block with `sanitizedBody` and `childAssignmentScope` occurs once in
-    // routes/issues.js (2026.1012.0), in POST /issues/:id/children, whose parent lookup checks only
+    // routes/issues.js (2026.1117.0), in POST /issues/:id/children, whose parent lookup checks only
     // the company. `access`, `forbidden`, `authorizationDeniedDetails`, `parent` and
     // `childAssignmentScope` are in scope there.
     pattern: /(\n( *)if \(req\.actor\.type === "agent" \|\|\n *sanitizedBody\.assigneeAgentId \|\|\n *sanitizedBody\.assigneeUserId\) \{\n *await assertCanAssignTasks\(req, parent\.companyId, childAssignmentScope\);\n *\})(?! \/\* kyoube-visibility)/g,
@@ -697,7 +698,7 @@ export const PATCHES = [
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/routes/issues.js"],
     // `if (childBody.assigneeAgentId || childBody.assigneeUserId) {` with its inline assignment
-    // scope occurs once in routes/issues.js (2026.1012.0), in POST
+    // scope occurs once in routes/issues.js (2026.1012.0 through 2026.1117.0), in POST
     // /issues/:id/accepted-plan-decompositions, once per requested child. The route has no scope
     // variable, so the check builds the same one; `access`, `forbidden`,
     // `authorizationDeniedDetails`, `sourceIssue` and `childBody` are in scope there.
@@ -713,7 +714,7 @@ export const PATCHES = [
     title: "work-object visibility: a person's request addressed by a hidden task or project answers not found",
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/app.js"],
-    // `api.use(boardMutationGuard());` occurs once in app.js (2026.1012.0): in createApp, after the API
+    // `api.use(boardMutationGuard());` occurs once in app.js (2026.1117.0): in createApp, after the API
     // router is made and before any of its routes is mounted, so a middleware mounted right after it
     // runs before every task and project route (by id or, for a task, by identifier such as PAP-17;
     // many of them check only company membership), the company-wide reads and a run's tool decisions
