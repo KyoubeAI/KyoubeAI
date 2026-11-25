@@ -353,6 +353,39 @@ describe("runRebrand", () => {
     await expect(runRebrand({ root, brandDir, verify: true, report: false, log: () => {} })).rejects.toThrow(/gone-XXXXXXXX\.css/);
   });
 
+  describe("the asset-reference check reports only strings that name an upstream asset", () => {
+    const run = (extra) => makeTree(extra).then(({ root, brandDir }) => runRebrand({ root, brandDir, verify: true, report: false, log: () => {} }));
+    const withChunk = (body) => ({ "ui/dist/assets/elk-IJKZMXRS.js": body });
+
+    it("ignores elk-worker.min.js, a module name inside the ELK layout chunk", async () => {
+      const result = await run(withChunk('if(!ye.workerFactory){var ei=z("./elk-worker.min.js").Worker}'));
+      expect(result.problems).toEqual([]);
+    });
+
+    it("ignores elk-api.js, a module key inside the ELK layout chunk", async () => {
+      const result = await run(withChunk('Wn.default=Wn},{"./elk-api.js":1,"web-worker":4}'));
+      expect(result.problems).toEqual([]);
+    });
+
+    it("ignores i.test, a regex call that follows an escaped dot and a slash", async () => {
+      const result = await run(withChunk("const n=/^www\\./i.test(t)?`https://${t}`:t"));
+      expect(result.problems).toEqual([]);
+    });
+
+    it("still reports a real dangling reference to a hashed chunk, in the same chunk and beside the false positives", async () => {
+      const body = 'z("./elk-worker.min.js");import("./Gone-AbCd1234.js");/^www\\./i.test(t)';
+      await expect(run(withChunk(body))).rejects.toThrow(/references missing asset Gone-AbCd1234\.js/);
+    });
+
+    it("still reports a dangling reference whose hash contains a dash", async () => {
+      await expect(run(withChunk('import("./Gone-Ab-d1234.js")'))).rejects.toThrow(/references missing asset Gone-Ab-d1234\.js/);
+    });
+
+    it("still reports a dangling sourceMappingURL to a hashed map", async () => {
+      await expect(run(withChunk("x\n//# sourceMappingURL=elk-IJKZMXRS-Zz9Yy8Xx.js.map"))).rejects.toThrow(/references missing asset elk-IJKZMXRS-Zz9Yy8Xx\.js\.map/);
+    });
+  });
+
   it("fails verification when index.html lost its marker block or title", async () => {
     const { root, brandDir } = await makeTree({ "ui/dist/index.html": INDEX_HTML.replace("<title>Paperclip</title>", "") });
     await expect(runRebrand({ root, brandDir, verify: true, report: false, log: () => {} })).rejects.toThrow(/<title>KyoubeAI<\/title>/);

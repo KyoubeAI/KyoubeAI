@@ -181,6 +181,12 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   // `index-abc.js.map` is captured whole rather than truncated at the first
   // extension.
   const REF_NAME = "[A-Za-z0-9_.-]+\\.[A-Za-z0-9]+";
+  // `./<name>` and `sourceMappingURL=<name>` are ambiguous: a bundle also
+  // carries module keys (`"./elk-api.js"` inside the ELK layout chunk) and
+  // regex literals (`/^www\./i.test(t)`). Only a name that carries a
+  // generated content hash is an asset the build emitted, so only such a name
+  // can dangle; `/assets/<name>` is unambiguous and is checked whatever it says.
+  const HASHED_ASSET = /-(?=[A-Za-z0-9_-]{0,7}[A-Z0-9_])[A-Za-z0-9_-]{8}(?:-[0-9a-f]{8})?\.[A-Za-z0-9.]+$/;
   const ABS_ASSET_RE = new RegExp(`/assets/(${REF_NAME})`, "g");
   const RELATIVE_RE = new RegExp(`(?<![A-Za-z0-9_./-])\\./(${REF_NAME})`, "g");
   const SOURCEMAP_RE = new RegExp(`sourceMappingURL=(${REF_NAME})`, "g");
@@ -196,9 +202,11 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
     }
     if (file.startsWith(assetsDir)) {
       for (const match of text.matchAll(RELATIVE_RE)) {
+        if (!HASHED_ASSET.test(match[1])) continue;
         if (!(await exists(path.join(dir, match[1])))) problems.push(`${rel} references missing asset ${match[1]}`);
       }
       for (const match of text.matchAll(SOURCEMAP_RE)) {
+        if (!HASHED_ASSET.test(match[1])) continue;
         if (!(await exists(path.join(dir, match[1])))) problems.push(`${rel} references missing asset ${match[1]}`);
       }
     }
