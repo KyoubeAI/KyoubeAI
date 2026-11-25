@@ -17,8 +17,10 @@ from before the update.
   theirs there, and so does each skill's current text. No 1.18 image can run on that data.
   `./update.sh --rollback` still returns to 1.18, because it restores the backup the update took; it
   stops before changing anything only when that backup was itself written by 1.19.0 or later.
-  `update.sh` and `restore.sh` name the skill packages when they refuse an older release or a newer
-  backup. Read [docs/upgrading.md](docs/upgrading.md#moving-to-119) before you update.
+  1.19's `update.sh` and `restore.sh` name the skill packages when they refuse an older release or a
+  newer backup. After a rollback to 1.18.2 the scripts are 1.18.2's, and its `restore.sh` checks no
+  version: never restore a backup taken on 1.19 there; update to 1.19 again first. Read
+  [docs/upgrading.md](docs/upgrading.md#moving-to-119) before you update.
 - **The first start takes a few seconds to a few minutes**, depending on how much the instance holds,
   and the healthcheck's 600-second start period stands. An update from 1.18.2 still runs 1.18.2's
   script, which waits 300 seconds and backs up with the app running.

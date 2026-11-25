@@ -703,11 +703,16 @@ What that means in practice:
   backup is lost, as for any rollback. It stops, before it changes anything, only if the backup
   itself was written at or after 1.19.0 (by an instance that was already on it), as its `MANIFEST`
   says. A backup with no `MANIFEST` (written by 1.18.2 or earlier) counts as from before 1.19.0.
-- **An older image on the current data is refused.** `./update.sh --version 1.18.3` on a stack that
-  runs 1.19.0 says why and does nothing, and `scripts/restore.sh` refuses a backup written by 1.19.0
-  or later when the image here is older, naming the skill packages. `--force-version` overrides the
-  second check; it leaves skill versions whose files cannot be read, so use it only to get at the
-  other data.
+- **1.19's scripts refuse an older image on the current data.** `./update.sh --version 1.18.2` on a
+  stack that runs 1.19.0 says why and does nothing. The `scripts/restore.sh` of 1.19.0 and later
+  refuses a backup written by 1.19.0 or later when the image here is older, naming the skill
+  packages; 1.18.3's refuses it too, without naming them. `--force-version` overrides that check; it
+  leaves skill versions whose files cannot be read, so use it only to get at the other data.
+- **After a rollback to 1.18.2, nothing checks.** `--rollback` puts the checkout back on 1.18.2, so
+  the `scripts/restore.sh` you run after it is 1.18.2's, and that one checks no version: it restores
+  a backup taken on 1.19 and starts 1.18.2 on it, with skill versions that have no files. Never
+  restore a backup taken on 1.19 or later there. To get one back, run `./update.sh` to return to 1.19
+  or later first, then restore it.
 - **Setting `KYOUBE_VERSION` in `.env` back by hand and running `docker compose up` is not a
   rollback.** Nothing stops it, and skill versions come up without their files, on a database the
   newer core has migrated. Restore the pre-update backup first.

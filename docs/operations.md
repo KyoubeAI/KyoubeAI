@@ -204,7 +204,10 @@ It runs in this order, and the order matters:
    the image that would be started is refused (its databases were migrated by the newer release),
    naming both versions, unless you pass `--force-version`. A backup with no `MANIFEST` (made before
    1.18.3), or a version that is not plain dotted numbers (a source build says `dev`), is restored
-   with a warning.
+   with a warning. That check is in the `restore.sh` of 1.18.3 and later. After `./update.sh
+   --rollback` to 1.18.2 the checkout's `restore.sh` is 1.18.2's, which checks no version, so never
+   restore a backup taken on 1.19 or later there
+   ([1.19.0 is a rollback floor](upgrading.md#1190-is-a-rollback-floor)).
 2. **Roles first.** `roles.sql` is applied with `ON_ERROR_STOP=0`, because a role that already
    exists is expected — `kyoube` is recreated by `docker/postgres-init/01-kyoube.sh` on any fresh
    volume, and on a same-cluster restore every company role is still there. Then
