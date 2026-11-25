@@ -113,6 +113,16 @@ export const UNCOVERED_BY_DESIGN = [
   "agents:create",
   // A grant key behind agent configuration changes, not a work object.
   "agents:suggest-changes",
+  // The pinned core never asks it: only its role defaults name it (services/company-member-roles.js).
+  "environments:manage",
+  // Join requests, their approval and the badge that counts them (routes/access.js, sidebar-badges.js): memberships, not work objects; owner and admin only by default.
+  "joins:approve",
+  // The pinned core never asks it: only role and new-agent default grants name it (company-member-roles.js, lib/agent-permissions.js).
+  "tools:manage_profiles",
+  // Invites (routes/access.js): no work content, and an invited role carrying joins:approve or users:manage_permissions needs them, so an operator invites only people need-to-know restricts too.
+  "users:invite",
+  // Member roles and grants (routes/access.js /members): no work content; deciding who is restricted is this key's job, owner only by default.
+  "users:manage_permissions",
   // A company-wide gate; each queue item behind it is checked with issue:read or company_scope:read (canReadDecisionSource).
   "decision_queue:manage",
   // A company-wide gate; each queue item behind it is checked with issue:read or company_scope:read (canReadDecisionSource).
@@ -147,8 +157,33 @@ export const UNCOVERED_BY_DESIGN = [
  *   person is checked only for it, company membership and the core's own private-task condition;
  *   so an operator who has the execution workspace id of a hidden task can act on that workspace.
  *   Whether to cover it, gate those routes or list a residual is the owner's call.
+ * - `audit:view_agent_actions` (resource: the company; operators have it by default) alone opens
+ *   GET /companies/:id/audit/agent-actions and its CSV (routes/activity.js), which list every
+ *   agent action in the company with the task's identifier and title and a comment excerpt
+ *   (services/agent-action-audit.js), with no read condition for the person.
+ * - `tools:view_audit` (operators have it by default) opens GET /tool-gateway/audit
+ *   (routes/tool-gateway.js), which returns every tool call's argument and result summaries,
+ *   whatever task the agent was working on.
+ * - `pipelines:write` (resource: the company; operators have it by default) writes pipelines,
+ *   stages, cases and their documents (routes/pipelines.js). The pipeline and case reads behind it
+ *   check company membership only, and GET /cases/:caseId/issue-links returns each linked task's
+ *   whole row.
+ * - `tools:admin`, `tools:manage_runtime`, `tools:use` and `tools:manage_connections` (operators
+ *   have each by default) run the tool gateway, its runtime slots, connection test calls made as an
+ *   agent, and chat and AI connections. Most are asked through the grant check
+ *   (decidePrincipalGrant), which the decision's patch does not see; that none of these surfaces a
+ *   hidden task's content is not verified.
  */
-export const UNCLASSIFIED = ["runtime:manage"] as const;
+export const UNCLASSIFIED = [
+  "runtime:manage",
+  "audit:view_agent_actions",
+  "tools:view_audit",
+  "pipelines:write",
+  "tools:admin",
+  "tools:manage_runtime",
+  "tools:use",
+  "tools:manage_connections",
+] as const;
 
 export function isCoveredAction(action: string): boolean {
   return (COVERED_ACTIONS as readonly string[]).includes(action);
