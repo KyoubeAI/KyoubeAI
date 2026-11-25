@@ -235,17 +235,15 @@ export class Notifier {
     const issue = await this.deps.issues.get(issueId, companyId);
     if (!issue) return;
     const open = (await this.deps.issues.listInteractions(issue.id, companyId)).filter(isOpenAgentQuestion);
-    if (open.length === 0) {
-      // Nothing is open: forget the questions seen before, so the key goes away once all are answered.
-      await this.deps.store.claimQuestions(issue.id, []);
-      return;
-    }
+    // Forget questions answered some time ago, so the task's seen list stays small.
+    await this.deps.store.pruneQuestions(issue.id, open.map((interaction) => interaction.id));
+    if (open.length === 0) return;
     const members = await this.members(companyId);
     const prefix = await this.prefix(companyId);
     if (!prefix) return;
-    const fresh = new Set(await this.deps.store.claimQuestions(issue.id, open.map((interaction) => interaction.id)));
     for (const interaction of open) {
-      if (!fresh.has(interaction.id)) continue;
+      // Claimed just before its own delivery: a failure on one question leaves the later ones for the next check.
+      if (!(await this.deps.store.claimQuestion(issue.id, interaction.id))) continue;
       const userIds = await this.readers(companyId, issue.id, askRecipients(interaction, issue, members), members);
       if (userIds.length === 0) continue;
       const agentName = await this.agentName(interaction.createdByAgentId!, companyId);

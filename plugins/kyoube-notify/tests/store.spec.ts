@@ -67,8 +67,8 @@ describe("NotifyStore", () => {
 
   it("claims a question once and a failure once per window", async () => {
     const { store, advance } = setup();
-    expect(await store.claimQuestions("t1", ["i1"])).toEqual(["i1"]);
-    expect(await store.claimQuestions("t1", ["i1"])).toEqual([]);
+    expect(await store.claimQuestion("t1", "i1")).toBe(true);
+    expect(await store.claimQuestion("t1", "i1")).toBe(false);
     expect(await store.claimFailure("agent-1", 30 * 60_000)).toBe(true);
     advance(29 * 60_000);
     expect(await store.claimFailure("agent-1", 30 * 60_000)).toBe(false);
@@ -86,20 +86,54 @@ describe("NotifyStore", () => {
 
   it("ensures a question is claimed exactly once across concurrent checks", async () => {
     const { store } = setup();
-    const results = await Promise.all([store.claimQuestions("t1", ["q1"]), store.claimQuestions("t1", ["q1"])]);
-    expect(results.flat()).toEqual(["q1"]);
+    const results = await Promise.all([store.claimQuestion("t1", "q1"), store.claimQuestion("t1", "q1")]);
+    expect(results.filter((r) => r === true)).toHaveLength(1);
   });
 
-  it("keeps a task's seen questions under one key and prunes the ones no longer open on each check", async () => {
+  it("keeps a task's seen questions under one key with the time each was seen", async () => {
     const { store, harness } = setup();
     const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "seen-questions:t1" };
-    expect(await store.claimQuestions("t1", ["q1", "q2"])).toEqual(["q1", "q2"]);
-    expect(harness.getState(key)).toEqual(["q1", "q2"]);
-    expect(await store.claimQuestions("t1", ["q2", "q3"])).toEqual(["q3"]);
-    expect(harness.getState(key)).toEqual(["q2", "q3"]);
-    expect(await store.claimQuestions("t1", [])).toEqual([]);
+    const at = Date.parse("2026-10-07T10:00:00Z");
+    expect(await store.claimQuestion("t1", "q1")).toBe(true);
+    expect(await store.claimQuestion("t1", "q2")).toBe(true);
+    expect(harness.getState(key)).toEqual({ q1: at, q2: at });
+  });
+
+  it("prunes only questions that are no longer open and were seen more than an hour ago", async () => {
+    const { store, harness, advance } = setup();
+    const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "seen-questions:t1" };
+    await store.claimQuestion("t1", "old");
+    advance(2 * 3_600_000);
+    await store.claimQuestion("t1", "recent");
+    await store.claimQuestion("t1", "open");
+    advance(10 * 60_000);
+    await store.pruneQuestions("t1", ["open"]);
+    expect(Object.keys(harness.getState(key) as object).sort()).toEqual(["open", "recent"]);
+    advance(2 * 3_600_000);
+    await store.pruneQuestions("t1", ["open"]);
+    expect(Object.keys(harness.getState(key) as object)).toEqual(["open"]);
+    await store.pruneQuestions("t1", []);
+    expect(harness.getState(key)).toBeUndefined(); // "open" is now two hours old and no longer open
+  });
+
+  it("does not notify a question twice when a stale check prunes between two checks", async () => {
+    const { store } = setup();
+    // A listed nothing, B listed q1 and claimed it, A's prune runs, then C lists q1 again.
+    expect(await store.claimQuestion("t1", "q1")).toBe(true);
+    await store.pruneQuestions("t1", []);
+    expect(await store.claimQuestion("t1", "q1")).toBe(false);
+  });
+
+  it("reads the earlier array shape as ids seen now, and drops the key once it is empty", async () => {
+    const { store, harness, advance } = setup();
+    const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "seen-questions:t1" };
+    await harness.ctx.state.set(key, ["q1", "q2"]);
+    expect(await store.claimQuestion("t1", "q1")).toBe(false);
+    await store.pruneQuestions("t1", []);
+    expect(harness.getState(key)).toBeDefined(); // treated as seen now, so kept
+    advance(2 * 3_600_000);
+    await store.pruneQuestions("t1", []);
     expect(harness.getState(key)).toBeUndefined();
-    expect(await store.claimQuestions("t2", ["q9"])).toEqual(["q9"]);
   });
 
   it("does not let a slow state call for one key delay another key", async () => {

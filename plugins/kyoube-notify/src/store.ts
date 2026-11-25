@@ -30,6 +30,8 @@ export interface StateLike {
 export const MAX_DEVICES = 10;
 /** Lock key for every step on the device records and their ownership entries, which cross people. */
 const DEVICES = "devices";
+/** How long a seen question that is no longer open is remembered. */
+const SEEN_QUESTION_TTL_MS = 3_600_000;
 
 /** A short, stable id for a device, derived from its endpoint, so the UI never has to send the endpoint back. */
 export function deviceIdOf(endpoint: string): string {
@@ -194,25 +196,51 @@ export class NotifyStore {
     });
   }
 
-  /**
-   * Of the task's `openIds` (every question still open on it), returns those not seen before, in
-   * order, and remembers them. The ids live under one `seen-questions:<issueId>` key and are pruned
-   * to the open ones on every call, so answered questions do not pile up; an empty list removes the key.
-   */
-  async claimQuestions(issueId: string, openIds: string[]): Promise<string[]> {
+  /** The seen questions of a task, `{ questionId: seenAtMs }`; the earlier array of ids reads as seen now. */
+  private async seenQuestions(key: ScopeKey): Promise<{ stored: unknown; seen: Record<string, number> }> {
+    const stored = await this.state.get(key);
+    const seen: Record<string, number> = {};
+    if (Array.isArray(stored)) {
+      for (const id of stored) if (typeof id === "string") seen[id] = this.now();
+    } else if (typeof stored === "object" && stored !== null) {
+      for (const [id, at] of Object.entries(stored)) if (typeof at === "number") seen[id] = at;
+    }
+    return { stored, seen };
+  }
+
+  /** True the first time it is called for a question of a task; false after. Call it just before delivering that question. */
+  async claimQuestion(issueId: string, questionId: string): Promise<boolean> {
     const key = this.key(`seen-questions:${issueId}`);
     return this.exclusive(key.stateKey, async () => {
-      const stored = await this.state.get(key);
-      const seen = new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : []);
-      const fresh = openIds.filter((id) => !seen.has(id));
-      const kept = openIds.filter((id) => seen.has(id) || fresh.includes(id));
-      const unchanged = Array.isArray(stored) && stored.length === kept.length && stored.every((id, i) => id === kept[i]);
-      if (kept.length === 0) {
-        if (stored !== undefined && stored !== null) await this.state.delete(key);
-      } else if (!unchanged) {
-        await this.state.set(key, kept);
+      const { seen } = await this.seenQuestions(key);
+      if (questionId in seen) return false;
+      seen[questionId] = this.now();
+      await this.state.set(key, seen);
+      return true;
+    });
+  }
+
+  /**
+   * Forgets the task's seen questions that are not in `openIds` and were seen more than an hour ago,
+   * so answered questions do not pile up under the one `seen-questions:<issueId>` key. The hour keeps a
+   * check that listed the questions before another one claimed a new question from dropping it, which
+   * would announce it twice. Drops the key when nothing is left.
+   */
+  async pruneQuestions(issueId: string, openIds: string[]): Promise<void> {
+    const key = this.key(`seen-questions:${issueId}`);
+    await this.exclusive(key.stateKey, async () => {
+      const { stored, seen } = await this.seenQuestions(key);
+      if (stored === undefined || stored === null) return;
+      const open = new Set(openIds);
+      const cutoff = this.now() - SEEN_QUESTION_TTL_MS;
+      const kept = Object.entries(seen).filter(([id, at]) => open.has(id) || at > cutoff);
+      if (kept.length === Object.keys(seen).length) {
+        // An array of the earlier shape gets its seen times written now, so it can age out later.
+        if (Array.isArray(stored)) await this.state.set(key, seen);
+        return;
       }
-      return fresh;
+      if (kept.length === 0) await this.state.delete(key);
+      else await this.state.set(key, Object.fromEntries(kept));
     });
   }
 

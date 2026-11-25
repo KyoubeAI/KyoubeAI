@@ -377,6 +377,24 @@ describe("actions", () => {
     expect(pushes()[0]!.payload.title).toBe("KyoubeAI test");
     await expect(harness.performAction("notify.test", { deviceId: devices[0]!.id }, as("admin"))).rejects.toThrow("not_found");
   });
+  it("keeps the other fresh questions for the next check when handling the first one throws", async () => {
+    let calls = 0;
+    const { subscribe, pushes, emit } = await setup({
+      interactions: [openQuestion({ id: "q1", title: "One?" }), openQuestion({ id: "q2", title: "Two?" }), openQuestion({ id: "q3", title: "Three?" })],
+      beforeSetup: (h) => {
+        const agents = h.ctx.agents as { get: (id: string, companyId: string) => Promise<unknown> };
+        const real = agents.get.bind(agents);
+        agents.get = async (id, companyId) => { if (++calls === 1) throw new Error("down"); return real(id, companyId); };
+      },
+    });
+    await subscribe("owner");
+    const run = (runId: string) => emit("agent.run.finished", { entityType: "heartbeat_run", entityId: runId, actorType: "agent", actorId: AGENT }, { runId, agentId: AGENT, issueId: ISSUE });
+    await run("r1");
+    expect(pushes()).toHaveLength(0);
+    await run("r2");
+    await run("r3");
+    expect(pushes().map((p) => p.payload.title)).toEqual(["Ada is asking: Two?", "Ada is asking: Three?"]);
+  });
 });
 
 describe("robustness of questions", () => {
