@@ -100,6 +100,29 @@ floor**: once it has started, no 1.18 image can run on the data, and the way bac
 changes: read its entry in [CHANGELOG.md](../CHANGELOG.md) first, since it changes how a string sent
 to a `json` field is stored.
 
+- **Deleting a company needs owner-level rights now (security).** On 1.18 and every release before
+  it, any member of a company who is not a viewer, operators included, can delete the whole company
+  for good through the API, and the Organizations page offers them **Delete Organization**; only
+  restoring a backup of the whole instance brings it back. Until you update, know who holds a role
+  other than viewer. 1.19.0 refuses the deletion unless the person holds `users:manage_permissions`
+  in that company, which by default only owners do, or is an instance admin who is a member of it
+  ([Who can delete a company](../SECURITY.md#who-can-delete-a-company)). An admin who used to delete
+  companies now asks an owner to do it, or to give them that grant, which also lets them manage
+  members, roles and the skill and Inbox agent policies. The button still shows; when the deletion is
+  refused, the confirmation stays open and nothing says why. Archiving a company and changing its
+  settings are as before.
+- **Need-to-know refuses more (security).** On 1.13 to 1.18, a person a need-to-know company restricts
+  (an operator or viewer in no group that sees everything) could still read the content of tasks
+  hidden from them through core pages that need-to-know did not reach; the changelog's
+  [1.19.0 Security section](../CHANGELOG.md#security) lists them. 1.19.0 refuses most of those areas
+  to them whole, their own work's included: Routines and every routine, approvals (by id too), status
+  cards, summaries, an agent's task sessions, skill test runs, environment leases, member profile
+  pages (their own too), sending email from a task, the company export and import, chat endpoint
+  pages, and the company's list of agent decisions. The Inbox shows them only items about tasks they
+  may see, and Apps only the app tasks they may read. Before you update, check who is restricted and
+  whether they use any of this: routines and approvals are the ones people notice. Put anyone who
+  needs them in a group that sees everything. [Visibility](groups.md#visibility) has the full list, and
+  [SECURITY.md](../SECURITY.md#visibility) the gaps that remain.
 - **The update.** From 1.18.3, `./update.sh` stops the app while it backs up and waits up to 600
   seconds for the new start. From 1.18.2 the update still runs 1.18.2's script: it backs up with the
   app running, writes a backup without a `MANIFEST` (which `--rollback` accepts), and waits 300
@@ -159,16 +182,17 @@ to a `json` field is stored.
     ticked in the list's **Visibility** options. App tasks count as such, and the app's own link still
     opens one ([app-tasks.md](app-tasks.md)).
   - The Inbox's **Mine** keeps only the tasks you created, are assigned, commented on or have an open
-    request on.
+    request on. In a need-to-know company, the Inbox of a person it restricts holds only items about
+    tasks they may see ([Visibility](groups.md#visibility)).
   - **Chat** is always on and has its own link in the sidebar.
   - Files added in the New task dialog are still the task's first message, and also show in the
     task's **Artifacts** tab.
   - A subtask no longer takes over its parent's task workspace: it starts one from the project's base,
     as a top-level task does. Where each task gets its own Git worktree, the subtask gets its own
     instead of working in its parent's checkout and branch. Where tasks work in the project's folder
-    itself, as on a plain managed folder with no Git repository, the subtask works there too. The
-    Files tab still shows the project's folder. An agent that asks for a subtask of a subtask gets one
-    beside it instead.
+    itself, the subtask works there too; that a plain managed folder with no Git repository is such a
+    case was read from the core's code, not tried. The Files tab still shows the project's folder. An
+    agent that asks for a subtask of a subtask gets one beside it instead.
   - Pipelines are gone (pipeline boards, stages, case automation and review queues). Their records stay
     in the database; Cases and Routines remain.
   - The core's new **Google Workspace** connector, which connects Gmail, Drive, Docs, Sheets, Slides
@@ -186,7 +210,8 @@ to a `json` field is stored.
     ([Visibility](groups.md#visibility)).
   - On 1.18 the core let a CEO agent create agents whatever its **Can create new agents** switch
     said. 1.19 honours the switch for a CEO, but only once it is turned off on 1.19: a CEO whose
-    switch was off before shows it as on. If a CEO should not hire, turn the switch off again.
+    switch was off before shows it as on. If a CEO should not hire, turn the switch off again, on the
+    agent's page under **Permissions / Trust** → **Capabilities**.
 - **The core image's own CLIs moved** to Claude Code 2.1.325, Codex 0.169.0, OpenCode 1.19.5, Gemini
   CLI 0.68.0 and Kimi Code 2.6.2. They are fallbacks: a harness installed from the Terminal still comes
   first.
@@ -592,10 +617,10 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   are a fix to an upstream bug that shipped here first; the new core either carries the upstream fix
   (delete the entry — that is the intended outcome) or changed the code's shape (check the upstream
   file the entry names; redo the pattern only if the bug is still there). The `standing` entries
-  (licensing, user groups, agent questions, work-object visibility, the MCP connector and
-  `new-task-files-message`, which posts the files added in the New task dialog as the task's first
-  message) are never deleted: when one fails, redo it for the new core, as `CONTRIBUTING.md`
-  ("Never patch the core") describes. Never loosen a pattern to make the
+  (licensing, user groups, agent questions, work-object visibility, company deletion, the MCP
+  connector and `new-task-files-message`, which posts the files added in the New task dialog as the
+  task's first message) are never deleted: when one fails, redo it for the new core, as
+  `CONTRIBUTING.md` ("Never patch the core") describes. Never loosen a pattern to make the
   build pass. An entry that declares its upstream fix (`upstreamFix`) does not stop the build
   on a core that carries that fix: the log says `<id>: already fixed upstream`, and the entry is
   deleted at the bump all the same.
@@ -691,7 +716,9 @@ back to that release, and run `docker compose pull && docker compose up -d` rath
 **Databases migrate forward only.** Neither the core's migrations nor Kyoube's have a `down` step.
 An older image against a database a newer image has already migrated is unsupported: it may start
 and then fail in obscure ways, or refuse to start at all. If a core migration has to be undone,
-the supported route is to restore the backup you took before the upgrade:
+the supported route is to restore the backup you took before the upgrade. On a release older than
+1.19.0, never restore a backup taken on 1.19.0 or later: read
+[1.19.0 is a rollback floor](#1190-is-a-rollback-floor) first.
 
 ```bash
 bash scripts/restore.sh backups/<the one from before the bump>
@@ -713,13 +740,17 @@ downgraded while the schema stayed migrated forward.
 KyoubeAI 1.19.0 runs core 2026.1117.0, which keeps the files of skill versions in the core's file
 storage (`instances/default/data/storage/<companyId>/skill-packages/` in the home volume) instead of
 PostgreSQL. Migration `0415` leaves every skill's files where they are and drops nothing but three
-triggers it creates again: it adds columns to `company_skill_versions` and
+triggers it creates again. It adds columns to `company_skill_versions` and
 `company_skill_repository_snapshots`, a `skill_package_deletions` table, indexes, a foreign key, and
 two functions with their triggers on `company_skills`, `company_skill_versions` and
-`company_skill_repository_snapshots`. Its new `migration_at` columns default to the time it runs,
-which marks every existing row for the conversion. The point of no return for skills is the first start that gets as far as the core's
-background job: it copies the files of each skill version that did not come with the core into
-storage, reads them back to check them, and only then empties that version's files in the database.
+`company_skill_repository_snapshots`, and it makes an empty list the default of
+`company_skill_repository_snapshots.file_inventory`. Its new `migration_at` columns default to the
+time it runs, which queues every existing row for the core's background job; the job clears that
+mark on each row it has dealt with, the bundled skill versions it leaves as they are included, and
+tries a row it could not convert again later, with its files still in the database. The point of no
+return for skills is the first start that gets as far as that job: it copies the files of each skill
+version that did not come with the core into storage, reads them back to check them, and only then
+empties that version's files in the database.
 The versions of the core's bundled skills keep their files in the database, and each skill's current
 text stays there too. From then on a **1.18.x or older image finds those skill versions with no
 files** and cannot read the storage.
