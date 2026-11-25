@@ -663,6 +663,42 @@ describe("execute & testEnvironment", () => {
     expect(metas[0]?.env?.SOME_SERVICE).toMatch(/^postgres:\/\/u:.+@h\/db$/);
   });
 
+  it("keeps credentials in a repository URL out of the run metadata's context", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-ctx-"));
+    const fakeBin = path.join(tmp, "fake-agy.sh");
+    await writeFile(
+      fakeBin,
+      ["#!/usr/bin/env bash", "cat > /dev/null", "echo '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'"].join("\n"),
+    );
+    await chmod(fakeBin, 0o755);
+    const context = {
+      paperclipWorkspace: { cwd: tmp, repoUrl: "https://bot:ghp-token-1@github.com/org/repo.git" },
+      paperclipWorkspaces: [
+        { cwd: tmp, repoUrl: "https://bot:ghp-token-2@github.com/org/other.git" },
+        { cwd: tmp, repoUrl: "https://github.com/org/plain.git" },
+      ],
+    };
+    const metas: unknown[] = [];
+    await execute({
+      runId: "run-ctx",
+      agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+      runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+      config: { command: fakeBin, cwd: tmp, env: { HOME: tmp } },
+      context,
+      onLog: async () => {},
+      onMeta: async (meta) => {
+        metas.push(meta);
+      },
+    });
+    const payload = JSON.stringify(metas);
+    expect(payload).not.toContain("ghp-token-1");
+    expect(payload).not.toContain("ghp-token-2");
+    expect(payload).toContain("https://bot:***REDACTED***@github.com/org/repo.git");
+    expect(payload).toContain("https://github.com/org/plain.git");
+    // The original context is not changed.
+    expect(context.paperclipWorkspace.repoUrl).toContain("ghp-token-1");
+  });
+
   it("reports a run the system killed with a signal as failed", async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-signal-"));
     const fakeBin = path.join(tmp, "fake-agy.sh");

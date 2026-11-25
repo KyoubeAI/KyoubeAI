@@ -39,6 +39,18 @@ export function redactUrlPasswords(text: string): string {
   return text.replace(URL_PASSWORD, `$1:${REDACTED_VALUE}@`);
 }
 
+/** A copy of `value` with the password of every URL in every string masked. */
+function redactUrlPasswordsDeep(value: unknown): unknown {
+  if (typeof value === "string") return redactUrlPasswords(value);
+  if (Array.isArray(value)) return value.map(redactUrlPasswordsDeep);
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, redactUrlPasswordsDeep(v)]),
+    );
+  }
+  return value;
+}
+
 function asObject(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return {};
@@ -785,7 +797,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         Object.fromEntries(Object.entries(env).filter(([k, v]) => inheritedEnv[k] !== v)),
       ),
       prompt: redactUrlPasswords(prompt),
-      context: ctx.context,
+      context: redactUrlPasswordsDeep(ctx.context) as Record<string, unknown>,
     });
 
     await ctx.onLog(
