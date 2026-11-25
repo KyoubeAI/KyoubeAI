@@ -16,10 +16,20 @@ KYOUBE_MIN_RELEASE="1.1.0"
 # Which commit this checkout's source image was last built from, and its image id; see record_source_build.
 KYOUBE_BUILT=".kyoube/built-commit"
 YES="${YES:-0}"
+# How long install.sh and update.sh wait for the app to report healthy after `docker compose up`, in seconds. The first
+# start after an update runs the core's and the plugins' database migrations, which can take minutes on a big database.
+KYOUBE_START_TIMEOUT="${KYOUBE_START_TIMEOUT:-600}"
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# check_start_timeout: dies unless KYOUBE_START_TIMEOUT is a positive whole number of seconds.
+check_start_timeout() {
+  case "$KYOUBE_START_TIMEOUT" in
+    ''|*[!0-9]*|0|00*) die "KYOUBE_START_TIMEOUT must be a whole number of seconds greater than 0 (got '$KYOUBE_START_TIMEOUT')" ;;
+  esac
+}
 
 # confirm QUESTION: 0 for yes. YES=1 (--yes, or no terminal) answers yes.
 confirm() {
@@ -182,6 +192,7 @@ split_image_ref() {
 }
 
 docker_preflight() {
+  check_start_timeout
   command -v git >/dev/null 2>&1 || die "git is not installed"
   command -v docker >/dev/null 2>&1 || die "Docker is not installed. Install Docker Desktop (macOS, Windows) or Docker Engine 24+ (Linux): https://docs.docker.com/engine/install/"
   docker info >/dev/null 2>&1 || die "Docker is installed but not reachable. Start Docker Desktop, or on Linux start the daemon (sudo systemctl start docker) and add your user to the docker group (sudo usermod -aG docker \$USER, then log in again)."

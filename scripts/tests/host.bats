@@ -226,3 +226,16 @@ fake_docker() {
   [ "$(env_get "$KYOUBE_BUILT" commit)" = "$(git rev-parse HEAD)" ]
   [ -z "$(env_get "$KYOUBE_BUILT" image)" ]
 }
+
+@test "check_start_timeout accepts a whole number of seconds and the default is 600" {
+  [ "$KYOUBE_START_TIMEOUT" = 600 ]
+  KYOUBE_START_TIMEOUT=900 check_start_timeout
+}
+
+@test "check_start_timeout refuses a value that is not a positive whole number, naming the variable" {
+  for bad in abc 10s -5 0 "" 1.5 "6 00"; do
+    KYOUBE_START_TIMEOUT="$bad" run check_start_timeout
+    [ "$status" -ne 0 ] || { echo "accepted '$bad'"; return 1; }
+    [[ "$output" == *"KYOUBE_START_TIMEOUT"* ]]
+  done
+}

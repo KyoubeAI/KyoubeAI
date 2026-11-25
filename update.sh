@@ -152,9 +152,9 @@ merge_settings() { # LABEL
 restart_and_check() { # TARGET_LABEL
   local log bad
   say "==> restarting on $1"
-  if ! docker compose up -d --no-build --wait --wait-timeout 300; then
+  if ! docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT"; then
     docker compose logs --tail 50 app >&2 || true
-    die "KyoubeAI did not come back healthy on $1. To return to the version and data from before this update: ./update.sh --rollback"
+    die "KyoubeAI did not come back healthy on $1 within $KYOUBE_START_TIMEOUT seconds. A slow start is not a failure (the first start after an update runs database migrations): read docker compose logs -f app, and run ./update.sh again to carry on once it is healthy or the problem is fixed. Only if the log shows an error you cannot fix, return to the version and data from before this update: ./update.sh --rollback"
   fi
   offer_harnesses
   log="$(mktemp)"
@@ -565,7 +565,7 @@ do_rollback() {
   docker compose up -d --no-build --no-deps --wait --wait-timeout 120 db || die "could not start the database. $again"
   docker compose up -d --no-build --no-deps --no-start app || die "could not recreate the app on the previous image. $again"
   bash scripts/restore.sh "$backup" || die "the restore failed, so the data may be half restored. $again"
-  docker compose up -d --no-build --wait --wait-timeout 300 \
+  docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT" \
     || die "KyoubeAI did not come back healthy after the rollback; see docker compose logs app. $again"
   dc_exec_node app kyoube doctor || true
   if [ "$(env_get "$STATE" env_replaced)" = 1 ]; then

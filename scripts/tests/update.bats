@@ -1114,7 +1114,7 @@ stayed_put() {
   [ -n "$pass" ] && [ -n "$doctor" ]
   [ "$pass" -lt "$doctor" ]
   # the pass waits for the restart to be healthy
-  [ "$(call_line "compose up -d --no-build --wait --wait-timeout 300")" -lt "$pass" ]
+  [ "$(call_line "compose up -d --no-build --wait --wait-timeout 600")" -lt "$pass" ]
 }
 
 @test "a rollback runs doctor but no agent-rules pass, since the image it returns to may not have the command" {
@@ -1126,4 +1126,33 @@ stayed_put() {
   [[ "$output" == *"rolled back to v1.1.0"* ]]
   grep -Fx "compose exec -T -u node app kyoube doctor" "$STUB_LOG"
   ! grep -F "agent-rules" "$STUB_LOG" || false
+}
+
+@test "update.sh waits for the restart for 600 seconds by default" {
+  run_update --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 600" "$STUB_LOG"
+}
+
+@test "update.sh waits for the restart as long as KYOUBE_START_TIMEOUT says" {
+  KYOUBE_START_TIMEOUT=1200 run_update --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 1200" "$STUB_LOG"
+}
+
+@test "update.sh refuses a KYOUBE_START_TIMEOUT that is not a number, before it changes anything" {
+  KYOUBE_START_TIMEOUT=ten run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"KYOUBE_START_TIMEOUT"* ]]
+  nothing_happened
+}
+
+@test "a restart that does not come back healthy first says to read the log and run update.sh again, then offers the rollback" {
+  STUB_FAIL_UP=1 run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"docker compose logs -f app"* ]]
+  [[ "$output" == *"./update.sh --rollback"* ]]
+  before="${output%%./update.sh --rollback*}"
+  [[ "$before" == *"docker compose logs -f app"* ]]
+  [[ "$before" == *"./update.sh again"* ]]
 }

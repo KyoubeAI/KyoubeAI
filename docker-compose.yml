@@ -91,12 +91,13 @@ services:
     restart: unless-stopped
     healthcheck:
       # curl comes with the core image. start_period covers first-boot
-      # migrations, which are much slower than a warm start.
+      # migrations and the apt restore (up to 180 s of its own), which are
+      # much slower than a warm start.
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3100/api/health >/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 180s
+      start_period: 600s
 
 volumes:
   pgdata:

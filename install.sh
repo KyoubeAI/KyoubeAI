@@ -180,10 +180,10 @@ main() {
   fi
 
   # 4. Start.
-  say "==> starting KyoubeAI (the first start runs database migrations; up to 5 minutes)"
-  if ! docker compose up -d --no-build --wait --wait-timeout 300; then
+  say "==> starting KyoubeAI (the first start runs database migrations; up to $((KYOUBE_START_TIMEOUT / 60)) minutes)"
+  if ! docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT"; then
     docker compose logs --tail 50 app >&2 || true
-    die "KyoubeAI did not become healthy; the log above usually says why. ./install.sh is safe to run again."
+    die "KyoubeAI did not become healthy within $KYOUBE_START_TIMEOUT seconds; the log above usually says why, and docker compose logs -f app shows more (a slow first start is not a failure). ./install.sh is safe to run again."
   fi
 
   # 5. Claim.

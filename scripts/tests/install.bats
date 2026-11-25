@@ -216,3 +216,21 @@ changed_nothing() {
   [ ! -f "$INST/.env" ]
   [ ! -s "$STUB_LOG" ]
 }
+
+@test "install.sh waits for the first start as long as KYOUBE_START_TIMEOUT says, 600 seconds by default" {
+  installed_at 1.2.0
+  run_install --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 600" "$STUB_LOG"
+  : > "$STUB_LOG"
+  KYOUBE_START_TIMEOUT=1200 run_install --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 1200" "$STUB_LOG"
+}
+
+@test "install.sh refuses a KYOUBE_START_TIMEOUT that is not a number" {
+  installed_at 1.2.0
+  KYOUBE_START_TIMEOUT=soon run_install --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"KYOUBE_START_TIMEOUT"* ]]
+}
