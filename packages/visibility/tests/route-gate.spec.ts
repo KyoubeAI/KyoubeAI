@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { coreLookups, routeGate, _internals } from "../dist/decide.mjs";
+import { coreLookups, decideBoard, routeGate, _internals } from "../dist/decide.mjs";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
 import { routeGate as bareRouteGate, toCanonicalUuid } from "../src/route-gate.js";
 
@@ -227,6 +227,232 @@ describe("routeGate", () => {
     await writeFile(path.join(dir, "index.json"), "{");
     expect(await run(lookupFails())).toEqual([UNAVAILABLE]);
     expect(await run(decisionFails(D))).toEqual([UNAVAILABLE]);
+  });
+});
+
+describe("routeGate on the company-wide reads", () => {
+  const ROW = "5555eeee-5555-4555-8555-55555555eeee"; // a tool connection or a pipeline case; hex letters, so its upper case differs
+  type Rows = Record<string, string[]>;
+  type Calls = Array<[string, string]>;
+  type Answer = (input: { action: string; resource: Record<string, unknown> }) => unknown;
+  /**
+   * Each kind the gate refuses as company scope: the params its ref arrives in, fake lookups that
+   * resolve a ref to its companies over `rows` (recording each call; none where the path names the
+   * company), how a row of company `companyId` is named, and the core's 403 for a refused person.
+   */
+  const KINDS: Array<{ kind: string; params: (ref: string) => Record<string, string>; lookups: (rows: Rows, calls: Calls) => Record<string, unknown>; named: (companyId: string) => { ref: string; rows: Rows }; refused: string }> = [
+    {
+      kind: "company",
+      params: (ref) => ({ kyoubeCompanyId: ref }),
+      lookups: () => ({}),
+      named: (companyId) => ({ ref: companyId, rows: {} }),
+      refused: "Company scope is outside this actor's authorization boundary",
+    },
+    {
+      kind: "tool_connection",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: (rows, calls) => ({ toolConnectionCompanies: async (ref: string) => { calls.push(["tool_connection", ref]); return rows[ref] ?? []; } }),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Tool connection activity is outside this actor's authorization boundary",
+    },
+    // Pipelines are gone from core 2026.1117.0; this kind goes with them.
+    {
+      kind: "case",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: (rows, calls) => ({ caseCompany: async (ref: string) => { calls.push(["case", ref]); return rows[ref]?.[0] ?? null; } }),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Pipeline case issue links are outside this actor's authorization boundary",
+    },
+  ];
+  type Kind = (typeof KINDS)[number];
+
+  const allowed = () => ({ allowed: true, reason: "allow_company_member" });
+  /** The core's decision, refusing company scope in `companyId` for need-to-know (or a policy it cannot read). */
+  const restrictedIn = (companyId: string, reason = "deny_kyoube_visibility"): Answer => ({ action, resource }) =>
+    action === "company_scope:read" && resource.companyId === companyId ? { allowed: false, reason, explanation: "no" } : allowed();
+
+  /** As gateWith, for a company-wide kind: `lookupFails` makes the kind's lookup throw. */
+  function wideGate(spec: Kind, options: { rows?: Rows; answer?: Answer; lookupFails?: boolean; needToKnow?: (companyId: string | null) => Promise<boolean> } = {}) {
+    const asked: Array<{ actor: unknown; action: string; resource: Record<string, unknown>; scope?: unknown }> = [];
+    const calls: Calls = [];
+    const policyAsked: Array<string | null> = [];
+    const lookups = spec.lookups(options.rows ?? {}, calls);
+    const gate = routeGate({
+      decide: async (input: { actor: unknown; action: string; resource: Record<string, unknown>; scope?: unknown }) => {
+        asked.push(input);
+        return (options.answer ?? allowed)(input) as never;
+      },
+      findIssues: async (ref: string) => { calls.push(["issue", ref]); return []; },
+      findProjects: async (ref: string) => { calls.push(["project", ref]); return []; },
+      ...(options.lookupFails ? Object.fromEntries(Object.keys(lookups).map((name) => [name, async (ref: string) => { calls.push([spec.kind, ref]); throw new Error("db down"); }])) : lookups),
+      ...(options.needToKnow ? { needToKnow: async (companyId: string | null) => { policyAsked.push(companyId); return options.needToKnow!(companyId); } } : {}),
+    });
+    /** A board actor's GET of the kind's path naming `ref`, unless `req` says otherwise. */
+    const send = async (ref: string | undefined, req: Record<string, unknown> = {}) => {
+      const { res, next, sent } = exchange();
+      await gate(spec.kind as never, { actor: person, method: "GET", params: ref === undefined ? {} : spec.params(ref), query: {}, ...req } as never, res, next);
+      return { sent, nexts: next.mock.calls.length };
+    };
+    return { send, asked, calls, policyAsked };
+  }
+
+  for (const spec of KINDS) {
+    describe(spec.kind, () => {
+      const refused = [{ status: 403, body: { error: spec.refused } }];
+
+      it("refuses a person the core's decision refuses company scope for need-to-know, with the core's 403 for a company-wide page", async () => {
+        for (const reason of ["deny_kyoube_visibility", "deny_kyoube_visibility_unavailable"]) {
+          const { ref, rows } = spec.named(C);
+          const made = wideGate(spec, { rows, answer: restrictedIn(C, reason) });
+          expect(await made.send(ref), reason).toEqual({ sent: refused, nexts: 0 });
+          // The core's own question for a company-wide page (routes/activity.js assertCompanyScopeReadAllowed).
+          expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+          // The company kind reads its company from the path: no lookup at all.
+          expect(made.calls).toEqual(spec.kind === "company" ? [] : [[spec.kind, ref]]);
+        }
+      });
+
+      it("passes on a person the decision allows, and every other denial, to the core's route", async () => {
+        for (const answer of [allowed, hiddenFor("deny_company_boundary"), hiddenFor("deny_missing_grant"), () => null, () => ({ allowed: false })]) {
+          const { ref, rows } = spec.named(C);
+          expect(await wideGate(spec, { rows, answer }).send(ref)).toEqual({ sent: [], nexts: 1 });
+        }
+        // Restricted in another company than the one the path reaches.
+        const { ref, rows } = spec.named(C);
+        expect(await wideGate(spec, { rows, answer: restrictedIn(D) }).send(ref)).toEqual({ sent: [], nexts: 1 });
+      });
+
+      it("leaves agents and other actors to the core without a lookup or a decision", async () => {
+        for (const actor of [{ type: "agent", agentId: "a1" }, { type: "none" }, undefined, null]) {
+          const { ref, rows } = spec.named(C);
+          const made = wideGate(spec, { rows, answer: restrictedIn(C), lookupFails: true });
+          expect(await made.send(ref, { actor }), JSON.stringify(actor)).toEqual({ sent: [], nexts: 1 });
+          expect(made.calls).toEqual([]);
+          expect(made.asked).toEqual([]);
+        }
+      });
+
+      it("passes on a ref that is blank, missing or not an id without a decision, and one that names nothing", async () => {
+        const { rows } = spec.named(C);
+        const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+        for (const ref of ["not-an-id", "PAP-17", `${C}0`, "  ", undefined]) {
+          await expect(made.send(ref), String(ref)).resolves.toEqual({ sent: [], nexts: 1 });
+        }
+        expect(made.asked).toEqual([]);
+        // An id of nothing: the core answers its own 404 (for a company: its own membership check).
+        expect(await made.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
+      });
+
+      it("judges only reads: a write under the path goes on to the core's own checks, without a lookup or a decision", async () => {
+        const { ref, rows } = spec.named(C);
+        const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+        for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "post"]) {
+          expect(await made.send(ref, { method }), method).toEqual({ sent: [], nexts: 1 });
+        }
+        expect(made.calls).toEqual([]);
+        expect(made.asked).toEqual([]);
+        // HEAD runs a GET route's handler; a request without a method is read as the core reads it, as a GET.
+        for (const method of ["GET", "HEAD", "get", undefined]) {
+          expect(await made.send(ref, { method }), String(method)).toEqual({ sent: refused, nexts: 0 });
+        }
+      });
+
+      it("answers 503 when the decision fails where need-to-know may be on or the policy cannot be read, and goes on where it is off", async () => {
+        const { ref, rows } = spec.named(C);
+        const decideDown: Answer = () => { throw new Error("decide down"); };
+        const cases: Array<[() => Promise<boolean>, unknown]> = [
+          [async () => true, { sent: [UNAVAILABLE], nexts: 0 }],
+          [async () => { throw new Error("policy down"); }, { sent: [UNAVAILABLE], nexts: 0 }],
+          [async () => false, { sent: [], nexts: 1 }],
+        ];
+        for (const [needToKnow, expected] of cases) {
+          const made = wideGate(spec, { rows, answer: decideDown, needToKnow });
+          await expect(made.send(ref)).resolves.toEqual(expected);
+          expect(made.policyAsked).toEqual([C]);
+        }
+      });
+    });
+  }
+
+  it("answers 503 when a tool connection's or a case's lookup fails where any company may be need-to-know or the policy cannot be read, and goes on where none is", async () => {
+    for (const spec of KINDS.filter(({ kind }) => kind !== "company")) {
+      const { ref } = spec.named(C);
+      const cases: Array<[() => Promise<boolean>, unknown]> = [
+        [async () => true, { sent: [UNAVAILABLE], nexts: 0 }],
+        [async () => { throw new Error("policy down"); }, { sent: [UNAVAILABLE], nexts: 0 }],
+        [async () => false, { sent: [], nexts: 1 }],
+      ];
+      for (const [needToKnow, expected] of cases) {
+        const made = wideGate(spec, { lookupFails: true, answer: restrictedIn(C), needToKnow });
+        await expect(made.send(ref), spec.kind).resolves.toEqual(expected);
+        // Which company the ref names is unknown, so the policy is asked about the instance.
+        expect(made.policyAsked).toEqual([null]);
+        expect(made.asked).toEqual([]);
+      }
+    }
+  });
+
+  it("company: reads the company in the path in any spelling of its id, with no lookup", async () => {
+    const spec = KINDS.find(({ kind }) => kind === "company")!;
+    for (const spelling of respell(T_UUID)) {
+      const made = wideGate(spec, { answer: restrictedIn(T_UUID) });
+      expect(await made.send(spelling), spelling).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.asked.map(({ resource }) => resource.companyId)).toEqual([T_UUID]);
+      expect(made.calls).toEqual([]);
+    }
+  });
+
+  it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
+    const spec = KINDS.find(({ kind }) => kind === "tool_connection")!;
+    const uid = "github/main-5555eeee";
+    const made = wideGate(spec, { rows: { [uid]: [D, C] }, answer: restrictedIn(C) });
+    expect(await made.send(uid)).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+    expect(made.asked.map(({ resource }) => resource.companyId).sort()).toEqual([C, D].sort());
+  });
+
+  it("finds a tool connection or a case named by any spelling of its id, as Postgres reads it, through the core lookups", async () => {
+    const tables = {
+      issues: { id: "issues.id", identifier: "issues.identifier" },
+      projects: { id: "projects.id" },
+      toolConnections: { id: "tool_connections.id", uid: "tool_connections.uid", companyId: "tool_connections.company_id" },
+      pipelineCases: { id: "pipeline_cases.id", companyId: "pipeline_cases.company_id" },
+    };
+    // Only the id lookup of the canonical id finds a row, as in Postgres.
+    const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
+    const lookups = coreLookups({ db, tables, ops: { eq: (column: unknown, value: unknown) => ({ eq: [column, value] }) } });
+    for (const spec of KINDS.filter(({ kind }) => kind !== "company")) {
+      const gate = routeGate({ decide: async (input: { action: string; resource: Record<string, unknown> }) => restrictedIn(C)(input) as never, ...lookups });
+      for (const spelling of [ROW, ...respell(ROW)]) {
+        const { res, next, sent } = exchange();
+        await gate(spec.kind as never, { actor: person, method: "GET", params: spec.params(spelling), query: {} } as never, res, next);
+        expect(sent, `${spec.kind} ${spelling}`).toEqual([{ status: 403, body: { error: spec.refused } }]);
+        expect(next).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("refuses exactly the people the decision refuses company scope: restricted operators and viewers in a need-to-know company, nobody else", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "vis-gate-wide-"));
+    _internals.setReader(createPolicyReader({ dir, checkMs: 0 }));
+    const groups = [{ seesAll: true, members: ["boss"], projects: [] }, { seesAll: false, members: ["ann", "vic"], projects: ["p1"] }];
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }, { companyId: D, mode: "open" }], "x"), companies: [compileCompanyPolicy({ companyId: C, mode: "need_to_know", groups, writtenAt: "x" })!] });
+    const roles: Record<string, string> = { ann: "operator", vic: "viewer", boss: "operator", own: "owner", adm: "admin" };
+    const helpers = { getActiveMembership: async (_companyId: string, _type: string, userId: string) => (userId in roles ? { membershipRole: roles[userId] } : null), db: {}, tables: { issues: {} }, ops: {} };
+    // The core's decision as the patch makes it: KyoubeAI's denial first, otherwise the core's own allow for a member.
+    const decide = async ({ actor, action, resource }: { actor: unknown; action: string; resource: Record<string, unknown> }) => {
+      const denial = await decideBoard({ actor: actor as never, action, resource, companyId: resource.companyId as string, helpers: helpers as never });
+      return (denial ? { allowed: false, ...denial } : allowed()) as never;
+    };
+    const people: Array<[string, string, "refused" | "next"]> = [["ann", C, "refused"], ["vic", C, "refused"], ["boss", C, "next"], ["own", C, "next"], ["adm", C, "next"], ["ann", D, "next"], ["vic", D, "next"]];
+    for (const spec of KINDS) {
+      for (const [userId, companyId, expected] of people) {
+        const { ref, rows } = spec.named(companyId);
+        const gate = routeGate({ decide, findIssues: async () => [], findProjects: async () => [], ...spec.lookups(rows, []) });
+        const { res, next, sent } = exchange();
+        await gate(spec.kind as never, { actor: { type: "board", userId }, method: "GET", params: spec.params(ref), query: {} } as never, res, next);
+        expect(next.mock.calls.length === 1 ? "next" : sent, `${spec.kind} ${userId} in ${companyId === C ? "C" : "D"}`).toEqual(expected === "next" ? "next" : [{ status: 403, body: { error: spec.refused } }]);
+      }
+    }
   });
 });
 

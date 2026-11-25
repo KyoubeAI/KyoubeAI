@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
-import { decideBoard, filterSearchResults, LITERAL_TASK_SCORE_FLOOR, liveEventFilter, _internals } from "../dist/decide.mjs";
+import { coreLookups, decideBoard, filterSearchResults, LITERAL_TASK_SCORE_FLOOR, liveEventFilter, _internals } from "../dist/decide.mjs";
 
 const C = "1111aaaa-1111-4111-8111-11111111aaaa"; // hex letters, so its upper case differs
 const board = (userId: string) => ({ type: "board", userId });
@@ -191,6 +191,67 @@ describe("decideBoard", () => {
     now = 60_000;
     expect(await decideBoard({ actor: board("ann"), action: "issue:mutate", resource: { issueId: "r" }, companyId: C, helpers: brokenDb })).toMatchObject({ reason: "deny_kyoube_visibility_unavailable" });
     expect(console.error).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("coreLookups for the company-wide reads", () => {
+  const D = "2222bbbb-2222-4222-8222-22222222bbbb";
+  const ROW = "7777aaaa-7777-4777-8777-77777777aaaa"; // hex letters, so its upper case differs
+  const UID = "github/main-7777aaaa";
+  const respell = (uuid: string) => [uuid.toUpperCase(), `{${uuid}}`, uuid.replaceAll("-", "")];
+  const tables = {
+    issues: { id: "issues.id" },
+    projects: { id: "projects.id" },
+    toolConnections: { id: "tool_connections.id", uid: "tool_connections.uid", companyId: "tool_connections.company_id" },
+    pipelineCases: { id: "pipeline_cases.id", companyId: "pipeline_cases.company_id" },
+  };
+  const ops = { eq: (column: string, value: unknown) => ({ eq: [column, value] as const }) };
+  /**
+   * A drizzle stand-in over rows keyed by column name: a select answers the rows whose column equals
+   * the value exactly (Postgres compares the canonical UUID), with the columns asked for. Records each.
+   */
+  function fakeDb(rows: Array<Record<string, string>>) {
+    const queries: Array<{ columns: string[]; where: readonly [string, unknown] }> = [];
+    const db = {
+      select: (columns: Record<string, string>) => ({
+        from: () => ({
+          where: async ({ eq: [column, value] }: { eq: readonly [string, unknown] }) => {
+            queries.push({ columns: Object.keys(columns), where: [column, value] });
+            return rows.filter((row) => row[column] === value).map((row) => Object.fromEntries(Object.entries(columns).map(([key, name]) => [key, row[name]])));
+          },
+        }),
+      }),
+    };
+    return { db, queries };
+  }
+
+  it("finds a tool connection's company by its id in any spelling, or by its uid in every company, and nothing for a ref that names none", async () => {
+    // The core reads a ref by id when it is a UUID and as the uid otherwise (services/tool-access.js getConnectionRow); a uid is unique within a company only.
+    const { db, queries } = fakeDb([
+      { "tool_connections.id": ROW, "tool_connections.uid": UID, "tool_connections.company_id": C },
+      { "tool_connections.id": "8888bbbb-8888-4888-8888-88888888bbbb", "tool_connections.uid": UID, "tool_connections.company_id": D },
+    ]);
+    const { toolConnectionCompanies } = coreLookups({ db, tables, ops });
+    for (const spelling of [ROW, ...respell(ROW)]) expect(await toolConnectionCompanies(spelling), spelling).toEqual([C]);
+    expect(queries.filter(({ where }) => where[0] === "tool_connections.id").map(({ where }) => where[1])).toEqual([ROW, ROW, ROW, ROW]);
+    expect((await toolConnectionCompanies(UID)).sort()).toEqual([C, D].sort());
+    expect(await toolConnectionCompanies("8888aaaa-8888-4888-8888-88888888aaaa")).toEqual([]);
+    expect(await toolConnectionCompanies("github/other-00000000")).toEqual([]);
+    // Only the company is read, and a ref that is no UUID is never compared with the uuid column.
+    expect(new Set(queries.flatMap(({ columns }) => columns))).toEqual(new Set(["companyId"]));
+    expect(queries.filter(({ where }) => where[0] === "tool_connections.id" && typeof where[1] === "string" && !/^[0-9a-f-]{36}$/.test(where[1]))).toEqual([]);
+  });
+
+  it("finds a pipeline case's company by its id in any spelling, and null for an unknown id or one that is no UUID, which it never sends to the database", async () => {
+    const { db, queries } = fakeDb([{ "pipeline_cases.id": ROW, "pipeline_cases.company_id": C }]);
+    const { caseCompany } = coreLookups({ db, tables, ops });
+    for (const spelling of [ROW, ...respell(ROW)]) expect(await caseCompany(spelling), spelling).toBe(C);
+    expect(await caseCompany("8888aaaa-8888-4888-8888-88888888aaaa")).toBeNull();
+    expect(queries.map(({ columns, where }) => [columns, where])).toEqual([...Array(4).fill([["companyId"], ["pipeline_cases.id", ROW]]), [["companyId"], ["pipeline_cases.id", "8888aaaa-8888-4888-8888-88888888aaaa"]]]);
+    for (const malformed of ["not-a-case", "PAP-17", `${ROW}0`, ""]) {
+      await expect(caseCompany(malformed), malformed).resolves.toBeNull();
+    }
+    expect(queries).toHaveLength(5);
   });
 });
 

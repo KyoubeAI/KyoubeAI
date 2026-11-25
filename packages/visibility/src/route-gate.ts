@@ -3,10 +3,13 @@
 // membership, and a task can be addressed by its sequential identifier (`PAP-17`), so without the
 // gate a restricted person could read, change or delete a hidden task or project by naming it. For a
 // person, the gate looks the task or project up, asks the core's own decision whether they may read
-// it, and answers the core's own not-found for a visibility denial. A lookup or decision that throws
-// is answered 503 wherever need-to-know may be on, since the gate cannot tell whether the task is
-// hidden; where it can tell need-to-know is off, the request goes on as before. Everything else
-// (agents, an unknown ref, any other denial) goes on to the core's route unchanged. Bundled into
+// it, and answers the core's own not-found for a visibility denial. The same gate stands in front of
+// four company-wide reads that check only membership and show hidden tasks' content (the company
+// kinds below); there it asks the decision for company scope and answers the core's own 403 for a
+// company-wide page. A lookup or decision that throws is answered 503 wherever need-to-know may be
+// on, since the gate cannot tell whether the person may see it; where it can tell need-to-know is
+// off, the request goes on as before. Everything else (agents, an unknown ref, any other denial, a
+// write under a company-wide read's path) goes on to the core's route unchanged. Bundled into
 // decide.mjs, so no dependencies.
 
 import { CLOSED, HIDDEN } from "./decide.js";
@@ -14,7 +17,14 @@ import { toCanonicalUuid } from "./ids.js";
 
 export { toCanonicalUuid };
 
-export type GateKind = "issue" | "project";
+/**
+ * The paths that name a company-wide read rather than one task or project, by what names the company:
+ * the path itself (`company`: GET /companies/:id/artifacts and /tools/action-requests), a tool
+ * connection (GET /tool-connections/:id/activity) or a pipeline case (GET /cases/:id/issue-links).
+ */
+export type CompanyWideKind = "company" | "tool_connection" | "case";
+
+export type GateKind = "issue" | "project" | CompanyWideKind;
 
 /** The columns the core's own issue:read decision is built from (routes/issues.js decideIssueAccess). */
 export interface GateIssue {
@@ -41,6 +51,10 @@ export interface RouteGateDeps {
   findIssues(ref: string): Promise<GateIssue[]>;
   /** Every project a ref names: by id, or by shortname in the company the request names. */
   findProjects(ref: string, companyId: string | null): Promise<GateProject[]>;
+  /** The company of every tool connection a ref names: by id, or by uid in any company. Without it the lookup fails. */
+  toolConnectionCompanies?(ref: string): Promise<string[]>;
+  /** The company of the pipeline case an id names, or null. Without it the lookup fails. Pipelines leave with core 2026.1117.0, and this with them. */
+  caseCompany?(id: string): Promise<string | null>;
   /**
    * Asked only after a failed lookup or decision: false when need-to-know is off for the company
    * (null: for every company on the instance), so the request may go on. Without it, or when it
@@ -53,6 +67,7 @@ export interface RouteGateDeps {
 
 export interface GateRequest {
   actor?: { type?: string } | null;
+  method?: string;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
 }
@@ -64,15 +79,40 @@ export interface GateResponse {
 export type GateNext = () => unknown;
 
 /** The core's own answers for a task or project the actor may not reach (routes/authz.js getAccessibleResource). */
-export const GATE_NOT_FOUND: Record<GateKind, { error: string }> = {
+export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error: string }> = {
   issue: { error: "Issue not found" },
   project: { error: "Project not found" },
 };
 
-/** The answer, with 503, when the gate could not check a task or project where need-to-know may be on. */
+/**
+ * The answers, with 403, for a company-wide read refused to a person: the core's own answer for a
+ * company-wide page whose company scope it denies (`{ error: "… is outside this actor's authorization
+ * boundary" }`, as routes/activity.js:151, costs.js:147 and companies.js:347 answer), worded for each
+ * kind. docker/core-patches/patches.mjs carries a copy for when this module cannot be loaded.
+ */
+export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
+  company: { error: "Company scope is outside this actor's authorization boundary" },
+  tool_connection: { error: "Tool connection activity is outside this actor's authorization boundary" },
+  // Pipelines are gone from core 2026.1117.0; this goes with them.
+  case: { error: "Pipeline case issue links are outside this actor's authorization boundary" },
+};
+
+/** The methods that read. HEAD runs a GET route's handler too. */
+const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+
+/**
+ * The methods the gate judges, by kind; a kind not listed is judged on every method. Under a
+ * company-wide read's path only its reads show hidden work, and the core's writes there go on to its
+ * own checks: a trust rule made from a tool action request (POST …/action-requests/:id/trust-rule,
+ * operators), and linking a task to a pipeline case or unlinking it (POST and DELETE
+ * /cases/:id/issue-links), which the core checks with issue:mutate on the task.
+ */
+const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = { company: READS, tool_connection: READS, case: READS };
+
+/** The answer, with 503, when the gate could not check a task, a project or a company-wide read where need-to-know may be on. */
 export const GATE_UNAVAILABLE = { error: "KyoubeAI could not check work visibility just now, so this is refused. Try again in a moment." } as const;
 
-/** What the gate does with a request: pass it on, answer not found, or answer 503. */
+/** What the gate does with a request: pass it on, refuse it (404 or 403, by kind), or answer 503. */
 type Outcome = "next" | "hidden" | "unavailable";
 
 const VISIBILITY_REASONS = new Set<string>([HIDDEN.reason, CLOSED.reason]);
@@ -128,19 +168,54 @@ async function failed(deps: RouteGateDeps, companyId: string | null, error: unkn
   }
 }
 
+/** One question for the core's decision. */
+type Ask = { action: string; resource: Record<string, unknown> & { companyId: string }; scope?: Record<string, unknown> };
+
+/** Company scope, asked as the core asks it for a company-wide page (routes/activity.js:144-148). */
+function companyScope(companyId: string): Ask {
+  return { action: "company_scope:read", resource: { type: "company", companyId } };
+}
+
+/** What the core handed over, or a failure (answered 503 where need-to-know may be on). */
+function required<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`the route gate has no ${what}`);
+  return value;
+}
+
+/** The core's questions about every row the ref names; none when it names nothing. A lookup may throw. */
+async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: GateRequest): Promise<Ask[]> {
+  switch (kind) {
+    case "issue":
+      return (await deps.findIssues(ref)).map(issueDecision);
+    case "project":
+      return (await deps.findProjects(ref, text(req.params?.kyoubeCompanyId) ?? text(req.query?.companyId))).map((project) => ({
+        action: "project:read",
+        resource: { type: "project", companyId: project.companyId, projectId: project.id },
+      }));
+    case "company": {
+      // The company is the path's; a ref that is not a UUID names none the core can serve.
+      const companyId = toCanonicalUuid(ref);
+      return companyId === null ? [] : [companyScope(companyId)];
+    }
+    case "tool_connection":
+      return (await required(deps.toolConnectionCompanies, "tool connection lookup")(ref)).map(companyScope);
+    case "case": {
+      // Pipelines are gone from core 2026.1117.0; this case goes with them.
+      const companyId = await required(deps.caseCompany, "pipeline case lookup")(ref);
+      return companyId === null ? [] : [companyScope(companyId)];
+    }
+    default:
+      throw new Error(`the route gate has no kind ${String(kind)}`);
+  }
+}
+
 /** What the core's decision says of every row the ref names, for this board actor. */
 async function judge(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Promise<Outcome> {
-  const ref = text(req.params?.kyoubeRef);
+  const ref = text(kind === "company" ? req.params?.kyoubeCompanyId : req.params?.kyoubeRef);
   if (ref === null) return "next";
-  let asks: Array<{ action: string; resource: Record<string, unknown> & { companyId: string }; scope?: Record<string, unknown> }>;
+  let asks: Ask[];
   try {
-    asks =
-      kind === "issue"
-        ? (await deps.findIssues(ref)).map(issueDecision)
-        : (await deps.findProjects(ref, text(req.params?.kyoubeCompanyId) ?? text(req.query?.companyId))).map((project) => ({
-            action: "project:read",
-            resource: { type: "project", companyId: project.companyId, projectId: project.id },
-          }));
+    asks = await asksFor(deps, kind, ref, req);
   } catch (error) {
     // Which company the ref names is unknown, so only a policy with no need-to-know company passes it.
     return failed(deps, null, error);
@@ -158,23 +233,31 @@ async function judge(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Pro
   return outcomes.includes("hidden") ? "hidden" : outcomes.includes("unavailable") ? "unavailable" : "next";
 }
 
+/** Whether the gate judges this request's method for the kind. A request without one is read as the core reads it (routes/authz.js:83), as a GET. */
+function judged(kind: GateKind, req: GateRequest): boolean {
+  const method = typeof req.method === "string" ? req.method.toUpperCase() : "GET";
+  return JUDGED_METHODS[kind]?.has(method) ?? true;
+}
+
 /**
- * The gate: `gate(kind, req, res, next)` answers 404 for a board actor's visibility denial, 503 when
- * it could not check where need-to-know may be on, and calls `next()` in every other case. It never
- * rejects, and calls `next` at most once.
+ * The gate: `gate(kind, req, res, next)` answers a board actor's visibility denial with 404 for a task
+ * or project and 403 for a company-wide read, 503 when it could not check where need-to-know may be
+ * on, and calls `next()` in every other case. It never rejects, and calls `next` at most once.
  */
 export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateRequest, res: GateResponse, next: GateNext) => Promise<void> {
   return async (kind, req, res, next) => {
     let outcome: Outcome = "next";
     try {
-      if (req?.actor?.type === "board") outcome = await judge(deps, kind, req);
+      if (req?.actor?.type === "board" && judged(kind, req)) outcome = await judge(deps, kind, req);
     } catch (error) {
       // judge catches its own failures; this is only for one it did not foresee.
       report(deps, error);
       outcome = "unavailable";
     }
     if (outcome === "hidden") {
-      res.status(404).json(GATE_NOT_FOUND[kind] ?? GATE_NOT_FOUND.issue);
+      const refused = Object.hasOwn(GATE_REFUSED, kind) ? GATE_REFUSED[kind as CompanyWideKind] : undefined;
+      if (refused !== undefined) res.status(403).json(refused);
+      else res.status(404).json(GATE_NOT_FOUND[kind as keyof typeof GATE_NOT_FOUND] ?? GATE_NOT_FOUND.issue);
       return;
     }
     if (outcome === "unavailable") {
@@ -185,22 +268,24 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
   };
 }
 
-/** What the core hands over: drizzle, its two tables, `eq`, and its project shortname resolver. */
+/** What the core hands over: drizzle, its tables, `eq`, and its project shortname resolver. */
 export interface CoreLookupInput {
   db: any;
-  tables: { issues: any; projects: any };
+  /** Without a company-wide read's table its lookup fails, so the gate answers 503 where need-to-know may be on. */
+  tables: { issues: any; projects: any; toolConnections?: any; pipelineCases?: any };
   ops: { eq: any };
   /** projectService(db).resolveByReference; without it a project shortname finds nothing. */
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
 }
 
 /**
- * The two lookups over the core's database, as the core's own routes resolve a ref. A ref is looked
- * up in every way the core may read it: by id when it is a UUID in any spelling (the core passes a
- * ref it cannot resolve on to its handlers, and Postgres reads any spelling), and, as before, by
- * identifier or shortname when it is not a UUID in the canonical form.
+ * The lookups over the core's database, as the core's own routes resolve a ref. A ref is looked up
+ * in every way the core may read it: by id when it is a UUID in any spelling (the core passes a ref
+ * it cannot resolve on to its handlers, and Postgres reads any spelling), and, as before, by
+ * identifier or shortname when it is not a UUID in the canonical form. A ref that is no UUID is never
+ * compared with a uuid column, so it cannot make Postgres throw.
  */
-export function coreLookups({ db, tables: { issues, projects }, ops: { eq }, resolveProjectReference }: CoreLookupInput): Pick<RouteGateDeps, "findIssues" | "findProjects"> {
+export function coreLookups({ db, tables: { issues, projects, toolConnections, pipelineCases }, ops: { eq }, resolveProjectReference }: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "caseCompany">> {
   return {
     async findIssues(ref) {
       const select = (where: unknown): Promise<GateIssue[]> =>
@@ -220,6 +305,24 @@ export function coreLookups({ db, tables: { issues, projects }, ops: { eq }, res
       // An ambiguous shortname finds nothing here; the core answers it with its own 409.
       const resolved = await resolveProjectReference(companyId, ref);
       return resolved?.project && !resolved.ambiguous ? [...found, { id: resolved.project.id, companyId: resolved.project.companyId }] : found;
+    },
+    async toolConnectionCompanies(ref) {
+      const table = required(toolConnections, "tool connections table");
+      const select = (where: unknown): Promise<Array<{ companyId: string }>> => db.select({ companyId: table.companyId }).from(table).where(where);
+      const id = toCanonicalUuid(ref);
+      // The core reads a ref by id when it is a UUID and as the connection's uid otherwise
+      // (services/tool-access.js getConnectionRow, with no company), and a uid is unique only within
+      // a company; so both, and every company found.
+      const rows = [...(id === null ? [] : await select(eq(table.id, id))), ...(await select(eq(table.uid, ref)))];
+      return [...new Set(rows.map((row) => row.companyId))];
+    },
+    // Pipelines are gone from core 2026.1117.0; this lookup goes with them.
+    async caseCompany(ref) {
+      const id = toCanonicalUuid(ref);
+      if (id === null) return null;
+      const table = required(pipelineCases, "pipeline cases table");
+      const rows: Array<{ companyId: string }> = await db.select({ companyId: table.companyId }).from(table).where(eq(table.id, id));
+      return rows[0]?.companyId ?? null;
     },
   };
 }

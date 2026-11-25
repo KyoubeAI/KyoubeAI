@@ -411,7 +411,7 @@ async function gateNeedToKnow(companyId: string | null): Promise<boolean> {
   return (await reader.read(lowerCased(companyId))).state !== "open";
 }
 
-/** The gate in front of the core's task and project routes (route-gate.ts), logging and reading the policy as the rest of this file does. */
+/** The gate in front of the core's task and project routes and its company-wide reads (route-gate.ts), logging and reading the policy as the rest of this file does. */
 export function routeGate(deps: RouteGateDeps): ReturnType<typeof createRouteGate> {
   return createRouteGate({ report: reportFailure, needToKnow: gateNeedToKnow, ...deps });
 }
