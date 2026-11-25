@@ -555,50 +555,53 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     task, as it does for a task. A person refused it gets the core's own 404 (`Feedback trace not
     found`). A trace whose task is gone, or of another company, is judged by company scope.
 
-    In front of every request under one skill test run (`/companies/:companyId/skills/:skillId/
-    test-runs/:runId`, `routes/company-skills.js`: the run with its harness task's identifier, title,
-    documents, interactions, attachments and work products, which the core shows any member, and
-    cancelling or deleting the run, which cancel or hide that task), the gate asks the decision about
-    the run's harness task, as it does for a task, on every method. The core makes that task private
-    to a project, so it is hidden from anyone who does not see that project. A person refused it gets
-    the core's own 404 (`Test run not found`); a run whose task is gone is judged by company scope. The
-    skill's list of test runs (`GET …/test-runs`, each run's input and output snapshots and harness
-    task description) is refused to a restricted person as a company-wide read, and so is reading one
-    run, even of a task they see. Starting a run keeps the core's checks, which ask the decision.
+    A skill's test runs (`/companies/:companyId/skills/:skillId/test-runs`, `routes/company-skills.js`)
+    are read with membership alone: the list, with each run's input and output snapshots and harness
+    task description, and one run, with its harness task's identifier, title, documents,
+    interactions, attachments and work products. The gate refuses every read there to a restricted
+    person as a company-wide read, one run's page included, the same 403 whichever run is named and
+    whether or not they may see its task. Cancelling or deleting a run (which cancel or hide its
+    harness task) is judged by that task, as a task is: the core makes the task private to a project,
+    so it is hidden from anyone who does not see that project, and a person refused it gets the core's
+    own 404 (`Test run not found`); a run whose task is gone is judged by company scope. Starting a run
+    keeps the core's checks, which ask the decision.
 
-    Some features the core checks with membership alone are refused to a restricted person whole,
-    reads and writes, with a 403, because they show or act on work across the company:
-    - approvals by id: every request under `/approvals/:approvalId` (`routes/approvals.js`). The core
-      already refuses the approval list and one approval as company scope; deciding one (approve,
-      reject, request a revision, resubmit) and its comments find it with membership alone. The answer
-      is the core's own ("Approvals are outside this actor's authorization boundary");
-    - routines: the company's list and creating one (`GET` and `POST /companies/:companyId/routines`),
-      and every request under `/routines/:routineId` and `/routine-triggers/:triggerId`
-      (`routes/routines.js`): a routine's detail, revisions, description annotations, runs and
-      triggers, changing or running it, and changing, deleting or rotating the secret of a trigger. A
-      routine names its project, assignee and parent task, and creates tasks when it runs. Every
-      routine is refused, those of projects the person sees included ("Routines are outside this
-      actor's authorization boundary"). The public trigger fire
-      (`POST /routine-triggers/public/:publicId/fire`) is a webhook with no person behind it and is not
-      judged. A built-in agent's routine is refused too: running it and turning its schedule on or off
-      (`POST /companies/:companyId/built-in-agents/:key/routines/:routineKey/run`, `/enable` and
-      `/disable`, `routes/built-in-agents.js`, for anyone holding `tasks:assign`). A run creates a task
-      with no project, created by whoever ran it and theirs to answer for, on which the Reflection coach
-      reviews every agent's recent work and the Summarizer summarizes every project. The built-in agents
-      are experimental and off by default; their list and status stay open (below);
-    - status cards: the company's list and creating one (`GET` and
-      `POST /companies/:companyId/status-cards`), and every request under `/status-cards/:cardId`
-      (`routes/status-cards.js`): a card with its summary of the tasks its query matches, its updates,
-      summary revisions and dry run, and changing, recompiling, refreshing or deleting it. The core
-      filters the list and a card only by its own private-task condition, so a card's summary can name
-      hidden tasks ("Status cards are outside this actor's authorization boundary"). The core's status
-      cards are experimental, off by default;
-    - summaries: a project's or a workspace's generated summary and its revisions, and writing or
-      generating one (`/companies/:companyId/summary-slots/:scopeKind/:slotKey`,
+    Some features are refused to a restricted person with a 403 because they show or act on work
+    across the company. Each item says which of its requests are refused, reads, writes or both, and
+    what the core checks there; most check membership alone:
+    - approvals by id: every request under `/approvals/:approvalId` (`routes/approvals.js`), reads and
+      writes. The core already refuses the approval list and one approval as company scope; deciding
+      one (approve, reject, request a revision, resubmit) and its comments find it with membership
+      alone. The answer is the core's own ("Approvals are outside this actor's authorization
+      boundary");
+    - routines, reads and writes, each found with membership alone: the company's list and creating
+      one (`GET` and `POST /companies/:companyId/routines`), and every request under
+      `/routines/:routineId` and `/routine-triggers/:triggerId` (`routes/routines.js`): a routine's
+      detail, revisions, description annotations, runs and triggers, changing or running it, and
+      changing, deleting or rotating the secret of a trigger. A routine names its project, assignee
+      and parent task, and creates tasks when it runs. Every routine is refused, those of projects the
+      person sees included ("Routines are outside this actor's authorization boundary"). The public
+      trigger fire (`POST /routine-triggers/public/:publicId/fire`) is a webhook with no person behind
+      it and is not judged. A built-in agent's routine is refused too: running it and turning its
+      schedule on or off (`POST /companies/:companyId/built-in-agents/:key/routines/:routineKey/run`,
+      `/enable` and `/disable`, `routes/built-in-agents.js`, for anyone holding `tasks:assign`). A run
+      creates a task with no project, created by whoever ran it and theirs to answer for, on which the
+      Reflection coach reviews every agent's recent work and the Summarizer summarizes every project.
+      The built-in agents are experimental and off by default; their list and status stay open
+      (below);
+    - status cards, reads and writes, each found with membership alone: the company's list and
+      creating one (`GET` and `POST /companies/:companyId/status-cards`), and every request under
+      `/status-cards/:cardId` (`routes/status-cards.js`): a card with its summary of the tasks its
+      query matches, its updates, summary revisions and dry run, and changing, recompiling, refreshing
+      or deleting it. The core filters the list and a card only by its own private-task condition, so
+      a card's summary can name hidden tasks ("Status cards are outside this actor's authorization
+      boundary"). The core's status cards are experimental, off by default;
+    - summaries, reads and writes: a project's or a workspace's generated summary and its revisions,
+      and writing or generating one (`/companies/:companyId/summary-slots/:scopeKind/:slotKey`,
       `routes/summary-slots.js`), which the core reads by the scope's id with membership alone, a
       hidden project's included (the 403 for a company-wide page). The core's summaries are
       experimental, off by default;
-    - an agent's task sessions and runtime state, and resetting its session
+    - an agent's task sessions and runtime state (reads), and resetting its session (a write)
       (`GET /agents/:agentId/task-sessions`, `GET /agents/:agentId/runtime-state` and
       `POST /agents/:agentId/runtime-state/reset-session`, `routes/agents.js`): the agent's session
       for each task it has worked on, hidden ones included, and its runtime state, which the core
@@ -606,33 +609,34 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       the core does: an id, or a shortname in the company the `companyId` query names ("Agent runtime
       state is outside this actor's authorization boundary"). The rest of an agent's routes is not
       gated: agents are visible to every member (below);
-    - sending email from a task (`POST /companies/:companyId/email/send`, `routes/email.js`), which
-      queues an email from the task the body names, with that task's attachments, out of the
+    - sending email from a task, a write (`POST /companies/:companyId/email/send`, `routes/email.js`),
+      which queues an email from the task the body names, with that task's attachments, out of the
       instance, and checks only membership. Only sending is refused (the 403 for company-wide
       settings); a task's email thread follows the task, and the email connections, inboxes and a
       delivery keep the core's checks;
-    - browsing or scanning project workspaces for skills (`POST /companies/:companyId/skills/
+    - browsing or scanning project workspaces for skills, writes (`POST /companies/:companyId/skills/
       browse-project` and `…/skills/scan-projects`, `routes/company-skills.js`), which list any
       project's workspace files, a hidden project's included, to whoever may import skills. The rest
       of the Skills page keeps the core's checks (the 403 for company-wide settings);
-    - previewing or installing a team from the catalogue
+    - previewing or installing a team from the catalogue, writes
       (`POST /companies/:companyId/teams/catalog/:catalogId/preview` and `…/install`,
       `routes/teams-catalog.js`), whose import preview reads every project of the company and names
       the one a bundled team's project would collide with, its id and name, a hidden one's included.
       Only these are refused (the 403 for company-wide settings); the catalogue and the list of
       installed teams stay open;
-    - agents' secret proposals (`/companies/:companyId/secret-proposals`, `routes/secrets.js`): the
-      list, each with its justification, origin task and run, which the core shows to any member, and
-      approving or rejecting one (the 403 for a company-wide page, or for company-wide settings);
-    - a secret's usage (`GET /secrets/:secretId/usage`, `routes/secrets.js`), which labels every place
-      the secret is bound with its target's name: a project's, a hidden one's included, a routine's
-      title or an agent's name. The core checks only membership in the secret's company. The gate
-      refuses the read ("Secret usage is outside this actor's authorization boundary"); the list of
-      secrets, a secret's own record and its changes keep the core's checks;
-    - accounting (`/companies/:companyId/accounting/…`, `routes/costs.js`): the ledger's health and
-      inspection, invoices and cost adjustments (run, agent and cost-event ids with token and cost
-      amounts), which the core allows to any member while its Costs pages ask company scope, and
-      repairing, retrying, importing or adjusting them.
+    - agents' secret proposals, reads and writes (`/companies/:companyId/secret-proposals`,
+      `routes/secrets.js`): the list, each with its justification, origin task and run, which the
+      core shows to any member, and approving or rejecting one (the 403 for a company-wide page, or
+      for company-wide settings);
+    - a secret's usage, a read (`GET /secrets/:secretId/usage`, `routes/secrets.js`), which labels
+      every place the secret is bound with its target's name: a project's, a hidden one's included, a
+      routine's title or an agent's name. The core checks only membership in the secret's company. The
+      gate refuses the read ("Secret usage is outside this actor's authorization boundary"); the list
+      of secrets, a secret's own record and its changes keep the core's checks;
+    - accounting, reads and writes (`/companies/:companyId/accounting/…`, `routes/costs.js`): the
+      ledger's health and inspection, invoices and cost adjustments (run, agent and cost-event ids
+      with token and cost amounts), which the core allows to any member while its Costs pages ask
+      company scope, and repairing, retrying, importing or adjusting them.
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent, a
     secret), the
@@ -974,7 +978,8 @@ What is not covered:
   addressed by a hidden task or project answers the core's 404, the same answer as for one that does
   not exist. These answers carry the ids of hidden tasks or runs and nothing else of them: a
   secret's access events (`GET /secrets/:secretId/access-events`, each read of the secret with the
-  task and run it was read for), the built-in agents' states (`GET /companies/:companyId/built-in-agents`
+  task and run it was read for and its consumer: an agent, a project, a routine, an environment, a
+  tool connection or a plugin, by id), the built-in agents' states (`GET /companies/:companyId/built-in-agents`
   and `…/:key/status`, with the id and identifier of the task that holds an agent's pending update)
   and a Muse qualification's evidence
   (`GET /companies/:companyId/agents/:agentId/muse-binding/qualification`, its assignment samples
