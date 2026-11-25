@@ -94,7 +94,7 @@ that is not a failure, but `doctor` will not call it `ready` either.
   person the first time it sees them, everyone who exists at the upgrade included
   ([operations.md](operations.md#the-classic-layout-is-the-default)). Someone who then switches to
   Coordinator in Settings → Experimental is not switched back. `KYOUBE_CLASSIC_LAYOUT=off` turns the
-  loop off.
+  loop off; turning it on later applies once to everyone not yet recorded.
 
 ## Moving to 1.17
 

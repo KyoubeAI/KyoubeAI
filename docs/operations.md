@@ -365,13 +365,26 @@ changes someone and nothing otherwise.
 
 - **A person's own choice stands.** Whoever it has handled is listed in
   `/kyoubeai/kyoube/layout-defaults.json` on the home volume (in the volume backup); they are never
-  looked at again, so someone who switches to Coordinator stays there. Do not delete that file: a pass
-  without it treats everyone as new and puts people who chose Coordinator back on Classic. A file it
-  cannot read stops the pass with a message instead.
+  looked at again, so someone who switches to Coordinator stays there. A file it cannot read, or an
+  empty one (a power loss can leave one), stops the pass with a message instead of guessing: restore
+  the file from a backup, or delete it to let the next pass move everyone not already on Classic once.
 - **Turn it off** with `KYOUBE_CLASSIC_LAYOUT=off` in `.env` and a restart (default `on`). Nothing is
-  read or written then, and anyone already moved keeps Classic until they change it.
-- **If a pass fails at the very moment it commits,** the person is recorded but stays on the core's
-  Coordinator default; they can switch in Settings → Experimental.
+  read or written then, and anyone already moved keeps Classic until they change it. Turned on later,
+  it applies once to everyone not yet recorded.
+- **Who is moved.** A person created after the upgrade lands on Coordinator and moves to Classic
+  within about a minute, possibly in the middle of their first session. Someone already on Coordinator
+  before the pass first sees them (an instance that ran with the switch off, or a person who toggled
+  within that minute) is moved too: their stored value looks the same as the default.
+- **Failures leave a person on Coordinator, never flip one back.** The record is written just before
+  the database commit. If the commit fails, or the process or container crashes after the file write
+  and before the commit, that person is recorded and is never set to Classic; they can turn it on in
+  Settings → Experimental.
+- **After a restore.** If the record file is older than the database (or the database and the home
+  volume come from different backups), people handled since that backup count as new: the pass sets
+  them to Classic once more, including anyone who chose Coordinator after the backup. Restore the
+  database and the home volume from the same backup, or turn the setting off first.
+- **No audit entry.** The change is written straight to the core's database, not through its API, so
+  it does not appear on the Audit page.
 
 ## Licence commands
 
