@@ -30,8 +30,8 @@ notifications, Antigravity agents, backups and updates.
   if the database fails while the route gate checks, the gated routes answer 503 to everyone, owners
   included. Before, the request went through.
 - **Files refuses more project folders.** A project folder that is not a plain absolute path, is the
-  home folder or above it, is a hidden folder of the home, is under `/app`, `/opt/kyoube`, `/proc`,
-  `/sys`, `/dev`, `/etc` or `/run`, or is in the core's instance folder outside that project's own
+  home folder or above it, is a hidden folder of the home, is `/app`, `/opt/kyoube`, `/proc`, `/sys`,
+  `/dev`, `/etc` or `/run` or a folder under or above one of them, or is in the core's instance folder outside that project's own
   managed folder is refused. That includes an agent's home workspace and another project's managed
   checkout. Folder names are compared without regard to letter case. `kyoube doctor` lists each one
   under `project folders`.
@@ -50,7 +50,7 @@ notifications, Antigravity agents, backups and updates.
   still act from their own task), a tool connection's activity, case and pipeline-case pages, the
   pipelines Review queue, its attention list and case events, or a run's tool decisions when the run
   worked for a task hidden from them. Their search leaves out typo-tolerant ("fuzzy") task matches,
-  finds visible matches beyond the core's first page, and stops at 250 matches per kind (100
+  finds visible matches beyond the core's first page, and stops at 251 matches per kind (100
   artifacts).
 - A person is no longer refused a task they have just created, and a hidden task named by its id in
   another spelling (upper case, braces, no hyphens) answers not found.
@@ -67,9 +67,9 @@ notifications, Antigravity agents, backups and updates.
 
 ### Fixed
 
-- **Apps data.** A broken `sql_select`, an impossible date and an out-of-range integer answer `invalid`
-  with the database's message, not a server error. Changing a field's choices to an empty list answers
-  `invalid` as well. Rows no longer carry `_trash_*` keys of removed fields. An agent's bulk change that
+- **Apps data.** A broken `sql_select` answers `invalid` with the database's message, and an
+  impossible date or an out-of-range integer answers `invalid`, not a server error. Rows no longer
+  carry `_trash_*` keys of removed fields. An agent's bulk change that
   the write would refuse no longer raises an approval card first. A changed field's choices are checked
   as a new field's are. Deleting the last row of the last Data page shows the previous page.
 - **Apps pages.** Searching a Data table works past the first character. Switching company with a
@@ -84,8 +84,8 @@ notifications, Antigravity agents, backups and updates.
 - **Terminal.** Keystrokes arrive in order on a slow link. A shell is closed, and the open fails, when
   its audit line cannot be written. A shell that ignores the hang-up is killed after 2 seconds. A user
   refused again and again fills the activity log with one line a minute.
-- **Notifications.** An error shows its message, not `[object Object]`. The plugin's saved state stops
-  growing. A question that fails to send no longer hides the others, a move into blocked or done is
+- **Notifications.** An error shows its message, not `[object Object]`. A question that fails to send
+  no longer hides the others, a move into blocked or done is
   announced again when the core sends no previous status, and a question still open at the update is not
   announced a second time.
 - **Antigravity agents.** The agent's process no longer inherits the server's database and auth
