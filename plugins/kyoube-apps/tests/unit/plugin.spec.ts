@@ -12,7 +12,7 @@ import { asBackgroundWork } from "../../src/host-scope.js";
 import { createHostScope, createScopedHarness } from "../host-scope.js";
 import manifest from "../../src/manifest.js";
 import { actorFromAction, createAppsPlugin, visibilityPolicyDir } from "../../src/plugin.js";
-import { VISIBILITY_DIR as CORE_VISIBILITY_DIR } from "@kyoube/visibility";
+import { compileCompanyPolicy, compileIndex, VISIBILITY_DIR as CORE_VISIBILITY_DIR, writePolicyFiles, type PolicyReader } from "@kyoube/visibility";
 import { createStubService } from "../stub-service.js";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -439,6 +439,31 @@ describe("kyoube.apps plugin wiring", () => {
     expect(appDeps.tasks).toBeInstanceOf(TaskService);
     expect(appDeps.taskStore).toBe(taskDeps.store);
     expect(await appDeps.agents!.list(COMPANY)).toEqual([{ id: "agent-1", name: "Builder", status: "idle" }]);
+  });
+
+  it("app tasks read need-to-know from the directory the plugin's own writer writes, unless a test hands them a reader", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "kyoube-apps-task-policy-"));
+    try {
+      const build = async (policyReader?: PolicyReader) => {
+        let taskDeps: TaskServiceDeps | null = null;
+        const plugin = createAppsPlugin({
+          loadKyoubeConfig: async () => KYOUBE_CONFIG, migrationsDir: "/nowhere", visibilityDir: dir, policyReader,
+          createPool: () => ({ query: async () => ({ rows: [] }), end: async () => {} }) as never, migrate: async () => [], createService: () => createStubService().service,
+          createTaskService: (deps) => { taskDeps = deps; return new TaskService(deps); },
+        });
+        await plugin.definition.setup(createTestHarness({ manifest }).ctx);
+        return taskDeps! as TaskServiceDeps;
+      };
+      const wired = await build();
+      const policy = compileCompanyPolicy({ companyId: COMPANY, mode: "need_to_know", writtenAt: "2026-11-25T00:00:00.000Z", groups: [] })!;
+      await writePolicyFiles({ dir, index: compileIndex([{ companyId: COMPANY, mode: "need_to_know" }], "2026-11-25T00:00:00.000Z"), companies: [policy] });
+      expect(await wired.policy.read(COMPANY)).toEqual({ state: "need_to_know", policy });
+      expect(await wired.policy.read(OTHER_COMPANY)).toEqual({ state: "open" });
+      const reader: PolicyReader = { read: async () => ({ state: "open" }), anyNeedToKnow: async () => false, invalidate: () => {} };
+      expect((await build(reader)).policy).toBe(reader);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("builds task links from the company's issue prefix, and falls back to the issue id without failing", async () => {

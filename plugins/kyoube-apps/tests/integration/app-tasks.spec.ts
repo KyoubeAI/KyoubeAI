@@ -362,14 +362,14 @@ describe("runtime tasks", () => {
     expect(taskCalls).toEqual([]);
   });
 
-  it("delegates get, list and cancel with the app's id after opening the app", async () => {
+  it("delegates get, list and cancel with the app's id and the viewer after opening the app", async () => {
     const app = await published("t-follow", { draft_reply: template() });
     await apps.runtimeTaskGet(C, MEMBER, "t-follow", "issue-9");
     await apps.runtimeTaskList(C, MEMBER, "t-follow", { template: "draft_reply", rowId: "r1" });
     await apps.runtimeTaskCancel(C, MEMBER, "t-follow", "issue-9");
     expect(taskCalls).toEqual([
-      { method: "get", args: [C, app.id, "issue-9"] },
-      { method: "list", args: [C, app.id, { template: "draft_reply", rowId: "r1" }] },
+      { method: "get", args: [C, MEMBER, app.id, "issue-9"] },
+      { method: "list", args: [C, MEMBER, app.id, { template: "draft_reply", rowId: "r1" }] },
       { method: "cancel", args: [C, MEMBER, { id: app.id, slug: "t-follow", version: 1 }, "issue-9"] },
     ]);
   });

@@ -1020,13 +1020,20 @@ What is not covered:
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write
   into a hidden place, not read it. A person may also move a task they can see into a hidden project, or
   under a hidden parent, through `PATCH /issues/:id`, because the mutate check judges the task alone.
-- **Residual: an app's tasks are listed to everyone who can open the app.** `kyoube.tasks.list` and
-  `kyoube.tasks.get` in an app (the `apps.task_list` and `apps.task_get` actions of `kyoube.apps`),
-  and the assistant tools `apps_task_list` and `apps_task_get`, answer every task the app started,
-  whoever started it, with its status, row, waiting reason and link and, once the agent has finished,
-  its reply. The plugin reads them through the host and checks only that the person may open the app,
-  so a restricted person sees the status and reply of a task another person started, which
-  need-to-know hides from them.
+- **Residual: an app's tasks are filtered by the plugin, with gaps.** `kyoube.tasks.list` and
+  `kyoube.tasks.get` in an app (the `apps.task_list` and `apps.task_get` actions of `kyoube.apps`,
+  which `kyoube.tasks.watch` polls), and the assistant tools `apps_task_list` and `apps_task_get`,
+  answer a restricted person only the tasks the core's rule lets them read (they made it, are assigned
+  it or answer for it, its project is in one of their groups, or the same holds for a task above it;
+  an app's task starts with no project), decided from the policy files the core reads. A task they
+  may not read answers the same `not_found` as an id no task has. The list is the newest 50 of the
+  tasks they may read, chosen from every task the app started, so it takes longer the more tasks are
+  hidden from them. If the policy or their role cannot be read they get no task; owners and admins
+  still get every task. Left open: as in Files and notify, the check knows company roles only (an
+  instance admin whose company role is operator or viewer is restricted here) and reads them from a
+  30-second cache; a start refused because "this app already has 25 open tasks" counts tasks hidden
+  from the person; and cancelling the id of a hidden task answers `forbidden`, not `not_found`, so it
+  tells that the id exists.
 - **Residual: a third-party plugin decides what its routes answer.** A plugin installed from outside
   KyoubeAI that reads tasks through the host and answers them to a person shows a restricted person
   hidden tasks unless it checks the policy itself. Install only plugins you trust with every task.

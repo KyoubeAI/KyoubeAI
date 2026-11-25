@@ -91,6 +91,13 @@ describe("AppTaskStore", () => {
     expect(ids(await store.list(C, appId, { template: "alpha", rowId: "ra", limit: 10 }))).toEqual(["l-1"]);
     expect(ids(await store.list(C, appId, { limit: 2 }))).toEqual(["l-3", "l-2"]);
     expect(ids(await store.list(C, otherAppId, { limit: 10 }))).toEqual(["l-other"]);
+    // A null limit, for a restricted person's list (TaskService): every matching row, newest first
+    // (the earlier tests' rows on this app included).
+    const every = ids(await store.list(C, appId, { limit: null }));
+    expect(every.length).toBeGreaterThan(3);
+    expect(every).toEqual(ids(await store.list(C, appId, { limit: 1000 })));
+    expect(every.slice(0, 3)).toEqual(["l-3", "l-2", "l-1"]);
+    expect(ids(await store.list(C, appId, { template: "alpha", limit: null }))).toEqual(["l-3", "l-1"]);
   });
 
   it("countStartedSince counts one viewer's starts on one app since a time", async () => {

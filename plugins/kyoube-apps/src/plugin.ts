@@ -2,7 +2,7 @@ import path from "node:path";
 import { definePlugin, type PaperclipPlugin, type PluginContext, type PluginLogger } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import type { Pool } from "pg";
-import { VISIBILITY_DIR } from "@kyoube/visibility";
+import { createPolicyReader, VISIBILITY_DIR, type PolicyReader } from "@kyoube/visibility";
 import { handleApiRequest } from "./api-routes.js";
 import { handleAppsApiRequest } from "./apps/api-routes.js";
 import { MAX_APP_NOTES } from "./apps/manifest.js";
@@ -59,6 +59,8 @@ export interface AppsPluginDeps {
   rulesTokenPath?: string;
   /** Where the visibility policy files go (default VISIBILITY_DIR, the fixed path the core reads); tests point it at a temporary directory. */
   visibilityDir?: string;
+  /** Test seam: where app tasks read the visibility policy from (default: the files above, re-checked every two seconds as the core does). */
+  policyReader?: PolicyReader;
 }
 
 /**
@@ -385,6 +387,9 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         readRow: (companyId, actor, table, rowId) => dataService.get(companyId, actor, table, rowId),
         resolveUserRole: (companyId, userId, fresh) => (fresh ? roles.resolveFresh(companyId, userId) : roles.resolveRole(companyId, userId)),
         taskUrl,
+        // The policy this worker writes and the core reads: the host reads tasks as the plugin, so
+        // the core's need-to-know never reaches what the task handlers answer a person.
+        policy: deps.policyReader ?? createPolicyReader({ dir: policyDir.dir }),
         log: (message, meta) => ctx.logger.warn(message, meta),
       });
       // The apps service resolves every caller's level through this same

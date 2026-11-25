@@ -95,8 +95,8 @@ export class AppTaskStore {
     });
   }
 
-  /** Newest first. */
-  async list(companyId: string, appId: string, filter: { template?: string; rowId?: string; limit: number }): Promise<AppTaskRow[]> {
+  /** Newest first; a null limit reads every matching row (Postgres treats `LIMIT NULL` as no limit). */
+  async list(companyId: string, appId: string, filter: { template?: string; rowId?: string; limit: number | null }): Promise<AppTaskRow[]> {
     return this.run(async () => {
       const result = await this.pool.query<TaskDbRow>(
         `SELECT ${COLUMNS} FROM kyoube_meta.app_tasks

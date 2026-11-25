@@ -2,6 +2,7 @@
 // is a core issue created as the person using the app, after the same assignment decision the core
 // makes for that person, so an app never gets an agent to do work the core would refuse its viewer.
 // `app_tasks` only links the issue to the app; status and result are always read live from the issue.
+import type { PolicyReader } from "@kyoube/visibility";
 import type { AppTaskTemplate } from "../apps/manifest.js";
 import type { AuditEntry } from "../data/audit.js";
 import { DataError } from "../data/errors.js";
@@ -9,11 +10,15 @@ import { levelAllows, type AccessLevel, type DataActor } from "../data/permissio
 import { isManagerRole } from "../groups/levels.js";
 import type { AppTaskRow, AppTaskStore } from "./store.js";
 import { buildDescription, buildTitle, isOpenStatus, mapIssueStatus, resultText, validateInputs, type AppTaskStatus, type DescriptionInput } from "./template.js";
+import { createTaskVisibility, type IssueFacts, type TaskAudience, type TaskVisibility } from "./visibility.js";
+
+/** An issue as `get` returns it: what the app is shown, and the columns need-to-know judges. */
+export type TaskIssue = IssueFacts & { identifier?: string | null; status: string; assigneeAgentId?: string | null; updatedAt?: string | Date };
 
 /** The slice of `ctx.issues` the service uses (core 2026.1005.0). */
 export interface TaskIssues {
   create(input: { companyId: string; title: string; description: string; status: "todo"; assigneeAgentId: string; actor: { actorUserId: string } }): Promise<{ id: string; identifier?: string | null }>;
-  get(issueId: string, companyId: string): Promise<{ id: string; identifier?: string | null; status: string; assigneeAgentId?: string | null; updatedAt?: string | Date } | null>;
+  get(issueId: string, companyId: string): Promise<TaskIssue | null>;
   update(issueId: string, patch: { status: "cancelled" }, companyId: string, actor: { actorUserId: string }): Promise<unknown>;
   /** Throws for a real refusal (paused agent, budget, blockers); `queued: false` is a soft skip. */
   requestWakeup(issueId: string, companyId: string, opts: { reason: string; actorUserId: string }): Promise<{ queued: boolean; runId: string | null }>;
@@ -30,6 +35,12 @@ export interface TaskServiceDeps {
   readRow(companyId: string, actor: DataActor, table: string, rowId: string): Promise<Record<string, unknown> | null>;
   resolveUserRole(companyId: string, userId: string, fresh: boolean): Promise<string | null>;
   taskUrl(companyId: string, issue: { id: string; identifier?: string | null }): Promise<string>;
+  /**
+   * The company's need-to-know policy, read from the files the plugin writes and the core reads.
+   * `get` and `list` answer a restricted person only the tasks they may read (SECURITY.md,
+   * Visibility, "an app's tasks are filtered by the plugin").
+   */
+  policy: PolicyReader;
   /** Operator log for failures that must not change the answer. Ids only, never contents. */
   log?(message: string, meta: Record<string, unknown>): void;
   now?(): number;
@@ -108,8 +119,22 @@ async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Prom
   return out;
 }
 
+/** What `decide` found for one row: the issue of a task the person may read, or why not. */
+type Decided = { issue: TaskIssue } | "hidden" | "failed";
+
 export class TaskService {
-  constructor(private readonly deps: TaskServiceDeps) {}
+  private readonly visibility: TaskVisibility;
+
+  constructor(private readonly deps: TaskServiceDeps) {
+    // Roles from the 30-second cache, as every read in this plugin takes them; parents through the
+    // same `ctx.issues` the tasks themselves are read with.
+    this.visibility = createTaskVisibility({
+      reader: deps.policy,
+      resolveUserRole: (companyId, userId) => deps.resolveUserRole(companyId, userId, false),
+      getIssue: (issueId, companyId) => deps.issues.get(issueId, companyId),
+      log: (message, meta) => this.log(message, meta),
+    });
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
@@ -213,18 +238,77 @@ export class TaskService {
     };
   }
 
-  async get(companyId: string, appId: string, issueId: string): Promise<AppTask> {
+  /**
+   * One task this app started, for `viewer`. A task a restricted person may not read, and every
+   * task when their policy or role cannot be read, is the same `not_found` as an id no task has.
+   */
+  async get(companyId: string, viewer: DataActor, appId: string, issueId: string): Promise<AppTask> {
+    const audience = await this.visibility.audience(companyId, viewer);
+    if (audience.sees === "none") throw noTask();
     const row = await this.deps.store.get(companyId, appId, issueId);
     if (!row) throw noTask();
-    const task = await this.load(row);
+    let task: AppTask | null;
+    if (audience.sees === "all") {
+      task = await this.load(row);
+    } else {
+      const decided = await this.decide(row, audience);
+      task = typeof decided === "object" ? await this.build(row, decided.issue) : null;
+    }
     if (!task) throw noTask();
     return task;
   }
 
-  async list(companyId: string, appId: string, filter: { template?: string; rowId?: string }): Promise<AppTask[]> {
+  /** The app's newest tasks, at most LIST_LIMIT; for a restricted person, the newest they may read. */
+  async list(companyId: string, viewer: DataActor, appId: string, filter: { template?: string; rowId?: string }): Promise<AppTask[]> {
+    const audience = await this.visibility.audience(companyId, viewer);
+    if (audience.sees === "none") return [];
+    if (audience.sees === "involved") return this.listReadable(companyId, appId, filter, audience);
     const rows = await this.deps.store.list(companyId, appId, { template: filter.template, rowId: filter.rowId, limit: LIST_LIMIT });
     const tasks = await mapLimited(rows, READ_CONCURRENCY, (row) => this.load(row));
     return tasks.filter((task): task is AppTask => task !== null);
+  }
+
+  /**
+   * The newest LIST_LIMIT tasks of the app that a restricted person may read, as a function of
+   * those tasks alone, closing the three ways a filtered page leaks what it hides
+   * (`filterSearchResults` in packages/visibility): the candidates are every task of the app that
+   * matches the filter, read in one query, never a page cut before the filter; the answer carries
+   * no count, total or "more" of its own, so its length is the readable tasks'; and nothing falls
+   * back to the unfiltered list. Rows are decided newest first, READ_CONCURRENCY at a time, until
+   * LIST_LIMIT readable ones are found: a restricted person's list of an app with N matching tasks
+   * reads up to N issues (and their parents, each once), where everyone else's reads at most
+   * LIST_LIMIT. A task whose decision fails before the last kept one answers the list with nothing;
+   * a failure after it cannot change the answer and is not looked at.
+   */
+  private async listReadable(companyId: string, appId: string, filter: { template?: string; rowId?: string }, audience: Extract<TaskAudience, { sees: "involved" }>): Promise<AppTask[]> {
+    const rows = await this.deps.store.list(companyId, appId, { template: filter.template, rowId: filter.rowId, limit: null });
+    const kept: Array<{ row: AppTaskRow; issue: TaskIssue }> = [];
+    for (let start = 0; start < rows.length && kept.length < LIST_LIMIT; start += READ_CONCURRENCY) {
+      const batch = rows.slice(start, start + READ_CONCURRENCY);
+      const decided = await mapLimited(batch, READ_CONCURRENCY, (row) => this.decide(row, audience));
+      for (const [index, outcome] of decided.entries()) {
+        if (outcome === "failed") return [];
+        if (outcome !== "hidden") kept.push({ row: batch[index]!, issue: outcome.issue });
+        if (kept.length === LIST_LIMIT) break;
+      }
+    }
+    return mapLimited(kept, READ_CONCURRENCY, ({ row, issue }) => this.build(row, issue));
+  }
+
+  /**
+   * Whether a restricted person may read one row's task, from its issue as the host returns it now:
+   * the issue the answer is then built from, so the decision and the content come from one read.
+   * An issue the core no longer returns is hidden, as it is from everyone. Never rejects.
+   */
+  private async decide(row: AppTaskRow, audience: Extract<TaskAudience, { sees: "involved" }>): Promise<Decided> {
+    try {
+      const issue = await this.deps.issues.get(row.issueId, row.companyId);
+      if (!issue) return "hidden";
+      return (await audience.readable(issue)) ? { issue } : "hidden";
+    } catch (error) {
+      this.log("app task visibility not decided; the task is held back", { companyId: row.companyId, appId: row.appId, issueId: row.issueId, error: String(error) });
+      return "failed";
+    }
   }
 
   async cancel(companyId: string, actor: DataActor, app: { id: string; slug: string; version: number }, issueId: string): Promise<AppTask & { runMayContinue: boolean }> {
@@ -322,6 +406,11 @@ export class TaskService {
   private async load(row: AppTaskRow): Promise<AppTask | null> {
     const issue = await this.deps.issues.get(row.issueId, row.companyId);
     if (!issue) return null;
+    return this.build(row, issue);
+  }
+
+  /** A task as the app sees it, from its issue as just read. */
+  private async build(row: AppTaskRow, issue: TaskIssue): Promise<AppTask> {
     const status = mapIssueStatus(issue.status);
     let result: string | null = null;
     if (status === "done" || status === "needs_review") {

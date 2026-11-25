@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { compileCompanyPolicy, type PolicyReader, type PolicyState } from "@kyoube/visibility";
 import type { AppTaskTemplate } from "../../src/apps/manifest.js";
 import type { AuditEntry } from "../../src/data/audit.js";
 import { DataError } from "../../src/data/errors.js";
@@ -27,8 +28,15 @@ const TEMPLATE: AppTaskTemplate = {
 };
 const NO_TABLE: AppTaskTemplate = { agent: "Mailer", title: "Say hi", instructions: "Say hi.", table: null, fields: [], inputs: {}, writes: [] };
 
-interface FakeIssue { id: string; identifier: string; companyId: string; status: string; assigneeAgentId: string; updatedAt: string; title?: string; description?: string }
+interface FakeIssue {
+  id: string; identifier: string; companyId: string; status: string; assigneeAgentId: string | null; updatedAt: string; title?: string; description?: string;
+  // The columns need-to-know judges, as the host's issue carries them.
+  projectId?: string | null; parentId?: string | null; createdByUserId?: string | null; assigneeUserId?: string | null; responsibleUserId?: string | null; conversationUserId?: string | null;
+}
 interface FakeComment { body: string; authorType: string; authorAgentId?: string | null; createdAt: string; deletedAt?: string | null }
+
+/** The policy the fake reader answers: open by default, as on an instance where need-to-know was never turned on. */
+const OPEN: PolicyState = { state: "open" };
 
 interface Options {
   levels?: Record<string, AccessLevel>;
@@ -41,6 +49,8 @@ interface Options {
   insertFails?: unknown;
   updateFails?: boolean;
   setWaitingFails?: boolean;
+  /** What the company's need-to-know policy reads as; an Error makes the reader throw it. */
+  policy?: PolicyState | Error;
 }
 
 function setup(opts: Options = {}) {
@@ -66,10 +76,10 @@ function setup(opts: Options = {}) {
       const row = rows.get(issueId);
       return row && row.companyId === companyId && row.appId === appId ? { ...row } : null;
     }),
-    list: vi.fn(async (companyId: string, appId: string, filter: { template?: string; rowId?: string; limit: number }) =>
+    list: vi.fn(async (companyId: string, appId: string, filter: { template?: string; rowId?: string; limit: number | null }) =>
       [...rows.values()]
         .filter((r) => r.companyId === companyId && r.appId === appId && (!filter.template || r.template === filter.template) && (!filter.rowId || r.rowId === filter.rowId))
-        .reverse().slice(0, filter.limit).map((r) => ({ ...r }))),
+        .reverse().slice(0, filter.limit ?? undefined).map((r) => ({ ...r }))),
     countStartedSince: vi.fn(async (companyId: string, appId: string, userId: string, sinceMs: number) =>
       [...rows.values()].filter((r) => r.companyId === companyId && r.appId === appId && r.startedBy === userId && Date.parse(r.startedAt) >= sinceMs).length),
     openRows: vi.fn(async (companyId: string, appId: string) => [...rows.values()].filter((r) => r.companyId === companyId && r.appId === appId && !r.closed).map((r) => ({ ...r }))),
@@ -89,7 +99,11 @@ function setup(opts: Options = {}) {
     create: vi.fn(async (input: Parameters<TaskIssues["create"]>[0]) => {
       calls.push("create");
       const id = `issue-${next++}`;
-      issuesById.set(id, { id, identifier: `HD-${next}`, companyId: input.companyId, status: input.status, assigneeAgentId: input.assigneeAgentId, updatedAt: new Date(clock.t).toISOString(), title: input.title, description: input.description });
+      // As the host records a task a plugin creates for a person: they made it and answer for it.
+      issuesById.set(id, {
+        id, identifier: `HD-${next}`, companyId: input.companyId, status: input.status, assigneeAgentId: input.assigneeAgentId, updatedAt: new Date(clock.t).toISOString(), title: input.title, description: input.description,
+        projectId: null, parentId: null, createdByUserId: input.actor.actorUserId, assigneeUserId: null, responsibleUserId: input.actor.actorUserId, conversationUserId: null,
+      });
       return { id, identifier: `HD-${next}` };
     }),
     get: vi.fn(async (issueId: string, companyId: string) => {
@@ -117,6 +131,15 @@ function setup(opts: Options = {}) {
   const levels: Record<string, AccessLevel> = { "user:viewer": "write", "agent:agent-1": "write", ...opts.levels };
   const agents = opts.agents ?? { "agent-1": { id: "agent-1", name: "Mailer Bot", status: "active" } };
   const dataRows = opts.rows ?? { r1: { id: "r1", subject: SECRET_VALUE, reply: null } };
+  const policy = {
+    read: vi.fn(async (_companyId: string): Promise<PolicyState> => {
+      const state = opts.policy ?? OPEN;
+      if (state instanceof Error) throw state;
+      return state;
+    }),
+    anyNeedToKnow: async () => opts.policy !== undefined && !(opts.policy instanceof Error) && opts.policy.state !== "open",
+    invalidate: () => {},
+  };
   const deps = {
     store: store as unknown as AppTaskStore,
     issues: issues as unknown as TaskIssues,
@@ -126,11 +149,12 @@ function setup(opts: Options = {}) {
     readRow: vi.fn(opts.readRow ?? (async (_companyId: string, _actor: DataActor, _table: string, rowId: string) => dataRows[rowId] ?? null)),
     resolveUserRole: vi.fn(async (_companyId: string, userId: string) => opts.roles?.[userId] ?? "member"),
     taskUrl: vi.fn(async (_companyId: string, issue: { id: string; identifier?: string | null }) => `/HD/issues/${issue.identifier ?? issue.id}`),
+    policy: policy as PolicyReader,
     now: () => clock.t,
     log: (message: string, meta: Record<string, unknown>) => { logs.push({ message, meta }); },
   };
   const service = new TaskService(deps);
-  return { service, deps, store, issues, rows, audits, issuesById, comments, calls, logs, clock };
+  return { service, deps, store, issues, rows, audits, issuesById, comments, calls, logs, clock, policy };
 }
 
 function ctx(over: Partial<StartContext> = {}): StartContext {
@@ -439,9 +463,9 @@ describe("TaskService.get", () => {
 
   it("Review Focus 5: another app, another company, or an unknown id is not_found without reading the issue", async () => {
     const t = await started();
-    await expectCode(t.service.get(C, "app-2", t.task.id), "not_found", "no task from this app has that id");
-    await expectCode(t.service.get(OTHER_C, APP.id, t.task.id), "not_found", "no task from this app has that id");
-    await expectCode(t.service.get(C, APP.id, "issue-never-from-an-app"), "not_found", "no task from this app has that id");
+    await expectCode(t.service.get(C, VIEWER, "app-2", t.task.id), "not_found", "no task from this app has that id");
+    await expectCode(t.service.get(OTHER_C, VIEWER, APP.id, t.task.id), "not_found", "no task from this app has that id");
+    await expectCode(t.service.get(C, VIEWER, APP.id, "issue-never-from-an-app"), "not_found", "no task from this app has that id");
     expect(t.issues.get).not.toHaveBeenCalled();
     expect(t.issues.listComments).not.toHaveBeenCalled();
   });
@@ -449,7 +473,7 @@ describe("TaskService.get", () => {
   it("an issue the core no longer returns is not_found", async () => {
     const t = await started();
     t.issuesById.delete(t.task.id);
-    await expectCode(t.service.get(C, APP.id, t.task.id), "not_found");
+    await expectCode(t.service.get(C, VIEWER, APP.id, t.task.id), "not_found");
   });
 
   it("maps the issue's status and reads updatedAt from it", async () => {
@@ -458,7 +482,7 @@ describe("TaskService.get", () => {
     for (const [core, mapped] of cases) {
       t.issuesById.get(t.task.id)!.status = core;
       t.issuesById.get(t.task.id)!.updatedAt = "2026-10-11T10:00:00.000Z";
-      const task = await t.service.get(C, APP.id, t.task.id);
+      const task = await t.service.get(C, VIEWER, APP.id, t.task.id);
       expect(task.status).toBe(mapped);
       expect(task.updatedAt).toBe("2026-10-11T10:00:00.000Z");
       expect(task.url).toBe(t.task.url);
@@ -477,25 +501,25 @@ describe("TaskService.get", () => {
     ]);
     const issue = t.issuesById.get(t.task.id)!;
     issue.status = "in_progress";
-    expect((await t.service.get(C, APP.id, t.task.id)).result).toBeNull();
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).result).toBeNull();
     expect(t.issues.listComments).not.toHaveBeenCalled();
     issue.status = "blocked";
-    expect((await t.service.get(C, APP.id, t.task.id)).result).toBeNull();
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).result).toBeNull();
     issue.status = "in_review";
-    expect((await t.service.get(C, APP.id, t.task.id)).result).toBe("newest reply");
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).result).toBe("newest reply");
     issue.status = "done";
-    expect((await t.service.get(C, APP.id, t.task.id)).result).toBe("newest reply");
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).result).toBe("newest reply");
     expect(t.issues.listComments).toHaveBeenCalledWith(t.task.id, C);
     issue.status = "cancelled";
-    expect((await t.service.get(C, APP.id, t.task.id)).result).toBeNull();
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).result).toBeNull();
   });
 
   it("result is null without a reply and cut at 20,000 characters", async () => {
     const t = await started();
     t.issuesById.get(t.task.id)!.status = "done";
-    expect((await t.service.get(C, APP.id, t.task.id)).result).toBeNull();
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).result).toBeNull();
     t.comments.set(t.task.id, [{ body: "x".repeat(25_000), authorType: "agent", authorAgentId: "agent-1", createdAt: new Date() .toISOString() }]);
-    const result = (await t.service.get(C, APP.id, t.task.id)).result!;
+    const result = (await t.service.get(C, VIEWER, APP.id, t.task.id)).result!;
     expect(result).toHaveLength(20_001);
     expect(result.endsWith("…")).toBe(true);
   });
@@ -503,18 +527,18 @@ describe("TaskService.get", () => {
   it("marks done and cancelled tasks closed", async () => {
     const t = await started();
     t.issuesById.get(t.task.id)!.status = "in_progress";
-    await t.service.get(C, APP.id, t.task.id);
+    await t.service.get(C, VIEWER, APP.id, t.task.id);
     expect(t.store.markClosed).not.toHaveBeenCalled();
     t.issuesById.get(t.task.id)!.status = "done";
-    await t.service.get(C, APP.id, t.task.id);
+    await t.service.get(C, VIEWER, APP.id, t.task.id);
     expect(t.store.markClosed).toHaveBeenCalledWith(t.task.id);
   });
 
   it("shows the waiting reason only while waiting", async () => {
     const t = await started({ wake: async () => ({ queued: false, runId: null }) });
-    expect((await t.service.get(C, APP.id, t.task.id)).waitingReason).toBe("The agent will pick this up when the company's scheduling allows.");
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).waitingReason).toBe("The agent will pick this up when the company's scheduling allows.");
     t.issuesById.get(t.task.id)!.status = "in_progress";
-    expect((await t.service.get(C, APP.id, t.task.id)).waitingReason).toBeNull();
+    expect((await t.service.get(C, VIEWER, APP.id, t.task.id)).waitingReason).toBeNull();
   });
 
   it("never wakes the agent again: a waiting task is left to the core's scheduling", async () => {
@@ -522,7 +546,7 @@ describe("TaskService.get", () => {
     expect(t.issues.requestWakeup).toHaveBeenCalledTimes(1);
     for (let i = 0; i < 3; i++) {
       t.clock.t += 120_000;
-      expect(await t.service.get(C, APP.id, t.task.id)).toMatchObject({ status: "waiting", waitingReason: "The agent will pick this up when the company's scheduling allows." });
+      expect(await t.service.get(C, VIEWER, APP.id, t.task.id)).toMatchObject({ status: "waiting", waitingReason: "The agent will pick this up when the company's scheduling allows." });
     }
     expect(t.issues.requestWakeup).toHaveBeenCalledTimes(1);
   });
@@ -536,10 +560,10 @@ describe("TaskService.list", () => {
       t.clock.t += 1000;
     }
     t.issuesById.delete("issue-2");
-    const tasks = await t.service.list(C, APP.id, { template: "reply", rowId: "r1" });
+    const tasks = await t.service.list(C, VIEWER, APP.id, { template: "reply", rowId: "r1" });
     expect(tasks.map((task) => task.id)).toEqual(["issue-3", "issue-1"]);
     expect(t.store.list).toHaveBeenCalledWith(C, APP.id, { template: "reply", rowId: "r1", limit: 50 });
-    expect(await t.service.list(C, "app-2", {})).toEqual([]);
+    expect(await t.service.list(C, VIEWER, "app-2", {})).toEqual([]);
   });
 
   it("reads at most 10 issues at a time", async () => {
@@ -558,7 +582,7 @@ describe("TaskService.list", () => {
       inFlight--;
       return realGet(issueId, companyId);
     });
-    const tasks = await t.service.list(C, APP.id, {});
+    const tasks = await t.service.list(C, VIEWER, APP.id, {});
     expect(tasks).toHaveLength(25);
     expect(most).toBe(10);
   });
@@ -630,5 +654,262 @@ describe("TaskService.cancel", () => {
     const t = await started();
     t.issuesById.get(t.task.id)!.status = "in_progress";
     await expect(t.service.cancel(C, VIEWER, CANCEL_APP, t.task.id)).resolves.toMatchObject({ status: "cancelled", runMayContinue: true });
+  });
+});
+
+describe("TaskService under need-to-know (SECURITY.md, Visibility, an app's tasks)", () => {
+  const LISTED = "33333333-3333-4333-8333-333333333333";
+  const UNLISTED = "44444444-4444-4444-8444-444444444444";
+  const NEED_TO_KNOW: PolicyState = {
+    state: "need_to_know",
+    policy: compileCompanyPolicy({
+      companyId: C, mode: "need_to_know", writtenAt: "2026-11-25T00:00:00.000Z",
+      groups: [{ seesAll: false, members: ["viewer"], projects: [LISTED] }, { seesAll: true, members: ["sees-all"], projects: [] }],
+    })!,
+  };
+  const ROLES = { viewer: "member", other: "member", owner: "owner", admin: "Admin", "sees-all": "member" };
+  const as = (id: string): DataActor => ({ kind: "user", id, runId: null });
+  const RESTRICTED = as("viewer");
+  const AGENT: DataActor = { kind: "agent", id: "agent-1", runId: "run-1" };
+
+  interface Seed { id: string; slot: number; startedBy?: string; status?: string; template?: string; rowId?: string | null; facts?: Partial<FakeIssue>; reply?: string; gone?: boolean }
+
+  /** One app task put straight into the fakes: its row and its issue, at a fixed time, inserted oldest first. */
+  function seed(t: ReturnType<typeof setup>, s: Seed) {
+    const startedBy = s.startedBy ?? "other";
+    const at = new Date(Date.UTC(2026, 10, 1) + s.slot * 1000).toISOString();
+    t.rows.set(s.id, { issueId: s.id, companyId: C, appId: APP.id, appSlug: APP.slug, appVersion: 3, template: s.template ?? "reply", agentId: "agent-1", tableName: "tickets", rowId: s.rowId === undefined ? "r1" : s.rowId, startedBy, startedAt: at, waitingReason: null, closed: false });
+    if (!s.gone) {
+      t.issuesById.set(s.id, {
+        id: s.id, identifier: `HD-${s.id}`, companyId: C, status: s.status ?? "todo", assigneeAgentId: "agent-1", updatedAt: at,
+        projectId: null, parentId: null, createdByUserId: startedBy, assigneeUserId: null, responsibleUserId: startedBy, conversationUserId: null, ...s.facts,
+      });
+    }
+    if (s.reply !== undefined) t.comments.set(s.id, [{ body: s.reply, authorType: "agent", authorAgentId: "agent-1", createdAt: at }]);
+  }
+
+  /** What a caller can tell about a refusal: its class, code, message and every own property. */
+  async function refusal(promise: Promise<unknown>) {
+    const error = await promise.then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(DataError);
+    const e = error as DataError;
+    return { ctor: e.constructor, name: e.name, code: e.code, message: e.message, own: Object.entries(e) };
+  }
+
+  /**
+   * One company's app, seen by a restricted person. Both worlds hold the same 55 tasks that person
+   * may read, at the same times, with the same issues and replies; `hidden` adds 70 others, between
+   * and above them: done with a reply, under a hidden parent, in a project their groups don't list,
+   * and one whose issue the core no longer returns.
+   */
+  function world(hidden: boolean) {
+    const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+    t.issuesById.set("my-parent", { id: "my-parent", identifier: "HD-P1", companyId: C, status: "todo", assigneeAgentId: null, updatedAt: "2026-10-01T00:00:00.000Z", createdByUserId: "viewer" });
+    if (hidden) t.issuesById.set("hidden-parent", { id: "hidden-parent", identifier: "HD-P2", companyId: C, status: "todo", assigneeAgentId: null, updatedAt: "2026-10-01T00:00:00.000Z", createdByUserId: "other" });
+    const readable: string[] = [];
+    const hiddenIds: string[] = [];
+    for (let slot = 0; slot < 125; slot += 1) {
+      if (slot % 2 === 0 && slot < 110) {
+        const id = `mine-${slot}`;
+        readable.push(id);
+        const kind = slot % 8;
+        if (kind === 2) seed(t, { id, slot, startedBy: "other", facts: { assigneeUserId: "viewer" } });
+        else if (kind === 4) seed(t, { id, slot, startedBy: "other", facts: { projectId: LISTED } });
+        else if (kind === 6) seed(t, { id, slot, startedBy: "other", facts: { parentId: "my-parent" } });
+        else seed(t, { id, slot, startedBy: "viewer", status: "done", reply: `MINE-REPLY-${slot}` });
+      } else if (hidden) {
+        const id = `theirs-${slot}`;
+        hiddenIds.push(id);
+        const kind = slot % 5;
+        if (kind === 1) seed(t, { id, slot, facts: { parentId: "hidden-parent" }, status: "in_review", reply: `HIDDEN-REPLY-${slot}` });
+        else if (kind === 2) seed(t, { id, slot, facts: { projectId: UNLISTED } });
+        else if (kind === 3 && slot === 113) seed(t, { id, slot, gone: true });
+        else seed(t, { id, slot, status: "done", reply: `HIDDEN-REPLY-${slot}` });
+      }
+    }
+    return { ...t, readable: readable.reverse(), hiddenIds };
+  }
+
+  it("a restricted person's list holds only the tasks they may read, and none of the others' content", async () => {
+    const t = world(true);
+    const tasks = await t.service.list(C, RESTRICTED, APP.id, {});
+    expect(tasks.map((task) => task.id)).toEqual(t.readable.slice(0, LIST_LIMIT));
+    expect(tasks.find((task) => task.id === "mine-104")).toMatchObject({ status: "done", result: "MINE-REPLY-104", startedBy: { userId: "viewer" } });
+    // Each way of being in a task: given it, its project listed, under a parent they made.
+    expect(tasks.find((task) => task.id === "mine-106")).toMatchObject({ startedBy: { userId: "other" } });
+    expect(tasks.find((task) => task.id === "mine-108")).toMatchObject({ startedBy: { userId: "other" } });
+    expect(tasks.find((task) => task.id === "mine-102")).toMatchObject({ startedBy: { userId: "other" } });
+    const text = JSON.stringify(tasks);
+    expect(text).not.toContain("theirs-");
+    expect(text).not.toContain("HIDDEN-REPLY");
+    expect(JSON.stringify(t.logs)).not.toContain("HIDDEN-REPLY");
+  });
+
+  it("two worlds with the same readable tasks and different hidden ones give deep-equal lists, with any filter", async () => {
+    const a = world(false);
+    const b = world(true);
+    for (const filter of [{}, { template: "reply" }, { rowId: "r1" }, { template: "reply", rowId: "r1" }]) {
+      const inA = await a.service.list(C, RESTRICTED, APP.id, filter);
+      const inB = await b.service.list(C, RESTRICTED, APP.id, filter);
+      expect(inA).toHaveLength(LIST_LIMIT);
+      expect(inB).toEqual(inA);
+    }
+    // Fewer readable tasks than a page: still the same, and every one of them.
+    const few = (hidden: boolean) => {
+      const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+      for (let slot = 0; slot < 80; slot += 1) {
+        if (slot % 20 === 0) seed(t, { id: `mine-${slot}`, slot, startedBy: "viewer" });
+        else if (hidden) seed(t, { id: `theirs-${slot}`, slot, status: "done", reply: "HIDDEN" });
+      }
+      return t;
+    };
+    const fewA = await few(false).service.list(C, RESTRICTED, APP.id, {});
+    expect(fewA.map((task) => task.id)).toEqual(["mine-60", "mine-40", "mine-20", "mine-0"]);
+    expect(await few(true).service.list(C, RESTRICTED, APP.id, {})).toEqual(fewA);
+  });
+
+  it("get of a task they may not read is the same not_found as an id no task has, without reading its reply", async () => {
+    const a = world(false);
+    const b = world(true);
+    const missing = await refusal(b.service.get(C, RESTRICTED, APP.id, "issue-never-from-an-app"));
+    expect(missing).toMatchObject({ code: "not_found", message: "not_found: no task from this app has that id" });
+    for (const id of b.hiddenIds) {
+      expect(await refusal(b.service.get(C, RESTRICTED, APP.id, id))).toEqual(missing);
+      expect(await refusal(a.service.get(C, RESTRICTED, APP.id, id))).toEqual(missing);
+    }
+    expect(b.issues.listComments).not.toHaveBeenCalled();
+  });
+
+  it("get of a task they may read answers exactly what anyone who sees everything gets", async () => {
+    const t = world(true);
+    for (const id of ["mine-108", "mine-106", "mine-104", "mine-102"]) {
+      const theirs = await t.service.get(C, RESTRICTED, APP.id, id);
+      expect(theirs.id).toBe(id);
+      expect(await t.service.get(C, as("owner"), APP.id, id)).toEqual(theirs);
+    }
+  });
+
+  it("everyone need-to-know does not hold back reads the store and the issues exactly as before and gets every task", async () => {
+    const build = (policy: PolicyState | undefined) => {
+      const t = setup({ policy, roles: ROLES });
+      for (let slot = 0; slot < 60; slot += 1) seed(t, { id: `task-${slot}`, slot, startedBy: slot % 3 === 0 ? "viewer" : "other", status: slot % 2 ? "done" : "todo", reply: `REPLY-${slot}` });
+      return t;
+    };
+    const baseline = build(undefined);
+    const expectedList = await baseline.service.list(C, RESTRICTED, APP.id, { template: "reply" });
+    const expectedGet = await baseline.service.get(C, RESTRICTED, APP.id, "task-58");
+    expect(expectedList).toHaveLength(LIST_LIMIT);
+    const cases: Array<{ name: string; policy: PolicyState | undefined; actor: DataActor; asksRole: boolean }> = [
+      { name: "need-to-know never turned on (as on an unlicensed instance)", policy: undefined, actor: RESTRICTED, asksRole: false },
+      { name: "an open company", policy: OPEN, actor: RESTRICTED, asksRole: false },
+      { name: "an owner", policy: NEED_TO_KNOW, actor: as("owner"), asksRole: true },
+      { name: "an admin", policy: NEED_TO_KNOW, actor: as("admin"), asksRole: true },
+      { name: "a sees-all group", policy: NEED_TO_KNOW, actor: as("sees-all"), asksRole: true },
+      { name: "an agent", policy: NEED_TO_KNOW, actor: AGENT, asksRole: false },
+    ];
+    for (const { name, policy, actor, asksRole } of cases) {
+      const t = build(policy);
+      expect(await t.service.list(C, actor, APP.id, { template: "reply" }), name).toEqual(expectedList);
+      expect(t.store.list.mock.calls, name).toEqual([[C, APP.id, { template: "reply", rowId: undefined, limit: LIST_LIMIT }]]);
+      expect(t.issues.get.mock.calls.map(([id]) => id).sort(), name).toEqual(expectedList.map((task) => task.id).sort());
+      expect(await t.service.get(C, actor, APP.id, "task-58"), name).toEqual(expectedGet);
+      expect(t.store.get.mock.calls, name).toEqual([[C, APP.id, "task-58"]]);
+      expect(t.deps.resolveUserRole.mock.calls.length > 0, name).toBe(asksRole);
+    }
+  });
+
+  it("a policy that cannot be read: a restricted person gets nothing, even their own task; an admin still gets everything", async () => {
+    const t = setup({ policy: new Error("EIO"), roles: ROLES });
+    seed(t, { id: "mine", slot: 1, startedBy: "viewer" });
+    seed(t, { id: "theirs", slot: 2, status: "done", reply: "HIDDEN" });
+    expect(await t.service.list(C, RESTRICTED, APP.id, {})).toEqual([]);
+    const missing = await refusal(t.service.get(C, RESTRICTED, APP.id, "never"));
+    expect(await refusal(t.service.get(C, RESTRICTED, APP.id, "mine"))).toEqual(missing);
+    expect(await refusal(t.service.get(C, RESTRICTED, APP.id, "theirs"))).toEqual(missing);
+    expect((await t.service.list(C, as("admin"), APP.id, {})).map((task) => task.id)).toEqual(["theirs", "mine"]);
+    // A policy the core reads as closed (its file is unreadable) answers the same.
+    const closed = setup({ policy: { state: "closed", reason: "company policy unreadable" }, roles: ROLES });
+    seed(closed, { id: "mine", slot: 1, startedBy: "viewer" });
+    expect(await closed.service.list(C, RESTRICTED, APP.id, {})).toEqual([]);
+    expect(await refusal(closed.service.get(C, RESTRICTED, APP.id, "mine"))).toEqual(missing);
+  });
+
+  it("a role that cannot be read in a need-to-know company: nothing, and no crash", async () => {
+    const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+    seed(t, { id: "mine", slot: 1, startedBy: "viewer" });
+    t.deps.resolveUserRole.mockRejectedValue(new Error("members api down"));
+    expect(await t.service.list(C, RESTRICTED, APP.id, {})).toEqual([]);
+    expect((await refusal(t.service.get(C, RESTRICTED, APP.id, "mine"))).code).toBe("not_found");
+  });
+
+  it("a task or parent the host fails to read while deciding: the list answers nothing and get answers as for a missing id, logged with ids only", async () => {
+    for (const failing of ["theirs-3", "hidden-parent"]) {
+      const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+      t.issuesById.set("hidden-parent", { id: "hidden-parent", identifier: "HD-P", companyId: C, status: "todo", assigneeAgentId: null, updatedAt: "2026-10-01T00:00:00.000Z", createdByUserId: "other" });
+      seed(t, { id: "mine-1", slot: 1, startedBy: "viewer" });
+      seed(t, { id: "theirs-2", slot: 2, facts: { parentId: "hidden-parent" }, status: "done", reply: "HIDDEN" });
+      seed(t, { id: "theirs-3", slot: 3, status: "done", reply: "HIDDEN" });
+      seed(t, { id: "mine-4", slot: 4, startedBy: "viewer" });
+      const realGet = t.issues.get.getMockImplementation()!;
+      t.issues.get.mockImplementation(async (issueId: string, companyId: string) => {
+        if (issueId === failing) throw new Error("host down");
+        return realGet(issueId, companyId);
+      });
+      expect(await t.service.list(C, RESTRICTED, APP.id, {}), failing).toEqual([]);
+      const target = failing === "hidden-parent" ? "theirs-2" : failing;
+      expect(await refusal(t.service.get(C, RESTRICTED, APP.id, target))).toEqual(await refusal(t.service.get(C, RESTRICTED, APP.id, "never")));
+      expect(t.logs.length, failing).toBeGreaterThan(0);
+      expect(JSON.stringify(t.logs)).not.toContain("HIDDEN");
+    }
+  });
+
+  it("a failure among tasks after the first 50 readable ones does not change the answer", async () => {
+    const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+    // Newest first: 9 readable, 9 hidden, 41 readable, then the one that fails — 60 tasks, so the
+    // 50th readable one (the 59th task) is decided in the same batch of ten as the failing 60th.
+    let slot = 0;
+    seed(t, { id: "fails", slot: slot++ });
+    for (let i = 0; i < 41; i += 1) seed(t, { id: `mine-old-${i}`, slot: slot++, startedBy: "viewer" });
+    for (let i = 0; i < 9; i += 1) seed(t, { id: `theirs-${i}`, slot: slot++ });
+    for (let i = 0; i < 9; i += 1) seed(t, { id: `mine-new-${i}`, slot: slot++, startedBy: "viewer" });
+    const realGet = t.issues.get.getMockImplementation()!;
+    t.issues.get.mockImplementation(async (issueId: string, companyId: string) => {
+      if (issueId === "fails") throw new Error("host down");
+      return realGet(issueId, companyId);
+    });
+    const tasks = await t.service.list(C, RESTRICTED, APP.id, {});
+    expect(tasks).toHaveLength(LIST_LIMIT);
+    expect(tasks.every((task) => task.id.startsWith("mine-"))).toBe(true);
+    // The failing task was read, and failed, in that batch; only the tasks before the 50th readable one count.
+    expect(t.issues.get.mock.calls.map(([id]) => id)).toContain("fails");
+  });
+
+  it("a list of 500 app tasks reads the store once and each task's issue once, at most 10 at a time, and stops at 50 readable", async () => {
+    const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+    for (let slot = 0; slot < 500; slot += 1) seed(t, { id: `task-${slot}`, slot, startedBy: slot % 200 === 0 ? "viewer" : "other", status: "done", reply: `REPLY-${slot}` });
+    let inFlight = 0;
+    let most = 0;
+    const realGet = t.issues.get.getMockImplementation()!;
+    t.issues.get.mockImplementation(async (issueId: string, companyId: string) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+      return realGet(issueId, companyId);
+    });
+    const tasks = await t.service.list(C, RESTRICTED, APP.id, {});
+    expect(tasks.map((task) => task.id)).toEqual(["task-400", "task-200", "task-0"]);
+    expect(t.store.list.mock.calls).toEqual([[C, APP.id, { template: undefined, rowId: undefined, limit: null }]]);
+    expect(t.issues.get).toHaveBeenCalledTimes(500);
+    expect(new Set(t.issues.get.mock.calls.map(([id]) => id)).size).toBe(500);
+    expect(most).toBe(10);
+    expect(t.issues.listComments).toHaveBeenCalledTimes(3);
+    expect(t.policy.read).toHaveBeenCalledTimes(1);
+    expect(t.deps.resolveUserRole).toHaveBeenCalledTimes(1);
+
+    const all = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+    for (let slot = 0; slot < 500; slot += 1) seed(all, { id: `task-${slot}`, slot, startedBy: "viewer" });
+    expect(await all.service.list(C, RESTRICTED, APP.id, {})).toHaveLength(LIST_LIMIT);
+    expect(all.issues.get).toHaveBeenCalledTimes(LIST_LIMIT);
   });
 });

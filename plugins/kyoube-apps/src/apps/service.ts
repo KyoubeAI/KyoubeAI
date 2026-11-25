@@ -501,15 +501,18 @@ export class AppService {
     }, raw);
   }
 
-  /** One task this app started. The app gate runs here: `TaskService` only checks that the task is this app's. */
+  /**
+   * One task this app started. The app gate runs here; `TaskService` checks that the task is this
+   * app's and, under need-to-know, that the viewer may read it.
+   */
   async runtimeTaskGet(companyId: string, actor: DataActor, slug: string, id: string): Promise<AppTask> {
     const { app } = await this.open(companyId, actor, slug);
-    return this.requireTasks().get(companyId, app.id, id);
+    return this.requireTasks().get(companyId, actor, app.id, id);
   }
 
   async runtimeTaskList(companyId: string, actor: DataActor, slug: string, filter: { template?: string; rowId?: string }): Promise<AppTask[]> {
     const { app } = await this.open(companyId, actor, slug);
-    return this.requireTasks().list(companyId, app.id, filter);
+    return this.requireTasks().list(companyId, actor, app.id, filter);
   }
 
   async runtimeTaskCancel(companyId: string, actor: DataActor, slug: string, id: string): Promise<AppTask & { runMayContinue: boolean }> {

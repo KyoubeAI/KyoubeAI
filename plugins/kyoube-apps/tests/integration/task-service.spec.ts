@@ -6,12 +6,14 @@ import { ensureCompany, resetCompanyCache } from "../../src/db/company-scope.js"
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { TaskService, type StartContext, type TaskIssues } from "../../src/tasks/service.js";
 import { AppTaskStore } from "../../src/tasks/store.js";
+import { createPolicyReader } from "@kyoube/visibility";
 import { createTestDatabase } from "./setup.js";
 
 const C = "99999999-9999-4999-8999-999999999981";
 const ROW_SENTINEL = "ROW-SENTINEL-7f3a";
 const INPUT_SENTINEL = "INPUT-SENTINEL-9b2c";
 const VIEWER: DataActor = { kind: "user", id: "user-1", runId: null };
+const NO_POLICY_DIR = "/nonexistent/kyoube-visibility";
 const TEMPLATE: AppTaskTemplate = {
   agent: "Mailer",
   title: "Reply to {{row.subject}}",
@@ -65,6 +67,8 @@ function fakeCore(opts: { wake?: () => Promise<{ queued: boolean; runId: string 
     readRow: async (_companyId, _actor, _table, rowId) => (rowId === "r1" ? { id: "r1", subject: ROW_SENTINEL, reply: null } : null),
     resolveUserRole: async () => "member",
     taskUrl: async (_companyId, issue) => `/HD/issues/${issue.identifier ?? issue.id}`,
+    // No policy files: need-to-know was never turned on, so every person sees every task.
+    policy: createPolicyReader({ dir: NO_POLICY_DIR }),
   });
   return { service, issues, updates, wakes };
 }
@@ -111,7 +115,7 @@ describe("TaskService with the real store", () => {
     expect(json).not.toContain(ROW_SENTINEL);
     expect(json).not.toContain(INPUT_SENTINEL);
 
-    expect(await core.service.get(C, app.id, task.id)).toMatchObject({ id: task.id, status: "waiting", rowId: "r1", startedBy: { userId: "user-1" } });
+    expect(await core.service.get(C, VIEWER, app.id, task.id)).toMatchObject({ id: task.id, status: "waiting", rowId: "r1", startedBy: { userId: "user-1" } });
   });
 
   it("a refused wake-up cancels the issue, closes the row and audits the start and the cancel", async () => {
@@ -132,7 +136,7 @@ describe("TaskService with the real store", () => {
     const task = await core.service.start(ctx(), RAW);
     expect(task).toMatchObject({ status: "waiting", waitingReason: "The agent will pick this up when the company's scheduling allows." });
     expect((await store.get(C, app.id, task.id))?.waitingReason).toBe("The agent will pick this up when the company's scheduling allows.");
-    expect(await core.service.get(C, app.id, task.id)).toMatchObject({ status: "waiting", waitingReason: "The agent will pick this up when the company's scheduling allows." });
+    expect(await core.service.get(C, VIEWER, app.id, task.id)).toMatchObject({ status: "waiting", waitingReason: "The agent will pick this up when the company's scheduling allows." });
     expect(core.wakes).toEqual([task.id]);
   });
 
