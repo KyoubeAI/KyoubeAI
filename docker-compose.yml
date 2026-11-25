@@ -88,6 +88,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Not optional: since core 2026.1117.0 the server exits with code 1 when it
+    # loses its instance lease while holding work (for example the database was
+    # unreachable for over a minute) so that a newer server can recover that
+    # work. Something has to start it again. tini (PID 1) exits with the
+    # server, so this policy does.
     restart: unless-stopped
     healthcheck:
       # curl comes with the core image. start_period covers first-boot

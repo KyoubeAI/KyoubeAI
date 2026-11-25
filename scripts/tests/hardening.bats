@@ -37,3 +37,18 @@ ROOT="$BATS_TEST_DIRNAME/../.."
     [[ "$line" == *"test -f $p"* ]] || { echo "missing test -f $p"; return 1; }
   done
 }
+
+# service_key SERVICE KEY: the value of a two-level key (`    KEY: value`) inside a compose service.
+service_key() {
+  awk -v svc="$1" -v key="$2" '
+    /^  [a-z]+:$/ { in_svc = ($1 == svc ":") }
+    in_svc && index($0, "    " key ": ") == 1 { print substr($0, length(key) + 7); exit }
+  ' "$ROOT/docker-compose.yml"
+}
+
+@test "the app restarts after any exit, which the core 2026.1117.0 relies on when it loses its instance lease" {
+  # The core exits with code 1 when it loses its lease while holding work; only a supervisor brings it back.
+  # `no` and `on-failure:N` (a cap) would leave the instance down.
+  [ "$(service_key app restart)" = "unless-stopped" ]
+  [ "$(service_key db restart)" = "unless-stopped" ]
+}

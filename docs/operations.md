@@ -352,6 +352,21 @@ curl -fsS http://localhost:3100/api/health | jq
 docker compose ps          # per-service health from the compose healthchecks
 ```
 
+### When the database goes away
+
+Since core 2026.1117.0 (KyoubeAI 1.19) the server keeps a lease on the work it is running (agent
+runs, sandboxes, finishing a run). If the database is unreachable for more than 60 seconds while
+the server holds such work, it logs `controller instance lease lost while holding work` and exits
+with code 1, so that a newer server can pick the work up. The compose file restarts the `app`
+service after any exit (`restart: unless-stopped`), and the container's PID 1 (tini) ends together
+with the server, so the app comes back by itself once the database does. If you run the image
+without compose, give it an equivalent restart policy (`--restart unless-stopped`).
+
+A server that holds no work at that moment does not exit: it logs failed health checks, shows
+`unhealthy`, and answers again as soon as the database is back. Either way no manual step is
+needed. `PAPERCLIP_CONTROLLER_INSTANCE_LEASE=off` (see [Core settings](#core-settings-you-can-change))
+turns the exit off; do not, unless you restart the app yourself after an outage.
+
 ## The Classic layout is the default
 
 Core 2026.1117 opens people on its Coordinator workspace, which has no place for KyoubeAI's Studio
