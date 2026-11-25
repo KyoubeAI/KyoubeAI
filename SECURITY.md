@@ -536,9 +536,16 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       routine is refused, those of projects the person sees included ("Routines are outside this
       actor's authorization boundary"). The public trigger fire
       (`POST /routine-triggers/public/:publicId/fire`) is a webhook with no person behind it and is not
-      judged.
+      judged;
+    - status cards: the company's list and creating one (`GET` and
+      `POST /companies/:companyId/status-cards`), and every request under `/status-cards/:cardId`
+      (`routes/status-cards.js`): a card with its summary of the tasks its query matches, its updates,
+      summary revisions and dry run, and changing, recompiling, refreshing or deleting it. The core
+      filters the list and a card only by its own private-task condition, so a card's summary can name
+      hidden tasks ("Status cards are outside this actor's authorization boundary"). The core's status
+      cards are experimental, off by default.
 
-    Where such a path names one row (an approval, a routine, a trigger), the gate reads that row's
+    Where such a path names one row (an approval, a routine, a trigger, a status card), the gate reads that row's
     company with one read by the row's id (`ROW_COMPANY` in `packages/visibility`) and asks the decision
     for company scope there. An id that is no UUID, or that names no row, goes on to the core.
 
@@ -594,8 +601,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
   run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks, a feedback
-  trace, or the company of an approval, a routine or a routine trigger, then asks the decision about
-  it. When either throws (a database error, say), the gate cannot tell whether the
+  trace, or the company of an approval, a routine, a routine trigger or a status card, then asks the
+  decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
   for a read, on the observability export, the company export and the import into the path's company
@@ -717,8 +724,8 @@ What is not covered:
   every open decision included (a page of anyone else's feed reads the latest 500), so how long the
   Inbox takes to load grows with the hidden items too.
 - **Residual: company-wide pages show an error state.** Activity, Approvals, Costs, Execution
-  workspaces, Timeline, status cards and run telemetry show the core's error state to a restricted
-  person rather than being hidden. The agent-action audit (`audit:view_agent_actions`) and the tool
+  workspaces, Timeline and run telemetry show the core's error state to a restricted person rather
+  than being hidden. The agent-action audit (`audit:view_agent_actions`) and the tool
   audit (`tools:view_audit`) are refused to them too (the core answers 403), though operators hold
   both by default: one lists agent actions with the task's title and a comment excerpt, the other
   every tool call's argument and result summaries. From core 2026.1117.0 the core asks
@@ -757,7 +764,9 @@ What is not covered:
     tasks;
   - Routines: the Routines page, a project's routines and every routine's page, and with them
     creating, changing or running a routine and changing its triggers. Every routine is refused,
-    those of projects they see included.
+    those of projects they see included;
+  - status cards (experimental, off by default): the company's cards and every card, whose summaries
+    can name hidden tasks, and with them creating, changing, refreshing or deleting a card.
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still

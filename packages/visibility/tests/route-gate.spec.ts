@@ -331,6 +331,16 @@ describe("routeGate on the company-wide reads", () => {
       method: "PATCH",
       every: true,
     },
+    {
+      // Every request under /status-cards/:id (routes/status-cards.js), by the card's company.
+      kind: "status_card",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("status_card"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Status cards are outside this actor's authorization boundary",
+      method: "GET",
+      every: true,
+    },
   ];
   /** Kinds whose path names the company itself, so they need no lookup. */
   const LOOKED_UP = KINDS.filter(({ kind }) => kind !== "company" && kind !== "company_write");
@@ -501,6 +511,10 @@ describe("routeGate on the company-wide reads", () => {
       // Core 2026.1117.0 (routes/routines.js): the company's routines with their projects, descriptions
       // and their runs' tasks, membership only; refused, with the create (company_write).
       "/companies/:kyoubeCompanyId/routines",
+      // Core 2026.1117.0 (routes/status-cards.js:140): the company's status cards with their summaries
+      // of matching tasks, filtered only by the core's private-task condition (experimental, off by
+      // default); refused, with the create (company_write).
+      "/companies/:kyoubeCompanyId/status-cards",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -573,9 +587,9 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "status_card", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets serves the Inbox filter (attention.ts), not the gate.
     expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "runTasks", "toolConnectionCompanies"]);
@@ -594,6 +608,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/exports"],
       ["company_write", "/companies/:kyoubeCompanyId/imports"],
       ["company_write", "/companies/:kyoubeCompanyId/routines"],
+      ["company_write", "/companies/:kyoubeCompanyId/status-cards"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
@@ -732,6 +747,24 @@ describe("routeGate on the company-wide reads", () => {
     expect(made.calls).toEqual([]);
   });
 
+  it("status_card: refuses a restricted person every request under /status-cards/<id>, and the company's status cards and their create", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /status-cards/.test(at))).toEqual([
+      ["company", "/companies/:kyoubeCompanyId/status-cards"],
+      ["company_write", "/companies/:kyoubeCompanyId/status-cards"],
+      ["status_card", "/status-cards/:kyoubeRef"],
+    ]);
+    // Every route routes/status-cards.js serves under /status-cards/:id in 2026.1117.0 (:174-:298).
+    const spec = KINDS.find(({ kind }) => kind === "status_card")!;
+    const { ref, rows } = spec.named(C);
+    for (const [method, rest] of [["GET", "/"], ["PATCH", "/"], ["DELETE", "/"], ["GET", "/updates"], ["GET", "/summary-revisions"], ["POST", "/recompile"], ["POST", "/refresh"], ["GET", "/dry-run"], ["PUT", "/query"], ["PUT", "/summary"]] as Array<[string, string]>) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(ref, { method, path: rest }), `${method} ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.calls).toEqual([["status_card", ref]]);
+      expect(await wideGate(spec, { rows, answer: allowed }).send(ref, { method, path: rest }), `${method} ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
+    }
+  });
+
   it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
     const spec = KINDS.find(({ kind }) => kind === "tool_connection")!;
     const uid = "github/main-5555eeee";
@@ -750,6 +783,7 @@ describe("routeGate on the company-wide reads", () => {
       approvals: { id: "approvals.id", companyId: "approvals.company_id" },
       routines: { id: "routines.id", companyId: "routines.company_id" },
       routineTriggers: { id: "routine_triggers.id", companyId: "routine_triggers.company_id" },
+      statusCards: { id: "status_cards.id", companyId: "status_cards.company_id" },
     };
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
@@ -1363,6 +1397,7 @@ describe("coreLookups", () => {
       approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
       routine: { table: "routines", idColumn: "id", companyColumn: "companyId" },
       routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
+      status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
     });
   });
 

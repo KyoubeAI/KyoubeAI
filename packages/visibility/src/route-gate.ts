@@ -48,7 +48,7 @@ export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_end
  * names, in the table ROW_COMPANY gives for the kind, and the gate asks company scope there. Each is
  * judged on every method and answered 403 with its GATE_REFUSED answer.
  */
-export type RowCompanyKind = "approval" | "routine" | "routine_trigger";
+export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card";
 
 /**
  * Where `rowCompanies` reads each row kind's company: the core's table (its key in the
@@ -61,11 +61,14 @@ export type RowCompanyKind = "approval" | "routine" | "routine_trigger";
  *   reads one (services/routines.js getRoutineById, :527).
  * - `routine_trigger`: routine_triggers.id (uuid, primary key) and routine_triggers.company_id
  *   (routines.ts:109-110), as the core reads one (services/routines.js getTriggerById, :596).
+ * - `status_card`: status_cards.id (uuid, primary key) and status_cards.company_id
+ *   (status_cards.ts:30-31), as the core reads one (services/status-cards.js getById, :200).
  */
 export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: string; companyColumn: string }> = {
   approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
   routine: { table: "routines", idColumn: "id", companyColumn: "companyId" },
   routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
+  status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
 };
 
 const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY));
@@ -203,6 +206,7 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   // The core has no answer of its own for these; worded as its company-scope answers are.
   routine: { error: "Routines are outside this actor's authorization boundary" },
   routine_trigger: { error: "Routines are outside this actor's authorization boundary" },
+  status_card: { error: "Status cards are outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */

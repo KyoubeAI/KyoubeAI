@@ -172,7 +172,7 @@ found", the same answer as for one that does not exist.
 
 **What refuses.** Some pages and answers are company-wide and cannot be cut down per person, so a
 restricted person gets the core's error state instead: Activity, Approvals, Costs, Execution
-workspaces, Timeline, status cards and run telemetry. The agent-action audit and the tool audit are
+workspaces, Timeline and run telemetry. The agent-action audit and the tool audit are
 refused too, though operators hold both: they show hidden tasks' titles, comment excerpts and
 tool-call summaries. So is the Commentary page (agents' commentary, with each entry's task title and
 the start of its text), which every role holds, viewers included, from core 2026.1117.0, and a chat
@@ -201,7 +201,9 @@ Some lists that any member, viewers included, could read before are refused too:
   themselves stay in their Inbox;
 - Routines: the Routines page, a project's routines and every routine's page, with creating, changing
   or running a routine and changing its triggers. Every routine is refused, those of projects they see
-  included.
+  included;
+- status cards (an experimental feature of the core, off by default): every card, whose summary can
+  name hidden tasks, with creating, changing, refreshing or deleting one.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

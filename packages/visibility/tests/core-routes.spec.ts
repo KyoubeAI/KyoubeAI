@@ -89,18 +89,6 @@ const OPEN_FINDINGS = [
   // company-skills.js: any project's workspace files
   "POST /companies/:companyId/skills/browse-project",
   "POST /companies/:companyId/skills/scan-projects",
-  // status-cards.js (experimental)
-  "GET /companies/:companyId/status-cards",
-  "POST /companies/:companyId/status-cards",
-  "DELETE /status-cards/:id",
-  "GET /status-cards/:id",
-  "PATCH /status-cards/:id",
-  "PUT /status-cards/:id/query",
-  "POST /status-cards/:id/recompile",
-  "POST /status-cards/:id/refresh",
-  "PUT /status-cards/:id/summary",
-  "GET /status-cards/:id/summary-revisions",
-  "GET /status-cards/:id/updates",
   // summary-slots.js (experimental)
   "GET /companies/:companyId/summary-slots/:scopeKind/:slotKey",
   "PUT /companies/:companyId/summary-slots/:scopeKind/:slotKey",
