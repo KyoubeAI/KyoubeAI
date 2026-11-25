@@ -90,6 +90,36 @@ person on it once, through the core's per-person preference (`kyoube layout`,
 A person who switches to Coordinator gets the theme's tokens, fonts and Studio's own pages, but not
 the Studio sidebar, the agent redirect or the agent's avatar.
 
+**Which plugin slots each layout renders (core 2026.1117.0, read from the bundle and the running UI).**
+Whoever wants to support the Coordinator layout later has to move whatever is in the second column.
+
+| Slot type | Used by | Classic | Coordinator |
+|---|---|---|---|
+| `sidebar` | Studio (Build label, Routines, Team roster), Apps (Data, Apps), Terminal | yes (`ClassicSidebar`) | no |
+| `sidebarPanel` | Studio (Workspace link) | yes | no |
+| `projectSidebarItem` | Files (project nav item; the project's Files tab is a `detailTab` and stays) | yes | no |
+| `page` | Studio (Workspace, Team), Apps (Data, Apps), Notifications, Terminal | yes | yes, by URL only: nothing in Coordinator's sidebar or More menu links to them |
+| `dashboardWidget` | Studio Home, Notifications | yes | yes (the Dashboard page, under More) |
+| `companySettingsPage`, `settingsPage` | Apps (Data access, Groups), Licence | yes | yes (the settings sidebar lists them) |
+| `detailTab` | Files | yes | yes |
+| `globalToolbarButton` | Files (task page button), Licence chip | yes | yes |
+| `appShellOverlay` | none | yes, on every page at every width | yes, same |
+
+`appShellOverlay` is the one slot the host mounts once for the signed-in shell, whatever the layout,
+route or width, and keeps mounted across navigation. It is where the shell flag, the `/agents/<ref>`
+redirect and the header avatar would have to live to work in Coordinator (and on phones, see below);
+using it takes a manifest slot and the `ui.action.register` capability.
+
+**Phones, Classic.** On `/agents/<ref>` the core's agent page brings its own contextual sidebar. On a
+desktop it sits beside the main sidebar, so Studio's roster stays mounted; on a phone the drawer shows
+the contextual sidebar *instead of* the main one (`kt` replaces the sidebar when the route has a
+contextual surface; the same code is in core 2026.1023.0), so the roster, and with it the shell flag,
+the redirect and the avatar, is not mounted there.
+
+**Home's "Open Inbox" link** goes to `/inbox`, the Classic Inbox. There is no route that is the Inbox
+in both layouts: Coordinator's own Inbox is `/decisions` (a different page, the decision inbox), and
+Coordinator redirects `/inbox` to Tasks (`/issues?view=mine`). The link is left as the Classic one.
+
 **Fail safe.** Every skin rule that hides or moves core UI applies only while the Studio layout is on:
 the Studio roster (`[data-kyoube-studio="team"]`) is on the page, or `boot.js` has flagged the page
 (`<html data-kyoube-shell="studio">`) while the plugin's UI loads. The flag clears itself after six
@@ -111,6 +141,13 @@ the gate.
    a skipped harness sign-in (the onboarding patches in docker/core-patches). Both save screenshots to
    `STUDIO_SHOTS_DIR`, which CI uploads as the `studio-screenshots` artifact.
 4. The weekly `upstream-beta` workflow does all of this against the core's `:beta` image.
+5. The smoke also runs `scripts/plugin-css-check.mjs` over the plugin UI bundles the image ships and
+   the stylesheet it serves: the plugins carry no Tailwind, so a class the core's build has no rule
+   for does nothing, and a core bump changes which classes it has. A reported class is fixed in the
+   plugin (a class the stylesheet has, or the plugin's own CSS). To run it by hand on a new core:
+   `docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:<version> -c 'cat /app/ui/dist/assets/index-*.css' > core.css`,
+   `pnpm build`, `node scripts/plugin-css-check.mjs core.css`. CI does not run it outside the smoke:
+   it needs the stylesheet of an image.
 
 ## After a core bump
 
