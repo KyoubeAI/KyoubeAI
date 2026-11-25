@@ -360,7 +360,7 @@ Agent restrictions use the core's own mechanism, written by the agent rules loop
   inbox takes work from anyone who emails it. Setting up an inbox needs `tools:manage_connections`,
   which owners, admins and, from KyoubeAI 1.15, operators hold.
 
-Work-object visibility needs eight standing core patches, the `visibility-*` entries in
+Work-object visibility needs nine standing core patches, the `visibility-*` entries in
 `docker/core-patches/patches.mjs`. Four, `visibility-board-decide`, `visibility-live-events`,
 `visibility-search-scope` and `visibility-search-filter`, call KyoubeAI's decision module
 (`/opt/kyoube/visibility/decide.mjs`) in the board branch of the core's authorization decision, in its
@@ -370,7 +370,8 @@ plan routes ask the same decision when a person creates a task without naming an
 core otherwise does not check. One, `visibility-route-gate`, puts the decision in front of every route
 addressed by a task or project id or task identifier, many of which check only that the person is in
 the company, in front of the company-wide lists that show hidden tasks' content to any member, and in
-front of a run's tool decisions.
+front of a run's tool decisions. One, `visibility-attention-filter`, hands the Inbox's feed, its
+summary and badge, and its task index to the decision module's Inbox filter for a restricted person.
 The core's own private tasks hide a single task or project from everyone not named on it, but the
 core has no rule that hides by group, so without these patches everyone in a company sees all of its
 open tasks and projects. On core 2026.1023.0 the live-events patch filters what the core's

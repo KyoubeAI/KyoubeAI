@@ -781,6 +781,8 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/auth/better-auth.js"), BETTER_AUTH_2026_916_1);
   await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
   await writeFile(path.join(root, "server/dist/routes/issues.js"), CHAT_OPEN_2026_1005_0 + CHAT_MESSAGE_2026_1005_0 + SEARCH_ROUTES_2026_1117_0 + CREATE_ROUTE_2026_1117_0 + CHILD_ROUTE_2026_1117_0 + PLAN_ROUTE_2026_1117_0);
+  // The Inbox routes visibility-attention-filter changes, verbatim (tests/visibility-attention.spec.mjs).
+  await writeFile(path.join(root, "server/dist/routes/attention.js"), await readFile(path.join(HERE, "fixtures", "visibility-attention-routes-2026.1117.0.js"), "utf8"));
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });
   await writeFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), HERMES_QUIET_2026_916_1);
   // The Claude sign-in files the setup-token-* patches change, verbatim (tests/setup-token.spec.mjs).
@@ -2263,7 +2265,7 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company"]);
   });
 
   // The paths after the five task and project prefixes, each with the params its gate reads.
@@ -2276,6 +2278,7 @@ describe("visibility route gate patch", () => {
     ["chat_endpoint", "/chat-endpoints/:kyoubeRef", { kyoubeRef: T }],
     ["company", "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding", { kyoubeCompanyId: "c1", kyoubeAgentRef: T }],
     ["company_write", "/companies/:kyoubeCompanyId/observability", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/attention/history", { kyoubeCompanyId: "c1" }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
@@ -2291,7 +2294,7 @@ describe("visibility route gate patch", () => {
     for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write"]);
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });
@@ -2385,7 +2388,7 @@ describe("visibility route gate patch", () => {
     const dockerfile = await readFile(DOCKERFILE, "utf8");
     expect(dockerfile).toContain("test \"$(grep -c 'kyoube-visibility' /app/server/dist/app.js)\" -eq 1");
     expect(dockerfile).toContain("node --check dist/app.js");
-    expect(dockerfile).toContain('for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "routeGate", "coreLookups"])');
+    expect(dockerfile).toContain('for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "routeGate", "coreLookups"])');
   });
 
   it("still parses", async () => {

@@ -450,12 +450,20 @@ describe("routeGate on the company-wide reads", () => {
       "/companies/:kyoubeCompanyId/tools/action-requests",
       // New in 2026.1117.0 (routes/grok-bot.js:52): any member gets the Grok agent's current task's identifier and title.
       "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding",
+      // Core 2026.1117.0 (routes/attention.js:37, services/decision-history.js): the Inbox's history of
+      // resolved decisions and interactions, searched and paged in SQL over every task; the other Inbox
+      // routes are filtered (visibility-attention-filter).
+      "/companies/:kyoubeCompanyId/attention/history",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
     expect(await refused.send(T_UUID)).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
     const open = wideGate(spec, { answer: allowed });
     expect(await open.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
+    // The Inbox history, mounted with api.use as Express matches it: refused to a restricted person, a search included.
+    const history = { method: "GET", params: { kyoubeCompanyId: T_UUID }, path: "/", baseUrl: `/api/companies/${T_UUID}/attention/history`, originalUrl: `/api/companies/${T_UUID}/attention/history?search=plan` };
+    expect(await wideGate(spec, { answer: restrictedIn(T_UUID) }).send(undefined, history)).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+    expect(await wideGate(spec, { answer: allowed }).send(undefined, history)).toEqual({ sent: [], nexts: 1 });
     // The Grok binding page, mounted with its agent in the path: the company decides; reads only, so
     // pairing (POST), the routine (PUT /routine) and removal (DELETE) keep the core's own checks.
     const grok = { params: { kyoubeCompanyId: T_UUID, kyoubeAgentRef: "8888aaaa-8888-4888-8888-88888888aaaa" } };

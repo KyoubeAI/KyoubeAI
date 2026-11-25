@@ -1,18 +1,20 @@
 // The decision the core imports from /opt/kyoube/visibility/decide.mjs: inside its authorization
-// decision, its live-events websocket, its search route and the gate in front of its task and
-// project routes. A security boundary, so it imports only its sibling modules and node built-ins
+// decision, its live-events websocket, its search route, its Inbox routes and the gate in front of
+// its task and project routes. A security boundary, so it imports only its sibling modules and node built-ins
 // (build.mjs bundles it with nothing external), and none of its functions ever rejects: a failure
 // answers closed (the gate: 503 wherever need-to-know may be on) and is logged at most once a
 // minute, because the core patches only catch a failure to import this file.
 
+import { ATTENTION_SOURCE_KINDS, filterAttentionFeed, type AttentionInput, type AttentionOutcome } from "./attention.js";
 import { CLOSED, HIDDEN, isCoveredAction, isRestricted, MAX_ANCESTORS, projectVisible, taskVisible, type Denial, type Person, type TaskFacts } from "./decide.js";
 import { lowerCased } from "./ids.js";
 import { stripLiveEvent } from "./live-events.js";
+import { decideEach, type Subject } from "./decide-each.js";
 import { createPolicyReader, type PolicyReader } from "./loader.js";
 import type { CompanyPolicy } from "./policy.js";
 import { coreLookups, routeGate as createRouteGate, type RouteGateDeps } from "./route-gate.js";
 
-export { coreLookups };
+export { coreLookups, ATTENTION_SOURCE_KINDS };
 
 /** What the core's authorization closure hands over: its membership lookup and drizzle. */
 export interface CoreHelpers {
@@ -100,35 +102,6 @@ function fuzzyOnly(item: SearchResult["results"][number], searchText: boolean): 
   return !(typeof score === "number" && Number.isFinite(score) && score >= LITERAL_TASK_SCORE_FLOOR);
 }
 
-/** How many of a restricted search's candidates go through the core's decision at once. */
-const DECISION_CONCURRENCY = 8;
-
-/** One question for the core's decision: an action on a task or project. */
-type Subject = { key: string; action: string; resource: Record<string, unknown> };
-
-/**
- * Asks the core's decision about each subject, at most DECISION_CONCURRENCY at once, in order. A
- * failure rejects, and no further decision starts after it.
- */
-async function decideEach(subjects: Subject[], decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }>): Promise<Map<string, boolean>> {
-  const answers = new Map<string, boolean>();
-  let next = 0;
-  let failed = false;
-  const worker = async (): Promise<void> => {
-    while (!failed && next < subjects.length) {
-      const subject = subjects[next]!;
-      next += 1;
-      try {
-        answers.set(subject.key, (await decide(subject.action, subject.resource))?.allowed === true);
-      } catch (error) {
-        failed = true;
-        throw error;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(DECISION_CONCURRENCY, subjects.length) }, worker));
-  return answers;
-}
 
 function pageNumber(value: unknown, min: number): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= min ? value : null;
@@ -415,6 +388,15 @@ export async function filterSearchResults(input: { companyId: string; request: S
       return searchAnswer({}, []);
     }
   }
+}
+
+/**
+ * The Inbox for a restricted person (attention.ts): the patch (visibility-attention-filter) calls it
+ * only for a person the decision refuses company scope for need-to-know, with the core's feed for them
+ * read once and the core's decision. Logs and keeps time as the rest of this file does. Never rejects.
+ */
+export function filterAttention(input: Omit<AttentionInput, "now" | "report">): Promise<AttentionOutcome> {
+  return filterAttentionFeed({ ...input, now: () => now(), report: reportFailure });
 }
 
 /** For the gate after a failure: whether need-to-know may be on for the company, or for any company. */

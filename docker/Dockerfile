@@ -174,22 +174,25 @@ RUN test "$(grep -c 'kyoube-mcp' /app/server/dist/services/public-mcp/capabiliti
  && node --check dist/app.js \
  && gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/core-patches/mcp-bridge.mjs"); if (typeof m.findTool !== "function") process.exit(1); console.log("mcp-bridge ok")'
 
-# Work-object visibility (eight standing core patches above) imports
+# Work-object visibility (nine standing core patches above) imports
 # /opt/kyoube/visibility/decide.mjs, copied in below with the rest of
 # /opt/kyoube and checked there. Check each marker is in the served code the
 # expected number of times (routes/issues.js has five: the search route's scope
 # check and result filter, and the check on a person's unassigned task in the
 # create, child and plan routes; app.js has the gate in front of the task and
-# project routes) and that the four files still parse. Without the module every
+# project routes; routes/attention.js has the Inbox filter) and that the five
+# files still parse. Without the module every
 # covered read is refused for operators and viewers.
 RUN test "$(grep -c 'kyoube-visibility' /app/server/dist/services/authorization.js)" -eq 1 \
  && test "$(grep -c 'kyoube-visibility' /app/server/dist/realtime/live-events-ws.js)" -eq 1 \
  && test "$(grep -c 'kyoube-visibility' /app/server/dist/routes/issues.js)" -eq 5 \
  && test "$(grep -c 'kyoube-visibility' /app/server/dist/app.js)" -eq 1 \
+ && test "$(grep -c 'kyoube-visibility' /app/server/dist/routes/attention.js)" -eq 1 \
  && cd /app/server && node --check dist/services/authorization.js \
  && node --check dist/realtime/live-events-ws.js \
  && node --check dist/routes/issues.js \
- && node --check dist/app.js
+ && node --check dist/app.js \
+ && node --check dist/routes/attention.js
 
 # ---------------------------------------------------------------------------
 # KyoubeAI theme ("Studio"): brand tokens, a skin aimed only at stable hooks
@@ -260,7 +263,7 @@ COPY --from=kyoube-build /out/plugins /opt/kyoube/plugins
 COPY --from=kyoube-build /out/adapters /opt/kyoube/adapters
 COPY --from=kyoube-build /out/license /opt/kyoube/license
 COPY --from=kyoube-build /out/visibility /opt/kyoube/visibility
-RUN gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/visibility/decide.mjs"); for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "routeGate", "coreLookups"]) if (typeof m[k] !== "function") process.exit(1); console.log("visibility ok")'
+RUN gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/visibility/decide.mjs"); for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "routeGate", "coreLookups"]) if (typeof m[k] !== "function") process.exit(1); console.log("visibility ok")'
 COPY docker/kyoube /usr/local/bin/kyoube
 COPY docker/entrypoint.sh /usr/local/bin/kyoube-entrypoint.sh
 RUN chmod +x /usr/local/bin/kyoube /usr/local/bin/kyoube-entrypoint.sh \

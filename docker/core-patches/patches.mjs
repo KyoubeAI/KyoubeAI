@@ -89,7 +89,13 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * new in 2026.1117.0), the company-wide OTLP export of every agent run with its prompt, response and
  * tool-content capture flags, which operators may change by default (canManageAiConnections:
  * connections:configure, tools:manage_connections), refused to a restricted person; the GET there
- * returns the configuration only and stays open. Core
+ * returns the configuration only and stays open. And GET /companies/:id/attention/history
+ * (routes/attention.js:36, services/decision-history.js), the Inbox's searchable history of resolved
+ * decisions and interactions with their tasks' identifiers, titles and projects, which checks only
+ * membership and filters with the core's own private-task SQL: its search, outcome, agent, project
+ * and date filters and its keyset pages run in SQL over every task, so it is refused to a restricted
+ * person rather than filtered (the other Inbox routes are filtered, `visibility-attention-filter`).
+ * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
  * /pipelines/:id/cases) are served by nothing and their entries are gone. Exported for the tests.
@@ -108,6 +114,7 @@ export const ROUTE_GATE_PATHS = [
   ["chat_endpoint", "/chat-endpoints/:kyoubeRef"],
   ["company", "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding"],
   ["company_write", "/companies/:kyoubeCompanyId/observability"],
+  ["company", "/companies/:kyoubeCompanyId/attention/history"],
 ];
 
 /**
@@ -126,6 +133,17 @@ export const ROUTE_GATE_FALLBACK = {
   chat_endpoint: { status: 403, error: "Chat endpoint is outside this actor's authorization boundary" },
   company_write: { status: 403, error: "Company-wide settings are outside this actor's authorization boundary" },
 };
+
+/**
+ * The kinds the core's Inbox counts (services/attention.js:18-30 in 2026.1117.0), which
+ * `visibility-attention-filter` answers with, each at zero, while the visibility module cannot be
+ * loaded; packages/visibility's ATTENTION_SOURCE_KINDS, which the tests keep equal. Exported for the
+ * tests.
+ */
+export const ATTENTION_FALLBACK_KINDS = [
+  "approval", "decision", "issue_thread_interaction", "join_request", "recovery_action", "productivity_review",
+  "blocker_attention", "review", "failed_run", "budget_alert", "agent_error_alert",
+];
 
 /**
  * The limit `visibility-search-filter` reads a restricted person's search candidates with, from the
@@ -807,6 +825,49 @@ export const PATCHES = [
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +
       "void res.status(kyoubeFallback[kyoubeKind].status).json({ error: kyoubeFallback[kyoubeKind].error }))); }\n",
+    expect: 1,
+  },
+  {
+    id: "visibility-attention-filter",
+    title: "work-object visibility: a restricted person's Inbox holds only the items whose tasks they may see",
+    standing: "KyoubeAI work-object visibility: need-to-know companies",
+    files: ["server/dist/routes/attention.js"],
+    // `const svc = attentionService(db);` occurs once in routes/attention.js (2026.1117.0), at the top
+    // of attentionRoutes: the service behind GET /companies/:id/attention (svc.list), /attention/summary
+    // (svc.summary, the Inbox badge) and /attention/tasks (svc.taskIndex). Each of them checks only
+    // board and membership and hands the service the person as `actor`; the service keeps an item
+    // whose task the core's own private-task SQL lets the person read, which need-to-know does not
+    // reach. The patch wraps those three methods for these routes alone: each asks the core's
+    // decision company_scope:read for the person, and only for a visibility denial (a restricted
+    // person in a need-to-know company, or a policy that cannot be read) hands the request to the
+    // module's filterAttention with `fetchFeed`, the core's own list for the same person and filters
+    // with every item in one read (all, no cursor or limit; summary-only for the summary and the task
+    // index, as the core's own summary reads it), and the core's decision; what it answers is the
+    // route's answer, and a `badRequest` it returns is the core's 400. Everyone else gets the core's
+    // method and answer as before. The history route uses its own service and is refused to a
+    // restricted person by the route gate (ROUTE_GATE_PATHS). Without the module a restricted person
+    // gets an empty Inbox (ATTENTION_FALLBACK_KINDS at zero) and nothing is read; the failure is
+    // logged at most once a minute. `db` and `badRequest` are in scope there. Once patched, `const svc
+    // =` is followed by the wrapper, so a second apply matches nothing.
+    pattern: /(\n( *))const svc = attentionService\(db\);(?=\n)/g,
+    replacement:
+      "$1/* kyoube-visibility (docs/groups.md) */ const svc = ((kyoubeCore) => { " +
+      `const kyoubeKinds = ${JSON.stringify(ATTENTION_FALLBACK_KINDS).replaceAll(",", ", ")}; ` +
+      'const kyoubeEmpty = (route, companyId) => { const kyoubeSummary = { companyId, generatedAt: new Date().toISOString(), totalCount: 0, deskBadgeCount: 0, countsBySourceKind: Object.fromEntries(kyoubeKinds.map((kind) => [kind, 0])) }; ' +
+      'return route === "list" ? { ...kyoubeSummary, nextCursor: null, items: [] } : route === "taskIndex" ? { ...kyoubeSummary, taskIds: [] } : kyoubeSummary; }; ' +
+      "const kyoubeFiltered = (route) => async (companyId, options = {}) => { " +
+      'const kyoubeAccess = (await import("../services/authorization.js")).authorizationService(db); ' +
+      'const kyoubeScope = await kyoubeAccess.decide({ actor: options.actor, action: "company_scope:read", resource: { type: "company", companyId } }); ' +
+      'if (kyoubeScope?.allowed === true || (kyoubeScope?.reason !== "deny_kyoube_visibility" && kyoubeScope?.reason !== "deny_kyoube_visibility_unavailable")) return kyoubeCore[route](companyId, options); ' +
+      'const kyoubeOutcome = await import("/opt/kyoube/visibility/decide.mjs").then(' +
+      "(m) => m.filterAttention({ route, companyId, options, " +
+      'fetchFeed: () => kyoubeCore.list(companyId, { ...options, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }) }), ' +
+      "decide: (action, resource) => kyoubeAccess.decide({ actor: options.actor, action, resource }) }), " +
+      '(error) => { const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityAttentionLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityAttentionLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } ' +
+      "return { answer: kyoubeEmpty(route, companyId) }; }); " +
+      'if (typeof kyoubeOutcome?.badRequest === "string") throw badRequest(kyoubeOutcome.badRequest); ' +
+      "return kyoubeOutcome?.answer ?? kyoubeEmpty(route, companyId); }; " +
+      'return { ...kyoubeCore, list: kyoubeFiltered("list"), summary: kyoubeFiltered("summary"), taskIndex: kyoubeFiltered("taskIndex") }; })(attentionService(db));',
     expect: 1,
   },
   // ── MCP connector (standing: never deleted) ──
