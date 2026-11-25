@@ -7,7 +7,7 @@ import { ensureCompany, schemaNameFor } from "../db/company-scope.js";
 import { canonical } from "../decisions/contract.js";
 import type { GuardAgentAction, GuardContext } from "../decisions/guardrail.js";
 import { isManagerRole } from "../groups/levels.js";
-import { SECRET_CACHE_MS, type SecretCache } from "../secrets/cache.js";
+import { isRateLimited, SECRET_CACHE_MS, SECRET_CALL_RETRY_MS, type SecretCache } from "../secrets/cache.js";
 import { CONNECTION_NAME_RE, parseConnections, type Connection, type ConnectionAuth, type ConnectionMethods, type ConnectionProblem } from "./config.js";
 import { getConnectionGrant, listConnectionGrants, setConnectionGrant, type ConnectionAccess, type ConnectionGrant } from "./grants.js";
 import { buildHeaders, buildUrl, parseCallInput, pathWithoutQuery, secretHasControlChar, shapeResponse, type ParsedCall } from "./request.js";
@@ -113,13 +113,7 @@ function mapFetchFailure(error: unknown, name: string): { status: number } | Dat
   return new DataError("provider_unavailable", `the connection '${name}' could not be reached; try again later`);
 }
 
-/**
- * Ruling R14: after a secret lookup fails, calls do not ask again for this long. The core allows 30
- * lookups a minute per company and plugin and counts the failed ones, so a broken connection polled
- * by an app or an agent would otherwise spend the whole company's budget, and typed decisions and
- * every other connection with it.
- */
-export const SECRET_CALL_RETRY_MS = 15_000;
+export { SECRET_CALL_RETRY_MS };
 
 /**
  * A bearer or header secret with a control character resolves fine but can never be sent, so it is
@@ -127,35 +121,12 @@ export const SECRET_CALL_RETRY_MS = 15_000;
  */
 const CONTROL_CHAR_PROBLEM = "the secret contains a line break or other control character";
 
-/** One failed lookup, per company and connection: until when availability checks and calls back off. */
-interface SecretFailure { availableUntil: number; callUntil: number; rateLimited: boolean }
-
-/** A lookup that failed; the core's own message is never kept or repeated. */
+/** A lookup that failed, or that the secret cache's back-off answered; the core's own message is never kept or repeated. */
 class SecretUnavailable extends Error {
   constructor(readonly rateLimited: boolean) { super("secret unavailable"); }
 }
 
-/**
- * The core refuses a lookup over its limit with this (a RateLimitExceededError on the host; the
- * worker sees the host's message on a JSON-RPC error). The core does not count a refused lookup, and
- * it says nothing about the secret, so it must not make the connection look broken for a minute.
- */
-function isRateLimited(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return error.name === "RateLimitExceededError" || /rate limit exceeded for secret resolution/i.test(error.message);
-}
-
 export class ConnectionService {
-  /**
-   * Rulings R3 and R14: after a failed lookup, availability checks (`list`, `status`) do not ask
-   * again for 60 s and calls for 15 s, per company and connection; a lookup refused by the core's
-   * rate limit backs both off for 15 s only. The secret cache keeps only values, never failures.
-   */
-  private readonly failures = new Map<string, SecretFailure>();
-  /** Bumped by `invalidate`, so a lookup that started before a config change never records a failure after it. */
-  private readonly generations = new Map<string, number>();
-  private epoch = 0;
-
   constructor(private readonly deps: ConnectionServiceDeps) {}
 
   private now(): number {
@@ -170,40 +141,21 @@ export class ConnectionService {
     return parseConnections((await this.deps.getConfig(companyId)) ?? {});
   }
 
-  private secret(companyId: string, connection: Connection): Promise<string> {
-    return this.deps.secrets.get(companyId, `connection:${connection.name}`, connection.secretRef, connection.configPath);
-  }
-
-  private availabilityKey(companyId: string, name: string): string {
-    return `${companyId}\u0000${name}`;
-  }
-
-  private generation(companyId: string): string {
-    return `${this.epoch}:${this.generations.get(companyId) ?? 0}`;
-  }
-
   /**
-   * Looks the secret up (the cache permitting) and records a failure for the back-offs, unless
-   * `invalidate` ran while the lookup was under way: then the result belongs to the old config.
+   * The secret, the cache permitting. Rulings R3 and R14: after a failed lookup the cache does not
+   * ask again for `retryMs` (availability checks wait 60 s, calls 15 s; a lookup the core's rate
+   * limit refused, 15 s for both) and answers with that failure meanwhile. An empty value is a
+   * failure here too; being cached, it costs no lookup either.
    */
-  private async lookupSecret(companyId: string, connection: Connection): Promise<string> {
-    const key = this.availabilityKey(companyId, connection.name);
-    const generation = this.generation(companyId);
+  private async lookupSecret(companyId: string, connection: Connection, retryMs: number): Promise<string> {
+    let value: string;
     try {
-      const value = await this.secret(companyId, connection);
-      if (typeof value !== "string" || value === "") throw new Error("empty");
-      if (this.generation(companyId) === generation) this.failures.delete(key);
-      return value;
+      value = await this.deps.secrets.get(companyId, `connection:${connection.name}`, connection.secretRef, connection.configPath, { retryMs });
     } catch (error) {
-      const rateLimited = isRateLimited(error);
-      if (this.generation(companyId) === generation) {
-        const now = this.now();
-        this.failures.set(key, rateLimited
-          ? { availableUntil: now + SECRET_CALL_RETRY_MS, callUntil: now + SECRET_CALL_RETRY_MS, rateLimited }
-          : { availableUntil: now + SECRET_CACHE_MS, callUntil: now + SECRET_CALL_RETRY_MS, rateLimited });
-      }
-      throw new SecretUnavailable(rateLimited);
+      throw new SecretUnavailable(isRateLimited(error));
     }
+    if (typeof value !== "string" || value === "") throw new SecretUnavailable(false);
+    return value;
   }
 
   private static problemText(rateLimited: boolean): string {
@@ -212,25 +164,17 @@ export class ConnectionService {
 
   /** Never throws: the problem, or null when the connection is ready. While a secret fails, one lookup per connection per minute at most. */
   private async availability(companyId: string, connection: Connection): Promise<string | null> {
-    const failure = this.failures.get(this.availabilityKey(companyId, connection.name));
-    if (failure && failure.availableUntil > this.now()) return ConnectionService.problemText(failure.rateLimited);
     try {
-      const value = await this.lookupSecret(companyId, connection);
+      const value = await this.lookupSecret(companyId, connection, SECRET_CACHE_MS);
       return secretHasControlChar(connection, value) ? CONTROL_CHAR_PROBLEM : null;
     } catch (error) {
       return ConnectionService.problemText(error instanceof SecretUnavailable && error.rateLimited);
     }
   }
 
+  /** A config change: the secret cache forgets this company's values and back-offs (it is shared with typed decisions). */
   invalidate(companyId?: string | null): void {
-    if (companyId) {
-      this.generations.set(companyId, (this.generations.get(companyId) ?? 0) + 1);
-      const prefix = `${companyId}\u0000`;
-      for (const key of [...this.failures.keys()]) if (key.startsWith(prefix)) this.failures.delete(key);
-    } else {
-      this.epoch += 1;
-      this.failures.clear();
-    }
+    this.deps.secrets.invalidate(companyId);
   }
 
   // ---- discovery ------------------------------------------------------------------------------
@@ -409,11 +353,9 @@ export class ConnectionService {
    * never while that back-off runs: it then answers as the failed lookup did, without a lookup.
    */
   private async secretForCall(companyId: string, connection: Connection): Promise<string> {
-    const failure = this.failures.get(this.availabilityKey(companyId, connection.name));
-    if (failure && failure.callUntil > this.now()) throw this.secretError(connection, failure.rateLimited);
     let value: string;
     try {
-      value = await this.lookupSecret(companyId, connection);
+      value = await this.lookupSecret(companyId, connection, SECRET_CALL_RETRY_MS);
     } catch (error) {
       throw this.secretError(connection, error instanceof SecretUnavailable && error.rateLimited);
     }

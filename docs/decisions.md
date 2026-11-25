@@ -69,7 +69,9 @@ waits on a card for a person.
 
 The worker keeps a resolved key in memory for up to 60 seconds per company, because the core limits
 secret lookups to 30 a minute. It is dropped when the plugin config is saved, so a new key takes effect
-at once. The key is never logged or stored anywhere else.
+at once. The key is never logged or stored anywhere else. The core counts failed lookups too, against
+the same 30 the company's connections use, so after the key fails to resolve, typed decisions answer
+`disabled` for 15 seconds without asking again. Saving the settings clears that wait.
 
 ## The guardrail
 

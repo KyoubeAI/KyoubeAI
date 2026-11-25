@@ -124,6 +124,8 @@ export class ProviderResolver {
     }
     let apiKey: string;
     try {
+      // After a failed lookup the cache answers for the core for 15 s (ruling R14): the company's
+      // 30 lookups a minute are shared with its connections.
       apiKey = await this.cache.get(companyId, "decisions", settings.apiKeyRef, API_KEY_CONFIG_PATH);
     } catch (error) {
       throw new DataError("disabled", "the typed-decisions API key could not be read; check the secret picked in the plugin settings", { cause: error });

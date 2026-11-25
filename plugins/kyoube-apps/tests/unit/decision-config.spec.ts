@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DECISIONS_CONFIG_SCHEMA, parseProviderSettings, ProviderResolver, validateDecisionsConfig } from "../../src/decisions/config.js";
 import { DataError } from "../../src/data/errors.js";
 import manifest from "../../src/manifest.js";
+import { SECRET_CALL_RETRY_MS } from "../../src/secrets/cache.js";
 
 const KEY = { type: "secret_ref", secretId: "11111111-1111-4111-8111-111111111111", version: "latest" };
 
@@ -110,16 +111,36 @@ describe("ProviderResolver", () => {
     releases[2]!();
     expect((await third).apiKey).toBe("key-3");
   });
-  it("does not cache a failed lookup", async () => {
+  it("keeps no key from a failed lookup, and asks again once its back-off ends", async () => {
     let fail = true;
     let n = 0;
-    const r = new ProviderResolver({ getConfig: async () => config, resolveSecret: async () => { n += 1; if (fail) throw new Error("secrets offline"); return "key-ok"; } });
+    let clock = 0;
+    const r = new ProviderResolver({ getConfig: async () => config, resolveSecret: async () => { n += 1; if (fail) throw new Error("secrets offline"); return "key-ok"; }, now: () => clock });
     const failed = await Promise.all([r.resolve("c1"), r.resolve("c1")].map((p) => p.catch((error: unknown) => error)));
     expect(failed.map((error) => (error as DataError).code)).toEqual(["disabled", "disabled"]);
     expect(n).toBe(1);
     fail = false;
+    clock += SECRET_CALL_RETRY_MS;
     expect((await r.resolve("c1")).apiKey).toBe("key-ok");
     expect(n).toBe(2);
+  });
+  it("asks for an unresolvable key once per back-off however often decisions come, and answers disabled meanwhile", async () => {
+    // The core allows 30 lookups a minute per company and plugin, failed ones counted, shared with every connection.
+    let clock = 0;
+    let lookups = 0;
+    const r = new ProviderResolver({ getConfig: async () => config, resolveSecret: async () => { lookups += 1; throw new Error("Secret is not bound to plugin"); }, now: () => clock });
+    for (let i = 0; i < 40; i++) {
+      await expect(r.resolve("c1")).rejects.toMatchObject({ code: "disabled" });
+      clock += 300;
+    }
+    expect(lookups).toBe(1);
+    expect(clock).toBeLessThan(SECRET_CALL_RETRY_MS);
+    // Another company is not held back by this one's failure.
+    await expect(r.resolve("c2")).rejects.toMatchObject({ code: "disabled" });
+    expect(lookups).toBe(2);
+    clock = SECRET_CALL_RETRY_MS;
+    await expect(r.resolve("c1")).rejects.toMatchObject({ code: "disabled" });
+    expect(lookups).toBe(3);
   });
   it("answers disabled when no provider is set or the secret cannot be read", async () => {
     await expect(resolver({}).r.resolve("c1")).rejects.toMatchObject({ code: "disabled" });
