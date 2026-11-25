@@ -87,6 +87,20 @@ describe("createCoreClient", () => {
     expect(await createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: bare.impl }).listMembers("c1")).toEqual(expected);
   });
 
+  it("listProjectFolders reads each project's configured local folders", async () => {
+    const { impl, requests } = fakeFetch(() => ({
+      status: 200,
+      body: [
+        { id: "p1", name: "Site", workspaces: [{ id: "w1", name: "main", cwd: "/srv/site" }, { id: "w2", name: "repo only", cwd: null, repoUrl: "https://example.com/r.git" }] },
+        { id: "p2", name: "Empty", workspaces: [] },
+        { id: "p3", name: "Old core" },
+      ],
+    }));
+    const client = createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });
+    expect(await client.listProjectFolders("c 1")).toEqual([{ projectId: "p1", projectName: "Site", workspaceName: "main", cwd: "/srv/site" }]);
+    expect(requests[0]).toMatchObject({ url: "http://app:3100/api/companies/c%201/projects", method: "GET" });
+  });
+
   it("asks the kyoube.apps worker to install its skills into one company", async () => {
     const { impl, requests } = fakeFetch(() => ({ status: 200, body: { data: { status: "created" }, apps: { status: "resolved" } } }));
     const client = createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });

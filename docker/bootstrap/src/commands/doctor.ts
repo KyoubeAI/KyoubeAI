@@ -3,7 +3,7 @@ import net from "node:net";
 import path from "node:path";
 import { readConfig, resolveConfigPath, type KyoubeConfig } from "../config.js";
 import { readBoardKey, resolveBoardApiKey, resolveBoardKeyPath } from "../key-store.js";
-import { CoreApiError, createCoreClient, type CompanySkill, type CompanySummary } from "../core-api.js";
+import { CoreApiError, createCoreClient, type CompanySkill, type CompanySummary, type CoreClient, type ProjectFolder } from "../core-api.js";
 import { createBoardKeyApi, currentKey, RENEW_WITHIN_MS, type BoardKeyApi } from "../board-key-renewal.js";
 import { describeHarness, harnessesForAdapterTypes, missingHarnesses, probeHarnesses, systemProbe, type HarnessSpec, type HarnessStatus } from "../harnesses.js";
 import { describeMissing, KYOUBE_SKILLS, missingKyoubeSkills } from "../skills.js";
@@ -141,6 +141,44 @@ export async function pushTestEndpointCheck(home: string, env: NodeJS.ProcessEnv
     return { name: "push test endpoint", ok: false, detail: `${file} exists on a public instance; delete it (only the smoke test writes it)` };
   }
   return { name: "push test endpoint", ok: true, warn: true, detail: `${file} exists, so notifications may also go to a test receiver; delete it unless this is the smoke test` };
+}
+
+/**
+ * Whether the Files plugin refuses `folder` as a project's folder: `/`, the home or a folder above
+ * it, `<home>/kyoube`, or a hidden folder directly under the home, with what is inside them. The
+ * plugin's rule (plugins/kyoube-files/src/workspace-roots.ts) also follows links; this reads the
+ * folder as the core stores it.
+ */
+export function refusedProjectFolder(folder: string, home: string): boolean {
+  const target = path.posix.resolve(folder);
+  const base = path.posix.resolve(home);
+  if (target === "/" || target === base || base.startsWith(`${target}/`)) return true;
+  const inside = path.posix.relative(base, target);
+  if (inside === ".." || inside.startsWith("../")) return false;
+  const first = inside.split("/")[0]!;
+  return first === "kyoube" || first.startsWith(".");
+}
+
+/** WARN for project folders set to KyoubeAI's own files: the Files tab refuses them, and agents working there see those files. */
+export function projectFoldersCheck(home: string, folders: Array<ProjectFolder & { company: string }>): Check {
+  const name = "project folders";
+  const refused = folders.filter((folder) => refusedProjectFolder(folder.cwd, home));
+  if (refused.length === 0) return { name, ok: true, detail: `${folders.length} configured, none on KyoubeAI's own folders` };
+  const named = refused.slice(0, 3).map((folder) => `${folder.company} / ${folder.projectName} (${folder.cwd})`).join(", ");
+  const more = refused.length > 3 ? ` and ${refused.length - 3} more` : "";
+  return { name, ok: true, warn: true, detail: `${named}${more}: the server's root, the KyoubeAI home or above it, ${path.posix.join(home, "kyoube")} or a hidden folder of the home; the Files tab will not open them — give each project a folder of its own` };
+}
+
+export async function projectFoldersDoctorCheck(home: string, client: Pick<CoreClient, "listCompanies" | "listProjectFolders">): Promise<Check> {
+  try {
+    const folders: Array<ProjectFolder & { company: string }> = [];
+    for (const company of await client.listCompanies()) {
+      for (const folder of await client.listProjectFolders(company.id)) folders.push({ ...folder, company: company.name });
+    }
+    return projectFoldersCheck(home, folders);
+  } catch (error) {
+    return { name: "project folders", ok: true, warn: true, detail: `could not list them: ${error instanceof Error ? error.message : String(error)}` };
+  }
 }
 
 async function readOptional(filePath: string): Promise<string | null> {
@@ -639,6 +677,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
     } catch (error) {
       checks.push({ name: "harnesses in use", ok: false, detail: error instanceof Error ? error.message : String(error) });
     }
+    checks.push(await projectFoldersDoctorCheck(config.home, createCoreClient({ apiBase: config.paperclipApiUrl, apiKey })));
   }
 
   const harnessEnv = { ...env, HOME: config.home, HERMES_HOME: config.hermesHome };

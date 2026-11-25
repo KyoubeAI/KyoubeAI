@@ -651,6 +651,18 @@ the folder, and `.git` internals are all visible and editable to anyone the role
 same as they are to every agent that runs there. Keep secrets an agent needs in the core's Secrets, not
 in the project folder, and keep `readRoles` no wider than the people who should see the project's work.
 
+**Which folders it will not open.** The core lets any company member but a viewer, and any of the
+company's agents, set a project workspace's local folder, so the folder itself is not trusted. The
+plugin refuses, before touching the disk, a folder that is `/`; the KyoubeAI home (`/kyoubeai`, read from
+`kyoube/config.json`) or any folder above it; `<home>/kyoube` (the config with the database URL, and the
+keys); or a hidden folder directly under the home (`.claude`, `.codex`, `.hermes`, `.ssh`, `.config`…,
+where the harnesses keep their credentials and transcripts), each with everything inside it. The check
+also follows links, so a link to the home is refused too. Any of those folders would show the
+server's own secrets to everyone who can browse the project. The Files tab and the assistant
+connections' files tools answer `forbidden` without naming the folder, and `kyoube doctor` warns for each
+project configured that way. Agents that run in such a folder still see it: the check protects people
+browsing, not the agent runtime (see [Trust zones](#trust-zones)).
+
 **Limits.** The editor opens files up to `maxEditableKb` (1 MiB by default; larger files are download-
 only, never truncated — a truncated file that was then saved would be a destroyed file), a single upload
 is capped at `maxUploadMb` (5 MiB by default, clamped to 7 because the core's 10 MB JSON body limit is

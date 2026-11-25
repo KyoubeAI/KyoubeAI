@@ -68,6 +68,7 @@ function harness(options: {
     },
     listAgents: async () => [],
     listMembers: async () => [],
+    listProjectFolders: async () => [],
     installLocalPlugin: async () => { throw new Error("not used"); },
     upgradePlugin: async () => { throw new Error("not used"); },
     uninstallPlugin: async () => { throw new Error("not used"); },

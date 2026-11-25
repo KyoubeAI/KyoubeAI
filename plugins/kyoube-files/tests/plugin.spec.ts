@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -371,6 +371,74 @@ describe("project visibility", () => {
     expect(await act("files.locate", { issueRef: ISSUE_VISIBLE }, MEMBER)).toEqual({ projectId: PROJECT, projectName: "Smoke", canRead: true });
     expect(await act("files.locate", { issueRef: ISSUE_HIDDEN }, MEMBER)).toEqual({ projectId: null, projectName: null, canRead: true });
     expect(await act("files.locate", { issueRef: ISSUE_HIDDEN }, ADMIN)).toEqual({ projectId: HIDDEN_PROJECT, projectName: "Vault", canRead: true });
+  });
+});
+
+describe("workspace folders the plugin will not open", () => {
+  let home: string;
+
+  beforeEach(async () => {
+    home = path.join(base, "home");
+    await mkdir(path.join(home, "kyoube", "visibility"), { recursive: true });
+    await mkdir(path.join(home, ".claude", "projects"), { recursive: true });
+    await mkdir(path.join(home, "work"), { recursive: true });
+    await writeFile(path.join(home, ".claude", ".credentials.json"), '{"token":"secret-token"}');
+    await writeFile(path.join(home, "kyoube", "config.json"), '{"dataDatabaseUrl":"postgres://secret"}');
+    await symlink(home, path.join(base, "home-link"));
+  });
+
+  /** The plugin over one project whose configured folder is `folder`, in a Kyoube home of `home`. */
+  async function withFolder(folder: string) {
+    const harness = createTestHarness({ manifest, config: {} });
+    harness.seed({
+      accessMembers: MEMBERS,
+      companies: [{ id: COMPANY, name: "Kyoube", issuePrefix: "KYO" } as never],
+      projects: [project(PROJECT, COMPANY, "Smoke")],
+      projectWorkspaces: [{ id: "ws-1", projectId: PROJECT, name: "Smoke", path: folder, repoUrl: null, repoRef: null, defaultRef: null, isPrimary: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" }],
+    });
+    const plugin = createFilesPlugin({ policyReader: createPolicyReader({ dir: policyDir, checkMs: 0 }), kyoubeHome: async () => home });
+    await plugin.definition.setup(harness.ctx);
+    const act = <T,>(key: string, params: Record<string, unknown>) => harness.performAction<T>(key, { projectId: PROJECT, ...params }, { actor: ADMIN, companyId: COMPANY });
+    return { act, plugin };
+  }
+
+  it("refuses /, the Kyoube home, a folder above it, <home>/kyoube and a dot-folder of the home, as written or through a link", async () => {
+    const refused = [
+      "/",
+      home,
+      `${home}/`,
+      base,
+      path.join(home, "kyoube"),
+      path.join(home, "kyoube", "visibility"),
+      path.join(home, ".claude"),
+      path.join(home, ".claude", "projects"),
+      path.join(base, "home-link"),
+      path.join(base, "home-link", ".claude"),
+    ];
+    for (const folder of refused) {
+      const { act } = await withFolder(folder);
+      await expect(act("files.list", { path: "" }), folder).rejects.toThrow("forbidden: ");
+      await expect(act("files.read", { path: ".claude/.credentials.json" }), folder).rejects.toThrow("forbidden: ");
+      await expect(act("files.write", { path: "planted.txt", content: "x" }), folder).rejects.toThrow("forbidden: ");
+    }
+    expect(await readFile(path.join(home, ".claude", ".credentials.json"), "utf8")).toContain("secret-token");
+  });
+
+  it("opens an ordinary folder inside the home", async () => {
+    const { act } = await withFolder(path.join(home, "work"));
+    expect(await act("files.list", { path: "" })).toMatchObject({ exists: true, entries: [] });
+  });
+
+  it("refuses the home over an assistant connection too, without naming it", async () => {
+    const { plugin } = await withFolder(home);
+    const response = await plugin.definition.onApiRequest!({
+      routeKey: "mcp.call", method: "POST", path: "/", params: {}, query: {}, headers: {}, companyId: COMPANY,
+      actor: { actorType: "user", actorId: "admin-1", userId: "admin-1" },
+      body: { companyId: COMPANY, tool: "kyoubeai_files_read", arguments: { projectId: PROJECT, path: "kyoube/config.json" } },
+    });
+    expect(response.body).toMatchObject({ outcome: "rejected", code: "forbidden", status: 403 });
+    expect(JSON.stringify(response.body)).not.toContain(home);
+    expect(JSON.stringify(response.body)).not.toContain("postgres://");
   });
 });
 

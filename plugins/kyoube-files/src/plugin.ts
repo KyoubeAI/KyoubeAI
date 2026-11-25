@@ -10,6 +10,7 @@ import { PLUGIN_ID, PLUGIN_VERSION } from "./constants.js";
 import { joinRelative, normalizeRelativePath, validateEntryName } from "./paths.js";
 import { resolveSettings, type FilesSettings } from "./settings.js";
 import { projectVisibleFor } from "./visibility.js";
+import { readKyoubeHome, refusedWorkspaceRoot } from "./workspace-roots.js";
 
 export interface FilesPluginDeps {
   now?: () => number;
@@ -17,6 +18,8 @@ export interface FilesPluginDeps {
   createFiles?: (root: string, opts: { maxReadBytes: number; maxWriteBytes: number }) => WorkspaceFiles;
   /** Test seam: where the visibility policy is read from (default: the app's policy files, re-checked every two seconds). */
   policyReader?: PolicyReader;
+  /** Test seam: the KyoubeAI home, whose own folders are never opened (default: read once from the Kyoube config). */
+  kyoubeHome?: () => Promise<string>;
 }
 
 type Params = Record<string, unknown>;
@@ -98,6 +101,9 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
       const roles = new RoleResolver(ctx.access.members, { now: deps.now });
       const createFiles = deps.createFiles ?? ((root, opts) => new WorkspaceFiles(root, opts));
       const policyReader = deps.policyReader ?? createPolicyReader();
+      // The config is rendered once at container start, so the home is read once.
+      let home: Promise<string> | null = null;
+      const kyoubeHome = () => (home ??= (deps.kyoubeHome ?? (() => readKyoubeHome()))());
 
       interface Authorized {
         companyId: string;
@@ -131,6 +137,10 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
       /**
        * The checks behind both the Files tab and the assistant connections,
        * for a person already known to be a signed-in user of `companyId`.
+       * Any non-viewer member or agent of the company may set a project's
+       * local folder in the core, so a folder that would open the server's own
+       * files (`refusedWorkspaceRoot`) is refused here, before it is touched,
+       * without naming it.
        */
       async function authorizePerson(person: { companyId: string; userId: string }, projectId: string, folderId: string | null, need: "read" | "write"): Promise<Authorized> {
         const { companyId, userId } = person;
@@ -142,6 +152,8 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
         const workspaces = await resolveWorkspaces(ctx.projects, projectId, companyId);
         const workspace = folderId ? workspaces.find((item) => item.id === folderId) : workspaces[0];
         if (!workspace) throw new FilesError("not_found", folderId ? "no such workspace in this project" : "this project has no folder");
+        const refused = await refusedWorkspaceRoot(workspace.path, await kyoubeHome());
+        if (refused) throw new FilesError("forbidden", `this project's folder is ${refused}, which project files never open; set the project's folder to one of its own`);
         const files = createFiles(workspace.path, { maxReadBytes: settings.maxDownloadMb * MB, maxWriteBytes: settings.maxUploadMb * MB });
         return { companyId, userId, role, settings, projectId, workspace, files };
       }

@@ -63,6 +63,14 @@ export interface CompanyMember {
   role: string | null;
 }
 
+/** One project workspace's configured local folder (`cwd`), from `GET /api/companies/:companyId/projects`. */
+export interface ProjectFolder {
+  projectId: string;
+  projectName: string;
+  workspaceName: string;
+  cwd: string;
+}
+
 /** What the `skills.install` route answers: the host's resolution status for each managed skill. */
 export interface SkillInstallResult {
   data: { status: string };
@@ -82,6 +90,8 @@ export interface CoreClient {
   listAgents(companyId: string): Promise<AgentSummary[]>;
   /** `GET /api/companies/:companyId/members` — the company's active people; agents and inactive memberships are left out. */
   listMembers(companyId: string): Promise<CompanyMember[]>;
+  /** `GET /api/companies/:companyId/projects` — the local folder of each project workspace that has one (active projects). */
+  listProjectFolders(companyId: string): Promise<ProjectFolder[]>;
   /**
    * `POST /api/plugins/kyoube.apps/api/skills/install` — asks the `kyoube.apps`
    * worker to import its two managed skills into one company's library. A
@@ -246,6 +256,19 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
         const record = (row ?? {}) as Record<string, unknown>;
         if (record.principalType !== "user" || record.status !== "active" || typeof record.principalId !== "string") return [];
         return [{ userId: record.principalId, role: typeof record.membershipRole === "string" ? record.membershipRole.toLowerCase() : null }];
+      });
+    },
+    async listProjectFolders(companyId) {
+      const raw = await request<unknown>(`/api/companies/${encodeURIComponent(companyId)}/projects`);
+      const rows = Array.isArray(raw) ? raw : ((raw as { projects?: unknown[] } | null)?.projects ?? []);
+      return rows.flatMap((row) => {
+        const project = (row ?? {}) as Record<string, unknown>;
+        const workspaces = Array.isArray(project.workspaces) ? project.workspaces : [];
+        return workspaces.flatMap((entry) => {
+          const workspace = (entry ?? {}) as Record<string, unknown>;
+          if (typeof workspace.cwd !== "string" || workspace.cwd.length === 0) return [];
+          return [{ projectId: String(project.id ?? ""), projectName: String(project.name ?? ""), workspaceName: String(workspace.name ?? ""), cwd: workspace.cwd }];
+        });
       });
     },
     async installPluginSkills(companyId) {

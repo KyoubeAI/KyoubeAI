@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import {
-  LEGACY_ENV_KEYS, assistantConnectionsCheck, agentQuestionsCheck, boardKeyDoctorCheck, agentQuestionsDoctorCheck, agentRulesChecks, agentRulesDoctorChecks, claudeCredentialDetail, exposureWarning, formatCheck, harnessChecks, harnessesInUseCheck, legacyEnvCheck, legacyHomeLinkCheck, licenceCheck, licenceEnforcementCheck, pushTestEndpointCheck, questionCountsText, SIGN_UP_CLOSED, signUpCheck, skillsCheck, systemPackagesCheck,
+  LEGACY_ENV_KEYS, assistantConnectionsCheck, agentQuestionsCheck, boardKeyDoctorCheck, agentQuestionsDoctorCheck, agentRulesChecks, agentRulesDoctorChecks, claudeCredentialDetail, exposureWarning, formatCheck, harnessChecks, harnessesInUseCheck, legacyEnvCheck, legacyHomeLinkCheck, licenceCheck, licenceEnforcementCheck, projectFoldersCheck, projectFoldersDoctorCheck, pushTestEndpointCheck, questionCountsText, SIGN_UP_CLOSED, signUpCheck, skillsCheck, systemPackagesCheck,
 } from "../src/commands/doctor.js";
 import { licenseStatus } from "@kyoube/license";
 import type { BoardKeyApi } from "../src/board-key-renewal.js";
@@ -401,6 +401,49 @@ describe("licenceCheck", () => {
   });
   it("names the snapshot when the count came from it", () => {
     expect(licenceCheck(status(null, 2), "2026-10-03T00:00:00.000Z").detail).toBe("Free: 2 of 5 users (count from the user snapshot of 2026-10-03T00:00:00.000Z)");
+  });
+});
+
+describe("projectFoldersCheck", () => {
+  const folder = (cwd: string, projectName = "Site") => ({ company: "Acme", projectId: "p1", projectName, workspaceName: "main", cwd });
+
+  it("warns for a project folder the Files tab refuses, naming the project and the folder", () => {
+    for (const cwd of ["/", "/kyoubeai", "/kyoubeai/", "/kyoubeai/kyoube", "/kyoubeai/kyoube/keys", "/kyoubeai/.claude", "/kyoubeai/.ssh/keys"]) {
+      const check = projectFoldersCheck("/kyoubeai", [folder("/srv/fine", "Fine"), folder(cwd, "Leaky")]);
+      expect(check, cwd).toMatchObject({ name: "project folders", ok: true, warn: true });
+      expect(check.detail, cwd).toContain(`Acme / Leaky (${cwd})`);
+      expect(check.detail, cwd).not.toContain("Fine");
+    }
+    expect(formatCheck(projectFoldersCheck("/kyoubeai", [folder("/kyoubeai")]))).toMatch(/^WARN/);
+  });
+
+  it("passes for ordinary folders, inside the home or not", () => {
+    const check = projectFoldersCheck("/kyoubeai", [folder("/srv/site"), folder("/kyoubeai/work"), folder("/kyoubeai/work/.git"), folder("/kyoubeai/kyoubex"), folder("/kyoubeai-other")]);
+    expect(check).toEqual({ name: "project folders", ok: true, detail: "5 configured, none on KyoubeAI's own folders" });
+  });
+
+  it("names the first three and counts the rest", () => {
+    const check = projectFoldersCheck("/kyoubeai", ["A", "B", "C", "D", "E"].map((name) => folder("/kyoubeai", name)));
+    expect(check.detail).toContain("Acme / C (/kyoubeai)");
+    expect(check.detail).not.toContain("Acme / D");
+    expect(check.detail).toContain("and 2 more");
+  });
+});
+
+describe("projectFoldersDoctorCheck", () => {
+  it("reads every company's project folders from the core", async () => {
+    const client = {
+      listCompanies: async () => [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }],
+      listProjectFolders: async (companyId: string) => companyId === "c2" ? [{ projectId: "p9", projectName: "Ops", workspaceName: "main", cwd: "/kyoubeai/.hermes" }] : [],
+    };
+    const check = await projectFoldersDoctorCheck("/kyoubeai", client);
+    expect(check).toMatchObject({ name: "project folders", warn: true });
+    expect(check.detail).toContain("Beta / Ops (/kyoubeai/.hermes)");
+  });
+
+  it("warns, without failing doctor, when the core cannot be asked", async () => {
+    const client = { listCompanies: async () => { throw new Error("core down"); }, listProjectFolders: async () => [] };
+    expect(await projectFoldersDoctorCheck("/kyoubeai", client)).toEqual({ name: "project folders", ok: true, warn: true, detail: "could not list them: core down" });
   });
 });
 
