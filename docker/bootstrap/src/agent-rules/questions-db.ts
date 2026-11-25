@@ -1,4 +1,4 @@
-import pg from "pg";
+import { withPg } from "../pg.js";
 
 /**
  * How often agents ask agents (docs/agent-rules.md, "Agent questions"), for
@@ -79,12 +79,8 @@ export function summarizeQuestions(rows: QuestionRow[], limit = 3): QuestionSumm
 }
 
 export async function readQuestionSummaries(url: string): Promise<QuestionSummary[]> {
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
-  pool.on("error", () => {});
-  try {
+  return withPg(url, async (pool) => {
     const { rows } = await pool.query<{ company_id: string; company_name: string; issue_id: string; agent_id: string; agent_name: string | null; recent: number; task_total: number }>(QUESTION_ROWS_SQL);
     return summarizeQuestions(rows.map((row) => ({ companyId: row.company_id, companyName: row.company_name, issueId: row.issue_id, agentId: row.agent_id, agentName: row.agent_name, recent: row.recent, taskTotal: row.task_total })));
-  } finally {
-    await pool.end();
-  }
+  });
 }

@@ -3,7 +3,7 @@ import net from "node:net";
 import path from "node:path";
 import { readConfig, resolveConfigPath, type KyoubeConfig } from "../config.js";
 import { readBoardKey, resolveBoardApiKey, resolveBoardKeyPath } from "../key-store.js";
-import { CoreApiError, createCoreClient, type CompanySkill, type CompanySummary, type CoreClient, type ProjectFolder } from "../core-api.js";
+import { CoreApiError, createCoreClient, withTimeout, type CompanySkill, type CompanySummary, type CoreClient, type ProjectFolder } from "../core-api.js";
 import { createBoardKeyApi, currentKey, RENEW_WITHIN_MS, type BoardKeyApi } from "../board-key-renewal.js";
 import { describeHarness, harnessesForAdapterTypes, missingHarnesses, probeHarnesses, systemProbe, type HarnessSpec, type HarnessStatus } from "../harnesses.js";
 import { describeMissing, KYOUBE_SKILLS, missingKyoubeSkills } from "../skills.js";
@@ -555,7 +555,8 @@ export async function assistantConnectionsCheck(input: {
   fetchImpl?: typeof fetch;
 }): Promise<Check> {
   const name = "assistant connections";
-  const doFetch = input.fetchImpl ?? fetch;
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const doFetch = (url: string, init?: RequestInit) => withTimeout(`GET ${url}`, 30_000, (signal) => fetchImpl(url, { ...init, signal }));
   const off: Check = { name, ok: true, detail: "off — Settings → Experimental → Assistant connections (MCP) to turn on (docs/mcp.md)" };
   const notHttps: Check = { name, ok: false, detail: "on, but KYOUBE_PUBLIC_URL is not https:// — assistants cannot sign in (docs/mcp.md)" };
   const unreadable = (why: string): Check => ({ name, ok: false, detail: `could not read the MCP sign-in metadata (${why}) (docs/mcp.md)` });

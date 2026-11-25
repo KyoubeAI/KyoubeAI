@@ -145,31 +145,57 @@ export interface CoreClientOptions {
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** How long an ordinary request may take before it fails (default 30 s). */
+  requestTimeoutMs?: number;
+  /** How long the plugin install and upgrade POSTs may take (default 300 s); they load and start a worker. */
+  longRequestTimeoutMs?: number;
 }
+
+export const REQUEST_TIMEOUT_MS = 30_000;
+export const LONG_REQUEST_TIMEOUT_MS = 300_000;
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export type JsonRequest = <T>(path: string, init?: { method?: string; body?: unknown; token?: string }) => Promise<T>;
+export type JsonRequest = <T>(
+  path: string,
+  init?: { method?: string; body?: unknown; token?: string; timeoutMs?: number },
+) => Promise<T>;
+
+/** Runs `fn` with an abort signal that fires after `timeoutMs`; a timeout surfaces as an error saying what timed out. */
+export async function withTimeout<T>(what: string, timeoutMs: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    return await fn(signal);
+  } catch (error) {
+    if (signal.aborted) throw new Error(`${what} timed out after ${timeoutMs / 1000} s`, { cause: error });
+    throw error;
+  }
+}
 
 /**
  * The one HTTP helper every `kyoube` client shares: JSON in and out, the board
  * key as a bearer token, and a `CoreApiError` naming the route for any non-2xx.
  */
-export function createJsonRequest(opts: Pick<CoreClientOptions, "apiBase" | "apiKey" | "fetchImpl">): JsonRequest {
+export function createJsonRequest(
+  opts: Pick<CoreClientOptions, "apiBase" | "apiKey" | "fetchImpl"> & { timeoutMs?: number },
+): JsonRequest {
   const apiBase = opts.apiBase.trim().replace(/\/+$/, "");
   const fetchImpl = opts.fetchImpl ?? fetch;
-  return async <T>(path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<T> => {
+  return async <T>(path: string, init: { method?: string; body?: unknown; token?: string; timeoutMs?: number } = {}): Promise<T> => {
     const method = init.method ?? "GET";
     const headers: Record<string, string> = { accept: "application/json" };
     const token = init.token ?? opts.apiKey;
     if (token) headers.authorization = `Bearer ${token}`;
     if (init.body !== undefined) headers["content-type"] = "application/json";
-    const response = await fetchImpl(`${apiBase}${path}`, {
-      method,
-      headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    const { response, text } = await withTimeout(`${method} ${path}`, init.timeoutMs ?? opts.timeoutMs ?? REQUEST_TIMEOUT_MS, async (signal) => {
+      const response = await fetchImpl(`${apiBase}${path}`, {
+        method,
+        headers,
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        signal,
+      });
+      return { response, text: await response.text() };
     });
-    const text = await response.text();
     const body: unknown = text ? safeJson(text) : null;
     if (!response.ok) {
       const message =
@@ -198,7 +224,9 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? (() => Date.now());
 
-  const request = createJsonRequest(opts);
+  const requestTimeoutMs = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const longTimeoutMs = opts.longRequestTimeoutMs ?? LONG_REQUEST_TIMEOUT_MS;
+  const request = createJsonRequest({ ...opts, timeoutMs: requestTimeoutMs });
 
   return {
     apiBase,
@@ -208,7 +236,8 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
       let lastError: unknown = null;
       while (now() < deadline) {
         try {
-          return await request<HealthInfo>("/api/health");
+          // No single probe may outlast the deadline, or a core that accepts and never answers would hold this past it.
+          return await request<HealthInfo>("/api/health", { timeoutMs: Math.max(1, Math.min(requestTimeoutMs, deadline - now())) });
         } catch (error) {
           lastError = error;
           await sleep(intervalMs);
@@ -286,6 +315,7 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
       const raw = await request<unknown>("/api/plugins/install", {
         method: "POST",
         body: { packageName: localPath, isLocalPath: true },
+        timeoutMs: longTimeoutMs,
       });
       return toInstalledPlugin(raw);
     },
@@ -295,6 +325,7 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
         // The route reads an optional `{ version?: string }`; omitting `version`
         // means "whatever the package path now declares".
         body: {},
+        timeoutMs: longTimeoutMs,
       });
       return toInstalledPlugin(raw);
     },

@@ -1,4 +1,4 @@
-import pg from "pg";
+import { withPg } from "../pg.js";
 import type { SnapshotUser } from "@kyoube/license";
 
 /**
@@ -21,19 +21,22 @@ export function coreDatabaseUrl(env: NodeJS.ProcessEnv): string {
   return url;
 }
 
+/**
+ * Each call opens its own one-connection pool through `withPg` and ends it, so a stalled database
+ * fails the call after the timeouts instead of holding the command; `close` has nothing left to do.
+ */
 export function openCoreUsersDb(url: string): CoreUsersDb {
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
-  // An idle connection dropped by a database restart must not crash the long-lived `--watch` process.
-  pool.on("error", () => {});
   return {
-    async listUsers() {
-      const { rows } = await pool.query<{ id: string; email: string; name: string; created_at: Date | string; is_instance_admin: boolean }>(LIST_USERS_SQL);
-      return rows.map((row) => ({ id: row.id, email: row.email, name: row.name, createdAt: new Date(row.created_at).toISOString(), isInstanceAdmin: row.is_instance_admin }));
-    },
-    async deleteUser(id) {
-      const result = await pool.query('DELETE FROM "user" WHERE id = $1', [id]);
-      return (result.rowCount ?? 0) > 0;
-    },
-    close: () => pool.end(),
+    listUsers: () =>
+      withPg(url, async (pool) => {
+        const { rows } = await pool.query<{ id: string; email: string; name: string; created_at: Date | string; is_instance_admin: boolean }>(LIST_USERS_SQL);
+        return rows.map((row) => ({ id: row.id, email: row.email, name: row.name, createdAt: new Date(row.created_at).toISOString(), isInstanceAdmin: row.is_instance_admin }));
+      }),
+    deleteUser: (id) =>
+      withPg(url, async (pool) => {
+        const result = await pool.query('DELETE FROM "user" WHERE id = $1', [id]);
+        return (result.rowCount ?? 0) > 0;
+      }),
+    close: async () => {},
   };
 }

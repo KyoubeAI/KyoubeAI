@@ -1,4 +1,4 @@
-import pg from "pg";
+import { withPg } from "../pg.js";
 import { parseMode, type VisibilityMode } from "@kyoube/visibility";
 
 /**
@@ -20,25 +20,26 @@ export interface ModesPool {
   end(): Promise<void>;
 }
 
-function openPool(url: string): ModesPool {
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
-  pool.on("error", () => {});
-  return { query: (sql) => pool.query<ModeRow>(sql), end: () => pool.end() };
+/** Throws when the database cannot be read or holds a mode KyoubeAI does not know. `open` is a seam for tests: without it the pool comes from `withPg`. */
+export async function readVisibilityModes(url: string, open?: (url: string) => ModesPool): Promise<Map<string, VisibilityMode>> {
+  if (open) {
+    const pool = open(url);
+    try {
+      return await readModes(pool);
+    } finally {
+      await pool.end();
+    }
+  }
+  return withPg(url, (pool) => readModes({ query: (sql) => pool.query<ModeRow>(sql), end: () => pool.end() }));
 }
 
-/** Throws when the database cannot be read or holds a mode KyoubeAI does not know. */
-export async function readVisibilityModes(url: string, open: (url: string) => ModesPool = openPool): Promise<Map<string, VisibilityMode>> {
-  const pool = open(url);
-  try {
-    const { rows } = await pool.query(VISIBILITY_MODES_SQL);
-    const modes = new Map<string, VisibilityMode>();
-    for (const row of rows) {
-      const mode = parseMode(row.mode);
-      if (mode === null) throw new Error(`kyoube_meta.company_settings holds an unknown visibility mode for ${row.company_id}`);
-      modes.set(row.company_id, mode);
-    }
-    return modes;
-  } finally {
-    await pool.end();
+async function readModes(pool: ModesPool): Promise<Map<string, VisibilityMode>> {
+  const { rows } = await pool.query(VISIBILITY_MODES_SQL);
+  const modes = new Map<string, VisibilityMode>();
+  for (const row of rows) {
+    const mode = parseMode(row.mode);
+    if (mode === null) throw new Error(`kyoube_meta.company_settings holds an unknown visibility mode for ${row.company_id}`);
+    modes.set(row.company_id, mode);
   }
+  return modes;
 }
