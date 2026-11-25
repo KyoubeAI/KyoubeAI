@@ -4,6 +4,7 @@ import { useHostContext, usePluginAction, usePluginData, usePluginToast } from "
 import { acceptable, AiColumnEditor, AiColumnHeader, aiDraftToSpec, emptyAiColumnDraft, ReviewCell, rowFormFields, suggestionValue, type AiColumnDraft, type UiCellCounts } from "./AiColumns.js";
 import { errorText, formatCell, emptyRow, nextSelectedAfterDrop, resolveSelectedTable, type UiField, type UiTable } from "./format.js";
 import { ensurePhoneStyles } from "./phone.js";
+import { useBusy } from "./use-busy.js";
 import { button, CellInput, emptyFieldDraft, FieldEditor, fieldDraftToSpec, input, RowForm, type FieldDraft } from "./forms.js";
 
 const PAGE_SIZE = 50;
@@ -70,19 +71,20 @@ function CreateTableButton(props: { companyId: string; onCreated: (name: string)
   const [name, setName] = useState("");
   const [fields, setFields] = useState<FieldDraft[]>([emptyFieldDraft()]);
   const [error, setError] = useState<string | null>(null);
+  const { busy, run } = useBusy();
   if (!open) return <button type="button" className={button} onClick={() => setOpen(true)}>+ Table</button>;
   return (
     <form className="flex flex-col gap-2 rounded border p-2 text-sm" onSubmit={(event) => {
       event.preventDefault();
-      createTable({ name: name.trim(), fields: fields.filter((field) => field.name.trim()).map(fieldDraftToSpec) })
+      void run(() => createTable({ name: name.trim(), fields: fields.filter((field) => field.name.trim()).map(fieldDraftToSpec) })
         .then(() => { props.onCreated(name.trim()); setOpen(false); setName(""); setFields([emptyFieldDraft()]); })
-        .catch((err) => setError(errorText(err)));
+        .catch((err) => setError(errorText(err))));
     }}>
       <input className={input} placeholder="table_name" value={name} onChange={(event) => setName(event.target.value)} />
       {fields.map((field, index) => <FieldEditor key={index} draft={field} tables={[]} onChange={(draft) => setFields((current) => current.map((item, i) => (i === index ? draft : item)))} />)}
       <button type="button" className={button} onClick={() => setFields((current) => [...current, emptyFieldDraft()])}>+ field</button>
       {error && <div className="text-red-600">{error}</div>}
-      <div className="flex gap-2"><button type="submit" className={button}>Create</button><button type="button" className={button} onClick={() => setOpen(false)}>Cancel</button></div>
+      <div className="flex gap-2"><button type="submit" className={button} disabled={busy}>Create</button><button type="button" className={button} onClick={() => setOpen(false)}>Cancel</button></div>
     </form>
   );
 }
@@ -141,6 +143,8 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
   const addField = usePluginAction("data.add_field");
   const removeField = usePluginAction("data.remove_field");
   const dropTable = usePluginAction("data.drop_table");
+  // One field (or AI column) is added at a time: a second click while the first is pending sends nothing.
+  const addingField = useBusy();
   const refresh = () => { rows.refresh(); count.refresh(); ai.refresh(); };
   const run = (promise: Promise<unknown>, success: string) => promise.then(() => { props.notify(success); refresh(); }).catch((err) => props.notify(errorText(err), "error"));
   const total = count.data?.count ?? 0;
@@ -163,13 +167,13 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
       {fieldDraft && (
         <div className="flex flex-col gap-2 rounded border p-2">
           <FieldEditor draft={fieldDraft} tables={props.allTables} onChange={setFieldDraft} />
-          <div className="flex gap-2"><button type="button" className={button} onClick={() => run(addField({ table: table.name, field: fieldDraftToSpec(fieldDraft) }).then(() => { setFieldDraft(null); props.onSchemaChange(); }), "Field added")}>Add</button><button type="button" className={button} onClick={() => setFieldDraft(null)}>Cancel</button></div>
+          <div className="flex gap-2"><button type="button" className={button} disabled={addingField.busy} onClick={() => { void addingField.run(() => run(addField({ table: table.name, field: fieldDraftToSpec(fieldDraft) }).then(() => { setFieldDraft(null); props.onSchemaChange(); }), "Field added")); }}>Add</button><button type="button" className={button} onClick={() => setFieldDraft(null)}>Cancel</button></div>
         </div>
       )}
       {aiDraft && (
         <div className="flex flex-col gap-2 rounded border p-2">
           <AiColumnEditor draft={aiDraft} fields={table.fields} onChange={setAiDraft} />
-          <div className="flex gap-2"><button type="button" className={button} onClick={() => run(addField({ table: table.name, field: aiDraftToSpec(aiDraft) }).then(() => { setAiDraft(null); props.onSchemaChange(); }), "AI column added; it fills in the background")}>Add</button><button type="button" className={button} onClick={() => setAiDraft(null)}>Cancel</button></div>
+          <div className="flex gap-2"><button type="button" className={button} disabled={addingField.busy} onClick={() => { void addingField.run(() => run(addField({ table: table.name, field: aiDraftToSpec(aiDraft) }).then(() => { setAiDraft(null); props.onSchemaChange(); }), "AI column added; it fills in the background")); }}>Add</button><button type="button" className={button} onClick={() => setAiDraft(null)}>Cancel</button></div>
         </div>
       )}
       {adding && <RowForm fields={formFields} initial={emptyRow(formFields)} submitLabel="Insert" onCancel={() => setAdding(false)} onSubmit={async (row) => { await insert({ table: table.name, rows: [row] }); setAdding(false); props.notify("Row inserted"); refresh(); }} />}

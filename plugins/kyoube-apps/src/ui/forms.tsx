@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useBusy } from "./use-busy.js";
 import { initialFormValue, parseCellInput, type UiField, type UiFieldKind } from "./format.js";
 
 const KINDS: UiFieldKind[] = ["text", "long_text", "integer", "decimal", "boolean", "date", "datetime", "json", "select", "multi_select", "relation", "email", "url"];
@@ -30,11 +31,13 @@ export function rowFromValues(fields: UiField[], values: Record<string, string>)
 export function RowForm(props: { fields: UiField[]; initial: Record<string, unknown>; submitLabel: string; onSubmit: (row: Record<string, unknown>) => Promise<void>; onCancel: () => void }) {
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(props.fields.map((field) => [field.name, initialFormValue(field, props.initial[field.name])])));
   const [error, setError] = useState<string | null>(null);
+  const { busy, run } = useBusy();
   return (
     <form className="flex flex-col gap-2 rounded border p-3" onSubmit={(event) => {
       event.preventDefault();
       try {
-        props.onSubmit(rowFromValues(props.fields, values)).catch((err) => setError(String(err instanceof Error ? err.message : err)));
+        const row = rowFromValues(props.fields, values);
+        run(() => props.onSubmit(row)).catch((err) => setError(String(err instanceof Error ? err.message : err)));
       } catch (err) { setError(String(err instanceof Error ? err.message : err)); }
     }}>
       {props.fields.map((field) => (
@@ -44,7 +47,7 @@ export function RowForm(props: { fields: UiField[]; initial: Record<string, unkn
         </label>
       ))}
       {error && <div className="text-sm text-red-600">{error}</div>}
-      <div className="flex gap-2"><button type="submit" className={button}>{props.submitLabel}</button><button type="button" className={button} onClick={props.onCancel}>Cancel</button></div>
+      <div className="flex gap-2"><button type="submit" className={button} disabled={busy}>{props.submitLabel}</button><button type="button" className={button} onClick={props.onCancel}>Cancel</button></div>
     </form>
   );
 }

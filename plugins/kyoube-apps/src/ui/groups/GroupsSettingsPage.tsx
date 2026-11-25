@@ -4,6 +4,7 @@ import { usePluginAction, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import { errorText } from "../format.js";
 import { button, input } from "../forms.js";
 import { ensurePhoneStyles } from "../phone.js";
+import { useBusy } from "../use-busy.js";
 import { openedBy } from "./opened.js";
 
 interface Group { id: string; name: string; dataLevel: string | null; members: string[]; agents: string[]; apps: string[]; seesAll: boolean; projects: string[] }
@@ -60,6 +61,7 @@ function CompanyGroups({ companyId }: { companyId: string }) {
   const [options, setOptions] = useState<Options>({ members: [], agents: [], apps: [], projects: [] });
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const saving = useBusy();
 
   const reload = () => list({}).then((result) => { setData(result as ListData); setError(null); }).catch((err) => setError(errorText(err)));
   useEffect(() => { ensurePhoneStyles(); }, []);
@@ -94,7 +96,7 @@ function CompanyGroups({ companyId }: { companyId: string }) {
     if (draft.id && !confirmOpened(openedBy(groups, { groupId: draft.id, nextAgents: draft.agents, nextApps: draft.apps }))) return;
     const body = { id: draft.id, name: draft.name.trim(), dataLevel: draft.level || null, members: draft.members, agents: draft.agents, apps: draft.apps, seesAll: draft.seesAll, projects: draft.projects };
     // A refused save keeps the editor open with the person's edits, so nothing they typed is lost.
-    void act(save({ group: body }), "Group saved").then((saved) => { if (saved) setDraft(null); });
+    void saving.run(() => act(save({ group: body }), "Group saved").then((saved) => { if (saved) setDraft(null); }));
   };
   const onDelete = (group: Group) => {
     if (!confirmOpened(openedBy(groups, { deleteId: group.id }))) return;
@@ -168,7 +170,7 @@ function CompanyGroups({ companyId }: { companyId: string }) {
                 <CheckList title="Projects" items={options.projects.map((project) => ({ id: project.id, label: project.name }))} selected={draft.projects} onChange={(projects) => setDraft({ ...draft, projects })} />
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={button} disabled={!unlocked || !draft.name.trim()} onClick={onSave}>Save</button>
+                <button type="button" className={button} disabled={!unlocked || !draft.name.trim() || saving.busy} onClick={onSave}>Save</button>
                 <button type="button" className={button} onClick={() => setDraft(null)}>Cancel</button>
               </div>
             </section>

@@ -7,6 +7,7 @@ import { button, input } from "../forms.js";
 import { AppRunner } from "./AppRunner.js";
 import { PublishDialog, connectionsOf, tasksChanged, type PublishPreviewData } from "./PublishDisclosure.js";
 import { appNameOf, ensurePhoneStyles } from "../phone.js";
+import { useBusy } from "../use-busy.js";
 import { appErrorPayload, parseAppsPath, taskPagePath, type TaskOp } from "./bridge.js";
 
 interface AppRecord { slug: string; name: string; description: string | null; icon: string | null; status: string; currentVersion: number | null; latestVersion: number }
@@ -181,6 +182,7 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
   const publish = usePluginAction("apps.publish");
   const rollback = usePluginAction("apps.rollback");
   const preview = usePluginAction("apps.publish_preview");
+  const saving = useBusy();
   const [pending, setPending] = useState<{ mode: "publish" | "rollback"; preview: PublishPreviewData } | null>(null);
   // A preview being fetched or a dialog open: Publish and Roll back wait, so a second click can never
   // swap the dialog's version from under a confirmation.
@@ -264,7 +266,7 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
         <span>{app.name} — published v{app.currentVersion ?? "—"}, latest v{app.latestVersion}</span>
         <span className="flex-1" />
         {canWrite && <input className={input} placeholder="version notes" value={notes} onChange={(event) => setNotes(event.target.value)} />}
-        {canWrite && <button type="button" className={button} onClick={() => { try { void act(update({ slug: props.slug, manifest: JSON.parse(manifest), source, notes }), "Draft saved", { manifest, source }); } catch (err) { toast({ title: `Manifest JSON: ${errorText(err)}`, tone: "error" }); } }}>Save draft</button>}
+        {canWrite && <button type="button" className={button} disabled={saving.busy} onClick={() => { try { const params = { slug: props.slug, manifest: JSON.parse(manifest), source, notes }; void saving.run(() => act(update(params), "Draft saved", { manifest, source })); } catch (err) { toast({ title: `Manifest JSON: ${errorText(err)}`, tone: "error" }); } }}>Save draft</button>}
         {canSchema && dirty && <span className="text-xs text-foreground/60" data-kyoube-hint="save-first">Save draft first</span>}
         {canSchema && <button type="button" className={button} disabled={previewing || pending !== null || dirty} title={dirty ? "Save draft first" : undefined} onClick={() => start("publish", "latest")}>Publish latest</button>}
         {canSchema && app.currentVersion !== null && app.currentVersion > 1 && <button type="button" className={button} disabled={previewing || pending !== null || dirty} title={dirty ? "Save draft first" : undefined} onClick={() => start("rollback", (app.currentVersion ?? 1) - 1)}>Roll back one version</button>}
