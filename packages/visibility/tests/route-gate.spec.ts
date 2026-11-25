@@ -1682,7 +1682,7 @@ describe("coreLookups", () => {
       for (const spelling of [ROW, ...respell(ROW)]) {
         queries.length = 0;
         expect(await coreLookups({ db, tables: rowTables, ops }).rowTask(kind as never, spelling), spelling).toEqual({ companyId: C, issueId: T_UUID });
-        expect(queries).toEqual([{ columns: ["companyId", "issueId"], table: rowTables[spec.table], where: { eq: ["row.id", ROW] } }]);
+        expect(queries).toEqual([{ columns: ["companyId", "issueId"], table: (rowTables as Record<string, unknown>)[spec.table], where: { eq: ["row.id", ROW] } }]);
       }
       queries.length = 0;
       expect(await coreLookups({ db, tables: rowTables, ops }).rowTask(kind as never, "run-1")).toBeNull();
@@ -1736,7 +1736,7 @@ describe("coreLookups", () => {
       for (const spelling of [ROW, ...respell(ROW)]) {
         queries.length = 0;
         expect(await coreLookups({ db, tables: rowTables, ops }).rowCompanies(kind as never, spelling), `${kind} ${spelling}`).toEqual([C]);
-        expect(queries).toEqual([{ columns: ["companyId"], table: rowTables[spec.table], where: { eq: [`${spec.table}.${spec.idColumn}`, ROW] } }]);
+        expect(queries).toEqual([{ columns: ["companyId"], table: (rowTables as Record<string, unknown>)[spec.table], where: { eq: [`${spec.table}.${spec.idColumn}`, ROW] } }]);
       }
       queries.length = 0;
       expect(await coreLookups({ db, tables: rowTables, ops }).rowCompanies(kind as never, "PAP-1")).toEqual([]);
