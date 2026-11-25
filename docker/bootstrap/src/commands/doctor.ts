@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { readConfig, resolveConfigPath, type KyoubeConfig } from "../config.js";
@@ -144,38 +144,68 @@ export async function pushTestEndpointCheck(home: string, env: NodeJS.ProcessEnv
 }
 
 /**
- * Whether the Files plugin refuses `folder` as a project's folder: `/`, the home or a folder above
- * it, `<home>/kyoube`, or a hidden folder directly under the home, with what is inside them. The
- * plugin's rule (plugins/kyoube-files/src/workspace-roots.ts) also follows links; this reads the
- * folder as the core stores it.
+ * Whether the Files plugin refuses `folder` as a project's folder in `companyId`: `/`; `/proc`,
+ * `/sys`, `/dev`, `/etc`, `/run`; the home or a folder above it; `<home>/kyoube`; a hidden folder
+ * directly under the home; `<home>/instances` except `<home>/instances/<id>/projects/<companyId>/…`
+ * (ids compared without regard to case), each with what is inside it.
+ * A copy of `refusedRootReason` in plugins/kyoube-files/src/workspace-roots.ts; both are held to
+ * plugins/kyoube-files/tests/fixtures/workspace-root-cases.json.
  */
-export function refusedProjectFolder(folder: string, home: string): boolean {
+export function refusedProjectFolder(folder: string, home: string, companyId: string): boolean {
   const target = path.posix.resolve(folder);
   const base = path.posix.resolve(home);
-  if (target === "/" || target === base || base.startsWith(`${target}/`)) return true;
+  if (target === "/" || ["/proc", "/sys", "/dev", "/etc", "/run"].some((system) => target === system || target.startsWith(`${system}/`))) return true;
+  if (target === base || base.startsWith(`${target}/`)) return true;
   const inside = path.posix.relative(base, target);
   if (inside === ".." || inside.startsWith("../")) return false;
-  const first = inside.split("/")[0]!;
-  return first === "kyoube" || first.startsWith(".");
+  const segments = inside.split("/");
+  const first = segments[0]!;
+  if (first === "kyoube" || first.startsWith(".")) return true;
+  if (first !== "instances") return false;
+  return !(segments.length >= 4 && segments[2] === "projects" && companyId !== "" && segments[3]!.toLowerCase() === companyId.toLowerCase());
 }
 
-/** WARN for project folders set to KyoubeAI's own files: the Files tab refuses them, and agents working there see those files. */
-export function projectFoldersCheck(home: string, folders: Array<ProjectFolder & { company: string }>): Check {
+/** `p` with the links in the part of it that exists followed, as the plugin resolves a folder. */
+async function resolvedAsFarAsExists(p: string): Promise<string> {
+  const absolute = path.posix.resolve(p);
+  const rest: string[] = [];
+  for (let head = absolute; ; head = path.posix.dirname(head)) {
+    try {
+      return path.posix.join(await realpath(head), ...rest);
+    } catch {
+      if (path.posix.dirname(head) === head) return absolute;
+      rest.unshift(path.posix.basename(head));
+    }
+  }
+}
+
+/** `refusedProjectFolder` for the folder and the home as written and with links followed, as the plugin checks them. */
+export async function refusedProjectFolderOnDisk(folder: string, home: string, companyId: string): Promise<boolean> {
+  const folders = [folder, await resolvedAsFarAsExists(folder)];
+  const homes = [home, await resolvedAsFarAsExists(home)];
+  return folders.some((candidate) => homes.some((base) => refusedProjectFolder(candidate, base, companyId)));
+}
+
+/** WARN for the project folders the Files tab refuses (`refused`, out of `total` configured). */
+export function projectFoldersCheck(total: number, refused: Array<ProjectFolder & { company: string }>): Check {
   const name = "project folders";
-  const refused = folders.filter((folder) => refusedProjectFolder(folder.cwd, home));
-  if (refused.length === 0) return { name, ok: true, detail: `${folders.length} configured, none on KyoubeAI's own folders` };
+  if (refused.length === 0) return { name, ok: true, detail: `${total} configured, none on KyoubeAI's own or the system's folders` };
   const named = refused.slice(0, 3).map((folder) => `${folder.company} / ${folder.projectName} (${folder.cwd})`).join(", ");
   const more = refused.length > 3 ? ` and ${refused.length - 3} more` : "";
-  return { name, ok: true, warn: true, detail: `${named}${more}: the server's root, the KyoubeAI home or above it, ${path.posix.join(home, "kyoube")} or a hidden folder of the home; the Files tab will not open them — give each project a folder of its own` };
+  return { name, ok: true, warn: true, detail: `${named}${more}: a system folder, the KyoubeAI home or above it, its kyoube or a hidden folder, or the core's instance folder outside the company's own project folders; the Files tab will not open them — give each project a folder of its own` };
 }
 
 export async function projectFoldersDoctorCheck(home: string, client: Pick<CoreClient, "listCompanies" | "listProjectFolders">): Promise<Check> {
   try {
-    const folders: Array<ProjectFolder & { company: string }> = [];
+    let total = 0;
+    const refused: Array<ProjectFolder & { company: string }> = [];
     for (const company of await client.listCompanies()) {
-      for (const folder of await client.listProjectFolders(company.id)) folders.push({ ...folder, company: company.name });
+      for (const folder of await client.listProjectFolders(company.id)) {
+        total += 1;
+        if (await refusedProjectFolderOnDisk(folder.cwd, home, company.id)) refused.push({ ...folder, company: company.name });
+      }
     }
-    return projectFoldersCheck(home, folders);
+    return projectFoldersCheck(total, refused);
   } catch (error) {
     return { name: "project folders", ok: true, warn: true, detail: `could not list them: ${error instanceof Error ? error.message : String(error)}` };
   }

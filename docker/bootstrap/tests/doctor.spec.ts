@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import {
-  LEGACY_ENV_KEYS, assistantConnectionsCheck, agentQuestionsCheck, boardKeyDoctorCheck, agentQuestionsDoctorCheck, agentRulesChecks, agentRulesDoctorChecks, claudeCredentialDetail, exposureWarning, formatCheck, harnessChecks, harnessesInUseCheck, legacyEnvCheck, legacyHomeLinkCheck, licenceCheck, licenceEnforcementCheck, projectFoldersCheck, projectFoldersDoctorCheck, pushTestEndpointCheck, questionCountsText, SIGN_UP_CLOSED, signUpCheck, skillsCheck, systemPackagesCheck,
+  LEGACY_ENV_KEYS, assistantConnectionsCheck, agentQuestionsCheck, boardKeyDoctorCheck, agentQuestionsDoctorCheck, agentRulesChecks, agentRulesDoctorChecks, claudeCredentialDetail, exposureWarning, formatCheck, harnessChecks, harnessesInUseCheck, legacyEnvCheck, legacyHomeLinkCheck, licenceCheck, licenceEnforcementCheck, projectFoldersCheck, projectFoldersDoctorCheck, pushTestEndpointCheck, refusedProjectFolder, refusedProjectFolderOnDisk, questionCountsText, SIGN_UP_CLOSED, signUpCheck, skillsCheck, systemPackagesCheck,
 } from "../src/commands/doctor.js";
 import { licenseStatus } from "@kyoube/license";
 import type { BoardKeyApi } from "../src/board-key-renewal.js";
@@ -404,26 +405,54 @@ describe("licenceCheck", () => {
   });
 });
 
+/** The case table the Files plugin's rule (plugins/kyoube-files/src/workspace-roots.ts) is held to: doctor's copy must agree with it. */
+interface RootCase { path: string; companyId: string; home: string; refused: boolean; why: string }
+const rootCases = JSON.parse(readFileSync(new URL("../../../plugins/kyoube-files/tests/fixtures/workspace-root-cases.json", import.meta.url), "utf8")) as RootCase[];
+
+describe("refusedProjectFolder", () => {
+  it.each(rootCases)("$path for company '$companyId' in $home: refused=$refused ($why)", (rootCase) => {
+    expect(refusedProjectFolder(rootCase.path, rootCase.home, rootCase.companyId)).toBe(rootCase.refused);
+  });
+
+  it("follows links, as the plugin does", async () => {
+    const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "kyoube-doctor-roots-")));
+    try {
+      const company = "6f1c0a2e-5b7d-4c3e-9a1f-2b3c4d5e6f70";
+      const home = path.join(base, "home");
+      await mkdir(path.join(home, "instances", "default", "secrets"), { recursive: true });
+      await mkdir(path.join(home, "instances", "default", "projects", company), { recursive: true });
+      await mkdir(path.join(base, "srv"), { recursive: true });
+      await symlink(path.join(home, "instances", "default", "secrets"), path.join(base, "srv", "keys"));
+      await symlink(path.join(home, "instances", "default", "secrets"), path.join(home, "instances", "default", "projects", company, "p2"));
+      await symlink(home, path.join(base, "home-link"));
+      expect(await refusedProjectFolderOnDisk(path.join(base, "srv", "keys"), home, company)).toBe(true);
+      expect(await refusedProjectFolderOnDisk(path.join(home, "instances", "default", "projects", company, "p2"), home, company)).toBe(true);
+      expect(await refusedProjectFolderOnDisk(path.join(base, "home-link", ".claude"), home, company)).toBe(true);
+      expect(await refusedProjectFolderOnDisk(path.join(home, "instances", "default", "projects", company, "p1", "_default"), home, company)).toBe(false);
+      expect(await refusedProjectFolderOnDisk(path.join(base, "srv"), home, company)).toBe(false);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("projectFoldersCheck", () => {
   const folder = (cwd: string, projectName = "Site") => ({ company: "Acme", projectId: "p1", projectName, workspaceName: "main", cwd });
 
-  it("warns for a project folder the Files tab refuses, naming the project and the folder", () => {
-    for (const cwd of ["/", "/kyoubeai", "/kyoubeai/", "/kyoubeai/kyoube", "/kyoubeai/kyoube/keys", "/kyoubeai/.claude", "/kyoubeai/.ssh/keys"]) {
-      const check = projectFoldersCheck("/kyoubeai", [folder("/srv/fine", "Fine"), folder(cwd, "Leaky")]);
-      expect(check, cwd).toMatchObject({ name: "project folders", ok: true, warn: true });
-      expect(check.detail, cwd).toContain(`Acme / Leaky (${cwd})`);
-      expect(check.detail, cwd).not.toContain("Fine");
-    }
-    expect(formatCheck(projectFoldersCheck("/kyoubeai", [folder("/kyoubeai")]))).toMatch(/^WARN/);
+  it("warns for each project folder the Files tab refuses, naming the project and the folder", () => {
+    const check = projectFoldersCheck(2, [folder("/kyoubeai/instances/default/secrets", "Leaky")]);
+    expect(check).toMatchObject({ name: "project folders", ok: true, warn: true });
+    expect(check.detail).toContain("Acme / Leaky (/kyoubeai/instances/default/secrets)");
+    expect(check.detail).toContain("the Files tab will not open");
+    expect(formatCheck(check)).toMatch(/^WARN/);
   });
 
-  it("passes for ordinary folders, inside the home or not", () => {
-    const check = projectFoldersCheck("/kyoubeai", [folder("/srv/site"), folder("/kyoubeai/work"), folder("/kyoubeai/work/.git"), folder("/kyoubeai/kyoubex"), folder("/kyoubeai-other")]);
-    expect(check).toEqual({ name: "project folders", ok: true, detail: "5 configured, none on KyoubeAI's own folders" });
+  it("passes when none is refused", () => {
+    expect(projectFoldersCheck(5, [])).toEqual({ name: "project folders", ok: true, detail: "5 configured, none on KyoubeAI's own or the system's folders" });
   });
 
   it("names the first three and counts the rest", () => {
-    const check = projectFoldersCheck("/kyoubeai", ["A", "B", "C", "D", "E"].map((name) => folder("/kyoubeai", name)));
+    const check = projectFoldersCheck(9, ["A", "B", "C", "D", "E"].map((name) => folder("/kyoubeai", name)));
     expect(check.detail).toContain("Acme / C (/kyoubeai)");
     expect(check.detail).not.toContain("Acme / D");
     expect(check.detail).toContain("and 2 more");
@@ -431,14 +460,25 @@ describe("projectFoldersCheck", () => {
 });
 
 describe("projectFoldersDoctorCheck", () => {
-  it("reads every company's project folders from the core", async () => {
+  const own = (company: string) => `/kyoubeai/instances/default/projects/${company}/p1/_default`;
+
+  it("reads every company's project folders from the core and judges each for its own company", async () => {
     const client = {
       listCompanies: async () => [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }],
-      listProjectFolders: async (companyId: string) => companyId === "c2" ? [{ projectId: "p9", projectName: "Ops", workspaceName: "main", cwd: "/kyoubeai/.hermes" }] : [],
+      listProjectFolders: async (companyId: string) => companyId === "c1"
+        ? [{ projectId: "p1", projectName: "Site", workspaceName: "main", cwd: own("c1") }]
+        : [{ projectId: "p9", projectName: "Ops", workspaceName: "main", cwd: own("c1") }, { projectId: "p8", projectName: "Notes", workspaceName: "main", cwd: "/kyoubeai/.hermes" }],
     };
     const check = await projectFoldersDoctorCheck("/kyoubeai", client);
     expect(check).toMatchObject({ name: "project folders", warn: true });
-    expect(check.detail).toContain("Beta / Ops (/kyoubeai/.hermes)");
+    expect(check.detail).toContain(`Beta / Ops (${own("c1")})`);
+    expect(check.detail).toContain("Beta / Notes (/kyoubeai/.hermes)");
+    expect(check.detail).not.toContain("Acme / Site");
+  });
+
+  it("passes for a company's own managed folders", async () => {
+    const client = { listCompanies: async () => [{ id: "c1", name: "Acme" }], listProjectFolders: async () => [{ projectId: "p1", projectName: "Site", workspaceName: "main", cwd: own("c1") }] };
+    expect(await projectFoldersDoctorCheck("/kyoubeai", client)).toEqual({ name: "project folders", ok: true, detail: "1 configured, none on KyoubeAI's own or the system's folders" });
   });
 
   it("warns, without failing doctor, when the core cannot be asked", async () => {
