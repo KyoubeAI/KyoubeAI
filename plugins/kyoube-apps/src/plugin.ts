@@ -16,6 +16,7 @@ import { rulesTokenMatches, RULES_TOKEN_PATH } from "./groups/rules-token.js";
 import { AiColumnService } from "./decisions/columns.js";
 import { SecretCache } from "./secrets/cache.js";
 import { API_KEY_CONFIG_PATH, ProviderResolver, validateDecisionsConfig } from "./decisions/config.js";
+import { asBackgroundWork, BackgroundAccess } from "./host-scope.js";
 import { handleConnectionsApiRequest } from "./connections/api-routes.js";
 import { handleMcpApiRequest } from "./mcp/api-routes.js";
 import { registerConnectionTools } from "./connections/tools.js";
@@ -175,6 +176,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
   // other services do (ruling P2-R5); `onConfigChanged` drops the resolver's cached keys.
   let decisions: DecisionService | null = null;
   let providers: ProviderResolver | null = null;
+  let backgroundAccess: BackgroundAccess | null = null;
   // One secret cache for every secret the plugin reads; never module-level, so each worker setup starts cold.
   let secretCache: SecretCache | null = null;
   // Every external API call (apps, agents, people) goes through this one service; same closure rule.
@@ -196,6 +198,9 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       // Config is read per call; only the cached key has to go so a rotated key is used at once.
       secretCache?.invalidate(context?.companyId ?? null);
       connectionService?.invalidate(context?.companyId ?? null);
+      // The host has just rebuilt the companies it serves to work outside a request (any company's
+      // save rebuilds them all), so the background work asks about every company again.
+      backgroundAccess?.forget();
     },
 
     async onValidateConfig(config) {
@@ -210,6 +215,9 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       logger = ctx.logger;
       await (deps.migrate ?? runMetaMigrations)(dbPool, deps.migrationsDir);
       const roles = new RoleResolver(ctx.access.members);
+      // What the host refused the plugin's background work: the settings read and the activity log.
+      const access = new BackgroundAccess({ info: (message, meta) => ctx.logger.info(message, meta), warn: (message, meta) => ctx.logger.warn(message, meta) });
+      backgroundAccess = access;
       /**
        * One summariser for both services, parameterised per service: a single line per mutation,
        * carrying counts and identifiers only — never row values, a manifest, or an app's source.
@@ -222,15 +230,15 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
        * stands in, exactly as it always has.
        */
       const summariser = (name: "data" | "apps", entityType: string) => ({
-        log: async (event: MutationEvent) => {
-          await ctx.activity.log({
+        // A job's line (the purge's) for a company the host serves no background work is left out
+        // after the first refusal; the plugin's own audit row and log line stay (BackgroundAccess).
+        log: (event: MutationEvent) => access.call(event.companyId, "activity.log", () => ctx.activity.log({
             companyId: event.companyId,
             message: `Kyoube ${name}: ${event.summary}`,
             entityType,
             entityId: event.entityId ?? event.table ?? undefined,
             metadata: { operation: event.operation, actorKind: event.actor.kind, actorId: event.actor.id, runId: event.actor.runId ?? null },
-          });
-        },
+          })),
         // Ruling P2-R23: the mutation already committed, so a failed activity
         // log must not fail the write — it is reported here instead of thrown.
         onError: (error: unknown, event: MutationEvent) =>
@@ -292,7 +300,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         cache,
         getConfig: (companyId) => ctx.config.get(companyId),
         resolveSecret: (ref, companyId) => ctx.secrets.resolve(ref as never, { companyId, configPath: API_KEY_CONFIG_PATH }),
-        log: (message, meta) => ctx.logger.info(message, meta),
+        background: access,
       });
       providers = providerResolver;
       const decisionService = (deps.createDecisionService ?? ((decisionDeps) => new DecisionService(decisionDeps)))({
@@ -301,15 +309,13 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         providers: providerResolver,
         // Host-side fetch: the core resolves DNS, refuses private addresses and traces the call.
         fetch: (url, init) => ctx.http.fetch(url, init),
-        onActivity: async (event) => {
-          await ctx.activity.log({
-            companyId: event.companyId,
-            message: `Kyoube decisions: ${event.summary}`,
-            entityType: "kyoube_decision",
-            entityId: event.entityId,
-            metadata: { surface: event.surface, via: event.via, actorKind: event.actor.kind, actorId: event.actor.id, runId: event.actor.runId ?? null },
-          });
-        },
+        onActivity: (event) => access.call(event.companyId, "activity.log", () => ctx.activity.log({
+          companyId: event.companyId,
+          message: `Kyoube decisions: ${event.summary}`,
+          entityType: "kyoube_decision",
+          entityId: event.entityId,
+          metadata: { surface: event.surface, via: event.via, actorKind: event.actor.kind, actorId: event.actor.id, runId: event.actor.runId ?? null },
+        })),
         onActivityError: (error, event) => ctx.logger.warn("decisions activity log failed", { companyId: event.companyId, surface: event.surface, error: String(error) }),
         log: (message, meta) => ctx.logger.warn(message, meta),
       });
@@ -680,7 +686,8 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         Object.fromEntries(DECISION_SETTING_KEYS.filter((key) => p[key] !== undefined).map((key) => [key, p[key]]))));
 
       // ---- maintenance ----
-      ctx.jobs.register(PURGE_JOB_KEY, async () => {
+      // Jobs run with no host invocation, as background work (src/host-scope.ts).
+      ctx.jobs.register(PURGE_JOB_KEY, () => asBackgroundWork(async () => {
         const companies = await dbPool.query<{ company_id: string }>("SELECT company_id FROM kyoube_meta.companies");
         for (const row of companies.rows) {
           // One company's broken schema must not cancel the nightly sweep for
@@ -704,13 +711,13 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         } catch (error) {
           ctx.logger.error("decision log purge failed", { error: String(error) });
         }
-      });
-      ctx.jobs.register(FILL_JOB_KEY, async () => {
+      }));
+      ctx.jobs.register(FILL_JOB_KEY, () => asBackgroundWork(async () => {
         const reports = await aiColumns.runJob();
         const decided = reports.reduce((sum, report) => sum + report.decided, 0);
         if (decided > 0) ctx.logger.info("filled AI columns", { companies: reports.length, decided });
-      });
-      ctx.jobs.register(VISIBILITY_JOB_KEY, () => writeVisibility());
+      }));
+      ctx.jobs.register(VISIBILITY_JOB_KEY, () => asBackgroundWork(() => writeVisibility()));
 
       await writeVisibility();
       ctx.logger.info(`${PLUGIN_ID} worker ready`);
@@ -800,6 +807,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         apps = null;
         decisions = null;
         providers = null;
+        backgroundAccess = null;
         secretCache = null;
         connectionService = null;
         logger = null;

@@ -4,7 +4,10 @@ import type { PluginApiRequestInput } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import type { AppServiceDeps } from "../../src/apps/service.js";
 import { TaskService, type TaskServiceDeps } from "../../src/tasks/service.js";
-import type { DataService, DataServiceDeps, MutationEvent } from "../../src/data/service.js";
+import { systemActor, type DataService, type DataServiceDeps, type MutationEvent } from "../../src/data/service.js";
+import type { DecisionServiceDeps } from "../../src/decisions/service.js";
+import { asBackgroundWork } from "../../src/host-scope.js";
+import { createHostScope } from "../host-scope.js";
 import manifest from "../../src/manifest.js";
 import { actorFromAction, createAppsPlugin, visibilityPolicyDir } from "../../src/plugin.js";
 import { VISIBILITY_DIR as CORE_VISIBILITY_DIR } from "@kyoube/visibility";
@@ -722,6 +725,74 @@ describe("kyoube.apps plugin wiring", () => {
     const harness = await setupPurge(async () => ({ droppedTables: [], droppedColumns: [] }));
     await expect(harness.runJob("fill-ai-columns")).resolves.toBeUndefined();
     expect(harness.logs.filter((entry) => entry.message === "filled AI columns")).toHaveLength(0);
+  });
+});
+
+describe("kyoube.apps background work against the host's invocation scope (tests/host-scope.ts)", () => {
+  /**
+   * The plugin with the host's gate on `config.get` and `activity.log`. OTHER_COMPANY has stored
+   * plugin settings, so the host serves it outside a request; COMPANY has none. The purge job finds
+   * trash in both and logs it, as DataService.purgeTrash does.
+   */
+  async function setupScoped() {
+    const host = createHostScope();
+    host.store(OTHER_COMPANY, {});
+    const harness = createTestHarness({ manifest });
+    harness.ctx.config.get = host.configGet as never;
+    harness.ctx.activity.log = host.gate("activity.log", (entry: { companyId: string }) => entry.companyId, async () => {}) as never;
+    let dataDeps!: DataServiceDeps;
+    let decisionDeps!: DecisionServiceDeps;
+    const mutation = (companyId: string): MutationEvent => ({ companyId, actor: systemActor(), operation: "purge_trash", table: null, summary: "purged 1 table(s) and 0 column(s)" });
+    const plugin = createAppsPlugin({
+      loadKyoubeConfig: async () => KYOUBE_CONFIG,
+      migrationsDir: "/nowhere",
+      visibilityDir: VISIBILITY_DIR,
+      createPool: () => ({ query: async () => ({ rows: [{ company_id: COMPANY }, { company_id: OTHER_COMPANY }] }), end: async () => {} }) as never,
+      migrate: async () => [],
+      createService: (deps) => {
+        dataDeps = deps;
+        return {
+          attach: () => {},
+          existingRowIds: async () => [],
+          purgeTrash: async (companyId: string) => {
+            const event = mutation(companyId);
+            try { await deps.onMutation?.(event); } catch (error) { deps.onMutationError?.(error, event); }
+            return { droppedTables: ["old"], droppedColumns: [] };
+          },
+        } as unknown as DataService;
+      },
+      createDecisionService: (deps) => { decisionDeps = deps; return createStubService().service as never; },
+    });
+    await host.outside(() => plugin.definition.setup(harness.ctx));
+    return { host, harness, plugin, mutation, dataDeps: () => dataDeps, decisionDeps: () => decisionDeps };
+  }
+
+  it("asks the host to log a job's activity once for a company it will not serve outside a request, until that company's settings change", async () => {
+    const { host, harness, plugin, mutation, dataDeps } = await setupScoped();
+    for (let run = 0; run < 3; run++) await host.outside(() => harness.runJob("purge-trash"));
+    expect(host.calls("activity.log", COMPANY)).toBe(1);
+    expect(host.calls("activity.log", OTHER_COMPANY)).toBe(3);
+    expect(harness.logs.filter((entry) => entry.message === "data activity log failed")).toEqual([]);
+    expect(harness.logs.filter((entry) => entry.message === "purged trash")).toHaveLength(6);
+    // A change made in a request still reaches the core's activity log.
+    await host.invoke(COMPANY, () => dataDeps().onMutation!(mutation(COMPANY)));
+    expect(host.calls("activity.log", COMPANY)).toBe(2);
+    // Saved settings: the host refreshes what it serves before it calls configChanged.
+    await plugin.definition.onConfigChanged!({}, { companyId: COMPANY } as never);
+    await host.outside(() => harness.runJob("purge-trash"));
+    expect(host.calls("activity.log", COMPANY)).toBe(3);
+  });
+
+  it("reads a company's provider settings once outside a request when the host refuses, and again after onConfigChanged; a request always asks", async () => {
+    const { host, plugin, decisionDeps } = await setupScoped();
+    const read = () => decisionDeps().providers.settings(COMPANY);
+    for (let run = 0; run < 3; run++) expect(await host.outside(() => asBackgroundWork(read))).toBeNull();
+    expect(host.calls("config.get", COMPANY)).toBe(1);
+    expect(await host.invoke(COMPANY, read)).toBeNull();
+    expect(host.calls("config.get", COMPANY)).toBe(2);
+    await plugin.definition.onConfigChanged!({}, { companyId: COMPANY } as never);
+    expect(await host.outside(() => asBackgroundWork(read))).toBeNull();
+    expect(host.calls("config.get", COMPANY)).toBe(3);
   });
 });
 

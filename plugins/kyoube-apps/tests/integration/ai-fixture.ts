@@ -8,6 +8,7 @@ import { AiColumnService, type AiColumnServiceDeps } from "../../src/decisions/c
 import { ProviderResolver } from "../../src/decisions/config.js";
 import { DecisionService, type DecisionActivity, type DecisionServiceDeps } from "../../src/decisions/service.js";
 import { setDecisionSettings } from "../../src/decisions/store.js";
+import { BackgroundAccess } from "../../src/host-scope.js";
 import type { HostScope } from "../host-scope.js";
 import { createTestDatabase } from "./setup.js";
 
@@ -42,12 +43,15 @@ export function refundModel(calls: string[]): FetchLike {
  * host's invocation-scope gate: settings, the key and the activity log are host calls it may refuse.
  */
 function hostWired(host: HostScope, activity: DecisionActivity[]): Pick<DecisionServiceDeps, "providers" | "onActivity"> {
+  const access = new BackgroundAccess();
+  const log = host.gate("activity.log", (event: DecisionActivity) => event.companyId, async (event) => void activity.push(event));
   return {
     providers: new ProviderResolver({
       getConfig: host.configGet,
       resolveSecret: host.gate("secrets.resolve", (_ref: unknown, companyId: string) => companyId, async () => "k"),
+      background: access,
     }),
-    onActivity: host.gate("activity.log", (event: DecisionActivity) => event.companyId, async (event) => void activity.push(event)),
+    onActivity: (event) => access.call(event.companyId, "activity.log", () => log(event)),
   };
 }
 
@@ -70,7 +74,9 @@ export async function aiFixture(companyId: string, file: string, overrides: { fe
     onActivity: async (event) => void activity.push(event),
     ...(overrides.host ? hostWired(overrides.host, activity) : {}),
   });
-  const ai = new AiColumnService({ pool: db.pool, data, decisions, providerName: async () => "typesafe", limits: overrides.limits, now: overrides.now, log: overrides.log });
+  const build = () => new AiColumnService({ pool: db.pool, data, decisions, providerName: async () => "typesafe", limits: overrides.limits, now: overrides.now, log: overrides.log });
+  // Built as the plugin builds it: in `setup`, which the host runs with no invocation.
+  const ai = overrides.host ? overrides.host.outside(build) : build();
   data.attach({ aiColumns: ai.hooks() });
   await data.createTable(companyId, OWNER, { name: "tickets", fields: [{ name: "subject", kind: "text" }] });
   await setDecisionSettings(db.pool, companyId, { columns: true, agents: true, dailyCap: 10_000 });

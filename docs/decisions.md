@@ -216,7 +216,12 @@ again. Cells that failed are retried after new and changed rows, with whatever i
 The scan lags the database clock by 2 minutes, so a row committed late is still picked up. The job and
 the background fills run outside any request, and from there the core lets the plugin read only the
 settings of companies that have some stored. A company with none has no provider, so its rows are
-left as they are (one line in the worker log says so) until an instance admin sets one up.
+left as they are until an instance admin sets one up. The core refuses the plugin's first read of
+such a company and logs the refusal ("host handler error" in the app log); the plugin then logs one
+info line in the worker log and does not ask about that company again, from the job or a background
+fill, until plugin settings are saved for any company or the app restarts. The nightly purge's
+activity-log line for such a company is left out the same way; its audit row and worker-log line stay.
+Reads made in a request (an action, a page, an agent's tool) always ask the core.
 
 **Cells.** Each cell has a status:
 

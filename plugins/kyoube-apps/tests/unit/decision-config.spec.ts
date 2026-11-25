@@ -3,6 +3,7 @@ import { DECISIONS_CONFIG_SCHEMA, parseProviderSettings, ProviderResolver, valid
 import { DataError } from "../../src/data/errors.js";
 import manifest from "../../src/manifest.js";
 import { SECRET_CALL_RETRY_MS } from "../../src/secrets/cache.js";
+import { asBackgroundWork, BackgroundAccess } from "../../src/host-scope.js";
 import { createHostScope, type HostScope } from "../host-scope.js";
 
 const KEY = { type: "secret_ref", secretId: "11111111-1111-4111-8111-111111111111", version: "latest" };
@@ -152,34 +153,53 @@ describe("ProviderResolver", () => {
   });
 });
 
-describe("ProviderResolver outside a host invocation (the fill job, a fill an action started)", () => {
+describe("ProviderResolver outside a request (the fill job, a fill an action started)", () => {
   const config = { decisionsProvider: "typesafe", decisionsModel: "jev-1.13.0", decisionsApiKey: KEY };
   function resolverOn(host: HostScope) {
-    const warnings: Array<{ message: string; meta: Record<string, unknown> }> = [];
+    const logs: Array<{ level: string; message: string; meta: Record<string, unknown> }> = [];
+    const background = new BackgroundAccess({
+      info: (message, meta) => logs.push({ level: "info", message, meta }),
+      warn: (message, meta) => logs.push({ level: "warn", message, meta }),
+    });
     const r = new ProviderResolver({
       getConfig: host.configGet,
       resolveSecret: host.gate("secrets.resolve", (_ref: unknown, companyId: string) => companyId, async () => "key-1"),
-      log: (message, meta) => warnings.push({ message, meta }),
+      background,
     });
-    return { r, warnings };
+    return { r, background, logs };
   }
+  /** What a job is: the host gives it no invocation, and the plugin marks it as background work. */
+  const job = <T>(host: HostScope, fn: () => Promise<T>) => host.outside(() => asBackgroundWork(fn));
 
-  it("reads a company the host will not answer for as one with no stored settings, and says so once", async () => {
+  it("asks the host once for a company it will not serve outside a request, then answers 'no settings' itself until told the settings changed", async () => {
     const host = createHostScope();
-    const { r, warnings } = resolverOn(host);
-    // The host answers a job only for companies with stored plugin settings; this one has none.
-    expect(await r.settings("c1")).toBeNull();
-    await expect(r.resolve("c1")).rejects.toMatchObject({ code: "disabled" });
-    expect(await r.settings("c1")).toBeNull();
-    expect(warnings).toEqual([{ message: "no stored plugin settings for this company outside a request; its background AI work waits until a provider is set", meta: { companyId: "c1", error: expect.stringContaining('is not allowed to perform "config.get"') } }]);
+    const { r, background, logs } = resolverOn(host);
+    for (let run = 0; run < 3; run++) expect(await job(host, () => r.settings("c1"))).toBeNull();
+    await expect(job(host, () => r.resolve("c1"))).rejects.toMatchObject({ code: "disabled" });
+    expect(host.calls("config.get", "c1")).toBe(1);
+    expect(logs).toHaveLength(1);
+    // The plugin's settings were saved (onConfigChanged): the next background read asks again.
+    background.forget();
+    expect(await job(host, () => r.settings("c1"))).toBeNull();
+    expect(host.calls("config.get", "c1")).toBe(2);
+  });
+
+  it("always asks the host inside a request, and a refusal outside one never colours that answer", async () => {
+    const host = createHostScope();
+    const { r } = resolverOn(host);
+    expect(await job(host, () => r.settings("c1"))).toBeNull();
+    expect(await host.invoke("c1", () => r.settings("c1"))).toBeNull();
+    host.store("c1", config);
+    expect((await host.invoke("c1", () => r.settings("c1")))?.provider).toBe("typesafe");
+    expect(host.calls("config.get", "c1")).toBe(3);
   });
 
   it("reads a company with stored settings from a job, as the host allows", async () => {
     const host = createHostScope();
     host.store("c1", config);
-    const { r, warnings } = resolverOn(host);
-    expect((await r.resolve("c1")).apiKey).toBe("key-1");
-    expect(warnings).toEqual([]);
+    const { r, logs } = resolverOn(host);
+    expect((await job(host, () => r.resolve("c1"))).apiKey).toBe("key-1");
+    expect(logs).toEqual([]);
   });
 
   it("still fails on a settings read that fails for any other reason", async () => {

@@ -34,8 +34,13 @@ describe("filling AI columns outside a request", () => {
     await f.data.insert(C, OWNER, "tickets", [{ subject: "please refund me" }, { subject: "thanks" }]);
     await host.invoke(C, () => f.addRefund());
     await f.ai.idle(C);
-    // The job: the host answers it only for companies with stored plugin settings.
-    expect(await f.ai.runJob()).toEqual([{ companyId: C, decided: 0, review: 0, failed: 0, stoppedBy: "disabled" }]);
+    // The job, every five minutes: the host answers it only for companies with stored plugin settings,
+    // and logs each refusal at error level, so the plugin asks about this company once, not each run.
+    const asked = host.calls("config.get", C);
+    for (let run = 0; run < 3; run++) {
+      expect(await host.outside(() => f.ai.runJob())).toEqual([{ companyId: C, decided: 0, review: 0, failed: 0, stoppedBy: "disabled" }]);
+    }
+    expect(host.calls("config.get", C) - asked).toBeLessThanOrEqual(1);
     const [ref] = await listAiColumns(f.db.pool, C);
     expect((await countCells(f.db.pool, [ref!.fieldId])).get(ref!.fieldId)).toEqual({ auto: 0, review: 0, manual: 0, error: 0 });
     expect(await refunds(f)).toEqual([["please refund me", null], ["thanks", null]]);
@@ -54,7 +59,7 @@ describe("filling AI columns outside a request", () => {
     expect(await refunds(f)).toEqual([["please refund me", true], ["thanks", false]]);
     expect(f.activity.map((event) => event.summary)).toEqual(["Kyoube asked 1 question(s) on 2 row(s): 2 auto, 0 review (jev-1.13.0)"]);
     await f.data.insert(C, OWNER, "tickets", [{ subject: "refund again" }]);
-    expect((await f.ai.runJob()).map((report) => report.decided)).toEqual([1]);
+    expect((await host.outside(() => f.ai.runJob())).map((report) => report.decided)).toEqual([1]);
     expect(f.logs).toEqual([]);
   });
 });

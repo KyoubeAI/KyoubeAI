@@ -7,6 +7,7 @@ import { isAiColumn, type AiColumnDefinition } from "../data/field-kinds.js";
 import type { AiSourceRow } from "../data/records-service.js";
 import type { TableInfo } from "../data/schema-service.js";
 import { systemActor, type DataService } from "../data/service.js";
+import { asBackgroundWork } from "../host-scope.js";
 import {
   advanceWatermark, cellRowIdsAfter, clearForRefill, countCells, deleteCells, errorRowIds, getCells, listAiColumns, markManual, resetWatermark, reviewCells, syncColumn, upsertCells, watermarkCeiling,
   type AiColumnRef, type CellWrite,
@@ -94,6 +95,8 @@ export class AiColumnService {
    * `setup`, which no host invocation encloses, so a fill an action starts runs as the host's
    * proactive work (allowed for companies with stored plugin settings) instead of carrying the
    * action's invocation past its end, which the host refuses for every company (src/host-scope.ts).
+   * The fill and the job are marked as background work (`asBackgroundWork`), so a company the host
+   * refused there is not asked about again on every run.
    */
   private readonly detached = AsyncLocalStorage.snapshot();
 
@@ -243,7 +246,7 @@ export class AiColumnService {
       this.again.add(companyId);
       return;
     }
-    const run = this.detached(async () => {
+    const run = this.detached(() => asBackgroundWork(async () => {
       try {
         do {
           this.again.delete(companyId);
@@ -253,7 +256,7 @@ export class AiColumnService {
         // In the same step as the last check of `again`, so no request can slip in between.
         this.running.delete(companyId);
       }
-    });
+    }));
     this.running.set(companyId, run);
   }
 
@@ -264,6 +267,10 @@ export class AiColumnService {
 
   /** The `fill-ai-columns` job: every company with AI columns on, sharing one deadline. */
   async runJob(): Promise<FillReport[]> {
+    return asBackgroundWork(() => this.fillAll());
+  }
+
+  private async fillAll(): Promise<FillReport[]> {
     const deadline = this.now() + this.deadlineMs;
     const companies = await this.deps.pool.query<{ company_id: string }>("SELECT company_id FROM kyoube_meta.company_settings WHERE decisions_columns ORDER BY company_id");
     const reports: FillReport[] = [];
