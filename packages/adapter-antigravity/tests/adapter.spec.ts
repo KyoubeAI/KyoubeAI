@@ -803,6 +803,33 @@ describe("execute & testEnvironment", () => {
     expect(logged.join("")).not.toContain("\ufffd");
   });
 
+  it("runs in the core's workspace over config.cwd, except for an agent home", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-ws-"));
+    const fakeBin = path.join(tmp, "fake-agy.sh");
+    await writeFile(
+      fakeBin,
+      ["#!/usr/bin/env bash", "cat > /dev/null", "pwd -P > \"$(dirname \"$0\")/pwd-$AGY_CASE.txt\"", "echo '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'"].join("\n"),
+    );
+    await chmod(fakeBin, 0o755);
+    const configured = path.join(tmp, "configured");
+    const coreWorkspace = path.join(tmp, "core-workspace");
+    const agentHome = path.join(tmp, "agent-home");
+    const run = async (name: string, source: string) =>
+      execute({
+        runId: `run-${name}`,
+        agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: { command: fakeBin, cwd: configured, env: { HOME: tmp, AGY_CASE: name } },
+        context: { paperclipWorkspace: { cwd: source === "agent_home" ? agentHome : coreWorkspace, source } },
+        onLog: async () => {},
+      });
+    await run("project", "project_primary");
+    await run("home", "agent_home");
+    const real = async (p: string) => (await import("node:fs/promises")).realpath(p);
+    expect((await readFile(path.join(tmp, "pwd-project.txt"), "utf8")).trim()).toBe(await real(coreWorkspace));
+    expect((await readFile(path.join(tmp, "pwd-home.txt"), "utf8")).trim()).toBe(await real(configured));
+  });
+
   it("builds wake prompt with issue details and runtime env notes", () => {
     const prompt = buildPrompt(
       {

@@ -631,12 +631,15 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   Object.assign(env, buildRuntimeToolsEnv(ctx.runtimeTools));
 
   const workspaceObj = asObject(context.paperclipWorkspace);
+  // As the upstream local adapters (Claude's among them): the core's workspace wins over
+  // config.cwd, except that an agent's own home folder gives way to a configured folder.
+  const configuredCwd = cfgString(config.cwd);
+  const coreWorkspaceCwd =
+    cfgString(workspaceObj.source) === "agent_home" && configuredCwd
+      ? undefined
+      : cfgString(workspaceObj.cwd) || cfgString(context.workspaceCwd);
   const workspaceCwd =
-    cfgString(config.cwd) ||
-    cfgString(workspaceObj.cwd) ||
-    cfgString(context.workspaceCwd) ||
-    cfgString(config.workspaceDir) ||
-    process.cwd();
+    coreWorkspaceCwd || configuredCwd || cfgString(config.workspaceDir) || process.cwd();
 
   const workspaceMappings: Array<[string, string | undefined]> = [
     ["PAPERCLIP_WORKSPACE_CWD", workspaceCwd],
