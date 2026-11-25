@@ -1,4 +1,4 @@
-import { promises as fsp, readdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, promises as fsp, readdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -394,6 +394,43 @@ describe("WorkspaceFiles writes racing other writers", () => {
     expect((await codeOf(files.rename("draft.txt", "final.txt"))).code).toBe("exists");
     expect(await readFile(taken, "utf8")).toBe("theirs");
     expect(await readFile(path.join(root, "draft.txt"), "utf8")).toBe("draft");
+  });
+
+  it("refuses a save when the file becomes a symlink or a folder while the copy is written, and leaves what took its place", async () => {
+    const target = path.join(root, "doc.txt");
+    await writeFile(target, "v1");
+    beforeFirstIo(await realpath(root), () => {
+      unlinkSync(target);
+      symlinkSync(path.join(outside, "secret.txt"), target);
+    });
+    const linked = await codeOf(files.write("doc.txt", "mine"));
+    expect(linked).toEqual({ code: "invalid", message: "invalid: doc.txt is a symbolic link; links are not followed" });
+    expect(await fsp.readlink(target)).toBe(path.join(outside, "secret.txt"));
+    expect(await readFile(path.join(outside, "secret.txt"), "utf8")).toBe("top secret");
+    expect(readdirSync(root)).toEqual(["doc.txt"]);
+
+    vi.restoreAllMocks();
+    await rm(target);
+    await writeFile(target, "v1");
+    beforeFirstIo(await realpath(root), () => {
+      unlinkSync(target);
+      mkdirSync(target);
+      writeFileSync(path.join(target, "inside.txt"), "kept");
+    });
+    const folder = await codeOf(files.write("doc.txt", "mine"));
+    expect(folder).toEqual({ code: "invalid", message: "invalid: doc.txt is a folder" });
+    expect(await readFile(path.join(target, "inside.txt"), "utf8")).toBe("kept");
+    expect(readdirSync(root)).toEqual(["doc.txt"]);
+  });
+
+  it("removes its copy and leaves the file as it was when the rename into place fails", async () => {
+    const target = path.join(root, "doc.txt");
+    await writeFile(target, "v1");
+    vi.spyOn(fsp, "rename").mockRejectedValueOnce(Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${target}'`), { code: "EXDEV", errno: -18 }));
+    const failure = await codeOf(files.write("doc.txt", "mine"));
+    expect(failure).toEqual({ code: "invalid", message: "invalid: doc.txt: the server could not do this (EXDEV)" });
+    expect(await readFile(target, "utf8")).toBe("v1");
+    expect(readdirSync(root)).toEqual(["doc.txt"]);
   });
 
   it("keeps the mode of the file it replaces, and makes a new file as a direct create does", async () => {
