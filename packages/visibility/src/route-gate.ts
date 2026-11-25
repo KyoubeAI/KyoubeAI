@@ -85,23 +85,22 @@ const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY))
 /**
  * The kinds that judge a row by the task it was made for, as a feedback trace is judged: one generic
  * lookup (`rowTask`) reads the row's company and task by the path's id, in the table ROW_TASK gives,
- * and the gate decides the task as the issue kind does (company scope when the task is gone), on every
- * method, answering a refusal with the route's own not-found (GATE_NOT_FOUND).
+ * and the gate decides the task as the issue kind does (company scope when the task is gone), on the
+ * methods JUDGED_METHODS gives, answering a refusal with the route's own not-found (GATE_NOT_FOUND).
+ * A skill's test runs were one until 1.18.3's review: a restricted person is now refused every request
+ * under a run as company-wide (`company` reads, `company_write` writes), so nothing was left to judge
+ * per run.
  */
-export type RowTaskKind = "skill_test_run" | "environment_lease";
+export type RowTaskKind = "environment_lease";
 
 /**
  * Where `rowTask` reads each kind's row, by its primary key, as core 2026.1117.0's
  * packages/db/src/schema has it:
- * - `skill_test_run`: company_skill_test_runs.id (uuid, primary key), .company_id and .issue_id, the
- *   run's harness task (company_skills.ts:298-306, NOT NULL), as the core reads one
- *   (services/company-skills.js getTestRunDetail, :6012, also by company and skill).
  * - `environment_lease`: environment_leases.id (uuid, primary key), .company_id (NOT NULL) and .issue_id,
  *   the task the lease was acquired for (nullable, set null when the task goes; environment_leases.ts:
  *   12-23), as the core reads one (services/environments.js getLeaseById, :714, by id in any company).
  */
 export const ROW_TASK: Record<RowTaskKind, { table: string; idColumn: string; companyColumn: string; issueColumn: string }> = {
-  skill_test_run: { table: "companySkillTestRuns", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
   environment_lease: { table: "environmentLeases", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
 };
 
@@ -229,8 +228,6 @@ export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error:
   tool_run: { error: "Run not found" },
   // The core's own answer for a run it does not find there (routes/agents.js:6164).
   run_request: { error: "Heartbeat run not found" },
-  // The core's own answer for a skill test run it does not find (routes/company-skills.js:648).
-  skill_test_run: { error: "Test run not found" },
   // The core's own answer for an environment lease it does not find (routes/environments.js:928).
   environment_lease: { error: "Environment lease not found" },
   decision: { error: "Decision not found" },
@@ -447,16 +444,6 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       if (traceId === null) return [];
       const found = await required(deps.findFeedbackTrace, "feedback trace lookup")(traceId);
       if (found === null) return [];
-      return tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
-    }
-    case "skill_test_run": {
-      // The run's harness task, decided as the issue kind decides it; the core reads the run in the
-      // path's company only, so one of another company, or unknown, goes on to its own 404.
-      const id = toCanonicalUuid(ref);
-      const companyId = toCanonicalUuid(text(req.params?.kyoubeCompanyId) ?? "");
-      if (id === null || companyId === null) return [];
-      const found = await required(deps.rowTask, "row task lookup")("skill_test_run", id);
-      if (found === null || String(found.companyId).toLowerCase() !== companyId) return [];
       return tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
     }
     case "environment_lease": {

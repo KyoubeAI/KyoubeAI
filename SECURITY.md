@@ -570,13 +570,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     A skill's test runs (`/companies/:companyId/skills/:skillId/test-runs`, `routes/company-skills.js`)
     are read with membership alone: the list, with each run's input and output snapshots and harness
     task description, and one run, with its harness task's identifier, title, documents,
-    interactions, attachments and work products. The gate refuses every read there to a restricted
-    person as a company-wide read, one run's page included, the same 403 whichever run is named and
-    whether or not they may see its task. Cancelling or deleting a run (which cancel or hide its
-    harness task) is judged by that task, as a task is: the core makes the task private to a project,
-    so it is hidden from anyone who does not see that project, and a person refused it gets the core's
-    own 404 (`Test run not found`); a run whose task is gone is judged by company scope. Starting a run
-    keeps the core's checks, which ask the decision.
+    interactions, attachments and work products. Cancelling or deleting a run (which cancel or hide
+    its harness task, a task the core makes private to a project) asks membership and the skill
+    policy. The gate refuses all of it to a restricted person as company-wide: every read there, one
+    run's page included, with the 403 for a company-wide page, and every change under a run with the
+    403 for company-wide settings. Every run answers alike, whether it is hidden, visible or missing,
+    and whether or not they may see its task. Starting a run keeps the core's checks, which ask the
+    decision.
 
     Some features are refused to a restricted person with a 403 because they show or act on work
     across the company. Each item says which of its requests are refused, reads, writes or both, and
@@ -657,11 +657,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     agent's shortname aside), or that names no row, goes on to the core.
 
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
-    `/decisions/:decisionId`, `/feedback-traces/:traceId`, one skill test run, the decision-queue
+    `/decisions/:decisionId`, `/feedback-traces/:traceId`, the decision-queue
     routes (a queue's list of items aside, which names no item) and the features refused whole above
     (a secret's usage, a read, aside), where it judges every method, and only writes under a run's runtime
-    requests, on the email send, the skills browse and scan and the catalogue team preview and install
-    above, and on four more. The first is
+    requests, on the email send, the skills browse and scan, a skill test run's cancel and delete and
+    the catalogue team preview and install above, and on four more. The first is
     changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
@@ -711,14 +711,15 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
   run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks, a feedback
-  trace, a skill test run's task, or the company of an approval, a routine, a routine trigger, a
+  trace, an environment lease's task, or the company of an approval, a routine, a routine trigger, a
   status card, an agent or a secret, then asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read; on a run's runtime requests, the email send, the skills browse and scan, the catalogue
-  team preview and install, the observability export, the company export and the import into the path's company only for a change;
-  and under a chat endpoint, one decision, a decision-queue item, a feedback trace, a skill test run
-  or a feature refused whole for every request (a secret's usage only for a read).
+  for a read; on a run's runtime requests, the email send, the skills browse and scan, a skill test
+  run's cancel and delete, the catalogue team preview and install, the observability export, the
+  company export and the import into the path's company only for a change;
+  and under a chat endpoint, one decision, a decision-queue item, a feedback trace or a feature
+  refused whole for every request (a secret's usage and an environment lease only for a read).
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -735,7 +736,7 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   - every request under the company-wide reads' paths, the observability export's and the paths of
     the features refused whole answers 403 to every person, writes and reads included;
   - every request for a run's tool decisions, every answer to a run's runtime request, every request
-    under `/decisions/:decisionId`, `/feedback-traces/:traceId` and one skill test run, and every
+    under `/decisions/:decisionId`, `/feedback-traces/:traceId` and one environment lease, and every
     decision triage, retention and queue-item request (a
     queue's list of items included, whatever the item's kind), answers 404 to every person;
   - operators and viewers get an empty Inbox (the decision refuses them company scope), and nothing
@@ -935,9 +936,8 @@ What is not covered:
   - accounting (the ledger's health and inspection, invoices and cost adjustments), as the Costs
     pages already were;
   - a skill's test runs, the list and every run's page, a run whose harness task they may see
-    included (the same 403 whichever run is named), which show their harness tasks' documents,
-    attachments, work products and outputs. Cancelling or deleting a run answers `Test run not found`
-    when its harness task is hidden from them;
+    included, which show their harness tasks' documents, attachments, work products and outputs, and
+    cancelling or deleting any run: the same 403 whichever run is named;
   - an environment's leases (`GET /environments/:environmentId/leases`), whatever the environment.
     Each lease carries its run's workspace: the project, its folder, repository and ref, a branch
     named after the task's identifier and title, and the setup command. An environment belongs to the

@@ -165,16 +165,14 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * justification, origin task and run, membership only, and approving or rejecting one). Accounting
  * (`company`, `company_write` at /companies/:companyId/accounting, routes/costs.js:380-415: integrity,
  * invoices and cost adjustments with run, agent and cost-event ids, for any member, where the Costs
- * pages ask company scope, and their repairs, retries, imports and adjustments). The row-task kinds
- * (packages/visibility ROW_TASK: the row's company and task by its primary key, the task decided as
- * `issue` decides it, every method): one skill test run (`skill_test_run` at
- * /companies/:companyId/skills/:skillId/test-runs/:runId, routes/company-skills.js:642-653, 761, 804:
- * the run with its private harness task's documents, attachments and work products, for any member,
- * and cancelling or deleting it), answered the core's own "Test run not found"; mounted after the
- * skill's run list (`company` at …/test-runs: each run's input and output snapshots and harness task
- * description, membership only), whose reads-only refusal as a `use` prefix covers every run's page
- * too, so a restricted person's read is refused alike whether the run is hidden, visible or missing,
- * and the run's gate judges the writes (cancel, delete). A secret's usage
+ * pages ask company scope, and their repairs, retries, imports and adjustments). A skill's test runs
+ * (`company` at /companies/:companyId/skills/:skillId/test-runs and `company_write` at
+ * …/test-runs/:runId, routes/company-skills.js:633-653, 761, 804): the list (each run's input and output
+ * snapshots and harness task description) and one run (its private harness task's documents,
+ * attachments and work products), membership only, and cancelling or deleting a run, which cancel or
+ * hide that task: as a `use` prefix the list's read covers every run's page, and the run's entry its
+ * writes, so a restricted person is refused every request under a run alike, hidden, visible or
+ * missing; starting a run (POST …/test-runs) keeps the core's checks. A secret's usage
  * (`secret_usage` at /secrets/:id/usage, reads only, routes/secrets.js:870-879: every binding of the
  * secret with its target's label, a project's name, a routine's title or an agent's name, for any
  * member), refused by the secret's company. Previewing or installing a catalogue team
@@ -257,7 +255,7 @@ export const ROUTE_GATE_PATHS = [
   ["company", "/companies/:kyoubeCompanyId/accounting"],
   ["company_write", "/companies/:kyoubeCompanyId/accounting"],
   ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
-  ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
+  ["company_write", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRunRef"],
   ["secret_usage", "/secrets/:kyoubeRef/usage"],
   ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
   ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile"],
@@ -292,7 +290,6 @@ export const ROUTE_GATE_FALLBACK = {
   status_card: { status: 403, error: "Status cards are outside this actor's authorization boundary" },
   agent_runtime: { status: 403, error: "Agent runtime state is outside this actor's authorization boundary" },
   run_request: { status: 404, error: "Heartbeat run not found" },
-  skill_test_run: { status: 404, error: "Test run not found" },
   secret_usage: { status: 403, error: "Secret usage is outside this actor's authorization boundary" },
   environment_lease: { status: 404, error: "Environment lease not found" },
   environment_lease_list: { status: 403, error: "Environment leases are outside this actor's authorization boundary" },
@@ -1007,8 +1004,8 @@ export const PATCHES = [
     // tool_access.ts, heartbeat_runs.ts, cases.ts, chat_channels.ts, decisions.ts and
     // feedback_exports.ts in 2026.1117.0; and the row kinds' tables, ROW_COMPANY in
     // packages/visibility: approvals, routines, routineTriggers, statusCards and agents, approvals.ts,
-    // routines.ts, status_cards.ts, agents.ts and company_secrets.ts; and ROW_TASK's,
-    // companySkillTestRuns and environmentLeases, company_skills.ts and environment_leases.ts). Only a
+    // routines.ts, status_cards.ts, agents.ts and company_secrets.ts; and ROW_TASK's, environmentLeases,
+    // environment_leases.ts). Only a
     // board actor is gated; agents keep the core's own checks (SECURITY.md, Groups, "Visibility",
     // says what that leaves). The gate (packages/visibility, route-gate.ts) answers a visibility
     // denial with 404 for a task, a project or a run and 403 for a company-wide read, and 503 when
@@ -1021,7 +1018,7 @@ export const PATCHES = [
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
       `const kyoubeFallback = ${JSON.stringify(ROUTE_GATE_FALLBACK).replaceAll(",", ", ")}; ` +
       'const kyoubeLoadGate = () => (kyoubeGate ??= Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("./services/authorization.js"), import("./services/projects.js"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents, companySkillTestRuns: kyoubeSchema.companySkillTestRuns, companySecrets: kyoubeSchema.companySecrets, environmentLeases: kyoubeSchema.environmentLeases }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
+      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents, companySecrets: kyoubeSchema.companySecrets, environmentLeases: kyoubeSchema.environmentLeases }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
       '(error) => { kyoubeGate = null; const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityGateLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityGateLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } return null; })); ' +
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +

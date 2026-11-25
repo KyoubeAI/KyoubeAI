@@ -551,8 +551,8 @@ describe("routeGate on the company-wide reads", () => {
       "/companies/:kyoubeCompanyId/accounting",
       // Core 2026.1117.0 (routes/company-skills.js:633-653): a skill's test runs, each with its input and
       // output snapshots and its harness task's description, and one run with its harness task's
-      // documents, attachments and work products, membership only; refused (a run's writes are judged
-      // by its harness task, skill_test_run).
+      // documents, attachments and work products, membership only; refused (a run's writes are refused
+      // by company_write at …/test-runs/:kyoubeRunRef).
       "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs",
       // Core 2026.1117.0 (routes/user-profiles.js:248-290): a member's profile, with the tasks they were
       // last involved in and their latest activity, filtered only to leave out deleted and harness
@@ -630,8 +630,8 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "skill_test_run", "secret_usage", "environment_lease", "environment_lease_list"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "environment_lease", "environment_lease_list", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "skill_test_run", "status_card", "tool_connection", "tool_run"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "secret_usage", "environment_lease", "environment_lease_list"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "environment_lease", "environment_lease_list", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "status_card", "tool_connection", "tool_run"]);
     expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "environment_lease_list", "issue_company", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets serves the Inbox filter (attention.ts), not the gate.
@@ -691,7 +691,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
       // A skill's test runs (below).
       ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
-      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
+      ["company_write", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRunRef"],
     ]);
   });
 
@@ -752,6 +752,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
       ["company_write", "/companies/:kyoubeCompanyId/secret-proposals"],
       ["company_write", "/companies/:kyoubeCompanyId/accounting"],
+      ["company_write", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRunRef"],
       ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
       ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines"],
     ]);
@@ -1043,7 +1044,7 @@ describe("routeGate on the company-wide reads", () => {
     expect(ROUTE_GATE_FALLBACK).toEqual(gateAnswers);
     expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))].sort()).toEqual(Object.keys(gateAnswers).sort());
     for (const spec of KINDS) expect(GATE_REFUSED[spec.kind as keyof typeof GATE_REFUSED], spec.kind).toEqual({ error: spec.refused });
-    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, skill_test_run: { error: "Test run not found" }, environment_lease: { error: "Environment lease not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" } });
+    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, environment_lease: { error: "Environment lease not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" } });
     expect(GATE_REFUSED.environment_lease_list).toEqual({ error: "Environment leases are outside this actor's authorization boundary" });
   });
 });
@@ -1575,123 +1576,81 @@ describe("routeGate on a feedback trace", () => {
   });
 });
 
-describe("routeGate on a skill test run", () => {
-  // Core 2026.1117.0, routes/company-skills.js:642-653, 761, 804: GET /companies/:companyId/skills/
-  // :skillId/test-runs/:runId (membership only: the run with its harness task's identifier, title,
-  // documents, interactions, attachments and work products, services/company-skills.js:6012), and
-  // POST …/:runId/cancel and DELETE …/:runId, which cancel or hide the harness task; each answers 404
-  // "Test run not found" for a run it does not find. The harness task is created private in a project
-  // the starter can read (:665-681).
-  const RUN = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
-  const NOT_FOUND = [{ status: 404, body: { error: "Test run not found" } }];
-  const VISIBLE = "7777aaaa-7777-4777-8777-77777777aaaa";
-  const tasks = [issue(VISIBLE), issue(T_UUID)];
-  function runGate(runs: Record<string, { companyId: string; issueId: string | null }>, answer: (input: { action: string; resource: Record<string, unknown> }) => unknown, extra: Record<string, unknown> = {}) {
-    const asked: Array<[string, unknown]> = [];
-    const looked: Array<[string, string]> = [];
-    const gate = routeGate({
-      decide: async (input) => { asked.push([input.action, input.resource.issueId ?? input.resource.companyId]); return answer(input) as never; },
-      findIssues: async (ref) => tasks.filter(({ id }) => id === ref),
-      findProjects: async () => [],
-      rowTask: async (kind: string, id: string) => { looked.push([kind, id]); return runs[id] ?? null; },
-      ...extra,
-    });
-    const send = async (ref: string, req: Record<string, unknown> = {}) => {
+describe("routeGate on a skill's test runs", () => {
+  // Core 2026.1117.0, routes/company-skills.js:633-653, 761, 804: GET …/skills/:skillId/test-runs (each
+  // run's input and output snapshots and harness task description) and GET …/test-runs/:runId (the run
+  // with its harness task's identifier, title, documents, interactions, attachments and work products,
+  // services/company-skills.js:6012), membership only, and POST …/:runId/cancel and DELETE …/:runId,
+  // which cancel or hide the harness task, membership and the skill policy; each answers 404 "Test run
+  // not found" for a run it does not find. A restricted person is refused them all as company-wide, the
+  // reads by `company` and a run's writes by `company_write`, so no run's answer depends on the run;
+  // starting a run (POST …/test-runs) keeps the core's checks, which ask the decision.
+  const HIDDEN_RUN = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
+  const VISIBLE_RUN = "bbbb1111-bbbb-4111-8111-bbbbbbbb1111";
+  const MISSING_RUN = "cccc1111-cccc-4111-8111-cccccccc1111";
+  const READ_REFUSED = JSON.stringify([{ status: 403, body: { error: "Company scope is outside this actor's authorization boundary" } }]);
+  const WRITE_REFUSED = JSON.stringify([{ status: 403, body: { error: "Company-wide settings are outside this actor's authorization boundary" } }]);
+  const PASSED = "passed on to the core";
+  // A person restricted in C: company scope refused there (and every hidden task with it).
+  const restrictedInC = ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
+    action === "company_scope:read" && resource.companyId === C ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" } : { allowed: true, reason: "allow_company_member" };
+  const unrestricted = () => ({ allowed: true, reason: "allow_company_member" });
+  /**
+   * A request through every ROUTE_GATE_PATHS entry whose path Express's `use` matches (a prefix on
+   * whole segments, case-insensitive, a parameter taking one segment), in mount order, each given the
+   * params it names, until one answers: what the person gets, as the bytes JSON would send. The gate
+   * has no row lookup, so a gate that tried one would answer 503.
+   */
+  async function through(answer: (input: { action: string; resource: Record<string, unknown> }) => unknown, method: string, url: string, actor: unknown = person) {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const gate = routeGate({ decide: async (input) => answer(input) as never, findIssues: async () => [], findProjects: async () => [], needToKnow: async () => true, report: () => {} });
+    const segments = url.split("/").filter(Boolean);
+    for (const [kind, at] of ROUTE_GATE_PATHS as Array<[string, string]>) {
+      const pattern = at.split("/").filter(Boolean);
+      if (pattern.length > segments.length || pattern.some((part, i) => !part.startsWith(":") && part.toLowerCase() !== segments[i]!.toLowerCase())) continue;
+      const params = Object.fromEntries(pattern.flatMap((part, i) => (part.startsWith(":") ? [[part.slice(1), segments[i]]] : [])));
       const { res, next, sent } = exchange();
-      await gate("skill_test_run" as never, { actor: person, method: "GET", params: { kyoubeCompanyId: C, kyoubeSkillRef: "s1", kyoubeRef: ref }, ...req } as never, res, next);
-      return [sent, next.mock.calls.length];
-    };
-    return { send, asked, looked };
+      await gate(kind as never, { actor, method, params } as never, res, next);
+      if (next.mock.calls.length === 0) return JSON.stringify(sent);
+    }
+    return PASSED;
   }
-  const hidingTask = (hidden: string[]) => ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
-    (action === "issue:read" && hidden.includes(resource.issueId as string)) || (action === "company_scope:read" && hidden.includes("company"))
-      ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" }
-      : { allowed: true, reason: "allow_company_member" };
+  const run = (id: string, rest = "") => `/companies/${C}/skills/s1/test-runs/${id}${rest}`;
 
-  it("is mounted on one run of a skill after the skill's run list, which is refused as a company-wide read", async () => {
+  it("is mounted as the run list's company-wide read and a run's company-wide writes, and on nothing else under the test runs", async () => {
     const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/test-runs"))).toEqual([
-      // The list's gate first: as a `use` prefix it covers every run's page too, so a restricted
-      // person's read is refused alike whatever run it names; the run's gate judges the writes.
+      // As a `use` prefix the list's read covers every run's page too.
       ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
-      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
+      ["company_write", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRunRef"],
     ]);
   });
 
-  it("answers a restricted person's read of a hidden, a visible and a missing run byte for byte alike, through every gate mounted in front of it in order", async () => {
-    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    const HIDDEN_RUN = RUN;
-    const VISIBLE_RUN = "bbbb1111-bbbb-4111-8111-bbbbbbbb1111";
-    const MISSING_RUN = "cccc1111-cccc-4111-8111-cccccccc1111";
-    const runs = { [HIDDEN_RUN]: { companyId: C, issueId: T_UUID }, [VISIBLE_RUN]: { companyId: C, issueId: VISIBLE } };
-    // A person restricted in C: company scope refused there, the hidden harness task refused.
-    const restricted = ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
-      (action === "company_scope:read" && resource.companyId === C) || (action === "issue:read" && resource.issueId === T_UUID)
-        ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" }
-        : { allowed: true, reason: "allow_company_member" };
-    /**
-     * A request through every ROUTE_GATE_PATHS entry whose path Express's `use` matches (a prefix on
-     * whole segments, case-insensitive, a parameter taking one segment), in mount order, each given the
-     * params it names, until one answers. What the person gets, as the bytes JSON would send.
-     */
-    const through = async (method: string, url: string) => {
-      const gate = routeGate({ decide: async (input) => restricted(input) as never, findIssues: async (ref) => tasks.filter(({ id }) => id === ref), findProjects: async () => [], rowTask: async (_kind: string, id: string) => runs[id as keyof typeof runs] ?? null });
-      const segments = url.split("/").filter(Boolean);
-      for (const [kind, at] of ROUTE_GATE_PATHS as Array<[string, string]>) {
-        const pattern = at.split("/").filter(Boolean);
-        if (pattern.length > segments.length || pattern.some((part, i) => !part.startsWith(":") && part.toLowerCase() !== segments[i]!.toLowerCase())) continue;
-        const params = Object.fromEntries(pattern.flatMap((part, i) => (part.startsWith(":") ? [[part.slice(1), segments[i]]] : [])));
-        const { res, next, sent } = exchange();
-        await gate(kind as never, { actor: person, method, params } as never, res, next);
-        if (next.mock.calls.length === 0) return JSON.stringify(sent);
+  it("answers a restricted person every request under a hidden, a visible and a missing run byte for byte alike, through every gate mounted in front of it in order", async () => {
+    for (const [method, rest, expected] of [
+      ["GET", "", READ_REFUSED], ["HEAD", "", READ_REFUSED], ["POST", "/cancel", WRITE_REFUSED], ["DELETE", "", WRITE_REFUSED],
+      ["PUT", "", WRITE_REFUSED], ["PATCH", "", WRITE_REFUSED], ["GET", "/anything", READ_REFUSED], ["POST", "/anything", WRITE_REFUSED],
+      // Not a method the core serves there: nothing judges it, so the core's own answer, alike for all.
+      ["OPTIONS", "", PASSED],
+    ] as const) {
+      const answers = await Promise.all([HIDDEN_RUN, VISIBLE_RUN, MISSING_RUN].map((id) => through(restrictedInC, method, run(id, rest))));
+      expect(answers, `${method} ${rest}`).toEqual([expected, expected, expected]);
+    }
+    expect(await through(restrictedInC, "GET", `/companies/${C}/skills/s1/test-runs`)).toBe(READ_REFUSED);
+    // Starting a run is not under a run: it keeps the core's checks.
+    expect(await through(restrictedInC, "POST", `/companies/${C}/skills/s1/test-runs`)).toBe(PASSED);
+  });
+
+  it("passes an unrestricted person, a person restricted only in another company, and an agent on every request under a run", async () => {
+    const restrictedInD = ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
+      action === "company_scope:read" && resource.companyId === D ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" } : { allowed: true, reason: "allow_company_member" };
+    for (const [method, rest] of [["GET", ""], ["POST", "/cancel"], ["DELETE", ""]] as const) {
+      for (const id of [HIDDEN_RUN, VISIBLE_RUN, MISSING_RUN]) {
+        expect(await through(unrestricted, method, run(id, rest)), `${method} ${id}`).toBe(PASSED);
+        expect(await through(restrictedInD, method, run(id, rest)), `${method} ${id}`).toBe(PASSED);
+        expect(await through(restrictedInC, method, run(id, rest), { type: "agent", agentId: "a1", companyId: C }), `${method} ${id}`).toBe(PASSED);
       }
-      return "passed on to the core";
-    };
-    const run = (id: string, rest = "") => `/companies/${C}/skills/s1/test-runs/${id}${rest}`;
-    const answers = await Promise.all([HIDDEN_RUN, VISIBLE_RUN, MISSING_RUN].map((id) => through("GET", run(id))));
-    expect(answers[0]).toBe(JSON.stringify([{ status: 403, body: { error: "Company scope is outside this actor's authorization boundary" } }]));
-    expect(new Set(answers).size).toBe(1);
-    expect(await through("GET", `/companies/${C}/skills/s1/test-runs`)).toBe(answers[0]);
-    // The writes keep the per-run judgement: a hidden run's cancel and delete answer its not-found, a
-    // visible or missing run's go on to the core.
-    for (const [method, rest] of [["POST", "/cancel"], ["DELETE", ""]] as const) {
-      expect(await through(method, run(HIDDEN_RUN, rest)), method).toBe(JSON.stringify(NOT_FOUND));
-      expect(await through(method, run(VISIBLE_RUN, rest)), method).toBe("passed on to the core");
-      expect(await through(method, run(MISSING_RUN, rest)), method).toBe("passed on to the core");
     }
-  });
-
-  it("refuses a restricted person a run whose harness task is hidden, on every method, with the core's own not-found", async () => {
-    const made = runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
-    for (const method of ["GET", "POST", "DELETE"]) {
-      for (const spelling of [RUN, ...respell(RUN)]) expect(await made.send(spelling, { method }), `${method} ${spelling}`).toEqual([NOT_FOUND, 0]);
-    }
-    expect(made.asked[0]).toEqual(["issue:read", T_UUID]);
-    // One lookup of the canonical id each time.
-    expect(new Set(made.looked.map((entry) => entry.join(" ")))).toEqual(new Set([`skill_test_run ${RUN}`]));
-  });
-
-  it("passes a run of a task the person may see, an unknown run, a run of another company, a ref that is no UUID, an agent and an unrestricted person", async () => {
-    expect(await runGate({ [RUN]: { companyId: C, issueId: VISIBLE } }, hidingTask([T_UUID])).send(RUN)).toEqual([[], 1]);
-    expect(await runGate({}, hidingTask([T_UUID])).send(RUN)).toEqual([[], 1]);
-    expect(await runGate({ [RUN]: { companyId: D, issueId: T_UUID } }, hidingTask([T_UUID])).send(RUN)).toEqual([[], 1]);
-    const notUuid = runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
-    expect(await notUuid.send("run-1")).toEqual([[], 1]);
-    expect(notUuid.looked).toEqual([]);
-    const byAgent = runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
-    expect(await byAgent.send(RUN, { actor: { type: "agent", agentId: "a1" } })).toEqual([[], 1]);
-    expect(byAgent.looked).toEqual([]);
-    expect(await runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([])).send(RUN)).toEqual([[], 1]);
-  });
-
-  it("judges a run whose harness task is gone by company scope, and answers 503 when the lookup fails where need-to-know may be on", async () => {
-    const gone = runGate({ [RUN]: { companyId: C, issueId: "bbbb2222-bbbb-4222-8222-bbbbbbbb2222" } }, hidingTask(["company"]));
-    expect(await gone.send(RUN)).toEqual([NOT_FOUND, 0]);
-    expect(gone.asked).toEqual([["company_scope:read", C]]);
-    const failing = runGate({}, hidingTask([]), { rowTask: async () => { throw new Error("db down"); }, needToKnow: async () => true, report: () => {} });
-    expect(await failing.send(RUN)).toEqual([[UNAVAILABLE], 0]);
-    const off = runGate({}, hidingTask([]), { rowTask: async () => { throw new Error("db down"); }, needToKnow: async () => false, report: () => {} });
-    expect(await off.send(RUN)).toEqual([[], 1]);
   });
 });
 
@@ -1937,7 +1896,6 @@ describe("coreLookups", () => {
   it("reads a row kind's company and task with one read by the table's primary key, in the canonical spelling, and nothing for a ref that is no UUID", async () => {
     const ROW = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
     expect(ROW_TASK).toEqual({
-      skill_test_run: { table: "companySkillTestRuns", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
       environment_lease: { table: "environmentLeases", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
     });
     for (const [kind, spec] of Object.entries(ROW_TASK)) {
