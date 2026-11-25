@@ -15,8 +15,9 @@
  * overview, that the roster's org icon opens Studio's org chart at /team, which
  * draws every agent, its reporting lines and team panels, opens the side panel
  * and enters presentation mode (from `?present=1` and from the Present button,
- * leaving with Esc), and that every filter tab of the agent list stays on the
- * list (naming any tab a core bump adds, which Studio must learn).
+ * leaving with Esc), and that every filter route of the agent list, and every
+ * filter it draws (tabs, or since core 2026.1117 the harness popover), stays on
+ * the list (naming any tab a core bump adds, which Studio must learn).
  * With a board token it disables kyoube.studio, checks that the stock sidebar
  * comes back, and enables it again.
  *
@@ -270,11 +271,55 @@ async function main() {
     } catch {
       problems.push(`agent list: the roster's org icon did not open the org chart at /team (at ${await page.evaluate("location.pathname")})`);
     }
-    await page.goto(`${base}/${prefix}/agents/all`);
-    await page.waitForFunction(`document.querySelectorAll('main [role="tab"]').length > 0`, { timeoutMs: 15_000 }).catch(() => {});
+    //
+    // Up to core 2026.1023 the filters were tabs, each a route of its own. Core
+    // 2026.1117 draws no tabs: it still answers those routes (with the whole
+    // list, at /agents/all) and filters by harness in a popover behind a
+    // "Filter agents" button, in place. So each filter route is opened by URL,
+    // each filter the list draws (tabs or the popover's options) is pressed,
+    // and every one must leave the browser on the list with no Studio profile
+    // open. A list that draws neither tabs nor the button is reported, so this
+    // part cannot pass by finding nothing.
     const knownTabs = ["all", "active", "paused", "error", "builtin"];
+    const stayedOnList = async (what) => {
+      await sleep(1200);
+      const at = await page.evaluate("location.pathname");
+      const tab = /\/agents\/([^/]+)\/?$/.exec(at)?.[1];
+      if (!tab) problems.push(`agent list: ${what} left the list (at ${at})`);
+      else if (!knownTabs.includes(tab)) problems.push(`agent list: the core has a new filter tab "${tab}"; add it to AGENT_LIST_TABS in plugins/kyoube-studio/src/ui/agent-route.ts`);
+      else if (await page.evaluate(`!!document.querySelector('[data-kyoube-page="team"]')`)) problems.push(`agent list: ${what} opened a Studio profile`);
+    };
+    for (const name of knownTabs) {
+      await page.goto(`${base}/${prefix}/agents/${name}`);
+      await stayedOnList(`the "${name}" filter route`);
+    }
+    const filterButton = `main button[aria-label="Filter agents"]`;
+    const filterOptions = `[role="group"][aria-label="Harness"] button`;
+    await page.goto(`${base}/${prefix}/agents/all`);
+    await page.waitForFunction(`document.querySelectorAll('main [role="tab"]').length > 0 || !!document.querySelector('${filterButton}')`, { timeoutMs: 15_000 }).catch(() => {});
     const tabCount = await page.evaluate(`document.querySelectorAll('main [role="tab"]').length`);
-    if (tabCount === 0) problems.push("agent list: no filter tabs found");
+    const hasFilterButton = await page.evaluate(`!!document.querySelector('${filterButton}')`);
+    if (tabCount === 0 && !hasFilterButton) problems.push("agent list: neither filter tabs nor a filter button found");
+    if (hasFilterButton) {
+      await page.evaluate(`document.querySelector('${filterButton}').click()`);
+      await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > 0`, { timeoutMs: 5_000 }).catch(() => {});
+      const optionCount = await page.evaluate(`document.querySelectorAll('${filterOptions}').length`);
+      if (optionCount === 0) problems.push("agent list: the filter button opened no filters");
+      for (let i = 0; i < optionCount; i += 1) {
+        if (!(await page.evaluate(`!!document.querySelector('${filterOptions}')`))) {
+          await page.evaluate(`document.querySelector('${filterButton}')?.click()`);
+          await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > ${i}`, { timeoutMs: 5_000 }).catch(() => {});
+        }
+        const label = await page.evaluate(`(() => {
+          const option = document.querySelectorAll('${filterOptions}')[${i}];
+          if (!option) return null;
+          option.click();
+          return option.textContent.trim();
+        })()`);
+        if (label === null) problems.push(`agent list: filter ${i + 1} of ${optionCount} could not be pressed`);
+        else await stayedOnList(`the "${label}" filter`);
+      }
+    }
     for (let i = 0; i < tabCount; i += 1) {
       const label = await page.evaluate(`(() => {
         const tab = document.querySelectorAll('main [role="tab"]')[${i}];
@@ -285,12 +330,7 @@ async function main() {
         return tab.textContent.trim();
       })()`);
       if (label === null) continue;
-      await sleep(1200);
-      const at = await page.evaluate("location.pathname");
-      const tab = /\/agents\/([^/]+)\/?$/.exec(at)?.[1];
-      if (!tab) problems.push(`agent list: the "${label}" tab left the list (at ${at})`);
-      else if (!knownTabs.includes(tab)) problems.push(`agent list: the core has a new filter tab "${tab}"; add it to AGENT_LIST_TABS in plugins/kyoube-studio/src/ui/agent-route.ts`);
-      else if (await page.evaluate(`!!document.querySelector('[data-kyoube-page="team"]')`)) problems.push(`agent list: the "${label}" tab opened a Studio profile`);
+      await stayedOnList(`the "${label}" tab`);
     }
 
     // Studio's org chart at /team. With a board token three agents nobody reports to become a
