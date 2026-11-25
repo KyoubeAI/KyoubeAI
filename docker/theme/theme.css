@@ -318,15 +318,41 @@ main div:has(> div > [data-kyoube-page]) > div:first-child:has(> a[href$="/dashb
 /* ── The core agent page ──────────────────────────────────────────────── */
 /* An agent's page is the Studio profile (/team/<agent>); the core's own views
    (Instructions, Skills, Harness / Runtime, …) keep the core header, set like
-   the profile's: the name in the display face. The Studio plugin paints the
-   agent's character over the header avatar, since only it knows which agent
-   is on screen. Recognised by the page's agent-settings-content wrapper. */
-:root[data-kyoube-shell="studio"] .agent-settings-content > header h1 {
+   the profile's: the name large in the display face, the role a small label
+   under it. The Studio plugin paints the agent's character over the header
+   avatar, since only it knows which agent is on screen. Recognised by the
+   page's agent-settings-content wrapper.
+   The core's header is headed by the agent's title (its role, "General" by
+   default) in the h1, with the harness link and the NAME in the line under it
+   (on core 2026.1023 the h1 was the name). Styling only, no text swaps:
+   that line is dissolved into the column (display: contents) so the name can
+   be ordered first, in the display face, and the h1 and the harness link
+   follow on one line as the label, like the profile's name and meta line. */
+:root[data-kyoube-shell="studio"] .agent-settings-content > header > div:has(> div > h1) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+:root[data-kyoube-shell="studio"] .agent-settings-content > header > div:has(> div > h1) > :nth-child(n+3) { flex: 0 0 100%; }
+:root[data-kyoube-shell="studio"] .agent-settings-content > header div:has(> h1) + div { display: contents; }
+:root[data-kyoube-shell="studio"] .agent-settings-content > header div:has(> h1) + div > :last-child {
+  order: -1;
+  flex: 0 0 100%;
+  color: var(--foreground);
   font-family: var(--kyoube-font-display);
   font-weight: 400;
   font-size: 34px;
   line-height: 1.05;
   letter-spacing: -0.01em;
+}
+:root[data-kyoube-shell="studio"] .agent-settings-content > header div:has(> h1) + div > [aria-hidden="true"] { display: none; }
+:root[data-kyoube-shell="studio"] .agent-settings-content > header h1 {
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--muted-foreground);
 }
 
 /* The core paints every section of the agent overview with --card, which it

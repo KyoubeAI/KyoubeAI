@@ -259,6 +259,7 @@ describe("theme.css", () => {
   // The toast cap is gated on the boot flag, which stays set while the Studio
   // roster is on the page (boot.js clears it after 6 s otherwise).
   const TOAST_GATE = ':root[data-kyoube-shell="studio"] aside[aria-live="polite"][aria-atomic="false"]';
+  const AGENT_HEADER_GATE = ':root[data-kyoube-shell="studio"] .agent-settings-content > header';
 
   it("shows at most the two newest toasts on a phone, above the tab bar", async () => {
     const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
@@ -301,7 +302,7 @@ describe("theme.css", () => {
       .flatMap((rule) => splitSelectors(rule.selector))
       .map((selector) => selector.trim())
       .filter((selector) => selector.length > 0)
-      .filter((selector) => !selector.includes(GATE) && !selector.includes('[data-kyoube-studio="home"]') && !selector.includes("[data-kyoube-page]") && !selector.includes("[data-kyoube-nav") && !selector.includes(TOAST_GATE));
+      .filter((selector) => !selector.includes(GATE) && !selector.includes('[data-kyoube-studio="home"]') && !selector.includes("[data-kyoube-page]") && !selector.includes("[data-kyoube-nav") && !selector.includes(TOAST_GATE) && !selector.includes(AGENT_HEADER_GATE));
     expect(offenders).toEqual([]);
   });
 
@@ -337,6 +338,23 @@ describe("theme.css", () => {
     expect(bare).toEqual([]);
     // Brand teal from the theme's own tokens, which are set again for dark mode.
     for (const rule of live) expect(rule.body).toMatch(/var\(--kyoube-(working|accent)\)/);
+  });
+
+  it("sets the agent's name in the display face and the role (the core's h1) as a small label, by structure and never by text", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const header = ':root[data-kyoube-shell="studio"] .agent-settings-content > header';
+    const rule = (selector) => {
+      const start = css.indexOf(`${selector} {`);
+      expect(start, selector).toBeGreaterThan(-1);
+      return css.slice(start, css.indexOf("}", start));
+    };
+    // The core's h1 is the agent's title (role); the name is the last child of the line under it.
+    expect(rule(`${header} div:has(> h1) + div > :last-child`)).toMatch(/font-family: var\(--kyoube-font-display\);[\s\S]*order: -1|order: -1;[\s\S]*font-family: var\(--kyoube-font-display\)/);
+    const h1 = rule(`${header} h1`);
+    expect(h1).not.toContain("--kyoube-font-display");
+    expect(h1).toMatch(/color: var\(--muted-foreground\)/);
+    // The core's own line under the heading is dissolved into the column, so the name can be ordered first.
+    expect(rule(`${header} div:has(> h1) + div`)).toMatch(/display: contents/);
   });
 
   it("lets the core agent header wrap on a phone, with a smaller character, whatever layout is on", async () => {

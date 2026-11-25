@@ -45,7 +45,7 @@ KyoubeAI's own look ("Studio") comes from two parts, and neither edits the core:
   profile: the roster, Home, the org chart, the agents list and the task assignee links alike (the
   plugin redirects the core's `/agents/<agent>` and `/agents/<agent>/overview`, and the
   `/agents/<agent>/dashboard` of cores before 2026.916). The core's agent page keeps its other views,
-  with the agent's character over its header avatar and its name in the display face; its **Overview**
+  with the agent's character over its header avatar and its name in the display face (the core heads its page with the agent's role, so the theme moves the name above it by structure and sets the role as a small label); its **Overview**
   entry leads back to the profile. `/agents/<agent>/overview?classic=1` still shows the core's own
   overview.
 - **Characters.** Each agent gets a face drawn from the icon picked in its settings (tint, hairstyle,
