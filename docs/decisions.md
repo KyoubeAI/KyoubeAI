@@ -213,7 +213,10 @@ the next scheduled run. A run handles at most 2,000 rows per company. It stops a
 daily cap (90%, see [Switching uses on](#switching-uses-on)), at a provider error, or after 4 minutes,
 and carries on in the next run. A row whose source values have not changed is never asked
 again. Cells that failed are retried after new and changed rows, with whatever is left of the 2,000.
-The scan lags the database clock by 2 minutes, so a row committed late is still picked up.
+The scan lags the database clock by 2 minutes, so a row committed late is still picked up. The job and
+the background fills run outside any request, and from there the core lets the plugin read only the
+settings of companies that have some stored. A company with none has no provider, so its rows are
+left as they are (one line in the worker log says so) until an instance admin sets one up.
 
 **Cells.** Each cell has a status:
 

@@ -5,8 +5,10 @@ import { resetCompanyCache } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import type { FetchLike, FetchResponse } from "../../src/decisions/client.js";
 import { AiColumnService, type AiColumnServiceDeps } from "../../src/decisions/columns.js";
-import { DecisionService, type DecisionActivity } from "../../src/decisions/service.js";
+import { ProviderResolver } from "../../src/decisions/config.js";
+import { DecisionService, type DecisionActivity, type DecisionServiceDeps } from "../../src/decisions/service.js";
 import { setDecisionSettings } from "../../src/decisions/store.js";
+import type { HostScope } from "../host-scope.js";
 import { createTestDatabase } from "./setup.js";
 
 export const OWNER = { kind: "user" as const, id: "owner-1", runId: null };
@@ -35,7 +37,21 @@ export function refundModel(calls: string[]): FetchLike {
   };
 }
 
-export async function aiFixture(companyId: string, file: string, overrides: { fetch?: FetchLike; limits?: AiColumnServiceDeps["limits"]; now?: () => number } = {}) {
+/**
+ * The provider and activity log as the plugin wires them (src/plugin.ts), over a fake of the
+ * host's invocation-scope gate: settings, the key and the activity log are host calls it may refuse.
+ */
+function hostWired(host: HostScope, activity: DecisionActivity[]): Pick<DecisionServiceDeps, "providers" | "onActivity"> {
+  return {
+    providers: new ProviderResolver({
+      getConfig: host.configGet,
+      resolveSecret: host.gate("secrets.resolve", (_ref: unknown, companyId: string) => companyId, async () => "k"),
+    }),
+    onActivity: host.gate("activity.log", (event: DecisionActivity) => event.companyId, async (event) => void activity.push(event)),
+  };
+}
+
+export async function aiFixture(companyId: string, file: string, overrides: { fetch?: FetchLike; limits?: AiColumnServiceDeps["limits"]; now?: () => number; host?: HostScope; log?: AiColumnServiceDeps["log"] } = {}) {
   const db = await createTestDatabase();
   resetCompanyCache();
   await runMetaMigrations(db.pool, migrationsDirFrom(import.meta.url.replace(`tests/integration/${file}`, "src/db/migrate.ts").replace("tests/integration/ai-fixture.ts", "src/db/migrate.ts")));
@@ -52,8 +68,9 @@ export async function aiFixture(companyId: string, file: string, overrides: { fe
     fetch: overrides.fetch ?? refundModel(calls),
     sleep: async () => {},
     onActivity: async (event) => void activity.push(event),
+    ...(overrides.host ? hostWired(overrides.host, activity) : {}),
   });
-  const ai = new AiColumnService({ pool: db.pool, data, decisions, providerName: async () => "typesafe", limits: overrides.limits, now: overrides.now });
+  const ai = new AiColumnService({ pool: db.pool, data, decisions, providerName: async () => "typesafe", limits: overrides.limits, now: overrides.now, log: overrides.log });
   data.attach({ aiColumns: ai.hooks() });
   await data.createTable(companyId, OWNER, { name: "tickets", fields: [{ name: "subject", kind: "text" }] });
   await setDecisionSettings(db.pool, companyId, { columns: true, agents: true, dailyCap: 10_000 });

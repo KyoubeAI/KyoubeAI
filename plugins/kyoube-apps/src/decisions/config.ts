@@ -1,4 +1,5 @@
 import { DataError } from "../data/errors.js";
+import { isScopeRefusal } from "../host-scope.js";
 import type { ProviderTarget } from "./client.js";
 import { SECRET_CACHE_MS, SecretCache } from "../secrets/cache.js";
 
@@ -100,10 +101,14 @@ export interface ProviderResolverDeps {
   ttlMs?: number;
   /** Shared with the other secret users in the plugin; one is made from `resolveSecret` when absent. */
   cache?: SecretCache;
+  /** The operator log. */
+  log?(message: string, meta: Record<string, unknown>): void;
 }
 
 export class ProviderResolver {
   private readonly cache: SecretCache;
+  /** Companies already reported as having no stored settings outside a request. */
+  private readonly unstored = new Set<string>();
 
   constructor(private readonly deps: ProviderResolverDeps) {
     this.cache = deps.cache ?? new SecretCache({
@@ -114,7 +119,21 @@ export class ProviderResolver {
   }
 
   async settings(companyId: string): Promise<ProviderSettings | null> {
-    return parseProviderSettings((await this.deps.getConfig(companyId)) ?? {});
+    let stored: Record<string, unknown>;
+    try {
+      stored = (await this.deps.getConfig(companyId)) ?? {};
+    } catch (error) {
+      // Outside a request (the fill job, a fill an action started) the host answers only for
+      // companies with stored plugin settings, so a refusal means there are none: the `{}` the
+      // host gives such a company inside a request. No provider, so the work waits, untouched.
+      if (!isScopeRefusal(error)) throw error;
+      if (!this.unstored.has(companyId)) {
+        this.unstored.add(companyId);
+        this.deps.log?.("no stored plugin settings for this company outside a request; its background AI work waits until a provider is set", { companyId, error: String(error) });
+      }
+      stored = {};
+    }
+    return parseProviderSettings(stored);
   }
 
   async resolve(companyId: string): Promise<ProviderTarget> {

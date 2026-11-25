@@ -3,6 +3,7 @@ import { DECISIONS_CONFIG_SCHEMA, parseProviderSettings, ProviderResolver, valid
 import { DataError } from "../../src/data/errors.js";
 import manifest from "../../src/manifest.js";
 import { SECRET_CALL_RETRY_MS } from "../../src/secrets/cache.js";
+import { createHostScope, type HostScope } from "../host-scope.js";
 
 const KEY = { type: "secret_ref", secretId: "11111111-1111-4111-8111-111111111111", version: "latest" };
 
@@ -148,6 +149,42 @@ describe("ProviderResolver", () => {
     const error = await broken.resolve("c1").catch((e: unknown) => e);
     expect(error).toMatchObject({ code: "disabled" });
     expect(String((error as Error).message)).not.toContain("sk-123");
+  });
+});
+
+describe("ProviderResolver outside a host invocation (the fill job, a fill an action started)", () => {
+  const config = { decisionsProvider: "typesafe", decisionsModel: "jev-1.13.0", decisionsApiKey: KEY };
+  function resolverOn(host: HostScope) {
+    const warnings: Array<{ message: string; meta: Record<string, unknown> }> = [];
+    const r = new ProviderResolver({
+      getConfig: host.configGet,
+      resolveSecret: host.gate("secrets.resolve", (_ref: unknown, companyId: string) => companyId, async () => "key-1"),
+      log: (message, meta) => warnings.push({ message, meta }),
+    });
+    return { r, warnings };
+  }
+
+  it("reads a company the host will not answer for as one with no stored settings, and says so once", async () => {
+    const host = createHostScope();
+    const { r, warnings } = resolverOn(host);
+    // The host answers a job only for companies with stored plugin settings; this one has none.
+    expect(await r.settings("c1")).toBeNull();
+    await expect(r.resolve("c1")).rejects.toMatchObject({ code: "disabled" });
+    expect(await r.settings("c1")).toBeNull();
+    expect(warnings).toEqual([{ message: "no stored plugin settings for this company outside a request; its background AI work waits until a provider is set", meta: { companyId: "c1", error: expect.stringContaining('is not allowed to perform "config.get"') } }]);
+  });
+
+  it("reads a company with stored settings from a job, as the host allows", async () => {
+    const host = createHostScope();
+    host.store("c1", config);
+    const { r, warnings } = resolverOn(host);
+    expect((await r.resolve("c1")).apiKey).toBe("key-1");
+    expect(warnings).toEqual([]);
+  });
+
+  it("still fails on a settings read that fails for any other reason", async () => {
+    const r = new ProviderResolver({ getConfig: async () => { throw new Error("host went away"); }, resolveSecret: async () => "k" });
+    await expect(r.settings("c1")).rejects.toThrow("host went away");
   });
 });
 

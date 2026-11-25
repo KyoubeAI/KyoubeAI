@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import type { AiCellsView, AiColumnHooks, AiRowWrite, CellCounts, ReviewEntry } from "../data/ai-hooks.js";
@@ -88,6 +89,13 @@ type FillOutcome = { kind: "decided"; result: DecideResult } | { kind: "error" }
 export class AiColumnService {
   private readonly running = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
+  /**
+   * Runs a background fill in the context this service was built in. The plugin builds it in
+   * `setup`, which no host invocation encloses, so a fill an action starts runs as the host's
+   * proactive work (allowed for companies with stored plugin settings) instead of carrying the
+   * action's invocation past its end, which the host refuses for every company (src/host-scope.ts).
+   */
+  private readonly detached = AsyncLocalStorage.snapshot();
 
   constructor(private readonly deps: AiColumnServiceDeps) {}
 
@@ -235,7 +243,7 @@ export class AiColumnService {
       this.again.add(companyId);
       return;
     }
-    const run = (async () => {
+    const run = this.detached(async () => {
       try {
         do {
           this.again.delete(companyId);
@@ -245,7 +253,7 @@ export class AiColumnService {
         // In the same step as the last check of `again`, so no request can slip in between.
         this.running.delete(companyId);
       }
-    })();
+    });
     this.running.set(companyId, run);
   }
 
