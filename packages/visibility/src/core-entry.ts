@@ -98,6 +98,36 @@ function fuzzyOnly(item: SearchResult["results"][number], searchText: boolean): 
   return !(typeof score === "number" && Number.isFinite(score) && score >= LITERAL_TASK_SCORE_FLOOR);
 }
 
+/** How many of a restricted search's candidates go through the core's decision at once. */
+const DECISION_CONCURRENCY = 8;
+
+/** One question for the core's decision: an action on a task or project. */
+type Subject = { key: string; action: string; resource: Record<string, unknown> };
+
+/**
+ * Asks the core's decision about each subject, at most DECISION_CONCURRENCY at once, in order. A
+ * failure rejects, and no further decision starts after it.
+ */
+async function decideEach(subjects: Subject[], decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }>): Promise<Map<string, boolean>> {
+  const answers = new Map<string, boolean>();
+  let next = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < subjects.length) {
+      const subject = subjects[next]!;
+      next += 1;
+      try {
+        answers.set(subject.key, (await decide(subject.action, subject.resource))?.allowed === true);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DECISION_CONCURRENCY, subjects.length) }, worker));
+  return answers;
+}
+
 function pageNumber(value: unknown, min: number): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= min ? value : null;
 }
@@ -315,18 +345,19 @@ export function liveEventFilter(input: { companyId: string; userId: string; look
 /**
  * Search for a restricted person, answered from one consistent set of candidates. `fetchCandidates`
  * is the core's search for the same request from its first match, with a limit that keeps every
- * candidate (VISIBILITY_SEARCH_CANDIDATES in docker/core-patches/patches.mjs): the core reads each kind
- * of match to its own cap in that kind's own order and cuts nothing after merging them, so the set does
- * not depend on the page asked for. It is called once, and only for a request with a whole-number
- * offset and a positive limit. Every candidate goes through the core's own decision; the visible
- * ones, in the core's merged order, are the person's matches, leaving out tasks found only through the
- * core's typo-tolerant fallback (LITERAL_TASK_SCORE_FLOOR): the answer is matches
+ * candidate (VISIBILITY_SEARCH_CANDIDATES in docker/core-patches/patches.mjs): the core reads each
+ * kind of match to its own cap in that kind's own order and cuts nothing after merging them, so the
+ * set does not depend on the page asked for. It is called once, and only for a request with a
+ * whole-number offset and a positive limit. Tasks found only through the core's typo-tolerant
+ * fallback are left out (LITERAL_TASK_SCORE_FLOOR); every other candidate goes through the core's
+ * own decision, each distinct task or project once and at most DECISION_CONCURRENCY at a time. The
+ * visible ones, in the core's merged order, are the person's matches: the answer is matches
  * [offset, offset + limit) of them, `hasMore` says whether more than offset + limit are visible, and
  * counts and facets are recounted from the answer's own results. Of the core's answer only the
  * normalized query is used; the rest of the request is echoed from `request`. A visible match beyond
- * its kind's cap is not a candidate and is not found (SECURITY.md). A candidate answer that says there
- * is more was cut after the merge and is no longer one consistent set, so it finds nothing, as does any
- * failure.
+ * its kind's cap is not a candidate and is not found (SECURITY.md). A candidate answer that says
+ * there is more was cut after the merge and is no longer one consistent set, so it finds nothing, as
+ * does any failure.
  */
 export async function filterSearchResults(input: { companyId: string; request: SearchRequest; fetchCandidates: () => Promise<SearchResult>; decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }> }): Promise<SearchResult> {
   const { companyId, request, fetchCandidates, decide } = input;
@@ -338,35 +369,31 @@ export async function filterSearchResults(input: { companyId: string; request: S
     if (!Array.isArray(candidates?.results)) throw new Error("the core's search answered without results");
     if (candidates.hasMore !== false) throw new Error("the core's search cut its candidates after merging them");
     const searchText = candidates.normalizedQuery !== "";
-    const decisions = new Map<string, Promise<boolean>>();
-    const allowed = (action: string, id: unknown, resource: (id: string) => Record<string, unknown>): Promise<boolean> => {
-      if (!nonEmptyString(id)) return Promise.resolve(false);
-      const key = `${action}:${id}`;
-      let decision = decisions.get(key);
-      if (decision === undefined) {
-        decision = decide(action, resource(id)).then((answer) => answer?.allowed === true);
-        decisions.set(key, decision);
+    const issue = (issueId: unknown): Subject | false => (nonEmptyString(issueId) ? { key: `issue:read:${issueId}`, action: "issue:read", resource: { type: "issue", companyId, issueId } } : false);
+    // What decides each candidate: a question for the core's decision, true for an agent (every
+    // member sees agents), false for what is never shown (another kind, a task found only by the
+    // fallback, a row without an id). An artifact is decided through its task.
+    const subjects = candidates.results.map((item): Subject | boolean => {
+      switch (item?.type) {
+        case "issue":
+          return fuzzyOnly(item, searchText) ? false : issue(item.id);
+        case "project":
+          return nonEmptyString(item.id) ? { key: `project:read:${item.id}`, action: "project:read", resource: { type: "project", companyId, projectId: item.id } } : false;
+        case "artifact":
+          return issue(item.artifact?.issueId);
+        case "agent":
+          return true;
+        default:
+          return false;
       }
-      return decision;
-    };
-    const issue = (issueId: string) => ({ type: "issue", companyId, issueId });
-    const keep = await Promise.all(
-      candidates.results.map((item) => {
-        switch (item?.type) {
-          case "issue":
-            return fuzzyOnly(item, searchText) ? false : allowed("issue:read", item.id, issue);
-          case "project":
-            return allowed("project:read", item.id, (projectId) => ({ type: "project", companyId, projectId }));
-          case "artifact":
-            return allowed("issue:read", item.artifact?.issueId, issue);
-          case "agent":
-            return true;
-          default:
-            return false;
-        }
-      }),
-    );
-    const visible = candidates.results.filter((_, index) => keep[index] === true);
+    });
+    const distinct = new Map<string, Subject>();
+    for (const subject of subjects) if (typeof subject === "object" && !distinct.has(subject.key)) distinct.set(subject.key, subject);
+    const allowed = await decideEach([...distinct.values()], decide);
+    const visible = candidates.results.filter((_, index) => {
+      const subject = subjects[index]!;
+      return typeof subject === "boolean" ? subject : allowed.get(subject.key) === true;
+    });
     return searchAnswer(requestEcho(request, candidates), visible.slice(offset, offset + limit), visible.length > offset + limit);
   } catch (error) {
     reportFailure(error);

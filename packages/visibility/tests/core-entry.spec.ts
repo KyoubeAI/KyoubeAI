@@ -464,6 +464,47 @@ describe("filterSearchResults", () => {
     expect(filtered.query).toBe("q");
     expect(calls.filter((c) => c === "issue:read:r")).toHaveLength(1); // memoised across the task and its artifact
   });
+  it("decides at most eight candidates at a time, each distinct subject once, and answers as with no bound", async () => {
+    // 40 tasks, 20 projects and 30 artifacts on ten of the tasks: 60 distinct subjects, since an
+    // artifact is decided through its task.
+    const world = [
+      ...many("t", 40, (id, i) => task(id, 500 - i, i)),
+      ...many("p", 20, (id, i) => project(id, 400 - i, i)),
+      ...many("a", 30, (id, i) => artifact(id, `t${String(i % 10).padStart(3, "0")}`, 300 - i, i)),
+    ];
+    const visibleIds = world.filter((m, i) => m.type !== "artifact" && i % 3 !== 0).map((m) => m.id);
+    const seen = (m: Match) => (m.type === "artifact" ? visibleIds.includes(m.artifact!.issueId!) : visibleIds.includes(m.id));
+    const expected = world.filter(seen).sort(byRank).map((m) => m.id);
+    const asked: string[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const decide = async (action: string, resource: Record<string, unknown>) => {
+      const id = String(resource.issueId ?? resource.projectId);
+      asked.push(`${action}:${id}`);
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+      return { allowed: visibleIds.includes(id) };
+    };
+    const answer = await filterSearchResults({ companyId: C, request: request(0, 50), fetchCandidates: coreSearch(world).fetchCandidates, decide });
+    expect(most).toBe(8);
+    expect(asked).toHaveLength(60);
+    expect(new Set(asked).size).toBe(60);
+    expect(ids(answer)).toEqual(expected.slice(0, 50));
+    expect(answer.hasMore).toBe(expected.length > 50);
+    // A failing decision answers nothing, and no decision starts after it.
+    let calls = 0;
+    const failing = async (_action: string, resource: Record<string, unknown>) => {
+      calls += 1;
+      if (calls === 5) throw new Error("db down");
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return { allowed: visibleIds.includes(String(resource.issueId ?? resource.projectId)) };
+    };
+    expect(await filterSearchResults({ companyId: C, request: request(0, 50), fetchCandidates: coreSearch(world).fetchCandidates, decide: failing })).toMatchObject({ results: [], hasMore: false });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toBeLessThanOrEqual(5 + 8);
+  });
   it("answers from an allow-list: the request it was asked, and counts and facets from the answer's own results", async () => {
     const visible = task("r", 10, 0, { status: "todo", priority: "high", assigneeUserId: "ann", projectId: "p1" });
     const core = coreSearch([visible, ...many("x", 2, (id, i) => task(id, 5, i, { status: "done", projectId: "p-hidden" }))]);
