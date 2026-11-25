@@ -52,7 +52,7 @@ function CompanyData({ companyId, userId }: { companyId: string; userId: string 
         <div className="mb-2 flex items-center justify-between"><strong>Tables</strong>{canSchema && <CreateTableButton companyId={companyId} onCreated={(name) => { tables.refresh(); setSelected(name); notify(`Created ${name}`); }} />}</div>
         <ul className="space-y-1 text-sm">
           {(tables.data ?? []).map((item) => (
-            <li key={item.name}><button type="button" className={`w-full rounded px-2 py-1 text-left ${item.name === selected ? "bg-accent" : "hover:bg-accent/50"}`} onClick={() => { setSelected(item.name); setPhoneView("table"); }}>{item.displayName} <span className="text-foreground/50">({item.name})</span></button></li>
+            <li key={item.name}><button type="button" className={`w-full rounded px-2 py-1 text-left ${item.name === selected ? "bg-accent" : "hover:bg-accent/50"}`} onClick={() => { setSelected(item.name); setPhoneView("table"); }}>{item.displayName} <span className="text-foreground/55">({item.name})</span></button></li>
           ))}
           {tables.data && tables.data.length === 0 && <li className="text-foreground/60">No tables yet.{canSchema ? " Create one, or ask an agent to." : ""}</li>}
         </ul>
@@ -184,7 +184,7 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
       {editing && <RowForm key={String(editing.id)} fields={formFields} initial={editing} submitLabel="Save" onCancel={() => setEditing(null)} onSubmit={async (row) => { await update({ table: table.name, ids: [String(editing.id)], patch: row }); setEditing(null); props.notify("Row updated"); refresh(); }} />}
       <div className="overflow-x-auto rounded border">
         <table className="w-full text-sm">
-          <thead><tr className="bg-accent/40 text-left">{columns.map((column) => <th key={column.name} className="px-2 py-1 font-medium">{column.ai ? <AiColumnHeader field={column.ai} provider={ai.data?.provider ?? null} counts={ai.data?.counts[column.name] ?? null} canSchema={props.canSchema} onRefill={() => run(refill({ table: table.name, field: column.name }), `Refilling ${column.name}`)} /> : column.name}{props.canSchema && column.kind !== "system" && <button type="button" className="ml-1 text-foreground/40 hover:text-red-600" title="Remove field" onClick={() => run(removeField({ table: table.name, field: column.name }).then(props.onSchemaChange), `Removed ${column.name}`)}>×</button>}</th>)}{props.canWrite && <th />}</tr></thead>
+          <thead><tr className="bg-accent/40 text-left">{columns.map((column) => <th key={column.name} className="px-2 py-1 font-medium">{column.ai ? <AiColumnHeader field={column.ai} provider={ai.data?.provider ?? null} counts={ai.data?.counts[column.name] ?? null} canSchema={props.canSchema} onRefill={() => run(refill({ table: table.name, field: column.name }), `Refilling ${column.name}`)} /> : column.name}{props.canSchema && column.kind !== "system" && <button type="button" className="ml-1 text-muted-foreground/60 hover:text-destructive" title="Remove field" onClick={() => run(removeField({ table: table.name, field: column.name }).then(props.onSchemaChange), `Removed ${column.name}`)}>×</button>}</th>)}{props.canWrite && <th />}</tr></thead>
           <tbody>
             {(rows.data?.rows ?? []).map((row) => (
               <tr key={String(row.id)} className="border-t">
@@ -202,7 +202,7 @@ function TableView(props: { companyId: string; userId: string | null; table: UiT
                       }
                       return formatCell(column.kind, row[column.name]);
                     })()}
-                    {column.ai && props.canWrite && ai.data?.cells[column.name]?.[String(row.id)]?.status !== "review" && <button type="button" className="ml-1 text-foreground/40 underline" onClick={() => setChanging({ rowId: String(row.id), field: column.name, value: row[column.name] === null || row[column.name] === undefined ? "" : String(row[column.name]) })}>change</button>}
+                    {column.ai && props.canWrite && ai.data?.cells[column.name]?.[String(row.id)]?.status !== "review" && <button type="button" className="ml-1 text-muted-foreground/60 underline" onClick={() => setChanging({ rowId: String(row.id), field: column.name, value: row[column.name] === null || row[column.name] === undefined ? "" : String(row[column.name]) })}>change</button>}
                   </td>
                 ))}
                 {props.canWrite && <td className="whitespace-nowrap px-2 py-1"><button type="button" className="underline" onClick={() => setEditing(row)}>edit</button> <button type="button" className="underline" onClick={() => run(remove({ table: table.name, ids: [String(row.id)] }), "Row deleted")}>delete</button></td>}

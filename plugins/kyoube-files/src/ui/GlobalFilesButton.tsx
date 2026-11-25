@@ -99,7 +99,9 @@ export function TaskFilesPanel(props: { projectId: string; projectName: string |
   return (
     <aside
       aria-label="Project files"
-      className="fixed bottom-0 right-0 top-12 z-40 flex w-[min(34rem,100vw)] flex-col border-l border-border bg-background shadow-2xl"
+      className="fixed bottom-0 right-0 z-40 flex flex-col border-l border-border bg-background shadow-2xl"
+      // Inline: the core's stylesheet has no `top-12` or `w-[min(34rem,100vw)]` rule.
+      style={{ top: "3rem", width: "min(34rem, 100vw)" }}
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <FolderIcon />

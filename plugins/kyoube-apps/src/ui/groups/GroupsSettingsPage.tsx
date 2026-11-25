@@ -34,7 +34,7 @@ function minutesAgo(iso: string): number {
 function CheckList(props: { title: string; items: Array<{ id: string; label: string }>; selected: string[]; onChange: (next: string[]) => void }) {
   const toggle = (id: string) => props.onChange(props.selected.includes(id) ? props.selected.filter((x) => x !== id) : [...props.selected, id]);
   return (
-    <fieldset className="flex min-w-[12rem] flex-1 flex-col gap-1 rounded border p-2">
+    <fieldset className="flex min-w-48 flex-1 flex-col gap-1 rounded border p-2">
       <legend className="px-1 font-medium">{props.title}</legend>
       {props.items.map((item) => (
         <label key={item.id} className="flex items-center gap-2"><input type="checkbox" checked={props.selected.includes(item.id)} onChange={() => toggle(item.id)} /> <span className="min-w-0 break-all" data-kyoube-break="">{item.label}</span></label>

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { licenseStatus } from "@kyoube/license";
-import { chipLabel, LicenceChip } from "../src/ui/LicenceChip.js";
+import { CHIP_CLASS, CHIP_CSS, chipLabel, LicenceChip } from "../src/ui/LicenceChip.js";
 import { LicencePanel } from "../src/ui/LicencePanel.js";
 import { errorText } from "../src/ui/error-text.js";
 import type { LicenceView } from "../src/shared.js";
@@ -61,6 +61,9 @@ describe("chipLabel", () => {
 });
 
 describe("LicenceChip", () => {
+  it("carries its own hover colour (amber at 20%), which the core's 2026.1117.0 stylesheet lacks", () => {
+    expect(CHIP_CSS).toBe(`.${CHIP_CLASS}:hover { background-color: color-mix(in oklab, var(--color-amber-500) 20%, transparent); }`);
+  });
   it("renders nothing before the worker answers", () => {
     installBridge();
     expect(renderToStaticMarkup(createElement(LicenceChip, {}))).toBe("");

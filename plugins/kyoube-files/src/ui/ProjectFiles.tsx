@@ -17,6 +17,15 @@ export const POLL_MS = 5_000;
  * content ends is unusable for anything longer than a paragraph.
  */
 export const VIEWER_HEIGHT = "calc(100vh - 14rem)";
+/** What a page or image preview sits on: white, as a page designed for a browser expects, whatever the theme. (Inline: the core's stylesheet has no `bg-white` rule.) */
+export const PREVIEW_BACKGROUND = "#fff";
+/**
+ * The file list's width beside the viewer on a wide screen (24rem, from 1024px,
+ * the core's `lg` breakpoint). Plugin CSS because the core's stylesheet has no
+ * `lg:w-96` rule, and a class it does not compile does nothing.
+ */
+export const WIDE_LIST_CLASS = "kyoube-files-wide-list";
+export const WIDE_LIST_CSS = `@media (min-width: 1024px) { .${WIDE_LIST_CLASS} { width: 24rem; } }`;
 
 export interface Entry {
   name: string;
@@ -188,12 +197,13 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
   const wide = layout === "wide";
   return (
     <div className={`flex min-h-0 flex-1 flex-col gap-3 ${wide ? "lg:flex-row" : ""}`}>
-      <section className={`flex min-w-0 flex-col gap-2 ${wide ? "lg:w-96 lg:shrink-0" : ""}`}>
+      <section className={`flex min-w-0 flex-col gap-2 ${wide ? `${WIDE_LIST_CLASS} lg:shrink-0` : ""}`}>
+        {wide && <style>{WIDE_LIST_CSS}</style>}
         <nav className="flex flex-wrap items-center gap-1 text-sm" aria-label="Folder path">
           <button type="button" className="rounded px-1 hover:bg-accent/50" onClick={() => setDir("")}>{workspace.name}</button>
           {crumbs.map((crumb) => (
             <span key={crumb.path} className="flex items-center gap-1">
-              <span className="text-foreground/40">/</span>
+              <span className="text-muted-foreground/60">/</span>
               <button type="button" className="rounded px-1 hover:bg-accent/50" onClick={() => setDir(crumb.path)}>{crumb.name}</button>
             </span>
           ))}
@@ -251,12 +261,12 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
                     <span aria-hidden="true" className="w-4 text-center text-foreground/60">{entry.kind === "dir" ? "▸" : entry.kind === "symlink" ? "↪" : "▫"}</span>
                     <span className={`truncate ${entry.kind === "dir" ? "font-medium" : ""}`}>{entry.name}{entry.kind === "dir" ? "/" : ""}</span>
                   </button>
-                  <span className="hidden w-16 shrink-0 text-right text-xs text-foreground/50 sm:inline">{entry.kind === "file" ? formatBytes(entry.size) : ""}</span>
-                  <span className="hidden w-20 shrink-0 text-right text-xs text-foreground/50 md:inline" title={new Date(entry.mtimeMs).toLocaleString()}>{formatWhen(entry.mtimeMs)}</span>
+                  <span className="hidden w-16 shrink-0 text-right text-xs text-foreground/55 sm:inline">{entry.kind === "file" ? formatBytes(entry.size) : ""}</span>
+                  <span className="hidden w-20 shrink-0 text-right text-xs text-foreground/55 md:inline" title={new Date(entry.mtimeMs).toLocaleString()}>{formatWhen(entry.mtimeMs)}</span>
                   {access.canWrite && confirmDelete !== entry.path && (
                     <span className="flex shrink-0 gap-1 opacity-50 group-hover:opacity-100 focus-within:opacity-100">
                       <button type="button" className="rounded px-1 text-xs hover:bg-accent" title="Rename" aria-label={`Rename ${entry.name}`} onClick={() => { setRenaming(entry.path); setCreating(null); }}>✎</button>
-                      <button type="button" className="rounded px-1 text-xs hover:bg-accent hover:text-red-600" title="Delete" aria-label={`Delete ${entry.name}`} onClick={() => setConfirmDelete(entry.path)}>×</button>
+                      <button type="button" className="rounded px-1 text-xs hover:bg-accent hover:text-destructive" title="Delete" aria-label={`Delete ${entry.name}`} onClick={() => setConfirmDelete(entry.path)}>×</button>
                     </span>
                   )}
                   {confirmDelete === entry.path && (
@@ -442,7 +452,7 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="min-w-0 truncate font-mono text-sm font-semibold" title={path}>{path}</h3>
-        <span className="text-xs text-foreground/50">{formatBytes(file.size)} · {formatWhen(file.mtimeMs)}</span>
+        <span className="text-xs text-foreground/55">{formatBytes(file.size)} · {formatWhen(file.mtimeMs)}</span>
         <span className="flex-1" />
         {file.encoding === "utf8" && (isMarkdown(name) || html || svg) && <button type="button" className={button} onClick={() => setPreview((value) => !value)}>{preview ? (access.canWrite ? "Edit source" : "View source") : "Preview"}</button>}
         {editable && <button type="button" className={button} disabled={!dirty || saving} onClick={() => void save("check")}>{saving ? "Saving…" : "Save"}</button>}
@@ -465,7 +475,7 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
       )}
       {!conflict && !deletedOnDisk && changedOnDisk && <div className="rounded border border-amber-500/60 bg-amber-500/10 p-2 text-sm">This file changed on disk while you were editing. Saving will ask before overwriting.</div>}
       {file.encoding === "utf8" && preview && html && <HtmlPreview key={path} html={draft} path={path} scope={scope} />}
-      {file.encoding === "utf8" && preview && svg && <img src={`data:image/svg+xml;base64,${bytesToBase64(new TextEncoder().encode(draft))}`} alt={name} className="max-w-full rounded border bg-white" style={{ maxHeight: VIEWER_HEIGHT }} />}
+      {file.encoding === "utf8" && preview && svg && <img src={`data:image/svg+xml;base64,${bytesToBase64(new TextEncoder().encode(draft))}`} alt={name} className="max-w-full rounded border" style={{ maxHeight: VIEWER_HEIGHT, background: PREVIEW_BACKGROUND }} />}
       {file.encoding === "utf8" && preview && !html && !svg && <div className="overflow-auto rounded border p-4" style={{ minHeight: VIEWER_HEIGHT }}><MarkdownBlock content={draft} /></div>}
       {file.encoding === "utf8" && !preview && (
         <textarea className="w-full resize-y rounded border bg-background p-2 font-mono text-sm" style={{ minHeight: VIEWER_HEIGHT }} spellCheck={false} readOnly={!access.canWrite} value={draft} onChange={(event) => setDraft(event.target.value)} aria-label={`Contents of ${name}`} />
@@ -540,10 +550,10 @@ function HtmlPreview(props: { html: string; path: string; scope: { projectId: st
         sandbox="allow-scripts allow-forms allow-modals"
         referrerPolicy="no-referrer"
         srcDoc={doc}
-        className="w-full rounded border bg-white"
-        style={{ height: VIEWER_HEIGHT }}
+        className="w-full rounded border"
+        style={{ height: VIEWER_HEIGHT, background: PREVIEW_BACKGROUND }}
       />
-      <p className="text-xs text-foreground/50">
+      <p className="text-xs text-foreground/55">
         {notice ? `${notice} ` : ""}Sandboxed preview: the page's own styles, scripts and images from this folder are shown; it cannot reach the network.
       </p>
     </div>

@@ -15,6 +15,13 @@ export function chipLabel(view: LicenceView): string | null {
 }
 
 /**
+ * The chip's hover colour: amber at 20%. The core's 2026.1117.0 stylesheet has
+ * no `hover:bg-amber-500/20` rule (2026.1023.0 had), so the plugin carries it.
+ */
+export const CHIP_CLASS = "kyoube-licence-chip";
+export const CHIP_CSS = `.${CHIP_CLASS}:hover { background-color: color-mix(in oklab, var(--color-amber-500) 20%, transparent); }`;
+
+/**
  * A small link at the end of the breadcrumb bar, shown only to instance admins
  * and only when the licence needs attention. Everyone else, and an admin with
  * nothing to fix, sees nothing.
@@ -36,8 +43,9 @@ export function LicenceChip(_props: { context?: PluginHostContext }) {
     <a
       {...navigation.linkProps(PLUGINS_SETTINGS_PATH)}
       title="Open Settings → Plugins → KyoubeAI Licence"
-      className="inline-flex h-8 items-center rounded-md border border-amber-500/50 bg-amber-500/10 px-2 text-xs font-medium text-foreground hover:bg-amber-500/20"
+      className={`${CHIP_CLASS} inline-flex h-8 items-center rounded-md border border-amber-500/50 bg-amber-500/10 px-2 text-xs font-medium text-foreground`}
     >
+      <style>{CHIP_CSS}</style>
       {label}
     </a>
   );

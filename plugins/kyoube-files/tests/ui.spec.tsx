@@ -79,6 +79,12 @@ describe("GlobalFilesButton", () => {
     expect(html).toContain('aria-label="Close project files"');
     expect(html).toContain("Loading");
   });
+  it("places itself with inline styles: the core's stylesheet has no top-12 or w-[min(34rem,100vw)] rule", () => {
+    installBridge();
+    const html = renderToStaticMarkup(createElement(TaskFilesPanel, { projectId: "p1", projectName: null, onClose: () => {} }));
+    expect(html).toContain("top:3rem;width:min(34rem, 100vw)");
+    expect(html).not.toMatch(/\btop-12\b|w-\[min/);
+  });
 });
 
 describe("format helpers", () => {
