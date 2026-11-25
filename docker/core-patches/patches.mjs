@@ -92,7 +92,7 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * tool-content capture flags, which operators may change by default (canManageAiConnections:
  * connections:configure, tools:manage_connections), refused to a restricted person; the GET there
  * returns the configuration only and stays open. And GET /companies/:id/attention/history
- * (routes/attention.js:36, services/decision-history.js), the Inbox's searchable history of resolved
+ * (routes/attention.js:37, services/decision-history.js), the Inbox's searchable history of resolved
  * decisions and interactions with their tasks' identifiers, titles and projects, which checks only
  * membership and filters with the core's own private-task SQL: its search, outcome, agent, project
  * and date filters and its keyset pages run in SQL over every task, so it is refused to a restricted

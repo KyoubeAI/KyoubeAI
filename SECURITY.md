@@ -388,10 +388,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     from (the decision's `issue:read`, each task asked once). For an agent's decision that is its
     origin task and every task its options would act on, which the Inbox item does not carry: the
     module reads them from `decision_target_issues` in one query, and a decision aimed at a task the
-    person may not read is left out, as the core's own decision history leaves it out. It leaves out every item that names no
-    task (approvals, join requests, budget and agent-error alerts, and a decision or failed run with
-    no task); no such item can be addressed to one person, and every item that is (a question, a
-    recovery action, a blocked task's request) names its task. It also leaves out a review the core
+    person may not read is left out, as the core's own decision history leaves it out. It leaves out
+    every approval, which may name a task but is refused to a restricted person everywhere (below),
+    and every item that names no task (join requests, budget and agent-error alerts, and a decision
+    or failed run with no task); no such item can be addressed to one person, and every item that is
+    (a question, a recovery action, a blocked task's request) names its task. It also leaves out a review the core
     marks stalled and a blocker that holds up other tasks ("blocks N tasks"), because the core works
     both out over every task, hidden ones included, and it takes the blocker off a blocked task's
     request to unblock it, because the core picks that blocker from all of them. Totals, the count of
@@ -624,9 +625,9 @@ What is not covered:
   entirely behind the company-scope guard, so a restricted person cannot see or decide any approval,
   including one on their own task. The Inbox leaves them out too.
 - **Residual: a restricted person's Inbox is built only from the items whose tasks they may see.**
-  They do not get the items that name no task and are addressed to nobody in particular (approvals,
-  join requests, budget and agent-error alerts, decisions and failed runs of no task), a review the
-  core marks stalled, a blocker holding up other tasks, the blocker named on a blocked task's request
+  They do not get approvals, which may name a task but are refused to them everywhere (above), the
+  items that name no task and are addressed to nobody in particular (join requests, budget and
+  agent-error alerts, decisions and failed runs of no task), a review the core marks stalled, a blocker holding up other tasks, the blocker named on a blocked task's request
   to unblock it, or the Inbox history page. The core reads their whole feed for every Inbox request,
   every open decision included (a page of anyone else's feed reads the latest 500), so how long the
   Inbox takes to load grows with the hidden items too.

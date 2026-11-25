@@ -158,10 +158,10 @@ a visible match out of reach, and when past 101 work products that match is a wo
 can then show up as an attachment instead. Lists and links still reach what search does not find.
 The Inbox is built from the items whose tasks the person may see (for an agent's decision, the task it
 came from and every task it would act on): its list, counts, badge and pages come from those items
-alone, and they do not get the items that name no task and are addressed to
-nobody in particular (approvals, join requests, budget and agent-error alerts), a review the core
-marks stalled, a blocker holding up other tasks, the blocker named on a blocked task's request, or
-the Inbox history page.
+alone. A restricted person does not get approvals there, which may name a task but are refused to
+them everywhere (below), nor the items that name no task and are addressed to nobody in particular
+(join requests, budget and agent-error alerts), a review the core marks stalled, a blocker holding up
+other tasks, the blocker named on a blocked task's request, or the Inbox history page.
 Live updates carry only a type and ids for a restricted person (and a run's status or an activity's
 action name), enough for the screen to know what to refresh. Anything addressed by one task or
 project follows it too: opening, changing or deleting a hidden task or project, or its documents,
@@ -311,9 +311,9 @@ know about:
   `suggest_tasks` card they wrote on their own task that names it, and can move a task they see there.
   They cannot read it afterwards.
 - Approvals, and the pages listed under "What refuses", are not cut down; they refuse.
-- The Inbox leaves out what does not name a task the person may see: approvals, join requests,
-  budget and agent-error alerts, decisions and failed runs of no task, stalled reviews and blockers
-  holding up other tasks. Its history page refuses. It reads the person's whole feed each time, so
+- The Inbox leaves out approvals, which are refused to a restricted person everywhere, and what does
+  not name a task the person may see: join requests, budget and agent-error alerts, decisions and
+  failed runs of no task, stalled reviews and blockers holding up other tasks. Its history page refuses. It reads the person's whole feed each time, so
   how long it takes to load grows with hidden items too.
 - Disabling the `kyoube.apps` plugin leaves the last written policy in force. To lift need-to-know
   without it, delete `/kyoubeai/kyoube/visibility/index.json`, then restart or wait two seconds.
