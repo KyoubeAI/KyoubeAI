@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { coreLookups, decideBoard, routeGate, _internals } from "../dist/decide.mjs";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
-import { routeGate as bareRouteGate, GATE_NOT_FOUND, GATE_REFUSED, ROW_COMPANY, toCanonicalUuid } from "../src/route-gate.js";
+import { routeGate as bareRouteGate, GATE_NOT_FOUND, GATE_REFUSED, ROW_COMPANY, ROW_TASK, toCanonicalUuid } from "../src/route-gate.js";
 
 const C = "11111111-1111-4111-8111-111111111111";
 const D = "22222222-2222-4222-8222-222222222222";
@@ -538,6 +538,11 @@ describe("routeGate on the company-wide reads", () => {
       // the Costs pages ask company_scope:read; refused, with repairs, retries, imports and adjustments
       // (company_write).
       "/companies/:kyoubeCompanyId/accounting",
+      // Core 2026.1117.0 (routes/company-skills.js:633-653): a skill's test runs, each with its input and
+      // output snapshots and its harness task's description, and one run with its harness task's
+      // documents, attachments and work products, membership only; refused (a run's writes are judged
+      // by its harness task, skill_test_run).
+      "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -610,12 +615,12 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "status_card", "tool_connection", "tool_run"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "skill_test_run"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "skill_test_run", "status_card", "tool_connection", "tool_run"]);
     expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets serves the Inbox filter (attention.ts), not the gate.
-    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "runTasks", "toolConnectionCompanies"]);
+    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "rowTask", "runTasks", "toolConnectionCompanies"]);
     // The paths the removed entries named are mounted by nothing.
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /pipeline|case-events/.test(at))).toEqual([]);
   });
@@ -650,6 +655,9 @@ describe("routeGate on the company-wide reads", () => {
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/skills"))).toEqual([
       ["company_write", "/companies/:kyoubeCompanyId/skills/browse-project"],
       ["company_write", "/companies/:kyoubeCompanyId/skills/scan-projects"],
+      // A skill's test runs (below).
+      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
+      ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
     ]);
   });
 
@@ -950,7 +958,7 @@ describe("routeGate on the company-wide reads", () => {
     expect(ROUTE_GATE_FALLBACK).toEqual(gateAnswers);
     expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))].sort()).toEqual(Object.keys(gateAnswers).sort());
     for (const spec of KINDS) expect(GATE_REFUSED[spec.kind as keyof typeof GATE_REFUSED], spec.kind).toEqual({ error: spec.refused });
-    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" } });
+    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, skill_test_run: { error: "Test run not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" } });
   });
 });
 
@@ -1481,6 +1489,83 @@ describe("routeGate on a feedback trace", () => {
   });
 });
 
+describe("routeGate on a skill test run", () => {
+  // Core 2026.1117.0, routes/company-skills.js:642-653, 761, 804: GET /companies/:companyId/skills/
+  // :skillId/test-runs/:runId (membership only: the run with its harness task's identifier, title,
+  // documents, interactions, attachments and work products, services/company-skills.js:6012), and
+  // POST …/:runId/cancel and DELETE …/:runId, which cancel or hide the harness task; each answers 404
+  // "Test run not found" for a run it does not find. The harness task is created private in a project
+  // the starter can read (:665-681).
+  const RUN = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
+  const NOT_FOUND = [{ status: 404, body: { error: "Test run not found" } }];
+  const VISIBLE = "7777aaaa-7777-4777-8777-77777777aaaa";
+  const tasks = [issue(VISIBLE), issue(T_UUID)];
+  function runGate(runs: Record<string, { companyId: string; issueId: string | null }>, answer: (input: { action: string; resource: Record<string, unknown> }) => unknown, extra: Record<string, unknown> = {}) {
+    const asked: Array<[string, unknown]> = [];
+    const looked: Array<[string, string]> = [];
+    const gate = routeGate({
+      decide: async (input) => { asked.push([input.action, input.resource.issueId ?? input.resource.companyId]); return answer(input) as never; },
+      findIssues: async (ref) => tasks.filter(({ id }) => id === ref),
+      findProjects: async () => [],
+      rowTask: async (kind: string, id: string) => { looked.push([kind, id]); return runs[id] ?? null; },
+      ...extra,
+    });
+    const send = async (ref: string, req: Record<string, unknown> = {}) => {
+      const { res, next, sent } = exchange();
+      await gate("skill_test_run" as never, { actor: person, method: "GET", params: { kyoubeCompanyId: C, kyoubeSkillRef: "s1", kyoubeRef: ref }, ...req } as never, res, next);
+      return [sent, next.mock.calls.length];
+    };
+    return { send, asked, looked };
+  }
+  const hidingTask = (hidden: string[]) => ({ action, resource }: { action: string; resource: Record<string, unknown> }) =>
+    (action === "issue:read" && hidden.includes(resource.issueId as string)) || (action === "company_scope:read" && hidden.includes("company"))
+      ? { allowed: false, reason: "deny_kyoube_visibility", explanation: "no" }
+      : { allowed: true, reason: "allow_company_member" };
+
+  it("is mounted on one run of a skill, and the skill's run list is refused as a company-wide read", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/test-runs"))).toEqual([
+      // The run's gate first, so a hidden run answers the core's own not-found wherever the list's
+      // prefix gate would answer too (as while the module cannot load).
+      ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
+      ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
+    ]);
+  });
+
+  it("refuses a restricted person a run whose harness task is hidden, on every method, with the core's own not-found", async () => {
+    const made = runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
+    for (const method of ["GET", "POST", "DELETE"]) {
+      for (const spelling of [RUN, ...respell(RUN)]) expect(await made.send(spelling, { method }), `${method} ${spelling}`).toEqual([NOT_FOUND, 0]);
+    }
+    expect(made.asked[0]).toEqual(["issue:read", T_UUID]);
+    // One lookup of the canonical id each time.
+    expect(new Set(made.looked.map((entry) => entry.join(" ")))).toEqual(new Set([`skill_test_run ${RUN}`]));
+  });
+
+  it("passes a run of a task the person may see, an unknown run, a run of another company, a ref that is no UUID, an agent and an unrestricted person", async () => {
+    expect(await runGate({ [RUN]: { companyId: C, issueId: VISIBLE } }, hidingTask([T_UUID])).send(RUN)).toEqual([[], 1]);
+    expect(await runGate({}, hidingTask([T_UUID])).send(RUN)).toEqual([[], 1]);
+    expect(await runGate({ [RUN]: { companyId: D, issueId: T_UUID } }, hidingTask([T_UUID])).send(RUN)).toEqual([[], 1]);
+    const notUuid = runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
+    expect(await notUuid.send("run-1")).toEqual([[], 1]);
+    expect(notUuid.looked).toEqual([]);
+    const byAgent = runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
+    expect(await byAgent.send(RUN, { actor: { type: "agent", agentId: "a1" } })).toEqual([[], 1]);
+    expect(byAgent.looked).toEqual([]);
+    expect(await runGate({ [RUN]: { companyId: C, issueId: T_UUID } }, hidingTask([])).send(RUN)).toEqual([[], 1]);
+  });
+
+  it("judges a run whose harness task is gone by company scope, and answers 503 when the lookup fails where need-to-know may be on", async () => {
+    const gone = runGate({ [RUN]: { companyId: C, issueId: "bbbb2222-bbbb-4222-8222-bbbbbbbb2222" } }, hidingTask(["company"]));
+    expect(await gone.send(RUN)).toEqual([NOT_FOUND, 0]);
+    expect(gone.asked).toEqual([["company_scope:read", C]]);
+    const failing = runGate({}, hidingTask([]), { rowTask: async () => { throw new Error("db down"); }, needToKnow: async () => true, report: () => {} });
+    expect(await failing.send(RUN)).toEqual([[UNAVAILABLE], 0]);
+    const off = runGate({}, hidingTask([]), { rowTask: async () => { throw new Error("db down"); }, needToKnow: async () => false, report: () => {} });
+    expect(await off.send(RUN)).toEqual([[], 1]);
+  });
+});
+
 describe("routeGate on a company-wide read under one task's path (issue_company)", () => {
   // Core 2026.1117.0, routes/issues.js:13095-13116: GET /issues/:id/decision-receipts, the resolved
   // decisions whose origin is a task of the person's own conversation, selected by the core's SQL only
@@ -1546,6 +1631,26 @@ describe("coreLookups", () => {
     expect(queries).toEqual([]);
     expect(await coreLookups({ db: fakeDb([]).db, tables: traceTables, ops }).findFeedbackTrace(TRACE)).toBeNull();
     await expect(coreLookups({ db, tables, ops }).findFeedbackTrace(TRACE)).rejects.toThrow();
+  });
+
+  it("reads a row kind's company and task with one read by the table's primary key, in the canonical spelling, and nothing for a ref that is no UUID", async () => {
+    const ROW = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
+    expect(ROW_TASK).toEqual({ skill_test_run: { table: "companySkillTestRuns", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" } });
+    for (const [kind, spec] of Object.entries(ROW_TASK)) {
+      const rowTables = { ...tables, [spec.table]: { [spec.idColumn]: "row.id", [spec.companyColumn]: "row.companyId", [spec.issueColumn]: "row.issueId" } };
+      const { db, queries } = fakeDb([{ companyId: C, issueId: T_UUID }]);
+      for (const spelling of [ROW, ...respell(ROW)]) {
+        queries.length = 0;
+        expect(await coreLookups({ db, tables: rowTables, ops }).rowTask(kind as never, spelling), spelling).toEqual({ companyId: C, issueId: T_UUID });
+        expect(queries).toEqual([{ columns: ["companyId", "issueId"], table: rowTables[spec.table], where: { eq: ["row.id", ROW] } }]);
+      }
+      queries.length = 0;
+      expect(await coreLookups({ db, tables: rowTables, ops }).rowTask(kind as never, "run-1")).toBeNull();
+      expect(queries).toEqual([]);
+      expect(await coreLookups({ db: fakeDb([]).db, tables: rowTables, ops }).rowTask(kind as never, ROW)).toBeNull();
+      await expect(coreLookups({ db, tables, ops }).rowTask(kind as never, ROW)).rejects.toThrow();
+    }
+    await expect(coreLookups({ db: fakeDb([]).db, tables, ops }).rowTask("toString" as never, ROW)).rejects.toThrow();
   });
 
   it("finds a decision by the canonical spelling of its id, with its company, its origin task, its rule key and every target row", async () => {

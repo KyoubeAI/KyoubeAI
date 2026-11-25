@@ -165,7 +165,14 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * justification, origin task and run, membership only, and approving or rejecting one). Accounting
  * (`company`, `company_write` at /companies/:companyId/accounting, routes/costs.js:380-415: integrity,
  * invoices and cost adjustments with run, agent and cost-event ids, for any member, where the Costs
- * pages ask company scope, and their repairs, retries, imports and adjustments).
+ * pages ask company scope, and their repairs, retries, imports and adjustments). The row-task kinds
+ * (packages/visibility ROW_TASK: the row's company and task by its primary key, the task decided as
+ * `issue` decides it, every method): one skill test run (`skill_test_run` at
+ * /companies/:companyId/skills/:skillId/test-runs/:runId, routes/company-skills.js:642-653, 761, 804:
+ * the run with its private harness task's documents, attachments and work products, for any member,
+ * and cancelling or deleting it), answered the core's own "Test run not found"; mounted before the
+ * skill's run list (`company` at …/test-runs: each run's input and output snapshots and harness task
+ * description, membership only), so a hidden run answers its not-found first.
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -219,6 +226,8 @@ export const ROUTE_GATE_PATHS = [
   ["company_write", "/companies/:kyoubeCompanyId/secret-proposals"],
   ["company", "/companies/:kyoubeCompanyId/accounting"],
   ["company_write", "/companies/:kyoubeCompanyId/accounting"],
+  ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
+  ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
 ];
 
 /**
@@ -247,6 +256,7 @@ export const ROUTE_GATE_FALLBACK = {
   status_card: { status: 403, error: "Status cards are outside this actor's authorization boundary" },
   agent_runtime: { status: 403, error: "Agent runtime state is outside this actor's authorization boundary" },
   run_request: { status: 404, error: "Heartbeat run not found" },
+  skill_test_run: { status: 404, error: "Test run not found" },
 };
 
 /**
@@ -925,7 +935,8 @@ export const PATCHES = [
     // tool_access.ts, heartbeat_runs.ts, cases.ts, chat_channels.ts, decisions.ts and
     // feedback_exports.ts in 2026.1117.0; and the row kinds' tables, ROW_COMPANY in
     // packages/visibility: approvals, routines, routineTriggers, statusCards and agents, approvals.ts,
-    // routines.ts, status_cards.ts and agents.ts). Only a
+    // routines.ts, status_cards.ts and agents.ts; and ROW_TASK's, companySkillTestRuns,
+    // company_skills.ts). Only a
     // board actor is gated; agents keep the core's own checks (SECURITY.md, Groups, "Visibility",
     // says what that leaves). The gate (packages/visibility, route-gate.ts) answers a visibility
     // denial with 404 for a task, a project or a run and 403 for a company-wide read, and 503 when
@@ -938,7 +949,7 @@ export const PATCHES = [
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
       `const kyoubeFallback = ${JSON.stringify(ROUTE_GATE_FALLBACK).replaceAll(",", ", ")}; ` +
       'const kyoubeLoadGate = () => (kyoubeGate ??= Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("./services/authorization.js"), import("./services/projects.js"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
+      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents, companySkillTestRuns: kyoubeSchema.companySkillTestRuns }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
       '(error) => { kyoubeGate = null; const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityGateLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityGateLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } return null; })); ' +
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +

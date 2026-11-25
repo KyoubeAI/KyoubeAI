@@ -78,6 +78,25 @@ export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: stri
 const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY));
 
 /**
+ * The kinds that judge a row by the task it was made for, as a feedback trace is judged: one generic
+ * lookup (`rowTask`) reads the row's company and task by the path's id, in the table ROW_TASK gives,
+ * and the gate decides the task as the issue kind does (company scope when the task is gone), on every
+ * method, answering a refusal with the route's own not-found (GATE_NOT_FOUND).
+ */
+export type RowTaskKind = "skill_test_run";
+
+/**
+ * Where `rowTask` reads each kind's row, by its primary key, as core 2026.1117.0's
+ * packages/db/src/schema has it:
+ * - `skill_test_run`: company_skill_test_runs.id (uuid, primary key), .company_id and .issue_id, the
+ *   run's harness task (company_skills.ts:298-306, NOT NULL), as the core reads one
+ *   (services/company-skills.js getTestRunDetail, :6012, also by company and skill).
+ */
+export const ROW_TASK: Record<RowTaskKind, { table: string; idColumn: string; companyColumn: string; issueColumn: string }> = {
+  skill_test_run: { table: "companySkillTestRuns", idColumn: "id", companyColumn: "companyId", issueColumn: "issueId" },
+};
+
+/**
  * `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks.
  * `decision`: every request under /decisions/:id (routes/decisions.js: GET, and POST /decide, /dismiss
  * and /cancel), judged by the decision's tasks, its origin and every target, on every method; an
@@ -89,7 +108,7 @@ const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY))
  * `feedback_trace`: every request under /feedback-traces/:id (routes/issues.js:14153 and :14170, the
  * trace and its bundle, membership only), judged by the trace's task.
  */
-export type GateKind = "issue" | "project" | "tool_run" | "run_request" | "decision" | "decision_source" | "feedback_trace" | CompanyWideKind;
+export type GateKind = "issue" | "project" | "tool_run" | "run_request" | "decision" | "decision_source" | "feedback_trace" | RowTaskKind | CompanyWideKind;
 
 /** The columns the core's own issue:read decision is built from (routes/issues.js decideIssueAccess). */
 export interface GateIssue {
@@ -151,6 +170,8 @@ export interface RouteGateDeps {
   findFeedbackTrace?(traceId: string): Promise<GateFeedbackTrace | null>;
   /** The company of the row a canonical id names in the kind's table (ROW_COMPANY), if any. Without it the lookup fails. */
   rowCompanies?(kind: RowCompanyKind, id: string): Promise<string[]>;
+  /** The company and task of the row a canonical id names in the kind's table (ROW_TASK), if any. Without it the lookup fails. */
+  rowTask?(kind: RowTaskKind, id: string): Promise<{ companyId: string; issueId: string | null } | null>;
   /**
    * Asked only after a failed lookup or decision: false when need-to-know is off for the company
    * (null: for every company on the instance), so the request may go on. Without it, or when it
@@ -190,6 +211,8 @@ export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error:
   tool_run: { error: "Run not found" },
   // The core's own answer for a run it does not find there (routes/agents.js:6164).
   run_request: { error: "Heartbeat run not found" },
+  // The core's own answer for a skill test run it does not find (routes/company-skills.js:648).
+  skill_test_run: { error: "Test run not found" },
   decision: { error: "Decision not found" },
   decision_source: { error: "Attention source not found" },
   feedback_trace: { error: "Feedback trace not found" },
@@ -397,6 +420,16 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       if (found === null) return [];
       return tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
     }
+    case "skill_test_run": {
+      // The run's harness task, decided as the issue kind decides it; the core reads the run in the
+      // path's company only, so one of another company, or unknown, goes on to its own 404.
+      const id = toCanonicalUuid(ref);
+      const companyId = toCanonicalUuid(text(req.params?.kyoubeCompanyId) ?? "");
+      if (id === null || companyId === null) return [];
+      const found = await required(deps.rowTask, "row task lookup")("skill_test_run", id);
+      if (found === null || String(found.companyId).toLowerCase() !== companyId) return [];
+      return tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
+    }
     case "issue_company": {
       // The company of every task the ref names, each asked company scope; an unknown ref passes on.
       const companies = new Set((await deps.findIssues(ref)).map((task) => String(task.companyId).toLowerCase()));
@@ -560,7 +593,7 @@ export function coreLookups({
   tables,
   ops: { eq, and, inArray },
   resolveProjectReference,
-}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies" | "findDecision" | "findFeedbackTrace" | "rowCompanies">> & {
+}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies" | "findDecision" | "findFeedbackTrace" | "rowCompanies" | "rowTask">> & {
   decisionTargets(decisionIds: string[]): Promise<Array<{ decisionId: string; issueId: string; companyId: string }>>;
 } {
   const { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions, decisionTargetIssues, feedbackExports } = tables;
@@ -660,6 +693,16 @@ export function coreLookups({
       if (canonical === null) return [];
       const rows: Array<{ companyId: string }> = await db.select({ companyId: table[spec.companyColumn] }).from(table).where(eq(table[spec.idColumn], canonical));
       return [...new Set(rows.map((row) => row.companyId))];
+    },
+    async rowTask(kind, id) {
+      // One read by the table's primary key (ROW_TASK), as rowCompanies reads.
+      const spec = Object.hasOwn(ROW_TASK, kind) ? ROW_TASK[kind] : undefined;
+      if (spec === undefined) throw new Error(`the route gate has no row task kind ${String(kind)}`);
+      const table = required(Object.hasOwn(tables, spec.table) ? tables[spec.table] : undefined, `${spec.table} table`);
+      const canonical = toCanonicalUuid(id);
+      if (canonical === null) return null;
+      const [row]: Array<{ companyId: string; issueId: string | null }> = await db.select({ companyId: table[spec.companyColumn], issueId: table[spec.issueColumn] }).from(table).where(eq(table[spec.idColumn], canonical));
+      return row === undefined ? null : { companyId: row.companyId, issueId: row.issueId ?? null };
     },
     async decisionTargets(decisionIds) {
       // The tasks each decision's options act on, as the core records them when it creates the

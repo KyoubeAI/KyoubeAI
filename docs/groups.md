@@ -217,7 +217,10 @@ Some lists that any member, viewers included, could read before are refused too:
 - agents' secret proposals (each names the task it came from): the list and approving or rejecting
   one, their own tasks' included;
 - accounting (the ledger's health and inspection, invoices and cost adjustments), as Costs already
-  was.
+  was;
+- a skill's test runs, the list and each run's page (with its harness task's documents, attachments,
+  work products and output). Cancelling or deleting a run answers "Test run not found" when its
+  harness task is hidden from the person.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is
@@ -280,7 +283,7 @@ back. A decision module that does not load (a broken image; the build checks it)
 cases that reach owners too. Until the image is fixed:
 - live updates are stripped for everyone;
 - every page or action on one task or project, every run's panel of tool decisions, every answer to
-  a run's runtime request, every action on one agent decision or feedback trace, and every triage, retention or queue-item action on an Inbox
+  a run's runtime request, every action on one agent decision, feedback trace or skill test run, and every triage, retention or queue-item action on an Inbox
   item (a queue's item list included) answers "not found" to every person;
 - the lists that refuse (listed under "What refuses") are refused to every person, along with every
   change made under them, and so is the observability export, its settings page included;
@@ -290,9 +293,9 @@ cases that reach owners too. Until the image is fixed:
 
 The second case is a database error while checking one of these, in a company that is need-to-know:
 one task or project, a run's tasks (also when answering its runtime request), a decision's tasks
-(also when triaging or archiving it), a feedback trace's task, the company of an approval, a routine,
-a status card or an agent, one of those lists, or a change to the observability export, a company
-export or an import.
+(also when triaging or archiving it), a feedback trace's or a skill test run's task, the company of
+an approval, a routine, a status card or an agent, one of those lists, or a change to the
+observability export, a company export or an import.
 When the error leaves the company unknown, it is enough that any company on the instance is
 need-to-know. That page or action (for a list or a run's panel, only reading it; for the
 observability export, only changing it) is refused to everyone, owners included, with "try again in
