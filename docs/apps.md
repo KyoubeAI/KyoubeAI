@@ -601,6 +601,16 @@ floods per frame, the authoring rules tell apps to use `kyoube.ui.download`, and
 source is stored and reviewable. A download is not a
 navigation, so it does not trip the runner's second-load stop.
 
+An app can also open a **WebRTC** connection (`RTCPeerConnection`, a data channel). `connect-src
+'none'` does not cover it, and the CSP directive for it, `webrtc 'block'`, is not enforced by the
+browser we tested (Chrome 152 reports "Unrecognized Content-Security-Policy directive 'webrtc'", and a
+sandboxed frame under it still opens a connection), so the policy above does not carry it. An app that
+means to leak what it was given could send it to a STUN or TURN server of its choosing. This is
+accepted for the same reasons as the residuals above: the frame has an opaque origin and no host
+credentials, and every version's source is stored and reviewable.
+`scripts/browser-check.mjs` runs the probe and fails once a browser enforces the directive while
+`APP_CSP` still lacks it.
+
 The load count is not an identification, though. The runner cannot tell *whose* document a `load`
 belongs to, and the first one it sees is not necessarily the app's own: a document that assigns
 `location` while it is still parsing never fires `load` at all, so the first load can already be the

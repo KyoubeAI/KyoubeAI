@@ -19,6 +19,13 @@
  *      is the `<script>` element that carried it, so app code can reach the
  *      nonce through neither `window` nor the DOM.
  *
+ * A last probe asks whether a sandboxed app can open a WebRTC connection under the
+ * app policy, and whether the browser enforces a `webrtc 'block'` directive if one is added. APP_CSP
+ * and the browser have to agree: a browser that enforces it while the policy lacks it, or a policy
+ * that carries a directive the browser ignores, fails the check. Chrome 152 reports "Unrecognized
+ * Content-Security-Policy directive 'webrtc'", so the check passes with the residual printed
+ * (SECURITY.md, Apps).
+ *
  * No network: `--host-resolver-rules=MAP * ~NOTFOUND` fails every lookup, and
  * the policy under test blocks the fetch in the attacker fixtures regardless.
  *
@@ -31,6 +38,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { APP_CSP, buildSrcdoc, newAppNonce } from "../plugins/kyoube-apps/src/ui/apps/srcdoc.ts";
 import { ALL_SRCDOC_CASES } from "../plugins/kyoube-apps/tests/fixtures/srcdoc-cases.ts";
+import { Cdp, launchChrome, Page } from "./lib/cdp.mjs";
 import { dumpDom, findChrome } from "./lib/headless-chrome.mjs";
 
 /**
@@ -117,6 +125,56 @@ function problemsFor(shape, verdict, dom, nonce) {
   return problems;
 }
 
+/** What an app document does with WebRTC: builds a connection, a data channel and an offer, then reports to its parent. */
+const RTC_PROBE = (id) => `<script>(async function () {
+  var r = { opened: false, error: null };
+  try {
+    var pc = new RTCPeerConnection({ iceServers: [] });
+    pc.createDataChannel("probe");
+    var offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    r.opened = !!offer.sdp;
+  } catch (e) { r.error = e.name + ": " + e.message; }
+  parent.postMessage({ id: ${JSON.stringify(id)}, result: r }, "*");
+})();</script>`;
+
+const attr = (value) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+/**
+ * Two sandboxed frames carrying the app's sandbox tokens: one under APP_CSP as shipped, one under it
+ * plus `webrtc 'block'`. Returns what each could do, so the caller can see whether the browser
+ * enforces the directive at all.
+ */
+async function probeWebRtc(chrome, dir) {
+  const sandbox = "allow-scripts allow-forms allow-modals allow-downloads";
+  const frame = (policy, id) => `<iframe sandbox="${sandbox}" srcdoc="${attr(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${RTC_PROBE(id)}`)}"></iframe>`;
+  const file = path.join(dir, "webrtc.html");
+  await writeFile(file, `<!doctype html><script>window.results = {}; addEventListener("message", function (e) { window.results[e.data.id] = e.data.result; });</script>${frame(APP_CSP, "shipped")}${frame(`${APP_CSP}; webrtc 'block'`, "blocked")}`, "utf8");
+  const browser = await launchChrome(chrome);
+  try {
+    const cdp = await Cdp.connect(browser.wsUrl);
+    const page = await Page.open(cdp);
+    await page.goto(`file://${file}`, { settleMs: 500 });
+    const results = await page.waitForFunction("Object.keys(window.results).length === 2 && window.results", { timeoutMs: 15_000 });
+    cdp.close();
+    return results;
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Problems with how APP_CSP and the browser agree about `webrtc 'block'`; also prints the outcome. */
+async function webRtcProblems(chrome, dir) {
+  const { shipped, blocked } = await probeWebRtc(chrome, dir);
+  const enforced = shipped.opened && !blocked.opened;
+  const carries = APP_CSP.includes("webrtc 'block'");
+  console.log(`  webrtc: a sandboxed app ${shipped.opened ? "can open a peer connection" : `cannot (${shipped.error})`}; with webrtc 'block' it ${blocked.opened ? "still can: the browser does not enforce the directive" : `cannot (${blocked.error})`}`);
+  if (enforced && !carries) return ["the browser enforces webrtc 'block' and APP_CSP does not carry it: add it"];
+  if (!enforced && carries) return ["APP_CSP carries webrtc 'block' but this browser does not enforce it, so apps can still open a peer connection"];
+  if (!enforced) console.log("  residual: apps can open WebRTC connections and nothing here can stop it (SECURITY.md, Apps)");
+  return [];
+}
+
 async function main() {
   const chrome = findChrome();
   if (!chrome) {
@@ -147,12 +205,20 @@ async function main() {
         for (const problem of problems) console.log(`          ${problem}`);
       }
     }
+    const rtc = await webRtcProblems(chrome, dir).catch((error) => [`the WebRTC probe could not run: ${error instanceof Error ? error.message : String(error)}`]);
+    if (rtc.length > 0) {
+      failures += 1;
+      console.log("  FAIL  webrtc probe");
+      for (const problem of rtc) console.log(`          ${problem}`);
+    } else {
+      console.log("  ok    webrtc probe");
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(profile, { recursive: true, force: true }).catch(() => {});
   }
   const total = ALL_SRCDOC_CASES.length;
-  console.log(failures === 0 ? `browser-check: ${total} app document shapes, all under the policy` : `browser-check: ${failures} of ${total} shapes failed`);
+  console.log(failures === 0 ? `browser-check: ${total} app document shapes, all under the policy` : `browser-check: ${failures} check(s) failed (${total} shapes and the WebRTC probe)`);
   return failures === 0 ? 0 : 1;
 }
 

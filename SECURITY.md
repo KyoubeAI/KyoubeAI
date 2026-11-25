@@ -469,7 +469,7 @@ on the Data page.
 Each mount also has a **call budget** (60 requests per rolling 10 seconds, of which at most 5 may be
 toasts; every non-handshake request counts, including one the host refuses as invalid — a message
 that is not a well-formed request, or carries the wrong nonce, is dropped without being charged).
-Five residuals are known and accepted, documented in full in `docs/apps.md`:
+Six residuals are known and accepted, documented in full in `docs/apps.md`:
 
 - **DNS prefetch and preconnect are not governed by CSP.** `<link rel="dns-prefetch">` /
   `<link rel="preconnect">` ask the browser to resolve a hostname and open a socket, not to fetch a
@@ -503,6 +503,15 @@ Five residuals are known and accepted, documented in full in `docs/apps.md`:
   what it holds to a server once the viewer opens it from disk. That is a weaker form of the
   self-navigation residual above, since it needs the viewer to open the file. Forbidden by the
   authoring rules; every version's source is stored and reviewable.
+- **An app can open a WebRTC connection.** `connect-src 'none'` does not govern WebRTC, and the CSP
+  directive meant for it, `webrtc 'block'`, is not implemented by the browsers we can test: Chrome 152
+  answers "Unrecognized Content-Security-Policy directive 'webrtc'" and a sandboxed app under the
+  directive still builds a peer connection, a data channel and an offer. So `APP_CSP` does not carry
+  it. An app that means to leak what it was given can therefore send it to a STUN or TURN server of
+  its choosing, which is a way out for the data the app holds (the same data it could put in a URL it
+  navigates itself to). It has no host credentials (opaque origin) and reads nothing from the host.
+  Every version's source is stored and reviewable. `scripts/browser-check.mjs` probes this on every run and fails when a browser starts enforcing the
+  directive while `APP_CSP` lacks it, so the day it can be closed it will be flagged.
 - **`sql_select` allows a schema-qualified `OPERATOR(schema.op)`** — see the Data section above.
 - **`viewer.name` is always empty in v1** — the host gives an app the viewer's id, not their display
   name (see `docs/apps.md`), so an app cannot greet a viewer by name.
