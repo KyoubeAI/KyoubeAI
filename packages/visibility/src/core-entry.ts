@@ -2,8 +2,8 @@
 // decision, its live-events websocket, its search route and the gate in front of its task and
 // project routes. A security boundary, so it imports only its sibling modules and node built-ins
 // (build.mjs bundles it with nothing external), and none of its functions ever rejects: a failure
-// answers closed (the gate: passes to the core's own route, whose decision is closed) and is logged
-// at most once a minute, because the core patches only catch a failure to import this file.
+// answers closed (the gate: 503 wherever need-to-know may be on) and is logged at most once a
+// minute, because the core patches only catch a failure to import this file.
 
 import { CLOSED, HIDDEN, isCoveredAction, isRestricted, MAX_ANCESTORS, projectVisible, taskVisible, type Denial, type Person, type TaskFacts } from "./decide.js";
 import { stripLiveEvent } from "./live-events.js";
@@ -355,9 +355,15 @@ export async function filterSearchResults(input: { companyId: string; result: Se
   }
 }
 
-/** The gate in front of the core's task and project routes (route-gate.ts), logging as the rest of this file does. */
+/** For the gate after a failure: whether need-to-know may be on for the company, or for any company. */
+async function gateNeedToKnow(companyId: string | null): Promise<boolean> {
+  if (companyId === null) return reader.anyNeedToKnow();
+  return (await reader.read(lowerCased(companyId))).state !== "open";
+}
+
+/** The gate in front of the core's task and project routes (route-gate.ts), logging and reading the policy as the rest of this file does. */
 export function routeGate(deps: RouteGateDeps): ReturnType<typeof createRouteGate> {
-  return createRouteGate({ report: reportFailure, ...deps });
+  return createRouteGate({ report: reportFailure, needToKnow: gateNeedToKnow, ...deps });
 }
 
 /** For the tests: fresh caches, a reader on a temp dir, a fake clock. */

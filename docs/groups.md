@@ -182,9 +182,12 @@ plugins read the same files.
 decision module in the image does not load, operators and viewers are refused the covered reads and
 writes: projects, tasks and comments. Owners, admins and instance admins keep their access. A refused
 state is read again at the next two-second check, so it heals as soon as the file is back. A decision
-module that does not load (a broken image; the build checks it) is the one case that reaches owners
+module that does not load (a broken image; the build checks it) is one of two cases that reach owners
 too: until the image is fixed, live updates are stripped for everyone, and every page or action on one
-task or project answers "not found" to every person. `kyoube doctor` shows it.
+task or project answers "not found" to every person. `kyoube doctor` shows it. The other is a database
+error while checking one task or project whose company is need-to-know (or, when the error leaves its
+company unknown, on an instance where any company is): that page or action is refused to everyone,
+owners included, with "try again in a moment", until the check succeeds again.
 
 **Never set the shadow variables.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
 `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW` make the core only log an agent run that reaches past what

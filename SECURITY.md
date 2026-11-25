@@ -391,6 +391,14 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   actions to operators and viewers and finds nothing in search for them. Owners, admins and instance admins keep their
   access, so a broken policy cannot lock out the people who fix it. A closed state is re-read at the
   next two-second check. No index at all means the feature was never turned on, which is open.
+- **A failed check in the route gate reaches owners too.** When the gate's lookup of a task or project,
+  or the decision on it, throws (a database error, say), the gate cannot tell whether the person may
+  see it, so it answers `503` to every person, owners and admins included, for as long as the failure
+  lasts. It does so where need-to-know may be on: for a failed decision, when the task's or project's
+  company is need-to-know or its policy cannot be read; for a failed lookup, which leaves the company
+  unknown, when any company on the instance is need-to-know or the index cannot be read. Where it can
+  tell need-to-know is off (no index, or the company or every company open), the request goes on to
+  the core's route as before. Agents are not gated, so they never get this answer.
 - **A module that does not load reaches owners too.** The image checks at build that the module loads,
   so this needs a broken image. Until the image is fixed, every live-events socket carries stripped
   events, owners' and admins' included, and every task and project route the gate covers answers 404

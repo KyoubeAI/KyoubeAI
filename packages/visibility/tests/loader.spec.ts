@@ -71,6 +71,19 @@ describe("writePolicyFiles", () => {
 });
 
 describe("createPolicyReader", () => {
+  it("says whether any company may be need-to-know: not without an index or with every company open, and yes when the index cannot be read", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "vis-"));
+    const reader = createPolicyReader({ dir, checkMs: 0 });
+    expect(await reader.anyNeedToKnow()).toBe(false);
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "open" }, { companyId: D, mode: "open" }], "x"), companies: [] });
+    expect(await reader.anyNeedToKnow()).toBe(false);
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }, { companyId: D, mode: "open" }], "x"), companies: [policy] });
+    expect(await reader.anyNeedToKnow()).toBe(true);
+    await writeFile(path.join(dir, "index.json"), "{");
+    expect(await reader.anyNeedToKnow()).toBe(true);
+    const failing = createPolicyReader({ dir, fs: { readFile: async () => { throw Object.assign(new Error("io"), { code: "EIO" }); }, stat: (file) => stat(file) } });
+    expect(await failing.anyNeedToKnow()).toBe(true);
+  });
   it("re-reads only when a file's modification time changes, checked at most every two seconds", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "vis-"));
     let now = 1_000_000;

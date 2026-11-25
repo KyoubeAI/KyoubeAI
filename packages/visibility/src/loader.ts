@@ -66,8 +66,27 @@ export async function readPolicyState(companyId: string, opts: { dir?: string; f
   return policy === null ? closed("company policy unreadable") : { state: "need_to_know", policy };
 }
 
+/**
+ * Uncached. Whether any company may be need-to-know, for a check that does not know its company:
+ * false only with no index (the feature was never turned on) or an index that lists every company
+ * as open, true when the index cannot be read.
+ */
+export async function readAnyNeedToKnow(opts: { dir?: string; fs?: PolicyFs } = {}): Promise<boolean> {
+  const fs = opts.fs ?? nodePolicyFs;
+  let indexText: string;
+  try {
+    indexText = await fs.readFile(policyPaths(opts.dir).index);
+  } catch (error) {
+    return !isMissing(error);
+  }
+  const index = parseIndex(indexText);
+  return index === null || Object.values(index.companies).some((entry) => entry.mode === "need_to_know");
+}
+
 export interface PolicyReader {
   read(companyId: string): Promise<PolicyState>;
+  /** readAnyNeedToKnow over the reader's directory. */
+  anyNeedToKnow(): Promise<boolean>;
   invalidate(): void;
 }
 
@@ -138,6 +157,9 @@ export function createPolicyReader(opts: { dir?: string; checkMs?: number; now?:
       });
       running.set(companyId, result);
       return result;
+    },
+    anyNeedToKnow() {
+      return readAnyNeedToKnow({ dir, fs });
     },
     invalidate() {
       generation += 1;

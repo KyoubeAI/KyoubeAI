@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { coreLookups, routeGate, _internals } from "../dist/decide.mjs";
-import { toCanonicalUuid } from "../src/route-gate.js";
+import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
+import { routeGate as bareRouteGate, toCanonicalUuid } from "../src/route-gate.js";
 
 const C = "11111111-1111-4111-8111-111111111111";
 const D = "22222222-2222-4222-8222-222222222222";
@@ -23,10 +27,15 @@ function exchange() {
   return { res, next, sent };
 }
 
-/** A gate over fake lookups, answering each decision from `answer`, recording what it was asked. */
-function gateWith(options: { issues?: Array<ReturnType<typeof issue>>; projects?: Array<{ id: string; companyId: string }>; answer?: (input: { action: string; resource: Record<string, unknown> }) => unknown; findIssues?: () => Promise<never> }) {
+/**
+ * A gate over fake lookups, answering each decision from `answer`, recording what it was asked.
+ * `needToKnow` stands in for the policy (asked only after a failure); without it the module's own
+ * reader answers.
+ */
+function gateWith(options: { issues?: Array<ReturnType<typeof issue>>; projects?: Array<{ id: string; companyId: string }>; answer?: (input: { action: string; resource: Record<string, unknown> }) => unknown; findIssues?: () => Promise<never>; needToKnow?: (companyId: string | null) => Promise<boolean> }) {
   const asked: Array<{ actor: unknown; action: string; resource: Record<string, unknown>; scope?: unknown }> = [];
   const lookups: Array<[string, string, string | null]> = [];
+  const policyAsked: Array<string | null> = [];
   const gate = routeGate({
     decide: async (input: { actor: unknown; action: string; resource: Record<string, unknown>; scope?: unknown }) => {
       asked.push(input);
@@ -34,9 +43,13 @@ function gateWith(options: { issues?: Array<ReturnType<typeof issue>>; projects?
     },
     findIssues: options.findIssues ?? (async (ref: string) => { lookups.push(["issue", ref, null]); return options.issues ?? []; }),
     findProjects: async (ref: string, companyId: string | null) => { lookups.push(["project", ref, companyId]); return options.projects ?? []; },
+    ...(options.needToKnow ? { needToKnow: async (companyId: string | null) => { policyAsked.push(companyId); return options.needToKnow!(companyId); } } : {}),
   });
-  return { gate, asked, lookups };
+  return { gate, asked, lookups, policyAsked };
 }
+
+const UNAVAILABLE = { status: 503, body: { error: "KyoubeAI could not check work visibility just now, so this is refused. Try again in a moment." } };
+const failing = async (): Promise<never> => { throw new Error("db down"); };
 
 const hiddenFor = (reason: string) => () => ({ allowed: false, reason, explanation: "no" });
 
@@ -126,19 +139,94 @@ describe("routeGate", () => {
     expect(lookups).toEqual([["project", "secret", C], ["project", "secret", D], ["project", "secret", null]]);
   });
 
-  it("never fails the request: a failing lookup or decision goes on to the core, logged once a minute", async () => {
-    const failing = [
-      gateWith({ findIssues: async () => { throw new Error("db down"); } }).gate,
-      gateWith({ issues: [issue(T_UUID)], answer: () => { throw new Error("decide down"); } }).gate,
+  it("answers 503 when a lookup or decision fails where need-to-know may be on, never rejecting, logged once a minute", async () => {
+    // A failed lookup leaves the company unknown, so the policy is asked about the instance (null);
+    // a failed decision is about a task whose company is known.
+    const cases = [
+      { made: gateWith({ findIssues: failing, needToKnow: async () => true }), policy: [null] },
+      { made: gateWith({ issues: [issue(T_UUID)], answer: () => { throw new Error("decide down"); }, needToKnow: async () => true }), policy: [C] },
     ];
-    for (const gate of failing) {
+    for (const { made, policy } of cases) {
       const { res, next, sent } = exchange();
-      await expect(gate("issue", { actor: person, params: { kyoubeRef: T_UUID } }, res, next)).resolves.toBeUndefined();
+      await expect(made.gate("issue", { actor: person, params: { kyoubeRef: T_UUID } }, res, next)).resolves.toBeUndefined();
+      expect(sent).toEqual([UNAVAILABLE]);
+      expect(next).not.toHaveBeenCalled();
+      expect(made.policyAsked).toEqual(policy);
+    }
+    const { gate } = gateWith({ projects: [{ id: P_UUID, companyId: C }], answer: () => { throw new Error("decide down"); }, needToKnow: async () => true });
+    const { res, sent } = exchange();
+    await gate("project", { actor: person, params: { kyoubeRef: P_UUID } }, res, vi.fn());
+    expect(sent).toEqual([UNAVAILABLE]);
+    expect(console.error).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.any(Error));
+  });
+
+  it("lets a failure go on to the core where need-to-know is off, as before", async () => {
+    const open = async () => false;
+    for (const made of [gateWith({ findIssues: failing, needToKnow: open }), gateWith({ issues: [issue(T_UUID)], answer: () => { throw new Error("decide down"); }, needToKnow: open })]) {
+      const { res, next, sent } = exchange();
+      await made.gate("issue", { actor: person, params: { kyoubeRef: T_UUID } }, res, next);
       expect(sent).toEqual([]);
       expect(next).toHaveBeenCalledTimes(1);
     }
-    expect(console.error).toHaveBeenCalledTimes(1);
-    expect(console.error).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.any(Error));
+    // One task's company is open and another's is need-to-know: the failure there refuses.
+    const mixed = gateWith({ issues: [issue("t-c", C), issue("t-d", D)], answer: () => { throw new Error("decide down"); }, needToKnow: async (companyId) => companyId === D });
+    const { res, next, sent } = exchange();
+    await mixed.gate("issue", { actor: person, params: { kyoubeRef: "PAP-17" } }, res, next);
+    expect(sent).toEqual([UNAVAILABLE]);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("refuses when it cannot tell whether need-to-know is on, and a visibility denial still answers 404", async () => {
+    for (const needToKnow of [async (): Promise<boolean> => { throw new Error("policy down"); }, undefined]) {
+      const gate = bareRouteGate({ decide: failing, findIssues: failing, findProjects: failing, ...(needToKnow ? { needToKnow } : {}) });
+      const { res, next, sent } = exchange();
+      await gate("issue", { actor: person, params: { kyoubeRef: T_UUID } }, res, next);
+      expect(sent).toEqual([UNAVAILABLE]);
+      expect(next).not.toHaveBeenCalled();
+    }
+    const { gate } = gateWith({ issues: [issue("t-c", C), issue("t-d", D)], answer: ({ resource }) => { if (resource.companyId === D) throw new Error("decide down"); return { allowed: false, reason: "deny_kyoube_visibility" }; }, needToKnow: async () => true });
+    const { res, sent } = exchange();
+    await gate("issue", { actor: person, params: { kyoubeRef: "PAP-17" } }, res, vi.fn());
+    expect(sent).toEqual([{ status: 404, body: { error: "Issue not found" } }]);
+  });
+
+  it("still leaves agents, and requests with no ref, to the core however the lookups would fare", async () => {
+    const { gate, policyAsked } = gateWith({ findIssues: failing, needToKnow: async () => true });
+    for (const req of [{ actor: { type: "agent", agentId: "a1" }, params: { kyoubeRef: T_UUID } }, { actor: person, params: {} }]) {
+      const { res, next, sent } = exchange();
+      await gate("issue", req as never, res, next);
+      expect(sent).toEqual([]);
+      expect(next).toHaveBeenCalledTimes(1);
+    }
+    expect(policyAsked).toEqual([]);
+  });
+
+  it("asks the module's own policy reader by default: refused where any company may be need-to-know, passed on where none is", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "vis-gate-"));
+    _internals.setReader(createPolicyReader({ dir, checkMs: 0 }));
+    const policyOf = (companyId: string) => compileCompanyPolicy({ companyId, mode: "need_to_know", groups: [], writtenAt: "x" })!;
+    const run = async (made: ReturnType<typeof gateWith>) => {
+      const { res, next, sent } = exchange();
+      await made.gate("issue", { actor: person, params: { kyoubeRef: T_UUID } }, res, next);
+      return next.mock.calls.length === 1 ? "next" : sent;
+    };
+    const lookupFails = () => gateWith({ findIssues: failing });
+    const decisionFails = (companyId: string) => gateWith({ issues: [issue(T_UUID, companyId)], answer: () => { throw new Error("decide down"); } });
+    // No index: need-to-know was never turned on.
+    expect(await run(lookupFails())).toBe("next");
+    // Every company open.
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "open" }], "x"), companies: [] });
+    expect(await run(lookupFails())).toBe("next");
+    // C need-to-know, D open.
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }, { companyId: D, mode: "open" }], "x"), companies: [policyOf(C)] });
+    expect(await run(lookupFails())).toEqual([UNAVAILABLE]);
+    expect(await run(decisionFails(C))).toEqual([UNAVAILABLE]);
+    expect(await run(decisionFails(D))).toBe("next");
+    // An index that cannot be read.
+    await writeFile(path.join(dir, "index.json"), "{");
+    expect(await run(lookupFails())).toEqual([UNAVAILABLE]);
+    expect(await run(decisionFails(D))).toEqual([UNAVAILABLE]);
   });
 });
 

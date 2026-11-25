@@ -3,9 +3,11 @@
 // membership, and a task can be addressed by its sequential identifier (`PAP-17`), so without the
 // gate a restricted person could read, change or delete a hidden task or project by naming it. For a
 // person, the gate looks the task or project up, asks the core's own decision whether they may read
-// it, and answers the core's own not-found for a visibility denial. Everything else (agents, an
-// unknown ref, any other denial, a failed lookup) goes on to the core's route unchanged: the gate
-// adds a refusal and never an error. Bundled into decide.mjs, so no dependencies.
+// it, and answers the core's own not-found for a visibility denial. A lookup or decision that throws
+// is answered 503 wherever need-to-know may be on, since the gate cannot tell whether the task is
+// hidden; where it can tell need-to-know is off, the request goes on as before. Everything else
+// (agents, an unknown ref, any other denial) goes on to the core's route unchanged. Bundled into
+// decide.mjs, so no dependencies.
 
 import { CLOSED, HIDDEN } from "./decide.js";
 
@@ -36,7 +38,13 @@ export interface RouteGateDeps {
   findIssues(ref: string): Promise<GateIssue[]>;
   /** Every project a ref names: by id, or by shortname in the company the request names. */
   findProjects(ref: string, companyId: string | null): Promise<GateProject[]>;
-  /** Told about a failed lookup or decision; the request goes on to the core. */
+  /**
+   * Asked only after a failed lookup or decision: false when need-to-know is off for the company
+   * (null: for every company on the instance), so the request may go on. Without it, or when it
+   * throws, the answer is that need-to-know may be on.
+   */
+  needToKnow?(companyId: string | null): Promise<boolean>;
+  /** Told about a failed lookup, decision or policy check. */
   report?(error: unknown): void;
 }
 
@@ -57,6 +65,12 @@ export const GATE_NOT_FOUND: Record<GateKind, { error: string }> = {
   issue: { error: "Issue not found" },
   project: { error: "Project not found" },
 };
+
+/** The answer, with 503, when the gate could not check a task or project where need-to-know may be on. */
+export const GATE_UNAVAILABLE = { error: "KyoubeAI could not check work visibility just now, so this is refused. Try again in a moment." } as const;
+
+/** What the gate does with a request: pass it on, answer not found, or answer 503. */
+type Outcome = "next" | "hidden" | "unavailable";
 
 const VISIBILITY_REASONS = new Set<string>([HIDDEN.reason, CLOSED.reason]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -107,40 +121,76 @@ function issueDecision(issue: GateIssue) {
   };
 }
 
-/** True when the core's decision hides any row the ref names from this board actor. */
-async function hidden(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Promise<boolean> {
+function report(deps: RouteGateDeps, error: unknown): void {
+  try {
+    deps.report?.(error);
+  } catch {
+    // A failing logger changes nothing.
+  }
+}
+
+/** After a failure: 503 unless the policy says need-to-know is off where the failure was. */
+async function failed(deps: RouteGateDeps, companyId: string | null, error: unknown): Promise<Outcome> {
+  report(deps, error);
+  try {
+    return deps.needToKnow !== undefined && (await deps.needToKnow(companyId)) === false ? "next" : "unavailable";
+  } catch (policyError) {
+    report(deps, policyError);
+    return "unavailable";
+  }
+}
+
+/** What the core's decision says of every row the ref names, for this board actor. */
+async function judge(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Promise<Outcome> {
   const ref = text(req.params?.kyoubeRef);
-  if (ref === null) return false;
-  const asks =
-    kind === "issue"
-      ? (await deps.findIssues(ref)).map(issueDecision)
-      : (await deps.findProjects(ref, text(req.params?.kyoubeCompanyId) ?? text(req.query?.companyId))).map((project) => ({
-          action: "project:read",
-          resource: { type: "project", companyId: project.companyId, projectId: project.id },
-          scope: undefined,
-        }));
-  const decisions = await Promise.all(asks.map(({ action, resource, scope }) => deps.decide({ actor: req.actor, action, resource, ...(scope ? { scope } : {}) })));
-  return decisions.some((decision) => decision?.allowed !== true && typeof decision?.reason === "string" && VISIBILITY_REASONS.has(decision.reason));
+  if (ref === null) return "next";
+  let asks: Array<{ action: string; resource: Record<string, unknown> & { companyId: string }; scope?: Record<string, unknown> }>;
+  try {
+    asks =
+      kind === "issue"
+        ? (await deps.findIssues(ref)).map(issueDecision)
+        : (await deps.findProjects(ref, text(req.params?.kyoubeCompanyId) ?? text(req.query?.companyId))).map((project) => ({
+            action: "project:read",
+            resource: { type: "project", companyId: project.companyId, projectId: project.id },
+          }));
+  } catch (error) {
+    // Which company the ref names is unknown, so only a policy with no need-to-know company passes it.
+    return failed(deps, null, error);
+  }
+  const outcomes = await Promise.all(
+    asks.map(async ({ action, resource, scope }): Promise<Outcome> => {
+      try {
+        const decision = await deps.decide({ actor: req.actor, action, resource, ...(scope ? { scope } : {}) });
+        return decision?.allowed !== true && typeof decision?.reason === "string" && VISIBILITY_REASONS.has(decision.reason) ? "hidden" : "next";
+      } catch (error) {
+        return failed(deps, typeof resource.companyId === "string" ? resource.companyId : null, error);
+      }
+    }),
+  );
+  return outcomes.includes("hidden") ? "hidden" : outcomes.includes("unavailable") ? "unavailable" : "next";
 }
 
 /**
- * The gate: `gate(kind, req, res, next)` answers 404 for a board actor's visibility denial and calls
- * `next()` in every other case. It never rejects, and calls `next` at most once.
+ * The gate: `gate(kind, req, res, next)` answers 404 for a board actor's visibility denial, 503 when
+ * it could not check where need-to-know may be on, and calls `next()` in every other case. It never
+ * rejects, and calls `next` at most once.
  */
 export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateRequest, res: GateResponse, next: GateNext) => Promise<void> {
   return async (kind, req, res, next) => {
-    let refuse = false;
+    let outcome: Outcome = "next";
     try {
-      refuse = req?.actor?.type === "board" && (await hidden(deps, kind, req));
+      if (req?.actor?.type === "board") outcome = await judge(deps, kind, req);
     } catch (error) {
-      try {
-        deps.report?.(error);
-      } catch {
-        // A failing logger changes nothing.
-      }
+      // judge catches its own failures; this is only for one it did not foresee.
+      report(deps, error);
+      outcome = "unavailable";
     }
-    if (refuse) {
+    if (outcome === "hidden") {
       res.status(404).json(GATE_NOT_FOUND[kind] ?? GATE_NOT_FOUND.issue);
+      return;
+    }
+    if (outcome === "unavailable") {
+      res.status(503).json(GATE_UNAVAILABLE);
       return;
     }
     next();

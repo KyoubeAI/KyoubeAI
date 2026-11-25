@@ -699,10 +699,11 @@ export const PATCHES = [
     // router; app.js imports none of the authorization service, the project service, the tables or
     // `eq`, so the replacement imports them itself, relative to app.js. Only a board actor is gated;
     // agents keep the core's own checks (SECURITY.md, Groups, "Visibility", says what that leaves). The
-    // gate (packages/visibility, route-gate.ts) answers 404 only for a visibility denial and passes
-    // every other case on; if the module cannot be loaded, every person gets 404 on these routes and
-    // the failure is logged at most once a minute. Once patched, the marker follows the anchor, so a
-    // second apply matches nothing.
+    // gate (packages/visibility, route-gate.ts) answers 404 for a visibility denial and 503 when its
+    // lookup or the decision throws where need-to-know may be on, and passes every other case on; if
+    // the module cannot be loaded, every person gets 404 on these routes and the failure is logged at
+    // most once a minute. Once patched, the marker follows the anchor, so a second apply matches
+    // nothing.
     pattern: /(\n( *)api\.use\(boardMutationGuard\(\)\);\n)(?! *\/\* kyoube-visibility)/g,
     replacement:
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
