@@ -3,6 +3,7 @@ import { runConnect } from "./commands/connect.js";
 import { runDoctor } from "./commands/doctor.js";
 import { runEnsurePlugins } from "./commands/ensure-plugins.js";
 import { runHarness } from "./commands/harness.js";
+import { runLayout } from "./commands/layout.js";
 import { runLicense } from "./commands/license.js";
 import { runUsers } from "./commands/users.js";
 import { runSetup } from "./commands/setup.js";
@@ -49,6 +50,7 @@ Commands:
   setup                 One-time: log in as instance admin (browser approval), store a board key, install plugins
   ensure-plugins        Install/upgrade Kyoube plugins into the core host (flags: --watch, --api-key <key>, --api-base <url>)
   agent-rules           Keep the agent working rules in force (--once, --watch) or remove them (off)
+  layout                Put each person on the Classic layout once, when first seen (--once, --watch)
   license [show]        Show the licence: Free (5 users) or licensed, users counted, expiry, instance ID
   license set <key>     Apply a KyoubeAI licence key (checked first; an invalid key is never saved)
   license clear         Remove the licence key; the free limit of 5 users applies
@@ -92,6 +94,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return runEnsurePlugins(parsed.flags, env);
     case "agent-rules":
       return runAgentRules(parsed.positionals, parsed.flags, env);
+    case "layout":
+      return runLayout(parsed.flags, env);
     case "license":
       return runLicense(parsed.positionals, parsed.flags, env);
     case "users":

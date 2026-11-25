@@ -84,6 +84,11 @@ fi
 # core's sign-up hook counts live. Double-forked like the loops above.
 ( run_as_node "$NODE" "$BOOTSTRAP" license --watch & )
 
+# Puts each person on the Classic layout once, the first time it sees them
+# (docs/operations.md): one pass a minute, as node. A person's own later choice
+# stays. KYOUBE_CLASSIC_LAYOUT=off ends it at start. Double-forked like the loops above.
+( run_as_node "$NODE" "$BOOTSTRAP" layout --watch & )
+
 # KyoubeAI is never a cloud tenant. The core's cloud-tenant path creates `user`
 # rows directly, without the licensing hook (docs/licensing.md), so clear it.
 unset PAPERCLIP_CLOUD_TENANT_SERVER_TOKEN
