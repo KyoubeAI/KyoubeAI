@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs module without types
 import { ROUTE_GATE_PATHS } from "../../../docker/core-patches/patches.mjs";
-import { judgesMethod, type GateKind } from "../src/route-gate.js";
+import { judgesMethod, refOf, type GateKind } from "../src/route-gate.js";
 
 /**
  * Every route the pinned core serves (tests/fixtures/core-routes-<version>.json, written by
@@ -54,11 +54,22 @@ export function gateMatch(gatePath: string, routePath: string): { aligned: boole
   return { aligned };
 }
 
+/**
+ * Whether the gate reads, on a request of this method under this gate path, the ref its kind judges
+ * (route-gate.ts `refOf`): the request gets the path's parameters, and a body naming a source, as a
+ * POST to a decision queue's items does. Where the gate reads none it passes the request on unjudged,
+ * so the entry covers the route without judging it.
+ */
+export function readsRef(kind: GateKind, gatePath: string, method: string): boolean {
+  const params = Object.fromEntries(gatePath.split("/").filter((segment) => segment.startsWith(":")).map((segment) => [segment.slice(1), "x"]));
+  return refOf(kind, { method, params, body: { sourceId: "x" } } as never) !== null;
+}
+
 /** The ROUTE_GATE_PATHS entries that judge every request this route answers, as `kind path`. */
 function gateEntriesFor(route: CoreRoute): string[] {
   if (route.mount !== "api") return [];
   return (ROUTE_GATE_PATHS as [GateKind, string][])
-    .filter(([kind, gatePath]) => gateMatch(gatePath, route.path)?.aligned === true && judgesMethod(kind, route.method))
+    .filter(([kind, gatePath]) => gateMatch(gatePath, route.path)?.aligned === true && judgesMethod(kind, route.method) && readsRef(kind, gatePath, route.method))
     .map(([kind, gatePath]) => `${kind} ${gatePath}`);
 }
 
@@ -133,6 +144,21 @@ describe("judgesMethod", () => {
   });
 });
 
+describe("readsRef", () => {
+  it("is true where the gate path names the kind's ref, and for a POST naming an Inbox source in its body", () => {
+    expect(readsRef("issue", "/issues/:kyoubeRef", "GET")).toBe(true);
+    expect(readsRef("company", "/companies/:kyoubeCompanyId/routines", "GET")).toBe(true);
+    expect(readsRef("company_write", "/companies/:kyoubeCompanyId/teams/catalog", "POST")).toBe(true);
+    expect(readsRef("decision_source", "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items/:kyoubeSourceKind/:kyoubeRef", "DELETE")).toBe(true);
+    expect(readsRef("decision_source", "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items", "POST")).toBe(true);
+  });
+
+  it("is false where the gate reads no ref and passes the request on: a queue's list of items", () => {
+    expect(readsRef("decision_source", "/companies/:kyoubeCompanyId/decision-queues/:kyoubeQueueKey/items", "GET")).toBe(false);
+    expect(readsRef("issue", "/issues", "GET")).toBe(false);
+  });
+});
+
 describe("core route classes", () => {
   it("are for the pinned core", async () => {
     const { version, classes } = await pinned();
@@ -160,7 +186,7 @@ describe("core route classes", () => {
     expect(Object.keys(classes.rules).filter((rule) => !used.has(rule)), "rules no route uses").toEqual([]);
   });
 
-  it("are gate exactly where a ROUTE_GATE_PATHS entry whose kind judges the method covers the route, and name those entries", async () => {
+  it("are gate exactly where a ROUTE_GATE_PATHS entry whose kind judges the method, and whose path names the ref the kind reads, covers the route, and name those entries", async () => {
     const { classes } = await pinned();
     const wrong = classes.routes.flatMap((r) => {
       const entries = gateEntriesFor(r);

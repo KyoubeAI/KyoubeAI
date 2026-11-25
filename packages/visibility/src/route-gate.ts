@@ -501,8 +501,12 @@ async function decisionAsks(deps: RouteGateDeps, ref: string, inCompany: string 
   return tasksOrCompanyScope(deps, found.companyId, [found.originIssueId, ...found.targets.map((target) => target.issueId)]);
 }
 
-/** The ref a request names for the kind: the company, or the row in the path (or, for an Inbox source, the body). */
-function refOf(kind: GateKind, req: GateRequest): string | null {
+/**
+ * The ref a request names for the kind: the company, or the row in the path (or, for an Inbox source, the body).
+ * Null means the gate passes the request on unjudged. Exported for the tests: a route is classed `gate`
+ * only where the path its entry mounts names the ref this reads (tests/core-routes.spec.ts).
+ */
+export function refOf(kind: GateKind, req: GateRequest): string | null {
   if (kind === "company" || kind === "company_write") return text(req.params?.kyoubeCompanyId);
   const inPath = text(req.params?.kyoubeRef);
   // Only POST …/decision-queues/:key/items names its source in the body.

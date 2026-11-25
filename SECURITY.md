@@ -727,6 +727,14 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   | Terminal | a shell on the instance | roles only (owners and admins by default); a shell reaches everything (below) |
   | Licence | the licence's status | it reads no task |
 
+  A plugin's logs and job runs are readable by any member of a company the plugin serves:
+  `GET /plugins/:pluginId/logs`, `/dashboard` and `/jobs/:jobId/runs` (`routes/plugins.js`) answer a
+  board member the records of their own companies as the plugin wrote them, and the core judges
+  nothing in them. KyoubeAI's seven plugins write none there: their log lines (ids, route keys, error
+  messages and, from Files, a changed file's path; no task title, comment or file content) go to the
+  server's own log instead, they record no metrics, and a job run carries no company, so only
+  instance admins see one.
+
 What is not covered:
 
 - **Residual: a few write routes addressed by an attachment or work-product id check only company
@@ -907,7 +915,9 @@ What is not covered:
   may read the item's source. A restricted person sees the items of tasks they may see, and agents'
   error alerts, which their Inbox leaves out. For an agent's decision the core reads only its origin
   task, so a queue can still list the id of a decision aimed at a hidden task (the item carries its
-  kind and id and who added it, no content). Triaging, keeping, archiving or reviving such a decision,
+  kind and id and who added it, no content). The route gate does not judge that list
+  (`GET /companies/:companyId/decision-queues/:key/items` names no item); the core's filter is what
+  holds it. Triaging, keeping, archiving or reviving such a decision,
   or adding it to or removing it from a queue, answers `Attention source not found`.
 - **Residual: agents are visible.** A restricted person sees every agent by name, role and status.
 - **Residual: a person can reach hidden work through an agent with shell access.** An agent's shell
