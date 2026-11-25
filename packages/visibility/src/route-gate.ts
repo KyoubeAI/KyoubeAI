@@ -282,7 +282,10 @@ const WRITES: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  * posts it to the external chat, checking only membership in the endpoint's company, and a
  * restricted person loses every read there already. Under a run's runtime requests only writes are
  * judged: the core serves nothing else there (routes/agents.js:6160, resolving one). A secret's usage
- * is a read (routes/secrets.js:870); nothing else is under its path.
+ * is a read (routes/secrets.js:870); nothing else is under its path. So is one environment lease
+ * (routes/environments.js:924, the only route under /environment-leases/:id) and an environment's lease
+ * list: judging another method there would answer a hidden lease the gate's 404 and a missing one the
+ * core's "API route not found".
  */
 const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company: READS,
@@ -293,6 +296,7 @@ const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company_write: WRITES,
   issue_company: READS,
   secret_usage: READS,
+  environment_lease: READS,
   environment_lease_list: READS,
 };
 
@@ -456,8 +460,8 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       return tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
     }
     case "environment_lease": {
-      // The lease's task, decided as the issue kind decides it; a lease of no task, or whose task is gone,
-      // by company scope in the lease's company. The path names no company and the core reads the lease
+      // Reads only (JUDGED_METHODS). The lease's task, decided as the issue kind decides it; a lease of no
+      // task, or whose task is gone, by company scope in the lease's company. The path names no company and the core reads the lease
       // in any (getLeaseById), so the gate does too; an unknown one goes on to the core's own 404, the
       // same answer as a refusal.
       const id = toCanonicalUuid(ref);

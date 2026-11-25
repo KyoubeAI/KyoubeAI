@@ -1737,14 +1737,23 @@ describe("routeGate on an environment lease", () => {
     ]);
   });
 
-  it("refuses a restricted person a lease whose task is hidden, on every method, with the core's own not-found for a lease it does not find", async () => {
+  it("refuses a restricted person a read of a lease whose task is hidden, with the core's own not-found for a lease it does not find", async () => {
     const made = leaseGate({ [LEASE]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
-    for (const method of ["GET", "HEAD", "POST", "DELETE"]) {
+    for (const method of ["GET", "HEAD"]) {
       for (const spelling of [LEASE, ...respell(LEASE)]) expect(await made.send(spelling, { method }), `${method} ${spelling}`).toEqual([NOT_FOUND, 0]);
     }
     expect(made.asked[0]).toEqual(["issue:read", T_UUID]);
     // One lookup of the canonical id each time, in the lease table.
     expect(new Set(made.looked.map((entry) => entry.join(" ")))).toEqual(new Set([`environment_lease ${LEASE}`]));
+  });
+
+  it("judges reads only: the core serves nothing but GET under a lease, so any other method goes on unlooked-at to the core's API route not found, whatever lease it names", async () => {
+    // Core 2026.1117.0 serves only GET /environment-leases/:leaseId (routes/environments.js:924); judging
+    // another method would answer a hidden lease 404 "Environment lease not found" and a missing or
+    // visible one the core's 404 "API route not found", which tells a held id from a missing one.
+    const made = leaseGate({ [LEASE]: { companyId: C, issueId: T_UUID } }, hidingTask([T_UUID]));
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) expect(await made.send(LEASE, { method }), method).toEqual([[], 1]);
+    expect([made.looked, made.asked]).toEqual([[], []]);
   });
 
   it("refuses a restricted person a lease of no task, or whose task is gone or of another company, by company scope in the lease's company", async () => {

@@ -192,8 +192,9 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * :912-922, reads; nothing else of /environments/:id is under it): each lease's metadata carries its
  * run's workspace realization (environment-run-orchestrator.js:471-477: the project, its workspace path,
  * repository URL and ref, a branch named from the task's identifier and title, the provision command),
- * for any member of any company (assertBoardOrgAccess). One lease is judged by its task, or by company
- * scope in its company when it has none, answered the core's own "Environment lease not found"; the
+ * for any member of any company (assertBoardOrgAccess). A read of one lease (the core serves no other
+ * method there) is judged by its task, or by company scope in its company when it has none, answered
+ * the core's own "Environment lease not found"; the
  * list mixes companies (environments belong to the instance) and is refused to a person restricted in
  * any company of theirs. Running a built-in agent's routine, or turning its schedule on or off
  * (`company_write` at /companies/:companyId/built-in-agents/:key/routines, routes/built-in-agents.js:194,
