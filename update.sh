@@ -89,26 +89,57 @@ harness_types_in_use() {
     "select adapter_type || ' ' || count(*) from agents where status <> 'terminated' group by adapter_type order by 1" </dev/null 2>/dev/null | tr -d '\r' || true
 }
 
-# run_backup: sets BACKUP to the directory scripts/backup.sh wrote. The app is stopped first, so the home volume and
-# the databases are archived at the same moment (nothing writes to either); if the backup fails the app is started
-# again before the update stops. The database keeps running, which the backup needs. Every later step of an update
-# (the checkout, .env, the build, `compose up`) starts the app itself and none needs it running before that.
+# BACKUP_APP_STOPPED=1 while run_backup has the app stopped; the traps below start it again if the script is
+# interrupted or dies in that window.
+BACKUP_APP_STOPPED=0
+
+# restart_app_after_backup: starts the app again when run_backup stopped it (best effort, silent). The first
+# trap in this script; it is removed again as soon as the app is up.
+restart_app_after_backup() {
+  [ "$BACKUP_APP_STOPPED" = 1 ] || return 0
+  BACKUP_APP_STOPPED=0
+  docker compose start app >/dev/null 2>&1 </dev/null || true
+}
+
+# run_backup: sets BACKUP to the directory scripts/backup.sh wrote. The app is stopped for the backup only: stop, backup,
+# start, whether the backup worked or not, so the databases and the home volume are archived at the same moment and the
+# downtime is the backup's duration. What is written between the backup and the switch to the new image is not in the
+# backup. An app that was not running is left stopped. While it is stopped, an interrupt (INT, TERM, HUP) or an
+# exit starts it again. The database keeps running, which the backup needs.
 run_backup() {
-  local log
+  local log was_running="" pid rc=0
   log="$(mktemp)"
-  say "==> backing up (scripts/backup.sh), with the app stopped so the backup is consistent"
-  docker compose stop app || { rm -f "$log"; die "could not stop the app for the backup; nothing was changed. Fix what the lines above report, then run ./update.sh again"; }
-  if ! bash scripts/backup.sh | tee "$log"; then
+  was_running="$(docker compose ps -q app 2>/dev/null </dev/null | tr -d '\r' | head -1 || true)"
+  if [ -n "$was_running" ]; then
+    say "==> backing up (scripts/backup.sh), with the app stopped so the backup is consistent"
+    BACKUP_APP_STOPPED=1
+    trap 'restart_app_after_backup; rm -f "$log"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    docker compose stop app || { restart_app_after_backup; rm -f "$log"; die "could not stop the app for the backup; nothing was changed. Fix what the lines above report, then run ./update.sh again"; }
+  else
+    say "==> backing up (scripts/backup.sh); the app is not running"
+  fi
+  # In the background and waited for: a trap only runs between commands, and `wait` returns when a signal arrives.
+  { bash scripts/backup.sh | tee "$log"; } &
+  pid=$!
+  wait "$pid" || rc=$?
+  if [ -n "$was_running" ]; then
+    trap - EXIT INT TERM HUP
+    BACKUP_APP_STOPPED=0
+    if ! docker compose start app; then
+      rm -f "$log"
+      die "the app could not be started again after the backup. The backup is good, but the app is stopped: start it with docker compose start app (read docker compose logs app if that fails), then run ./update.sh again"
+    fi
+  fi
+  if [ "$rc" != 0 ]; then
     rm -f "$log"
-    docker compose start app || warn "could not start the app again; start it with: docker compose start app"
-    die "the backup failed; nothing was changed and the app was started again. Fix what the lines above report (the db service must be running: docker compose up -d db), then run ./update.sh again"
+    die "the backup failed; nothing was changed${was_running:+ and the app was started again}. Fix what the lines above report (the db service must be running: docker compose up -d db), then run ./update.sh again"
   fi
   BACKUP="$(sed -n 's/^backup written to //p' "$log" | tail -1)"
   rm -f "$log"
-  if [ -z "$BACKUP" ]; then
-    docker compose start app || warn "could not start the app again; start it with: docker compose start app"
-    die "the backup did not say where it wrote; nothing was changed and the app was started again. Run bash scripts/backup.sh and check its output, then run ./update.sh again"
-  fi
+  [ -n "$BACKUP" ] || die "the backup did not say where it wrote; nothing was changed. Run bash scripts/backup.sh and check its output, then run ./update.sh again"
 }
 
 # save_state MODE FROM_LABEL TO_LABEL [REF]: the rollback point (REF, default the current commit); done=0 until the

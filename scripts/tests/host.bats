@@ -267,3 +267,12 @@ fake_docker() {
   [ -z "$(container_env cid KYOUBE_VER)" ]
   [ -z "$(container_env cid MISSING)" ]
 }
+
+@test "check_start_timeout makes the value plain decimal: a leading zero is not octal" {
+  for pair in "09 9" "0600 600" "45 45" "600 600" "0012 12"; do
+    KYOUBE_START_TIMEOUT="${pair% *}"
+    check_start_timeout
+    [ "$KYOUBE_START_TIMEOUT" = "${pair#* }" ] || { echo "'${pair% *}' became '$KYOUBE_START_TIMEOUT'"; return 1; }
+    [ $((KYOUBE_START_TIMEOUT / 60)) -ge 0 ]
+  done
+}

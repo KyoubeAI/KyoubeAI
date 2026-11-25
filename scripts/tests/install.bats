@@ -234,3 +234,16 @@ changed_nothing() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"KYOUBE_START_TIMEOUT"* ]]
 }
+
+@test "install.sh takes a leading-zero KYOUBE_START_TIMEOUT as decimal and names a short wait in seconds" {
+  installed_at 1.2.0
+  KYOUBE_START_TIMEOUT=09 run_install --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 9" "$STUB_LOG"
+  [[ "$output" == *"up to 9 seconds"* ]]
+  : > "$STUB_LOG"
+  KYOUBE_START_TIMEOUT=0600 run_install --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 600" "$STUB_LOG"
+  [[ "$output" == *"up to 10 minutes"* ]]
+}

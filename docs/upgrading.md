@@ -15,8 +15,10 @@ back from a migration you do not like — see [Rolling back](#rolling-back) and
 Since 1.1, `./update.sh` does all of this: the backup, the new release, your `.env`, the restart and
 the check (README, [Update](../README.md#update)). The steps below are the same work by hand, for when
 you want to see each one, and what `./update.sh --edge` automates for an install built from source.
-`./update.sh` stops the app while it takes the backup, so the databases and the home volume are saved at the
-same moment (the app is out of service for that minute), and starts it again if the backup fails.
+`./update.sh` stops the app for the backup only, so the databases and the home volume are saved at the same
+moment, and starts it again as soon as the backup is done (also when the backup fails, or the script is
+interrupted); the downtime is the backup's duration. What is written between the backup and the switch to the
+new image is not in the backup. An app that was not running stays stopped.
 
 From source:
 

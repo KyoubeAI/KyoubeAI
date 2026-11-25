@@ -24,11 +24,15 @@ say()  { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# check_start_timeout: dies unless KYOUBE_START_TIMEOUT is a positive whole number of seconds.
+# check_start_timeout: dies unless KYOUBE_START_TIMEOUT is a positive whole number of seconds; leaves it as a plain
+# decimal (09 is 9, 0600 is 600, never octal).
 check_start_timeout() {
   case "$KYOUBE_START_TIMEOUT" in
-    ''|*[!0-9]*|0|00*) die "KYOUBE_START_TIMEOUT must be a whole number of seconds greater than 0 (got '$KYOUBE_START_TIMEOUT')" ;;
+    ''|*[!0-9]*) die "KYOUBE_START_TIMEOUT must be a whole number of seconds greater than 0 (got '$KYOUBE_START_TIMEOUT')" ;;
   esac
+  KYOUBE_START_TIMEOUT="$((10#$KYOUBE_START_TIMEOUT))"
+  [ "$KYOUBE_START_TIMEOUT" -gt 0 ] || die "KYOUBE_START_TIMEOUT must be a whole number of seconds greater than 0 (got '0')"
+  export KYOUBE_START_TIMEOUT
 }
 
 # confirm QUESTION: 0 for yes. YES=1 (--yes, or no terminal) answers yes.

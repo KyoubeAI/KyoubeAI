@@ -160,7 +160,7 @@ main() {
   fi
 
   # 3. The image: the one .env selects (on an existing install it keeps its own KYOUBE_IMAGE, a mirror for one).
-  local ref attempt
+  local ref attempt waits
   ref="$(image_ref .env)"
   if [ -n "$image" ]; then
     docker image inspect "$image" >/dev/null 2>&1 || die "image $image is not on this machine"
@@ -180,7 +180,8 @@ main() {
   fi
 
   # 4. Start.
-  say "==> starting KyoubeAI (the first start runs database migrations; up to $((KYOUBE_START_TIMEOUT / 60)) minutes)"
+  if [ "$KYOUBE_START_TIMEOUT" -lt 60 ]; then waits="$KYOUBE_START_TIMEOUT seconds"; else waits="$((KYOUBE_START_TIMEOUT / 60)) minutes"; fi
+  say "==> starting KyoubeAI (the first start runs database migrations; up to $waits)"
   if ! docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT"; then
     docker compose logs --tail 50 app >&2 || true
     die "KyoubeAI did not become healthy within $KYOUBE_START_TIMEOUT seconds; the log above usually says why, and docker compose logs -f app shows more (a slow first start is not a failure). ./install.sh is safe to run again."
