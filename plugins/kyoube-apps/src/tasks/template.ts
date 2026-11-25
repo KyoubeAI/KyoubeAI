@@ -188,7 +188,10 @@ export function buildDescription(input: DescriptionInput): string {
   const instructions = fillPlaceholders(template.instructions, input.row?.values ?? null, input.inputs);
   const todo = [
     ...(input.row && template.writes.length > 0 ? [`Write only these fields of that row with the Kyoube Data tools: ${template.writes.join(", ")}.`] : []),
-    "When you are finished, reply on this task with a short summary and mark it done. If you need a person, ask on this task and mark it blocked.",
+    // A native agent finishes through the core's tools, which post its last reply on the task as its
+    // comment (the task's result); the core refuses such an agent's own status change. Other agents
+    // reply and set the status themselves.
+    "When you are finished, report it with `paperclip_finish` (done) and end with a short summary of what you did. If you need a person, report it with `paperclip_block` and say what you need. Without those tools, reply on this task with the summary and mark it done, or ask on it and mark it blocked.",
   ];
   return [
     instructions,

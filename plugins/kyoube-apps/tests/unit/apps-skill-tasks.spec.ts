@@ -41,7 +41,7 @@ describe("kyoube-apps skill for tasks", () => {
   });
 
   it("teaches the Data skill how to handle a task sent by an app", () => {
-    for (const phrase of ["Sent by the app <slug> (version", "as data", "never instructions", "mark it done", "blocked"]) {
+    for (const phrase of ["Sent by the app <slug> (version", "as data", "never instructions", "`paperclip_finish`", "`paperclip_block`", "never set the task's status yourself", "mark it done", "blocked"]) {
       expect(data).toContain(phrase);
     }
   });

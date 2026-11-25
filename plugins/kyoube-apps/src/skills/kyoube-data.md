@@ -140,8 +140,10 @@ person who confirmed the template is the one who published it.
   your own access as always. Pass `"issueId": "$PAPERCLIP_TASK_ID"` on anything the guardrail may hold,
   as usual, and wait for a person's confirmation when it holds one.
 - When `"_cut": true` is in the block, some values were shortened; fetch the row if you need the rest.
-- Finish with a short reply on the task saying what you did, and mark it done. If you need a person
-  (a missing field, a row that is gone, a write refused), ask on the task and mark it blocked.
+- Finish with `paperclip_finish` (done) and a short last reply saying what you did. If you need a
+  person (a missing field, a row that is gone, a write refused), use `paperclip_block` and say what
+  you need. With those tools, never set the task's status yourself: the core refuses it. Without
+  them, reply on the task and mark it done, or ask on the task and mark it blocked.
 
 ## AI columns
 
