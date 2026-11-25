@@ -40,6 +40,12 @@ export function isSaveCopyName(name: string): boolean {
   return name.startsWith(SAVE_TEMP_PREFIX);
 }
 
+/** Refuses a name longer than `MAX_NAME_BYTES`, counted in bytes as the file system counts: 100 CJK characters are 300 bytes. */
+export function assertNameFits(name: string): void {
+  const bytes = new TextEncoder().encode(name).byteLength;
+  if (bytes > MAX_NAME_BYTES) throw new FilesError("invalid", `name must be at most ${MAX_NAME_BYTES} bytes; this one is ${bytes}`);
+}
+
 /** Refuses a name kept for save copies. */
 export function assertNotSaveCopyName(name: string): void {
   if (isSaveCopyName(name)) throw new FilesError("invalid", `names starting with ${SAVE_TEMP_PREFIX} are kept for saves in progress`);
@@ -49,9 +55,7 @@ export function assertNotSaveCopyName(name: string): void {
 export function validateEntryName(value: unknown): string {
   if (typeof value !== "string" || value.length === 0) throw new FilesError("invalid", "name is required");
   assertNotSaveCopyName(value);
-  // Counted in bytes, as the file system counts: 100 CJK characters are 300 bytes.
-  const bytes = new TextEncoder().encode(value).byteLength;
-  if (bytes > MAX_NAME_BYTES) throw new FilesError("invalid", `name must be at most ${MAX_NAME_BYTES} bytes; this one is ${bytes}`);
+  assertNameFits(value);
   if (value.includes("/") || value.includes("\\") || value.includes("\0")) throw new FilesError("invalid", "name must not contain a path separator");
   if (value === "." || value === "..") throw new FilesError("invalid", "name must not be . or ..");
   if (value.trim() !== value) throw new FilesError("invalid", "name must not start or end with whitespace");

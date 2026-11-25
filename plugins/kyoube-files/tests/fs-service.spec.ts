@@ -530,13 +530,27 @@ describe("WorkspaceFiles errors from the file system", () => {
   it("refuses a new name of 100 CJK characters (300 bytes) before touching the disk", async () => {
     const name = "漢".repeat(100);
     const fresh = new WorkspaceFiles(path.join(base, "fresh"), { maxReadBytes: 1024, maxWriteBytes: 1024 });
-    for (const attempt of [() => fresh.mkdir(name, { checkNewName: true }), () => fresh.rename("a.txt", name)]) {
+    for (const attempt of [() => fresh.mkdir(name, { checkNewName: true }), () => fresh.rename("a.txt", name), () => fresh.write(name, "x", { checkNewName: true })]) {
       const failure = await codeOf(attempt());
       expect(failure.code).toBe("invalid");
       expect(failure.message).toContain("255 bytes");
     }
-    // Neither got as far as creating the project folder, which any disk access for a write does first.
+    // None got as far as creating the project folder, which any disk access for a write does first.
     await expect(stat(path.join(base, "fresh"))).rejects.toThrow("ENOENT");
+  });
+
+  it("refuses an assistant's file name of 300 bytes without a single call to the file system", async () => {
+    const calls: string[] = [];
+    for (const name of ["lstat", "stat", "realpath", "mkdir", "open", "access", "readdir", "writeFile", "rename"] as const) {
+      const original = fsp[name] as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(fsp, name).mockImplementation(((...args: unknown[]) => {
+        calls.push(name);
+        return original.apply(fsp, args);
+      }) as never);
+    }
+    const failure = await codeOf(files.write(`docs/${"漢".repeat(100)}`, "x", { checkNewName: true }));
+    expect(failure).toEqual({ code: "invalid", message: "invalid: name must be at most 255 bytes; this one is 300" });
+    expect(calls).toEqual([]);
   });
 
   it("maps each errno to the code a caller can act on, and never repeats the system's message", () => {

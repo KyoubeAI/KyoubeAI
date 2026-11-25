@@ -5,7 +5,7 @@ import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { FilesError } from "./errors.js";
 import { isFsError, mapFsError } from "./fs-errors.js";
-import { assertNotSaveCopyName, baseName, isSaveCopyName, isWithin, joinRelative, looksLikeText, normalizeRelativePath, parentOf, SAVE_TEMP_PREFIX, validateEntryName } from "./paths.js";
+import { assertNameFits, assertNotSaveCopyName, baseName, isSaveCopyName, isWithin, joinRelative, looksLikeText, normalizeRelativePath, parentOf, SAVE_TEMP_PREFIX, validateEntryName } from "./paths.js";
 
 export type EntryKind = "file" | "dir" | "symlink" | "other";
 
@@ -397,6 +397,10 @@ export class WorkspaceFiles {
         throw new FilesError("limit", `content is ${bytes.byteLength} bytes; the limit is ${this.opts.maxWriteBytes}`);
       }
       assertNotSaveCopyName(baseName(rel));
+      // Before the disk is touched, so a name no file system takes is answered as such, not from its
+      // error. No existing file can have such a name, so this refuses no replace; the other rules
+      // for a new name wait until the write is known to create the file.
+      assertNameFits(baseName(rel));
       const abs = await this.resolveForWrite(rel);
       const existing = await lstatOrNull(abs);
       let written: Stats;

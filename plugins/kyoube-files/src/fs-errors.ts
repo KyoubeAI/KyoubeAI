@@ -15,7 +15,7 @@ const KNOWN: Record<string, [FilesErrorCode, string]> = {
   EINVAL: ["invalid", "the server's file system refused this as invalid"],
   ENOTEMPTY: ["invalid", "the folder is not empty"],
   EISDIR: ["invalid", "a folder is in the way"],
-  // The three below are what the service already answers when it sees these cases itself; here
+  // The four below are what the service already answers when it sees these cases itself; here
   // they cover the same cases arising between its checks and the call (an agent at work).
   ENOENT: ["not_found", "not found"],
   ENOTDIR: ["not_found", "not found"],
