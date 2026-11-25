@@ -280,12 +280,19 @@ export class TaskService {
     }
   }
 
-  /** Counts the app's open tasks from the issues themselves, caching the closed ones as closed. */
+  /**
+   * Counts the app's open tasks from the issues themselves, caching the closed ones as closed. A task
+   * whose issue the core no longer returns is closed too: left open, every later count would ask for
+   * it again, for good.
+   */
   private async openCount(companyId: string, appId: string): Promise<number> {
     const rows = await this.deps.store.openRows(companyId, appId);
     const open = await mapLimited(rows, READ_CONCURRENCY, async (row) => {
       const issue = await this.deps.issues.get(row.issueId, row.companyId);
-      if (!issue) return false; // the core no longer returns it: not counted
+      if (!issue) {
+        await this.close(row);
+        return false;
+      }
       if (isOpenStatus(mapIssueStatus(issue.status))) return true;
       await this.close(row);
       return false;

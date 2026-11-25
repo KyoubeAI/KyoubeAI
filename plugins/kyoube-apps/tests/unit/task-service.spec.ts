@@ -281,8 +281,22 @@ describe("TaskService.start limits", () => {
     t.issuesById.delete("issue-2");
     await expect(t.service.start(ctx(), RAW)).resolves.toMatchObject({ status: "waiting" });
     expect(t.store.markClosed).toHaveBeenCalledWith("issue-1");
-    expect(t.store.markClosed).not.toHaveBeenCalledWith("issue-2");
+    expect(t.store.markClosed).toHaveBeenCalledWith("issue-2");
     expect(t.rows.get("issue-1")!.closed).toBe(true);
+  });
+
+  it("closes a task whose issue the core no longer returns, so later counts never ask for it again", async () => {
+    const t = setup();
+    await t.service.start(ctx(), RAW);
+    t.clock.t += 61_000;
+    t.issuesById.delete("issue-1");
+    await t.service.start(ctx(), RAW);
+    expect(t.store.markClosed).toHaveBeenCalledWith("issue-1");
+    expect(t.rows.get("issue-1")!.closed).toBe(true);
+    t.clock.t += 61_000;
+    t.issues.get.mockClear();
+    await t.service.start(ctx(), RAW);
+    expect(t.issues.get.mock.calls.map(([issueId]) => issueId)).toEqual(["issue-2"]);
   });
 
   it("counts open tasks for this app only", async () => {
