@@ -277,10 +277,11 @@ export class DataService {
 
   async update(companyId: string, actor: DataActor, table: string, target: RowTarget, patch: Row, via?: ViaApp, guard?: GuardContext): Promise<{ affected: number; rows: Row[] }> {
     const scope = await this.authorize(companyId, actor, "write", "update rows");
-    if (isBulkTarget(target)) {
+    if (isBulkTarget(target) && this.guardsAgent(actor)) {
+      const rows = await this.records.checkWrite(scope, table, target, patch);
       await this.guarded(companyId, actor, {
         operation: "update", table, params: { ...rowTargetParams(table, target), patch },
-        countRows: () => this.targetCount(scope, table, target),
+        countRows: async () => rows,
       }, guard, () => this.schema.tableId(scope, table));
     }
     // With AI columns attached, the write also hands back the AI values it replaced (only when the
@@ -295,10 +296,11 @@ export class DataService {
 
   async delete(companyId: string, actor: DataActor, table: string, target: RowTarget, via?: ViaApp, guard?: GuardContext): Promise<{ affected: number }> {
     const scope = await this.authorize(companyId, actor, "write", "delete rows");
-    if (isBulkTarget(target)) {
+    if (isBulkTarget(target) && this.guardsAgent(actor)) {
+      const rows = await this.records.checkWrite(scope, table, target);
       await this.guarded(companyId, actor, {
         operation: "delete", table, params: rowTargetParams(table, target),
-        countRows: () => this.targetCount(scope, table, target),
+        countRows: async () => rows,
       }, guard, () => this.schema.tableId(scope, table));
     }
     const result = await this.records.delete(scope, table, target,
@@ -518,14 +520,19 @@ export class DataService {
    */
   private async guarded(companyId: string, actor: DataActor, action: Omit<GuardedAction, "companyId" | "actor" | "guard">, guard: GuardContext | undefined, target: () => Promise<string>): Promise<void> {
     const check = this.hooks.guardAgentAction;
-    if (actor.kind !== "agent" || !check) return;
+    if (!this.guardsAgent(actor) || !check) return;
     const tableId = await target();
     await check({ ...action, params: { ...action.params, tableId }, companyId, actor, guard });
   }
 
-  /** How many rows a bulk update or delete would touch, for the guardrail's question. */
-  private targetCount(scope: CompanyScope, table: string, target: RowTarget): Promise<number> {
-    return target.ids && target.ids.length > 0 ? Promise.resolve(new Set(target.ids).size) : this.records.count(scope, table, target.where);
+  /**
+   * True when `guarded` would hand this actor's call to the guardrail. A bulk row change is then
+   * checked first against everything the write itself refuses (a bad patch, too many ids, more
+   * rows than one call may touch): such a call gets the refusal it gets with the guardrail off and
+   * never becomes a card. The row count that check returns is the one the guardrail asks about.
+   */
+  private guardsAgent(actor: DataActor): boolean {
+    return actor.kind === "agent" && this.hooks.guardAgentAction !== undefined;
   }
 
   /**

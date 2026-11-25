@@ -1,4 +1,5 @@
 // tests/integration/data-service-guard.spec.ts
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DataError } from "../../src/data/errors.js";
 import { DataService } from "../../src/data/service.js";
@@ -117,6 +118,48 @@ describe("the guard hook in DataService", () => {
     // The table and its field are still there for an existing target, which goes on to the check.
     await expect(guarded.removeField(C, AGENT, "tickets", "stage", { issueId: "issue-1" })).rejects.toMatchObject({ code: "held" });
     expect([decided.length, cards.length]).toEqual([1, 1]);
+  });
+
+  it("refuses a bulk change the write would refuse anyway before the guardrail, so it raises no card", async () => {
+    const resolveUserRole = async (_c: string, userId: string) => (userId === "owner-1" ? "owner" : null);
+    const entered: GuardedAction[] = [];
+    const decided: unknown[] = [];
+    const cards: unknown[] = [];
+    const guardrail = new Guardrail({
+      pool: db.pool,
+      decisions: {
+        settingsFor: async () => ({ agents: false, columns: false, apps: false, guardrail: true, dailyCap: 100 }),
+        decide: async (...args: unknown[]) => { decided.push(args); throw new DataError("provider_unavailable", "down"); },
+      } as never,
+      issues: {
+        get: async (id, companyId) => ({ id, companyId, title: "Tidy the backlog", description: null, assigneeAgentId: "agent-1" }),
+        requestConfirmation: async (_issueId, interaction) => { cards.push(interaction); return { id: `limit-card-${cards.length}` }; },
+        listInteractions: async () => [],
+      },
+    });
+    const guarded = new DataService({ pool: db.pool, resolveUserRole });
+    guarded.attach({ guardAgentAction: async (action) => { entered.push(action); await guardrail.check(action); } });
+    const task = { issueId: "issue-limit" };
+    // 1,001 matching rows: one more than a single update or delete may touch.
+    await service.createTable(C, OWNER, { name: "backlog", fields: [{ name: "stage", kind: "text" }] });
+    for (const size of [500, 500, 1]) await service.insert(C, OWNER, "backlog", Array.from({ length: size }, () => ({ stage: "old" })));
+    const old = { where: { field: "stage", op: "eq", value: "old" } };
+    const tooManyIds = Array.from({ length: 501 }, () => randomUUID());
+    const calls: Array<[string, string, () => Promise<unknown>]> = [
+      ["bulk delete matching 1,001 rows", "limit", () => guarded.delete(C, AGENT, "backlog", old, undefined, task)],
+      ["bulk update matching 1,001 rows", "limit", () => guarded.update(C, AGENT, "backlog", old, { stage: "new" }, undefined, task)],
+      ["bulk update with an unknown field", "invalid", () => guarded.update(C, AGENT, "tickets", { where: { field: "stage", op: "eq", value: "new" } }, { nope: 1 }, undefined, task)],
+      ["update of 501 ids", "limit", () => guarded.update(C, AGENT, "tickets", { ids: tooManyIds }, { stage: "closed" }, undefined, task)],
+      ["delete of 501 ids", "limit", () => guarded.delete(C, AGENT, "tickets", { ids: tooManyIds }, undefined, task)],
+    ];
+    for (const [what, code, call] of calls) {
+      expect(await call().catch((error: unknown) => error), what).toMatchObject({ code });
+    }
+    expect([entered.length, decided.length, cards.length]).toEqual([0, 0, 0]);
+    expect(await service.count(C, OWNER, "backlog")).toBe(1001);
+    // A bulk change the write would accept still goes to the guardrail.
+    await expect(guarded.delete(C, AGENT, "tickets", { where: { field: "stage", op: "eq", value: "new" } }, undefined, task)).rejects.toMatchObject({ code: "held" });
+    expect([entered.length, cards.length]).toEqual([1, 1]);
   });
 
   it("binds a hold to the table it was shown and the rows it would touch", async () => {

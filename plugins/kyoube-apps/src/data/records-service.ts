@@ -163,15 +163,7 @@ export class RecordsService {
     opts: { previousOf?: (field: FieldInfo) => boolean } = {},
   ): Promise<{ affected: number; rows: Row[]; previous: Map<string, Row> | null }> {
     const info = await this.schema.getTable(scope, table);
-    const cells = this.coerceRow(info, patch, { requireAll: false });
-    const keys = Object.keys(cells);
-    if (keys.length === 0) throw new DataError("invalid", "update needs at least one field");
-    const params: unknown[] = [];
-    const fields = new Map(info.fields.map((field) => [field.name, field]));
-    const sets = keys.map((key) => { params.push(bindValue(fields.get(key)!, cells[key])); return `${quoteIdent(key)} = $${params.length}`; });
-    sets.push('"updated_at" = now()');
-    const where = this.targetClause(info, target, params);
-    assertBindLimit(params);
+    const { keys, params, sets, where } = this.updateParts(info, target, patch);
     const name = quoteIdent(info.name);
     const targets = `SELECT "id" FROM ${name} WHERE ${where} LIMIT ${MAX_AFFECTED + 1}`;
     const kept = opts.previousOf ? info.fields.filter((field) => keys.includes(field.name) && opts.previousOf!(field)).map((field) => field.name) : [];
@@ -214,6 +206,28 @@ export class RecordsService {
       if (result.rowCount !== null && result.rowCount > MAX_AFFECTED) throw new DataError("limit", `delete would affect more than ${MAX_AFFECTED} rows; narrow the filter`);
       return { affected: result.rowCount ?? 0 };
     }, { audit });
+  }
+
+  /**
+   * What `update` (given `patch`) or `delete` (without one) would refuse, checked without writing:
+   * the table, the patch, the target, the bound values, and a target matching more than
+   * MAX_AFFECTED rows. Returns how many rows the target names: its distinct ids, or the rows its
+   * filter matches, counted no further than one past the limit. DataService asks this before the
+   * guardrail, so a call the write would refuse anyway gets the same refusal and never a card.
+   */
+  async checkWrite(scope: CompanyScope, table: string, target: RowTarget, patch?: Row): Promise<number> {
+    const info = await this.schema.getTable(scope, table);
+    if (patch !== undefined) this.updateParts(info, target, patch);
+    const params: unknown[] = [];
+    const where = this.targetClause(info, target, params);
+    assertBindLimit(params);
+    const name = quoteIdent(info.name);
+    const count = Array.isArray(target.ids) && target.ids.length > 0
+      ? new Set(target.ids).size
+      : await this.run(scope, async ({ client }) => (await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM (SELECT 1 FROM ${name} WHERE ${where} LIMIT ${MAX_AFFECTED + 1}) AS capped`, params)).rows[0]!.n, { readOnly: true });
+    if (count > MAX_AFFECTED) throw new DataError("limit", `${patch === undefined ? "delete" : "update"} would affect more than ${MAX_AFFECTED} rows; narrow the filter`);
+    return count;
   }
 
   async sqlSelect(scope: CompanyScope, sql: string, params: unknown[] = []): Promise<{ columns: string[]; rows: Row[]; truncated: boolean }> {
@@ -324,6 +338,20 @@ export class RecordsService {
       cells[field.name] = coerceValue(field, input[field.name]);
     }
     return cells;
+  }
+
+  /** An update's SET list and target, with every check it makes before writing. */
+  private updateParts(info: TableInfo, target: RowTarget, patch: Row): { keys: string[]; params: unknown[]; sets: string[]; where: string } {
+    const cells = this.coerceRow(info, patch, { requireAll: false });
+    const keys = Object.keys(cells);
+    if (keys.length === 0) throw new DataError("invalid", "update needs at least one field");
+    const params: unknown[] = [];
+    const fields = new Map(info.fields.map((field) => [field.name, field]));
+    const sets = keys.map((key) => { params.push(bindValue(fields.get(key)!, cells[key])); return `${quoteIdent(key)} = $${params.length}`; });
+    sets.push('"updated_at" = now()');
+    const where = this.targetClause(info, target, params);
+    assertBindLimit(params);
+    return { keys, params, sets, where };
   }
 
   private targetClause(info: TableInfo, target: RowTarget, params: unknown[]): string {
