@@ -672,6 +672,7 @@ do_rollback() {
   rm -f "$STATE" "$ENV_BEFORE"
   say "rolled back to $from"
   # The restore.sh now checked out is the older release's, which may not check a backup's version (1.18.2's does not).
+  # target is the version rolled back TO; the update's own to= is the version rolled back FROM.
   if rollback_crosses_floor "$target" "${to#v}"; then
     warn "backups taken while this instance ran $KYOUBE_ROLLBACK_FLOOR or later must not be restored on $from, and the scripts/restore.sh here may not refuse them."
     say "    To get that data back, update to $KYOUBE_ROLLBACK_FLOOR or later first (./update.sh), then restore that backup (bash scripts/restore.sh <backup dir>)."

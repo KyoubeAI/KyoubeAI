@@ -1470,6 +1470,19 @@ FLOOR_WARNING="backups taken while this instance ran 1.19.0 or later must not be
   [[ "$output" != *"$FLOOR_WARNING"* ]]
 }
 
+@test "a rollback below 1.19.0 whose record does not say which release it left warns about restoring backups, since it cannot tell" {
+  floor_repo_on 1.18.1
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.18.1
+  run_update --version 1.18.2 --yes
+  [ "$status" -eq 0 ]
+  sed -i '/^to=/d' "$INST/.kyoube/update-state"
+  manifest_for 1.18.1 2026.1023.0
+  run_update --rollback --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolled back to v1.18.1"* ]]
+  [[ "$output" == *"$FLOOR_WARNING v1.18.1"* ]]
+}
+
 @test "--version below 1.19.0 on a stack that runs 1.19.0 is refused as a downgrade, naming the skill packages, before any backup" {
   floor_repo
   printf 'KYOUBE_VERSION=1.19.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
