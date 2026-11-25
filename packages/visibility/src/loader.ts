@@ -4,6 +4,7 @@
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { PolicyState } from "./decide.js";
 import { parseCompanyPolicy, parseIndex, policyPaths, type CompanyPolicy, type VisibilityIndex } from "./policy.js";
+import { toCanonicalUuid } from "./route-gate.js";
 
 /** The two file operations the reader needs; a test can count or fake them. */
 export interface PolicyFs {
@@ -23,11 +24,18 @@ function isMissing(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === "ENOENT";
 }
 
+/** The policy files key a company by its id as the database spells it, in lower case. */
+function lowerCased(companyId: string): string {
+  return typeof companyId === "string" ? companyId.toLowerCase() : companyId;
+}
+
 /**
  * Uncached. No index at all means the feature was never turned on: open. Any other trouble
- * with the index, or with the file of a company the index says is need-to-know, is closed.
+ * with the index, or with the file of a company the index says is need-to-know, is closed, and
+ * so is a company id that is not a UUID, which no index can say is open.
  */
 export async function readPolicyState(companyId: string, opts: { dir?: string; fs?: PolicyFs } = {}): Promise<PolicyState> {
+  companyId = lowerCased(companyId);
   const fs = opts.fs ?? nodePolicyFs;
   const paths = policyPaths(opts.dir);
   let indexText: string;
@@ -38,6 +46,7 @@ export async function readPolicyState(companyId: string, opts: { dir?: string; f
   }
   const index = parseIndex(indexText);
   if (index === null) return closed("index unreadable");
+  if (toCanonicalUuid(companyId) !== companyId) return closed("company policy unreadable");
   if (!Object.hasOwn(index.companies, companyId)) return OPEN;
   // parseIndex does not check that keys are ids; a listed key that is not one has no readable file.
   let companyFile: string;
@@ -118,6 +127,7 @@ export function createPolicyReader(opts: { dir?: string; checkMs?: number; now?:
 
   return {
     read(companyId) {
+      companyId = lowerCased(companyId);
       const previous = checked.get(companyId);
       if (previous !== undefined && now() - previous.checkedAt < checkMs) return Promise.resolve(previous.state);
       const inFlight = running.get(companyId);

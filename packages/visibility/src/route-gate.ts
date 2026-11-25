@@ -60,9 +60,24 @@ export const GATE_NOT_FOUND: Record<GateKind, { error: string }> = {
 
 const VISIBILITY_REASONS = new Set<string>([HIDDEN.reason, CLOSED.reason]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX32_RE = /^[0-9a-f]{32}$/i;
 
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
+}
+
+/**
+ * The canonical spelling (lower case, 8-4-4-4-12) of a ref that is a UUID however it is written:
+ * upper case, in braces, with its hyphens elsewhere or none. Postgres reads every one of those as
+ * the same UUID, so a core route that hands the ref to the database finds that row. Null for
+ * anything else, a task identifier such as `PAP-17` included.
+ */
+export function toCanonicalUuid(ref: string): string | null {
+  if (typeof ref !== "string") return null;
+  const hex = ref.replace(/[{}-]/g, "");
+  if (!HEX32_RE.test(hex)) return null;
+  const lower = hex.toLowerCase();
+  return `${lower.slice(0, 8)}-${lower.slice(8, 12)}-${lower.slice(12, 16)}-${lower.slice(16, 20)}-${lower.slice(20)}`;
 }
 
 function text(value: unknown): string | null {
@@ -141,27 +156,32 @@ export interface CoreLookupInput {
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
 }
 
-/** The two lookups over the core's database, as the core's own routes resolve a ref. */
+/**
+ * The two lookups over the core's database, as the core's own routes resolve a ref. A ref is looked
+ * up in every way the core may read it: by id when it is a UUID in any spelling (the core passes a
+ * ref it cannot resolve on to its handlers, and Postgres reads any spelling), and, as before, by
+ * identifier or shortname when it is not a UUID in the canonical form.
+ */
 export function coreLookups({ db, tables: { issues, projects }, ops: { eq }, resolveProjectReference }: CoreLookupInput): Pick<RouteGateDeps, "findIssues" | "findProjects"> {
   return {
     async findIssues(ref) {
-      // A uuid column refuses a non-uuid value, so a ref is an id or an identifier, never both.
-      const where = isUuid(ref) ? eq(issues.id, ref) : eq(issues.identifier, ref.toUpperCase());
-      const rows: GateIssue[] = await db
-        .select({ id: issues.id, companyId: issues.companyId, projectId: issues.projectId, parentId: issues.parentId, assigneeAgentId: issues.assigneeAgentId, assigneeUserId: issues.assigneeUserId, status: issues.status })
-        .from(issues)
-        .where(where);
-      return rows;
+      const select = (where: unknown): Promise<GateIssue[]> =>
+        db
+          .select({ id: issues.id, companyId: issues.companyId, projectId: issues.projectId, parentId: issues.parentId, assigneeAgentId: issues.assigneeAgentId, assigneeUserId: issues.assigneeUserId, status: issues.status })
+          .from(issues)
+          .where(where);
+      const id = toCanonicalUuid(ref);
+      const found: GateIssue[] = id === null ? [] : await select(eq(issues.id, id));
+      // The core reads an identifier (PAP-17) before an id; a canonical UUID is never one.
+      return isUuid(ref) ? found : [...found, ...(await select(eq(issues.identifier, ref.toUpperCase())))];
     },
     async findProjects(ref, companyId) {
-      if (isUuid(ref)) {
-        const rows: GateProject[] = await db.select({ id: projects.id, companyId: projects.companyId }).from(projects).where(eq(projects.id, ref));
-        return rows;
-      }
-      if (companyId === null || resolveProjectReference === undefined) return [];
+      const id = toCanonicalUuid(ref);
+      const found: GateProject[] = id === null ? [] : await db.select({ id: projects.id, companyId: projects.companyId }).from(projects).where(eq(projects.id, id));
+      if (isUuid(ref) || companyId === null || resolveProjectReference === undefined) return found;
       // An ambiguous shortname finds nothing here; the core answers it with its own 409.
       const resolved = await resolveProjectReference(companyId, ref);
-      return resolved?.project && !resolved.ambiguous ? [{ id: resolved.project.id, companyId: resolved.project.companyId }] : [];
+      return resolved?.project && !resolved.ambiguous ? [...found, { id: resolved.project.id, companyId: resolved.project.companyId }] : found;
     },
   };
 }

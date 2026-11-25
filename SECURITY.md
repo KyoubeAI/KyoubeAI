@@ -370,7 +370,10 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     deleting a task, and reading or changing its documents, interactions, approval links, queued
     comments, work products, attachment uploads, cost summary, cases, live runs and tree holds; and
     changing, deleting or configuring a project. The gate asks the decision for the task or project first and answers a
-    person's visibility denial with the core's own 404 (`Issue not found`, `Project not found`).
+    person's visibility denial with the core's own 404 (`Issue not found`, `Project not found`). It
+    looks an id up however the UUID is spelt (upper case, in braces, hyphens moved or left out), since
+    the core passes a ref it cannot resolve on to its handlers and Postgres reads every such spelling
+    as the same row; identifiers and project shortnames are looked up as the core resolves them.
 
   Eight entries in all, in `docker/core-patches/patches.mjs`. The decision module is
   `/opt/kyoube/visibility/decide.mjs`, built from `packages/visibility`. What none of them covers is
@@ -383,8 +386,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   the Files and notify plugins re-check them every two seconds. The plugin's database stays the source
   of truth; the files are what the core reads.
 - **It fails closed.** An index or a need-to-know company's file that cannot be read or parsed, a
-  decision module that does not load, or a check that throws, refuses the covered actions to operators
-  and viewers and finds nothing in search for them. Owners, admins and instance admins keep their
+  company id that is not a UUID (once the index exists; a company id in upper case is read as the
+  same company), a decision module that does not load, or a check that throws, refuses the covered
+  actions to operators and viewers and finds nothing in search for them. Owners, admins and instance admins keep their
   access, so a broken policy cannot lock out the people who fix it. A closed state is re-read at the
   next two-second check. No index at all means the feature was never turned on, which is open.
 - **A module that does not load reaches owners too.** The image checks at build that the module loads,

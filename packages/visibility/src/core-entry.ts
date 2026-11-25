@@ -111,6 +111,14 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
+/**
+ * A company id as the database and the policy files spell it. The core may hand over one from a
+ * request in another case, which Postgres reads as the same company.
+ */
+function lowerCased<T>(companyId: T): T {
+  return (typeof companyId === "string" ? companyId.toLowerCase() : companyId) as T;
+}
+
 /** The core passes null for a field it has no value for. */
 function present(value: unknown): boolean {
   return value !== null && value !== undefined && value !== "";
@@ -217,7 +225,8 @@ export async function decideBoard(input: {
   helpers: CoreHelpers;
 }): Promise<Denial | null> {
   try {
-    const { actor, action, companyId, helpers } = input;
+    const { actor, action, helpers } = input;
+    const companyId = lowerCased(input.companyId);
     const userId = actor?.userId;
     if (actor?.type !== "board" || !nonEmptyString(userId) || !nonEmptyString(companyId) || !isCoveredAction(action)) return null;
     const state = await reader.read(companyId);
@@ -239,7 +248,7 @@ export async function decideBoard(input: {
 /** True unless the person sees everything; a failed lookup counts as restricted. */
 async function liveRestricted({ companyId, userId, lookupPerson }: { companyId: string; userId: string; lookupPerson: () => Promise<{ role: string | null; instanceAdmin: boolean }> }): Promise<boolean> {
   try {
-    const state = await reader.read(companyId);
+    const state = await reader.read(lowerCased(companyId));
     if (state.state === "open") return false;
     if (!nonEmptyString(userId)) return true;
     const found = await lookupPerson();

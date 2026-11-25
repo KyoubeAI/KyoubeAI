@@ -5,7 +5,7 @@ import path from "node:path";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
 import { decideBoard, filterSearchResults, liveEventFilter, _internals } from "../dist/decide.mjs";
 
-const C = "11111111-1111-4111-8111-111111111111";
+const C = "1111aaaa-1111-4111-8111-11111111aaaa"; // hex letters, so its upper case differs
 const board = (userId: string) => ({ type: "board", userId });
 // tasks: r (ann created, no project) <- c <- g ; h in hidden project p2 by bob ; v in visible project p1 by bob
 const TASKS = [
@@ -131,6 +131,14 @@ describe("decideBoard", () => {
     const other = { id: "m", parentId: null, projectId: "p2", createdByUserId: "bob", assigneeUserId: null, responsibleUserId: null, conversationUserId: null };
     await everyInstant(other, (decision, now) => expect(decision, `at ${now} ms`).toMatchObject({ reason: "deny_kyoube_visibility" }));
   });
+  it("reads the company's policy whatever the case of its id, and is closed for an id that is not a UUID", async () => {
+    expect(await decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId: "h" }, companyId: C.toUpperCase(), helpers: helpers(roles).helpers })).toMatchObject({ reason: "deny_kyoube_visibility" });
+    expect(await decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId: "r" }, companyId: C.toUpperCase(), helpers: helpers(roles).helpers })).toBeNull();
+    for (const companyId of ["not-a-company", `{${C}}`, C.replaceAll("-", "")]) {
+      expect(await decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId: "r" }, companyId, helpers: helpers(roles).helpers }), companyId).toMatchObject({ reason: "deny_kyoube_visibility_unavailable" });
+      expect(await decideBoard({ actor: board("own"), action: "issue:read", resource: { issueId: "r" }, companyId, helpers: helpers(roles).helpers }), companyId).toBeNull();
+    }
+  });
   it("is closed for operators and open for admins when the company file is gone", async () => {
     await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }], "y"), companies: [] });
     const h = helpers({ ann: "operator", adm: "admin" });
@@ -184,6 +192,13 @@ describe("liveEventFilter", () => {
     expect((await strip(event))!.payload).toMatchObject({ entityType: "issue", entityId: "i", details: {} });
     const broken = liveEventFilter({ companyId: C, userId: "ann", lookupPerson: async () => { throw new Error("db down"); } });
     expect(JSON.stringify(await broken(event))).not.toContain("secret");
+  });
+  it("strips a restricted person's events whatever the case of the company id", async () => {
+    const event = { type: "activity.logged", companyId: C, payload: { details: { title: "secret" } } };
+    for (const companyId of [C.toUpperCase(), "not-a-company"]) {
+      const strip = liveEventFilter({ companyId, userId: "ann", lookupPerson: async () => ({ role: "operator", instanceAdmin: false }) });
+      expect(JSON.stringify(await strip(event)), companyId).not.toContain("secret");
+    }
   });
   it("re-checks the person every thirty seconds", async () => {
     let now = 0;

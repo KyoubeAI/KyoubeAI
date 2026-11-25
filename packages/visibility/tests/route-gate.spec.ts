@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { coreLookups, routeGate, _internals } from "../dist/decide.mjs";
+import { toCanonicalUuid } from "../src/route-gate.js";
 
 const C = "11111111-1111-4111-8111-111111111111";
 const D = "22222222-2222-4222-8222-222222222222";
-const T_UUID = "33333333-3333-4333-8333-333333333333";
-const P_UUID = "44444444-4444-4444-8444-444444444444";
+const T_UUID = "3333cccc-3333-4333-8333-33333333cccc"; // hex letters, so its upper case differs
+const P_UUID = "4444dddd-4444-4444-8444-44444444dddd";
+/** Spellings of a UUID that Postgres reads as that UUID and the core's `isUuidLike` does not. */
+const respell = (uuid: string) => [uuid.replaceAll("-", ""), `{${uuid}}`, uuid.toUpperCase()];
 const person = { type: "board", userId: "ann" };
 
 function issue(id: string, companyId = C, extra: Record<string, unknown> = {}) {
@@ -139,6 +142,13 @@ describe("routeGate", () => {
   });
 });
 
+describe("toCanonicalUuid", () => {
+  it("spells every form Postgres reads as a UUID the canonical way, and nothing else", () => {
+    for (const spelling of [T_UUID, ...respell(T_UUID), T_UUID.replaceAll("-", "").replace(/(.{4})(?!$)/g, "$1-")]) expect(toCanonicalUuid(spelling), spelling).toBe(T_UUID);
+    for (const other of ["PAP-17", "pap-17", "", "secret", "count", T_UUID.slice(1), `${T_UUID}3`, T_UUID.replace("3", "g"), ` ${T_UUID}`]) expect(toCanonicalUuid(other), other).toBeNull();
+  });
+});
+
 describe("coreLookups", () => {
   /** A drizzle stand-in that records each select's columns and condition. */
   function fakeDb(rows: unknown[]) {
@@ -159,6 +169,38 @@ describe("coreLookups", () => {
     await findIssues("pap-17");
     expect(queries.map(({ table, where }) => [table, where])).toEqual([[tables.issues, { eq: ["issues.id", T_UUID] }], [tables.issues, { eq: ["issues.identifier", "PAP-17"] }]]);
     expect(queries[0]!.columns.sort()).toEqual(["assigneeAgentId", "assigneeUserId", "companyId", "id", "parentId", "projectId", "status"]);
+  });
+
+  it("looks a task up by its id however the UUID is spelt, as Postgres would read it", async () => {
+    for (const spelling of respell(T_UUID)) {
+      const { db, queries } = fakeDb([issue(T_UUID)]);
+      await coreLookups({ db, tables, ops }).findIssues(spelling);
+      expect(queries.map(({ where }) => where), spelling).toContainEqual({ eq: ["issues.id", T_UUID] });
+    }
+  });
+
+  it("looks a project up by its id however the UUID is spelt, and still asks the shortname resolver as before", async () => {
+    for (const spelling of respell(P_UUID)) {
+      const { db, queries } = fakeDb([{ id: P_UUID, companyId: C }]);
+      const resolved: string[] = [];
+      const resolveProjectReference = async (_companyId: string, reference: string) => { resolved.push(reference); return { project: null, ambiguous: false }; };
+      expect(await coreLookups({ db, tables, ops, resolveProjectReference }).findProjects(spelling, C), spelling).toEqual([{ id: P_UUID, companyId: C }]);
+      expect(queries.map(({ where }) => where), spelling).toEqual([{ eq: ["projects.id", P_UUID] }]);
+      // A canonical id (any case) never was a shortname; the other spellings are asked about as they were.
+      expect(resolved, spelling).toEqual(spelling === P_UUID.toUpperCase() ? [] : [spelling]);
+    }
+  });
+
+  it("answers the core's not-found for a hidden task named by any spelling of its UUID", async () => {
+    // Only the id lookup of the canonical id finds the row, as in Postgres.
+    const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0] === "issues.id" && where.eq[1] === T_UUID ? [issue(T_UUID)] : []) }) }) };
+    const gate = routeGate({ decide: async () => ({ allowed: false, reason: "deny_kyoube_visibility" }), ...coreLookups({ db, tables, ops }) });
+    for (const spelling of respell(T_UUID)) {
+      const { res, next, sent } = exchange();
+      await gate("issue", { actor: person, params: { kyoubeRef: spelling } }, res, next);
+      expect(sent, spelling).toEqual([{ status: 404, body: { error: "Issue not found" } }]);
+      expect(next).not.toHaveBeenCalled();
+    }
   });
 
   it("finds a project by id, or by shortname through the core's resolver in a named company", async () => {

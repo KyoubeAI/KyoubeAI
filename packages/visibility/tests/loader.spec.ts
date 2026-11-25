@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, readPolicyState, writePolicyFiles } from "../src/index.js";
 
-const C = "11111111-1111-4111-8111-111111111111";
+const C = "1111aaaa-1111-4111-8111-11111111aaaa"; // hex letters, so its upper case differs
 const D = "22222222-2222-4222-8222-222222222222";
 const policy = compileCompanyPolicy({ companyId: C, mode: "need_to_know", groups: [{ seesAll: false, members: ["ann"], projects: ["p1"] }], writtenAt: "x" })!;
 
@@ -37,6 +37,18 @@ describe("readPolicyState", () => {
     expect(await readPolicyState(C, { dir })).toMatchObject({ state: "closed" });
     await writeFile(path.join(dir, `${C}.json`), "");
     expect(await readPolicyState(C, { dir })).toMatchObject({ state: "closed" });
+  });
+  it("reads a company whatever the case of its id, and once there is an index is closed for an id that is not a UUID", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "vis-"));
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }], "x"), companies: [policy] });
+    expect(await readPolicyState(C.toUpperCase(), { dir })).toEqual({ state: "need_to_know", policy });
+    expect(await createPolicyReader({ dir }).read(C.toUpperCase())).toEqual({ state: "need_to_know", policy });
+    for (const companyId of ["not-a-company", `{${C}}`, C.replaceAll("-", ""), `{${D}}`, ""]) {
+      expect(await readPolicyState(companyId, { dir }), companyId).toMatchObject({ state: "closed", reason: "company policy unreadable" });
+      expect(await createPolicyReader({ dir }).read(companyId), companyId).toMatchObject({ state: "closed" });
+    }
+    // With no index the feature was never turned on, whatever the id.
+    expect(await readPolicyState("not-a-company", { dir: await mkdtemp(path.join(os.tmpdir(), "vis-")) })).toEqual({ state: "open" });
   });
   it("a listed company key that is not an id is closed, never a throw", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "vis-"));
