@@ -341,6 +341,18 @@ describe("agent profile", () => {
     expect(fetchCalls.every((call) => call.init?.credentials === "include")).toBe(true);
   });
 
+  it("shows a running agent as working, never idle, when none of its tasks is visible to the viewer, and hints at no task", async () => {
+    const hidden = ISSUES.map((issue) => (issue.id === "i45" || issue.id === "i41" ? { ...issue, hiddenAt: minutesAgo(1) } : issue));
+    installBridge({ agents: agents([WRITER, MANAGER]), agent: read() }, PROFILE_PATH, { ...BOARD, issues: hidden });
+    await loadBoard();
+    const html = render(AgentProfilePage);
+    expect(html).toContain("Working now");
+    expect(html).not.toContain("Idle");
+    expect(html).not.toContain("Not working on anything");
+    expect(html).not.toContain("Three posts for the launch");
+    expect(html).not.toContain("BAP-45");
+  });
+
   it("never shows one person's notes on a task to the next person who signs in on the tab", async () => {
     installProfile();
     await loadBoard("u1");

@@ -65,6 +65,15 @@ function WorkingNow({ profile, onAssign }: { profile: AgentProfile; onAssign: ()
       </section>
     );
   }
+  if (state === "working") {
+    // Running, but no task is visible to this person: say it is working and show nothing about what.
+    return (
+      <section className="ks-panel ks-now" aria-label="Working now">
+        <div className="ks-now-top"><span className="ks-state" data-state="working"><i />Working now</span></div>
+        <div className="ks-bar" aria-hidden="true"><i /></div>
+      </section>
+    );
+  }
   if (state === "waiting" && waitingOn) {
     return (
       <section className="ks-panel ks-now" aria-label="Waiting on you">
