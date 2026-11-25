@@ -76,9 +76,12 @@ export async function runLicense(positionals: string[], flags: Record<string, st
     let lastError: string | null = null;
     for (let pass = 1; deps.maxPasses === undefined || pass <= deps.maxPasses; pass += 1) {
       try {
-        const snapshot = await withDb(deps, (db) => refreshSnapshot(db, paths.users, deps.now()));
-        if (snapshot.users.length !== lastCount) deps.log(`kyoube: licence: ${snapshot.users.length} users as of ${snapshot.at}`);
-        lastCount = snapshot.users.length;
+        // A first start polls before the core's migrations have created the user table: wait for it quietly.
+        const snapshot = await withDb(deps, async (db) => ((await db.ready?.()) === false ? null : refreshSnapshot(db, paths.users, deps.now())));
+        if (snapshot) {
+          if (snapshot.users.length !== lastCount) deps.log(`kyoube: licence: ${snapshot.users.length} users as of ${snapshot.at}`);
+          lastCount = snapshot.users.length;
+        }
         lastError = null;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

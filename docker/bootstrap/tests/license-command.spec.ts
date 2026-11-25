@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { licensePaths, readUserSnapshot, signLicense, type LicensePayload, type SnapshotUser } from "@kyoube/license";
 import { refreshSnapshot, runLicense, type LicenseDeps } from "../src/commands/license.js";
-import type { CoreUsersDb } from "../src/license/core-db.js";
+import { openCoreUsersDb, READY_SQL, type CoreUsersDb } from "../src/license/core-db.js";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const TRUSTED = { test1: publicKey.export({ type: "spki", format: "pem" }).toString() };
@@ -17,6 +17,10 @@ const user = (n: number, admin = false): SnapshotUser => ({ id: `u${n}`, email: 
 
 class FakeDb implements CoreUsersDb {
   closed = 0;
+  /** Passes the schema is still missing for: the core's migrations have not created the user table yet. */
+  notReadyFor = 0;
+  readChecks = 0;
+  async ready() { this.readChecks += 1; if (this.notReadyFor > 0) { this.notReadyFor -= 1; return false; } return true; }
   constructor(public users: SnapshotUser[], public fail = false) {}
   async listUsers() { if (this.fail) throw new Error("db down"); return [...this.users]; }
   async deleteUser(id: string) { const before = this.users.length; this.users = this.users.filter((u) => u.id !== id); return this.users.length < before; }
@@ -98,6 +102,35 @@ describe("kyoube license", () => {
       "kyoube: licence: could not read the users: db down",
       `kyoube: licence: 2 users as of ${NOW.toISOString()}`,
     ]);
+  });
+
+  it("--watch waits quietly for the core's schema on the first start, then takes its first snapshot", async () => {
+    // On a first boot `license --watch` starts before the core's migrations have created the user table.
+    const db = new FakeDb([user(1, true)]);
+    db.notReadyFor = 3;
+    let reads = 0;
+    const realList = db.listUsers.bind(db);
+    // The real database answers the first three reads with this error, whether or not the loop asked if it was ready.
+    db.listUsers = async () => { reads += 1; if (reads <= 3 && db.readChecks <= 3) throw new Error('relation "user" does not exist'); return realList(); };
+    expect(await runLicense([], { watch: true }, {}, deps(db, { maxPasses: 5 }))).toBe(0);
+    expect(lines).toEqual([`kyoube: licence: 1 users as of ${NOW.toISOString()}`]);
+    expect(reads).toBe(2); // passes 4 and 5 only: the first three never read the users
+    expect(db.readChecks).toBe(5);
+  });
+
+  it("--watch still reports a failure once the schema is there", async () => {
+    const db = new FakeDb([user(1, true)], true);
+    expect(await runLicense([], { watch: true }, {}, deps(db, { maxPasses: 2 }))).toBe(0);
+    expect(lines).toEqual(["kyoube: licence: could not read the users: db down"]);
+  });
+
+  it("asks the database whether the user table and the columns it reads exist", async () => {
+    expect(READY_SQL).toContain("to_regclass('\"user\"')");
+    expect(READY_SQL).toContain("instance_user_roles");
+    const queries: string[] = [];
+    const pool = { query: async (sql: string) => { queries.push(sql); return { rows: [{ ready: false }] }; }, end: async () => {}, on: () => {} };
+    expect(await openCoreUsersDb("postgres://x", (() => pool) as never).ready!()).toBe(false);
+    expect(queries).toEqual([READY_SQL]);
   });
 
   it("prints usage for an unknown subcommand", async () => {
