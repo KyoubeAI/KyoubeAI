@@ -351,8 +351,9 @@ The full list the assistant sees, by group. The titles are what assistants show 
   connected there. Claude Enterprise's MCP tunnels are the exception. Claude Code, Codex and OpenCode
   run on your machine and reach whatever it can.
 - **Claude's connector directory.** KyoubeAI is not listed there yet. Add it as a custom connector.
-- **`/mcp/paperclip` is gone.** Connections made before 1.17 used that address and must be made
-  again ([upgrading.md](upgrading.md#moving-to-117)).
+- **`/mcp/paperclip` is gone.** An assistant's request there answers 404, and the sign-in documents
+  under `/.well-known/` name `/mcp/kyoubeai`. Connections made before 1.17 used the old address
+  and must be made again ([upgrading.md](upgrading.md#moving-to-117)).
 
 ### Behind an access gateway
 
