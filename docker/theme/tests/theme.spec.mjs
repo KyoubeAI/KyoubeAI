@@ -327,6 +327,18 @@ describe("theme.css", () => {
     expect(block(".dark")).toMatch(/--liveness-blue:\s*#0f766e;/);
   });
 
+  it("recolours the core's Live chips and counts by the pulsing dot they all hold, never by a bare blue utility", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const live = rules(css).filter((rule) => !rule.selector.startsWith("@") && /blue-|animate-pulse|tc-live-ping/.test(rule.selector));
+    expect(live.length).toBeGreaterThanOrEqual(5);
+    // The core colours these with Tailwind blue classes (--liveness-blue reaches only the message bubbles), so each
+    // selector must be tied to a pulsing dot: a rule keyed on "text-blue-*" alone would recolour unrelated text.
+    const bare = live.flatMap((rule) => splitSelectors(rule.selector)).map((selector) => selector.trim()).filter((selector) => !/animate-pulse|tc-live-ping/.test(selector));
+    expect(bare).toEqual([]);
+    // Brand teal from the theme's own tokens, which are set again for dark mode.
+    for (const rule of live) expect(rule.body).toMatch(/var\(--kyoube-(working|accent)\)/);
+  });
+
   it("lets the core agent header wrap on a phone, with a smaller character, whatever layout is on", async () => {
     const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
     const media = css.slice(css.indexOf("@media (max-width: 639px)"));

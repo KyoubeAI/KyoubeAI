@@ -83,9 +83,11 @@
   /* A working agent is teal, the brand colour, rather than the stock blue. */
   --status-agent-running: #14b8a6;
 
-  /* The human's own messages in a task conversation, and the core's "Live"
-     chips, are "liveness blue" (--liveness-blue, #2563eb). White text sits on
-     it, so the brand teal is its deep step, not the light accent. */
+  /* The human's own messages in a task conversation are "liveness blue"
+     (--liveness-blue, #2563eb). White text sits on it, so the brand teal is
+     its deep step, not the light accent. The core's "Live" chips and "N live"
+     counts do not read this token; they are recoloured by the liveness rules
+     further down. */
   --liveness-blue: #0f766e;
 
   /* KyoubeAI's own tokens, read by the Studio plugin. */
@@ -288,6 +290,30 @@ div:has(> div > aside > nav), div:has(> div > div > aside > nav) { background: v
 /* KyoubeAI's own pages (Workspace, Data, Apps, Terminal) are sidebar
    destinations, so the host's "Back" link above a plugin page goes. */
 main div:has(> div > [data-kyoube-page]) > div:first-child:has(> a[href$="/dashboard"]):not(:has([data-kyoube-page])) { display: none; }
+
+/* ── "Live" indicators ────────────────────────────────────────────────── */
+/* The core colours its liveness indicators with Tailwind blue utilities, not
+   with --liveness-blue (which only the human message bubbles read). Every one
+   of them is built around a pulsing dot: a wrapper holding a ping
+   (.animate-pulse, or the agent page's .tc-live-ping) and a solid dot. Those
+   are the hooks, so a blue utility used for anything else (status text,
+   links, selected rows) keeps its colour. */
+/* The dots: a pulsing blue dot, or the solid dot beside a ping. */
+.animate-pulse.rounded-full[class*="bg-blue-"],
+.tc-live-ping[class*="bg-blue-"],
+:is(.animate-pulse, .tc-live-ping) + .rounded-full[class*="bg-blue-"] {
+  background-color: var(--kyoube-working);
+}
+/* The text of a count beside the dot (the sidebar's "N live"). */
+:has(> .animate-pulse, > .tc-live-ping) ~ [class*="text-blue-"] { color: var(--kyoube-accent); }
+/* A chip, pill or link that holds the dot (the "Live" badge, the agents list's
+   "N live" link): its text, tint and border. */
+[class*="text-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)) { color: var(--kyoube-accent); }
+[class*="bg-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)) { background-color: color-mix(in oklab, var(--kyoube-accent) 10%, transparent); }
+[class*="border-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)) { border-color: color-mix(in oklab, var(--kyoube-accent) 30%, transparent); }
+@media (hover: hover) {
+  a[class*="bg-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)):hover { background-color: color-mix(in oklab, var(--kyoube-accent) 20%, transparent); }
+}
 
 /* ── The core agent page ──────────────────────────────────────────────── */
 /* An agent's page is the Studio profile (/team/<agent>); the core's own views
