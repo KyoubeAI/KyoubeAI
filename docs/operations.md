@@ -352,6 +352,27 @@ curl -fsS http://localhost:3100/api/health | jq
 docker compose ps          # per-service health from the compose healthchecks
 ```
 
+## The Classic layout is the default
+
+Core 2026.1117 opens people on its Coordinator workspace, which has no place for KyoubeAI's Studio
+sidebar (Team, the Build group, Workspace) or the Terminal link. The core's own default is left as it
+is. Instead the container runs `kyoube layout --watch`, one pass a minute, which sets the core's
+per-person **Classic workspace** preference (Settings → Experimental) **once, the first time it sees
+that person**: everyone at the upgrade, and anyone created later. It writes only that preference, for
+people not already on Classic, straight into the core's database (the core's API changes only the
+signed-in person's own setting), and logs `kyoube: layout: put N people on the Classic layout` when it
+changes someone and nothing otherwise.
+
+- **A person's own choice stands.** Whoever it has handled is listed in
+  `/kyoubeai/kyoube/layout-defaults.json` on the home volume (in the volume backup); they are never
+  looked at again, so someone who switches to Coordinator stays there. Do not delete that file: a pass
+  without it treats everyone as new and puts people who chose Coordinator back on Classic. A file it
+  cannot read stops the pass with a message instead.
+- **Turn it off** with `KYOUBE_CLASSIC_LAYOUT=off` in `.env` and a restart (default `on`). Nothing is
+  read or written then, and anyone already moved keeps Classic until they change it.
+- **If a pass fails at the very moment it commits,** the person is recorded but stays on the core's
+  Coordinator default; they can switch in Settings → Experimental.
+
 ## Licence commands
 
 Run these in the container or from the Terminal page; `docs/licensing.md` has the whole picture.

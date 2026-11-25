@@ -84,6 +84,18 @@ A plugin stuck in another status has its own log under **Settings → Plugins �
 If a plugin is deliberately disabled by an operator, `ensure-plugins` leaves it alone and says so —
 that is not a failure, but `doctor` will not call it `ready` either.
 
+## Moving to 1.19
+
+1.19 moves the core to 2026.1117.0, whose new default layout is the Coordinator workspace.
+
+- **People are put on the Classic layout once.** The Coordinator layout does not yet show KyoubeAI's
+  Team, Data, Apps, Workspace and Terminal entries, the agent redirect or the agent's avatar, so the
+  container's `kyoube layout --watch` loop sets the core's **Classic workspace** preference for each
+  person the first time it sees them, everyone who exists at the upgrade included
+  ([operations.md](operations.md#the-classic-layout-is-the-default)). Someone who then switches to
+  Coordinator in Settings → Experimental is not switched back. `KYOUBE_CLASSIC_LAYOUT=off` turns the
+  loop off.
+
 ## Moving to 1.17
 
 1.17 serves the core's assistant connections (MCP) as KyoubeAI's own, with the data table and app

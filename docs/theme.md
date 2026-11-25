@@ -84,6 +84,12 @@ says nothing about the Coordinator sidebar or the legacy chunk: they are not rea
 layout can change, or show no Studio roster, with the check green. Upstream's Pipelines are gone, so
 `/pipelines` is no longer expected. The skin does not style the Coordinator layout.
 
+**The theme and the Studio sidebar are built for the Classic layout**, so KyoubeAI 1.19 puts each
+person on it once, through the core's per-person preference (`kyoube layout`,
+[operations.md](operations.md#the-classic-layout-is-the-default)); the core's default is not patched.
+A person who switches to Coordinator gets the theme's tokens, fonts and Studio's own pages, but not
+the Studio sidebar, the agent redirect or the agent's avatar.
+
 **Fail safe.** Every skin rule that hides or moves core UI applies only while the Studio layout is on:
 the Studio roster (`[data-kyoube-studio="team"]`) is on the page, or `boot.js` has flagged the page
 (`<html data-kyoube-shell="studio">`) while the plugin's UI loads. The flag clears itself after six
