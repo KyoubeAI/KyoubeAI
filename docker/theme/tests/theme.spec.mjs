@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SECTIONS } from "../anchors.mjs";
 import { TEXT_RULES } from "../rules.mjs";
-import { THEME_ASSET, ThemeError, overriddenTokens, pickSectionRoutes, runTheme, sectionRoutes } from "../theme.mjs";
-import { BUNDLE, CORE_CSS, INDEX_HTML } from "./fixtures/core-2026.1117.0.mjs";
+import { THEME_ASSET, ThemeError, overriddenTokens, runTheme, sectionRoutes, selectSidebar } from "../theme.mjs";
+import { BUNDLE, CORE_CSS, INDEX_HTML, OTHER_CHUNKS } from "./fixtures/core-2026.1117.0.mjs";
 
 const THEME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const quiet = () => {};
@@ -16,14 +16,21 @@ beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), "kyoube-theme-
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
 /** A core tree with the real 2026.1117.0 excerpts, optionally edited to simulate an upstream change. */
-async function coreTree({ bundle = BUNDLE, css = CORE_CSS, html = INDEX_HTML } = {}) {
+async function coreTree({ bundle = BUNDLE, css = CORE_CSS, html = INDEX_HTML, extraChunks = {} } = {}) {
   const assets = path.join(root, "ui", "dist", "assets");
   await mkdir(assets, { recursive: true });
   await writeFile(path.join(root, "ui", "dist", "index.html"), html);
   await writeFile(path.join(assets, "index-Pg4ABd_i.js"), bundle);
   await writeFile(path.join(assets, "index-BIzLrFpd.css"), css);
+  for (const [name, text] of Object.entries({ ...OTHER_CHUNKS, ...extraChunks })) await writeFile(path.join(assets, name), text);
 }
 
+/** An edit applied to every chunk of the fixture core, so a text rule or anchor cannot be satisfied by another chunk. */
+const editAll = (edit) => ({ bundle: edit(BUNDLE), extraChunks: Object.fromEntries(Object.entries(OTHER_CHUNKS).map(([name, text]) => [name, edit(text)])) });
+const readAllJs = async () => {
+  const dir = path.join(root, "ui", "dist", "assets");
+  return (await Promise.all((await readdir(dir)).filter((name) => name.endsWith(".js")).map((name) => readFile(path.join(dir, name), "utf8")))).join(";");
+};
 const read = (rel) => readFile(path.join(root, rel), "utf8");
 const count = (text, literal) => text.split(literal).length - 1;
 
@@ -48,7 +55,7 @@ describe("runTheme on core 2026.1117.0", () => {
   it("renames Dashboard to Home in both sidebars and the core's last Apps breadcrumbs to Connectors", async () => {
     await coreTree();
     await runTheme({ root, themeDir: THEME_DIR, log: quiet });
-    const bundle = await read("ui/dist/assets/index-Pg4ABd_i.js");
+    const bundle = await readAllJs();
     // Both sidebars (streamlined and legacy) are renamed; the mobile bar's own "Home" link was already there.
     expect(count(bundle, 'to:"/dashboard",label:"Home"')).toBe(3);
     expect(bundle).not.toContain('to:"/dashboard",label:"Dashboard"');
@@ -99,7 +106,7 @@ describe("runTheme when the core changes", () => {
   }
 
   it("names a text rule whose target moved", async () => {
-    const message = await failureFor({ bundle: BUNDLE.replaceAll('to:"/dashboard",label:"Dashboard"', 'to:"/dashboard",label:"Overview"') });
+    const message = await failureFor(editAll((text) => text.replaceAll('to:"/dashboard",label:"Dashboard"', 'to:"/dashboard",label:"Overview"')));
     expect(message).toContain('text rule "home-sidebar-label" matched 0 time(s)');
   });
 
@@ -109,7 +116,7 @@ describe("runTheme when the core changes", () => {
   });
 
   it("names a hook the skin relies on", async () => {
-    const message = await failureFor({ bundle: BUNDLE.replace("} avatar`", "} portrait`") });
+    const message = await failureFor(editAll((text) => text.replaceAll("} avatar`", "} portrait`")));
     expect(message).toContain('anchor "agent-avatar-label"');
   });
 
@@ -124,6 +131,50 @@ describe("runTheme when the core changes", () => {
     const lines = [];
     await runTheme({ root, themeDir: THEME_DIR, report: true, log: (line) => lines.push(line) });
     expect(lines.join("\n")).toContain("work=10 (new: /reports)");
+  });
+
+  describe("with more than one sidebar chunk (core 2026.1117 ships three)", () => {
+    const top = SECTIONS[0];
+    const org = SECTIONS.find((section) => section.id === "org");
+    const from = BUNDLE.indexOf(top.start);
+    // A stale sidebar: Top and Work only, cut before Org; "Dashboard" renamed so no text rule counts it twice.
+    const staleTopAndWork = BUNDLE.slice(from, BUNDLE.indexOf(org.start)).replace('label:"Dashboard"', 'label:"Dash"');
+    const staleAll = BUNDLE.slice(from, BUNDLE.indexOf(org.end) + org.end.length).replace('label:"Dashboard"', 'label:"Dash"');
+    const noChats = (text) => text.replaceAll('to:"/chats"', 'to:"/gone"');
+    const STALE = "Layout.production-AAAA.js";
+
+    it("verifies the real sidebar and names its file when an older chunk that sorts first lacks a link", async () => {
+      await coreTree({ extraChunks: { [STALE]: noChats(staleAll) } });
+      const lines = [];
+      const result = await runTheme({ root, themeDir: THEME_DIR, report: true, log: (line) => lines.push(line) });
+      expect(result.sidebarFile).toBe(path.join("ui", "dist", "assets", "index-Pg4ABd_i.js"));
+      expect(lines.join("\n")).toContain(`verified in ${result.sidebarFile}`);
+    });
+
+    it("fails when the real sidebar loses /chats although a stale chunk still has it in Top and Work", async () => {
+      const message = await failureFor({ bundle: noChats(BUNDLE), extraChunks: { [STALE]: staleTopAndWork } });
+      expect(message).toContain('sidebar section "top" no longer links [/chats]');
+      expect(message).toContain('sidebar section "work" no longer links [/chats]');
+    });
+
+    it("stops when two chunks both match every section, naming them", async () => {
+      const message = await failureFor({ extraChunks: { [STALE]: staleAll } });
+      expect(message).toContain("more than one place");
+      expect(message).toContain(path.join("ui", "dist", "assets", STALE));
+      expect(message).toContain(path.join("ui", "dist", "assets", "index-Pg4ABd_i.js"));
+    });
+
+    it("stops when a second full copy of the sidebar sits in the same file", async () => {
+      const message = await failureFor({ bundle: `${BUNDLE};${staleAll}` });
+      expect(message).toContain("more than one place");
+      expect(message).toContain("(copy 1)");
+      expect(message).toContain("(copy 2)");
+    });
+
+    it("still fails when the real sidebar loses /chats and an older copy in the same file keeps it", async () => {
+      const message = await failureFor({ bundle: `${noChats(BUNDLE)};${staleTopAndWork}` });
+      expect(message).toContain('sidebar section "top" no longer links [/chats]');
+    });
   });
 
   it("names a token the core stopped declaring", async () => {
@@ -143,13 +194,52 @@ describe("helpers", () => {
     expect(sectionRoutes("nothing here", 'label:"X"', "END")).toBeNull();
   });
 
-  it("picks the chunk whose sidebar matches the section, whatever order the chunks come in", () => {
-    const section = { start: 'label:"X"', end: "END", expected: ["/one", "/two"], mode: "contains" };
-    const older = 'label:"X" {to:"/one"} END';
-    const wanted = 'label:"X" {to:"/one"} {to:"/two"} END';
-    expect(pickSectionRoutes([older, wanted], section)).toEqual(["/one", "/two"]);
-    expect(pickSectionRoutes(["nothing", older], section)).toEqual(["/one"]);
-    expect(pickSectionRoutes(["nothing"], section)).toBeNull();
+  describe("selectSidebar", () => {
+    const section = (id, start, end, expected, mode = "contains") => ({ id, start, end, expected, mode });
+    const SECS = [section("a", 'A[', "]A", ["/one", "/two"]), section("b", 'B[', "]B", ["/three"])];
+    const chunk = (...routes) => `A[{to:"/one"}{to:"/two"}]A B[${routes.map((r) => `{to:"${r}"}`).join("")}]B`;
+
+    it("returns the one file in which every section matches", () => {
+      const picked = selectSidebar([{ file: "old.js", text: 'A[{to:"/one"}]A' }, { file: "real.js", text: chunk("/three") }], SECS);
+      expect(picked.problems).toEqual([]);
+      expect(picked.file).toBe("real.js");
+      expect(picked.sections.map((r) => r.routes)).toEqual([["/one", "/two"], ["/three"]]);
+    });
+
+    it("refuses to choose between two files that both match", () => {
+      const picked = selectSidebar([{ file: "a.js", text: chunk("/three") }, { file: "b.js", text: chunk("/three") }], SECS);
+      expect(picked.file).toBeNull();
+      expect(picked.problems.join()).toContain("more than one place (a.js, b.js)");
+    });
+
+    it("reports the closest file when none matches, so a stale one cannot cover for the real one", () => {
+      const picked = selectSidebar([{ file: "stale.js", text: "nothing" }, { file: "real.js", text: chunk("/other") }], SECS);
+      expect(picked.file).toBe("real.js");
+      expect(picked.problems.join()).toContain('sidebar section "b" no longer links [/three]');
+    });
+
+    it("counts extra links against an exact section only", () => {
+      const exact = [section("a", 'A[', "]A", ["/one"], "exact")];
+      const loose = [section("a", 'A[', "]A", ["/one"], "contains")];
+      const texts = [{ file: "two.js", text: 'A[{to:"/one"}{to:"/x"}{to:"/y"}]A' }, { file: "one.js", text: 'A[{to:"/one"}{to:"/x"}]A' }];
+      expect(selectSidebar(texts, exact).file).toBe("one.js");
+      expect(selectSidebar(texts, exact).problems.join()).toContain("added [/x]");
+      // Contains-mode extras are no difference at all, so both match and the choice is ambiguous.
+      expect(selectSidebar(texts, loose).problems.join()).toContain("more than one place");
+    });
+
+    it("tells the copies apart when a file holds two sidebars, and uses the one that matches", () => {
+      const text = `A[{to:"/one"}]A B[{to:"/three"}]B ${chunk("/three")}`;
+      const picked = selectSidebar([{ file: "both.js", text }], SECS);
+      expect(picked.problems).toEqual([]);
+      expect(picked.file).toBe("both.js (copy 2)");
+    });
+
+    it("refuses to choose between two copies in one file that both match", () => {
+      const picked = selectSidebar([{ file: "dup.js", text: `${chunk("/three")} ${chunk("/three")}` }], SECS);
+      expect(picked.file).toBeNull();
+      expect(picked.problems.join()).toContain("dup.js (copy 1), dup.js (copy 2)");
+    });
   });
 
   it("reads the sidebar sections the fixture was cut from", () => {

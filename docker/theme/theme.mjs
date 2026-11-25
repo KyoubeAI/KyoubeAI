@@ -53,26 +53,67 @@ export function sectionRoutes(text, start, end) {
   return [...text.slice(from, to).matchAll(/to:"(\/[^"]*)"/g)].map((m) => m[1]);
 }
 
+/** Every index at which `literal` occurs in `text`. */
+function occurrences(text, literal) {
+  const found = [];
+  for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + literal.length)) found.push(at);
+  return found;
+}
+
+/** One section read at one position of a file's text: its routes (or null), what is wrong with it, and how far off it is. */
+function checkSection(text, section, from) {
+  const routes = from === undefined ? null : sectionRoutes(text.slice(from), section.start, section.end);
+  if (!routes) {
+    return { id: section.id, routes: null, added: [], distance: section.expected.length, problems: [`sidebar section "${section.id}" not found (between ${section.start} and ${section.end})`] };
+  }
+  const missing = section.expected.filter((route) => !routes.includes(route));
+  const added = routes.filter((route) => !section.expected.includes(route));
+  const problems = [];
+  let distance = missing.length;
+  if (section.mode === "exact") {
+    distance += added.length;
+    if (missing.length > 0 || added.length > 0) {
+      problems.push(`sidebar section "${section.id}" changed: added [${added.join(", ")}], removed [${missing.join(", ")}]. The skin hides this section, so give any new link a card on the Studio Workspace page, then update SECTIONS in docker/theme/anchors.mjs`);
+    }
+  } else if (missing.length > 0) {
+    problems.push(`sidebar section "${section.id}" no longer links [${missing.join(", ")}]: update docker/theme/theme.css and anchors.mjs`);
+  }
+  return { id: section.id, routes, added, distance, problems };
+}
+
 /**
- * The section's routes from the first of `texts` that holds the section the skin was written for.
+ * Picks the ONE sidebar the skin restyles, and checks every section against it.
  * Since core 2026.1117 the bundle carries more than one sidebar (the Coordinator workspace's, the
  * streamlined classic one, and an older one in the lazily loaded Layout chunk), and chunk order is
- * the file name's, not the code's. A text counts when it has the section and its routes match
- * `section.expected` (all present; for an "exact" section, none extra); when none does, the text
- * with the fewest differences is reported so the message names what moved.
+ * the file name's, not the code's; core 2026.1023 has two inline in one file. `entries` is
+ * [{ file, text }]. A candidate is a file, or the k-th copy inside a file whose sections open more
+ * than once (every section read at its k-th opening). The rule:
+ *   - exactly one candidate in which EVERY section matches (all expected routes; for an "exact"
+ *     section, no extra ones) is the sidebar: its sections are returned in `sections`;
+ *   - more than one such candidate is an error naming them: which sidebar the skin restyles would be a guess;
+ *   - none: the candidate with the fewest differences is the one whose problems are returned, so the
+ *     message names the route that moved, and a stale copy cannot cover for the real one.
+ * Returns { file, sections, problems }; `file` names the candidate (the file, plus " (copy k)" when
+ * a file holds several) and is null when ambiguous.
  */
-export function pickSectionRoutes(texts, section) {
-  let best = null;
-  for (const text of texts) {
-    const routes = sectionRoutes(text, section.start, section.end);
-    if (!routes) continue;
-    const missing = section.expected.filter((route) => !routes.includes(route));
-    const added = routes.filter((route) => !section.expected.includes(route));
-    const distance = missing.length + (section.mode === "exact" ? added.length : 0);
-    if (distance === 0) return routes;
-    if (best === null || distance < best.distance) best = { routes, distance };
+export function selectSidebar(entries, sections) {
+  const checked = entries.flatMap(({ file, text }) => {
+    const opens = sections.map((section) => occurrences(text, section.start));
+    const copies = Math.max(1, ...opens.map((list) => list.length));
+    return Array.from({ length: copies }, (_, k) => {
+      const results = sections.map((section, i) => checkSection(text, section, opens[i][k]));
+      return { file: copies > 1 ? `${file} (copy ${k + 1})` : file, results, distance: results.reduce((sum, r) => sum + r.distance, 0), problems: results.flatMap((r) => r.problems) };
+    });
+  });
+  const matching = checked.filter((entry) => entry.problems.length === 0);
+  if (matching.length === 1) return { file: matching[0].file, sections: matching[0].results, problems: [] };
+  if (matching.length > 1) {
+    const files = matching.map((entry) => entry.file).join(", ");
+    return { file: null, sections: [], problems: [`the sidebar sections match in more than one place (${files}): the sidebar the skin restyles is ambiguous; tighten SECTIONS in docker/theme/anchors.mjs so only that one matches`] };
   }
-  return best?.routes ?? null;
+  const closest = checked.reduce((best, entry) => (best === null || entry.distance < best.distance ? entry : best), null);
+  if (closest === null) return { file: null, sections: [], problems: ["no bundle files to read the sidebar from"] };
+  return { file: closest.file, sections: closest.results, problems: closest.problems };
 }
 
 /** The text of every file matched by `globs`, as a Map path → text, read once and shared by the checks. */
@@ -122,22 +163,12 @@ export async function runTheme({ root, themeDir, dryRun = false, report = false,
     else problems.push(`anchor "${anchor.id}" matched ${count} time(s), expected at least ${anchor.min} (${anchor.why}): update docker/theme/theme.css and anchors.mjs for the new core`);
   }
   const bundleFiles = await loadFiles(root, ["ui/dist/assets/*.js"], texts);
-  const sectionReport = [];
-  for (const section of SECTIONS) {
-    const routes = pickSectionRoutes(bundleFiles.map((file) => texts.get(file)), section);
-    if (!routes) {
-      problems.push(`sidebar section "${section.id}" not found (between ${section.start} and ${section.end})`);
-      continue;
-    }
-    const missing = section.expected.filter((route) => !routes.includes(route));
-    const added = routes.filter((route) => !section.expected.includes(route));
-    if (section.mode === "exact" && (missing.length > 0 || added.length > 0)) {
-      problems.push(`sidebar section "${section.id}" changed: added [${added.join(", ")}], removed [${missing.join(", ")}]. The skin hides this section, so give any new link a card on the Studio Workspace page, then update SECTIONS in docker/theme/anchors.mjs`);
-    } else if (missing.length > 0) {
-      problems.push(`sidebar section "${section.id}" no longer links [${missing.join(", ")}]: update docker/theme/theme.css and anchors.mjs`);
-    }
-    sectionReport.push(`${section.id}=${routes.length}${added.length > 0 ? ` (new: ${added.join(" ")})` : ""}`);
-  }
+  const sidebar = selectSidebar(bundleFiles.map((file) => ({ file: path.relative(root, file), text: texts.get(file) })), SECTIONS);
+  problems.push(...sidebar.problems);
+  const sidebarFile = sidebar.problems.length === 0 ? sidebar.file : null;
+  const sectionReport = sidebar.problems.length === 0
+    ? sidebar.sections.map((section) => `${section.id}=${section.routes.length}${section.added.length > 0 ? ` (new: ${section.added.join(" ")})` : ""}`)
+    : [];
 
   // 3. Tokens: what theme.css overrides must still exist in the core's CSS.
   const themeCss = await readFile(path.join(themeDir, "theme.css"), "utf8");
@@ -170,10 +201,10 @@ export async function runTheme({ root, themeDir, dryRun = false, report = false,
     for (const name of fonts) await copyFile(path.join(themeDir, "fonts", name), path.join(uiDist, FONT_DIR, name));
   }
 
-  const result = { rules: ruleReport, anchors: anchorsOk, sections: sectionReport, tokens: tokens.length, fonts: fonts.length, files: touched.size };
+  const result = { rules: ruleReport, anchors: anchorsOk, sections: sectionReport, sidebarFile, tokens: tokens.length, fonts: fonts.length, files: touched.size };
   if (report) {
     log(`theme: ${TEXT_RULES.length} text rules applied in ${touched.size} file(s): ${ruleReport.join(", ")}`);
-    log(`theme: anchors ${anchorsOk}/${ANCHORS.length}; sidebar sections ${sectionReport.join(", ")}`);
+    log(`theme: anchors ${anchorsOk}/${ANCHORS.length}; sidebar sections ${sectionReport.join(", ")} verified in ${sidebarFile}`);
     log(`theme: ${tokens.length} core tokens overridden, all still declared by the core`);
     log(`theme: ${dryRun ? "would link" : "linked"} /assets/${THEME_ASSET} after the core stylesheet; ${fonts.length} font files in /${FONT_DIR}`);
   }

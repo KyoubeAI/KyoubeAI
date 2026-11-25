@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANCHORS, SECTIONS } from "../../anchors.mjs";
 import { TEXT_RULES } from "../../rules.mjs";
-import { pickSectionRoutes } from "../../theme.mjs";
+import { selectSidebar } from "../../theme.mjs";
 
 const THEME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const [dist, out] = process.argv.slice(2);
@@ -25,26 +25,34 @@ if (!dist || !out) {
 }
 
 const assets = path.join(dist, "assets");
-const chunks = readdirSync(assets).filter((f) => f.endsWith(".js")).map((f) => readFileSync(path.join(assets, f), "utf8"));
+const chunkNames = readdirSync(assets).filter((f) => f.endsWith(".js"));
+const chunks = chunkNames.map((f) => readFileSync(path.join(assets, f), "utf8"));
 const js = chunks.join("\n");
 
 // Regions to keep, merged where they overlap.
 const regions = [];
-const keep = (start, end) => regions.push([Math.max(0, start), Math.min(js.length, end)]);
+// Chunk boundaries in `js`; a region never crosses one, since theme.mjs reads each chunk on its own.
+const bounds = [];
+for (let at = 0, index = 0; index < chunks.length; at += chunks[index].length + 1, index += 1) bounds.push([at, at + chunks[index].length]);
+const chunkOf = (position) => bounds.findIndex(([from, to]) => position >= from && position < to);
+const keep = (start, end) => {
+  const index = chunkOf(Math.floor((start + end) / 2));
+  regions.push([Math.max(bounds[index][0], start), Math.min(bounds[index][1], end), index]);
+};
 const first = SECTIONS[0];
 const last = SECTIONS[SECTIONS.length - 1];
 // Search the chunk that holds the sidebar the skin targets, as theme.mjs does
-// (pickSectionRoutes): since 2026.1005 an earlier chunk also says "New Task",
+// (selectSidebar): since 2026.1005 an earlier chunk also says "New Task",
 // and since 2026.1117 more than one chunk holds a sidebar.
+const picked = selectSidebar(chunks.map((text, index) => ({ file: chunkNames[index], text })), SECTIONS);
+if (picked.problems.length > 0) throw new Error(`the sidebar was not found:\n- ${picked.problems.join("\n- ")}`);
+// A file whose sections open more than once is named "<file> (copy k)".
+const copy = /^(.*) \(copy (\d+)\)$/.exec(picked.file);
+const pickedFile = copy ? copy[1] : picked.file;
 let chunkStart = 0;
-for (const chunk of chunks) {
-  if (SECTIONS.every((section) => {
-    const routes = pickSectionRoutes([chunk], section);
-    return routes !== null && section.expected.every((route) => routes.includes(route));
-  })) break;
-  chunkStart += chunk.length + 1;
-}
-const sidebarStart = js.indexOf(first.start, chunkStart);
+for (let index = 0; index < chunkNames.indexOf(pickedFile); index += 1) chunkStart += chunks[index].length + 1;
+let sidebarStart = chunkStart - first.start.length;
+for (let seen = 0; seen < (copy ? Number(copy[2]) : 1); seen += 1) sidebarStart = js.indexOf(first.start, sidebarStart + first.start.length);
 const sidebarEnd = js.indexOf(last.end, sidebarStart);
 if (sidebarStart === -1 || sidebarEnd === -1) throw new Error("the Sidebar component was not found; check SECTIONS in anchors.mjs");
 keep(sidebarStart - 40, sidebarEnd + last.end.length + 40);
@@ -57,19 +65,19 @@ for (const anchor of ANCHORS.filter((a) => a.files.some((f) => f.includes("asset
 }
 regions.sort((a, b) => a[0] - b[0]);
 const merged = [];
-for (const [start, end] of regions) {
+for (const [start, end, index] of regions) {
   const previous = merged[merged.length - 1];
-  if (previous && start <= previous[1]) previous[1] = Math.max(previous[1], end);
-  else merged.push([start, end]);
+  if (previous && previous[2] === index && start <= previous[1]) previous[1] = Math.max(previous[1], end);
+  else merged.push([start, end, index]);
 }
-// The Sidebar's region goes first. The fixture is one file, but the core
-// splits its UI into chunks and theme.mjs scans each on its own: a region
-// from an earlier chunk (one also says "New Task", and since 2026.1023 the
-// agent list's "See all agents" link sits before the Sidebar) must not land
-// inside the fixture's sidebar scan.
-const sidebarRegion = merged.findIndex(([start, end]) => start <= sidebarStart && sidebarStart < end);
-merged.unshift(...merged.splice(sidebarRegion, 1));
-const bundle = merged.map(([start, end]) => js.slice(start, end)).join(";\n");
+// The sidebar's chunk is BUNDLE; every other chunk that holds a region (a stale
+// sidebar's fragment, the mobile bar, a text rule's match) is kept apart in
+// OTHER_CHUNKS under its real file name, as the core ships them, because
+// theme.mjs reads each chunk on its own.
+const pickedIndex = chunkNames.indexOf(pickedFile);
+const join = (index) => merged.filter((region) => region[2] === index).map(([start, end]) => js.slice(start, end)).join(";\n");
+const bundle = join(pickedIndex);
+const otherChunks = Object.fromEntries([...new Set(merged.map((region) => region[2]))].filter((index) => index !== pickedIndex).map((index) => [chunkNames[index], join(index)]));
 
 const css = readdirSync(assets).filter((f) => f.endsWith(".css") && !f.startsWith("kyoube-")).map((f) => readFileSync(path.join(assets, f), "utf8")).join("\n");
 const theme = readFileSync(path.join(THEME_DIR, "theme.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -79,12 +87,15 @@ const html = readFileSync(path.join(dist, "index.html"), "utf8");
 
 writeFileSync(out, `/**
  * Excerpts of a core's compiled UI, used by theme.spec.mjs. Generated by
- * extract.mjs (${merged.length} regions, ${declarations.length}/${tokens.length} token declarations); regenerate rather than edit.
- * BUNDLE: every region docker/theme reads, joined with ";". CORE_CSS: the
+ * extract.mjs (${merged.length} regions in ${1 + Object.keys(otherChunks).length} chunk(s), ${declarations.length}/${tokens.length} token declarations); regenerate rather than edit.
+ * BUNDLE: every region docker/theme reads in the chunk that holds the sidebar, joined with ";".
+ * OTHER_CHUNKS: the regions it reads in the core's other chunks, by file name. CORE_CSS: the
  * core's declarations of the custom properties theme.css overrides.
  * INDEX_HTML: ui/dist/index.html.
  */
 export const BUNDLE = ${JSON.stringify(bundle)};
+
+export const OTHER_CHUNKS = ${JSON.stringify(otherChunks)};
 
 export const CORE_CSS = ${JSON.stringify(`:root{${declarations.join(";")}}`)};
 
