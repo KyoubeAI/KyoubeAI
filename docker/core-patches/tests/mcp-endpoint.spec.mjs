@@ -24,6 +24,7 @@ const MCP_PATCHES = () => PATCHES.filter((entry) => entry.id.startsWith("mcp-"))
 const IDS = [
   "mcp-path-shared",
   "mcp-path-events",
+  "mcp-path-discovery",
   "mcp-tool-names",
   "mcp-setup-server-name",
   "mcp-setup-client-names",
@@ -239,6 +240,30 @@ describe("the mcp-* entries", () => {
     expect(JSON.stringify(setupSteps(URL_, "other"))).not.toContain("Headless");
     expect(Object.keys(JSON.parse(setupSteps(URL_, "opencode")[0].code).mcp)).toEqual(["kyoubeai"]);
     expect(JSON.stringify(Object.keys(clients).map((client) => setupSteps(URL_, client)))).not.toMatch(/paperclip_|\b(add|login|auth|select) paperclip\b/);
+  });
+
+  // 2026.1117.0 builds the OAuth discovery documents in services/public-mcp/discovery.js, with the
+  // endpoint written out. The route answers a call without a token with resource_metadata = origin +
+  // "/.well-known/oauth-protected-resource" + the endpoint it serves, and an assistant then asks for a
+  // token for the resource that document names, so both must be /mcp/kyoubeai.
+  it("serves the OAuth discovery documents for /mcp/kyoubeai, and leaves the Dot runner's alone", async () => {
+    await applyPatches(root, MCP_PATCHES());
+    const routes = await readFile(path.join(root, "server/dist/routes/public-mcp.js"), "utf8");
+    expect(routes).toContain('const resourceMetadata = origin + "/.well-known/oauth-protected-resource" + endpoint;');
+    expect(routes).toContain("for (const entry of mcpDiscoveryDocuments({ origin, authorizationOrigin: oauth.config.authorizationOrigin ?? origin,");
+    const { mcpDiscoveryDocuments } = await import(pathToFileURL(path.join(root, "server/dist/services/public-mcp/discovery.js")).href);
+    const origin = "https://k.example";
+    const personal = mcpDiscoveryDocuments({ origin, authorizationOrigin: origin, profiles: ["personal-mcp"] });
+    expect(personal.map((entry) => entry.path)).toEqual([
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp/kyoubeai",
+      "/.well-known/oauth-authorization-server",
+    ]);
+    expect(personal[0].document.resource).toBe(URL_);
+    expect(personal[1].document.resource).toBe(URL_);
+    const dot = mcpDiscoveryDocuments({ origin, authorizationOrigin: origin, profiles: ["dot-mcp"] });
+    expect(dot.map((entry) => entry.path)).toEqual(["/.well-known/oauth-protected-resource/mcp/runner", "/.well-known/oauth-authorization-server/mcp/runner/oauth"]);
+    expect(dot[0].document.resource).toBe("https://k.example/mcp/runner");
   });
 
   it("a configure connection reads the same in the setup page's list and on the connections page", async () => {

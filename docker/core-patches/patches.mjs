@@ -807,7 +807,8 @@ export const PATCHES = [
     title: "MCP connector: the public MCP endpoint is /mcp/kyoubeai",
     standing: "KyoubeAI MCP connector",
     files: ["packages/shared/src/public-mcp.ts", "packages/shared/dist/public-mcp.js"],
-    // The OAuth resource and /.well-known/oauth-protected-resource/mcp/kyoubeai follow from the constant.
+    // The OAuth resource (services/public-mcp/oauth.js) and the route's endpoint follow from the
+    // constant; since 2026.1117.0 the discovery documents do not (`mcp-path-discovery`).
     pattern: /\bPUBLIC_MCP_PATH = "\/mcp\/paperclip";/g,
     replacement: 'PUBLIC_MCP_PATH = "/mcp/kyoubeai";',
     expect: 2,
@@ -817,9 +818,27 @@ export const PATCHES = [
     title: "MCP connector: the cloud event check calls /mcp/kyoubeai",
     standing: "KyoubeAI MCP connector",
     files: ["server/dist/services/public-mcp/events.js"],
-    // The one hard-coded copy of the path outside the shared constant (2026.1023.0).
+    // The hosted subscription check, `validationOrigin + "/mcp/paperclip"` (2026.1117.0; `cloudOrigin +`
+    // in 2026.1023.0). Core 2026.1117.0 also writes the path out in its Paperclip Cloud code
+    // (cloud-event-authority, device-cutover, device-mint-authority, revocation-index-contract and
+    // -sync under services/public-mcp/), which runs only with PAPERCLIP_CLOUD_STACK_ID set and so never
+    // in KyoubeAI; those copies are left as they are.
     pattern: /"\/mcp\/paperclip"/g,
     replacement: '"/mcp/kyoubeai"',
+    expect: 1,
+  },
+  {
+    id: "mcp-path-discovery",
+    title: "MCP connector: the OAuth discovery documents name /mcp/kyoubeai",
+    standing: "KyoubeAI MCP connector",
+    files: ["server/dist/services/public-mcp/discovery.js"],
+    // mcpDiscoveryDocuments (2026.1117.0) writes the personal endpoint out instead of reading
+    // PUBLIC_MCP_PATH. It names the resource in /.well-known/oauth-protected-resource and serves that
+    // document again at /.well-known/oauth-protected-resource/mcp/…, where the route's 401 sends an
+    // assistant (resource_metadata, built from the endpoint the route serves). The Dot runner's
+    // /mcp/runner stays.
+    pattern: /\bendpoint = dot \? "\/mcp\/runner" : "\/mcp\/paperclip"/g,
+    replacement: 'endpoint = dot ? "/mcp/runner" : "/mcp/kyoubeai"',
     expect: 1,
   },
   {
