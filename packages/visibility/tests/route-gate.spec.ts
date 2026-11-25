@@ -531,7 +531,11 @@ describe("routeGate on the company-wide reads", () => {
     // and POST …/observability/test, authorised by canManageAiConnections (connections:configure, which
     // operators hold by default); GET returns the configuration only.
     const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "company_write")).toEqual([["company_write", "/companies/:kyoubeCompanyId/observability"]]);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "company_write")).toEqual([
+      ["company_write", "/companies/:kyoubeCompanyId/observability"],
+      ["company_write", "/companies/:kyoubeCompanyId/export"],
+      ["company_write", "/companies/:kyoubeCompanyId/exports"],
+    ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
     for (const [method, rest] of [["PUT", "/"], ["DELETE", "/"], ["POST", "/test"]]) {
@@ -545,6 +549,29 @@ describe("routeGate on the company-wide reads", () => {
     const reading = wideGate(spec, { answer: restrictedIn(C) });
     expect(await reading.send(C, under("GET", "/"))).toEqual({ sent: [], nexts: 1 });
     expect(reading.asked).toEqual([]);
+  });
+
+  it("company_write: refuses a restricted person a company export and its preview, and leaves the export's fidelity counts and everyone else alone", async () => {
+    // Core 2026.1117.0, routes/companies.js: POST /companies/:companyId/export (:429), /exports/preview
+    // (:971) and /exports (:979) answer the whole company's bundle (every task, its comments and
+    // documents, every project and agent) to any member but a viewer (assertSameCompanyCeoAgentOrBoard:
+    // membership for a person; the core refuses a viewer's POST). GET …/export/fidelity (:437) answers
+    // company-wide counts only. No route downloads a finished export: the bundle is the POST's answer.
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const gated = (ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /^\/companies\/:kyoubeCompanyId\/exports?$/.test(at));
+    expect(gated).toEqual([["company_write", "/companies/:kyoubeCompanyId/export"], ["company_write", "/companies/:kyoubeCompanyId/exports"]]);
+    const spec = KINDS.find(({ kind }) => kind === "company_write")!;
+    const at = (base: string, method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/${base}` });
+    for (const [base, rest] of [["export", "/"], ["exports", "/"], ["exports", "/preview"]]) {
+      const restricted = wideGate(spec, { answer: restrictedIn(C) });
+      expect(await restricted.send(C, at(base!, "POST", rest!)), `POST ${base}${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(restricted.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+      expect(await wideGate(spec, { answer: allowed }).send(C, at(base!, "POST", rest!)), `POST ${base}${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
+      expect(await wideGate(spec, { answer: restrictedIn(D) }).send(C, at(base!, "POST", rest!)), `POST ${base}${rest}, restricted elsewhere`).toEqual({ sent: [], nexts: 1 });
+    }
+    const fidelity = wideGate(spec, { answer: restrictedIn(C) });
+    expect(await fidelity.send(C, at("export", "GET", "/fidelity"))).toEqual({ sent: [], nexts: 1 });
+    expect(fidelity.asked).toEqual([]);
   });
 
   // visibility-route-gate mounts the chat endpoint gate with api.use at /chat-endpoints/:kyoubeRef, which

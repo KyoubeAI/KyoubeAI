@@ -105,7 +105,14 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * request under /decisions/:id (`decision`: GET, and POST /decide, /dismiss and /cancel,
  * routes/decisions.js:179-213, which find the decision by membership alone), judged on every method
  * by the decision's origin task and every target task, as the Inbox filter judges a decision, and
- * answered the core's own "Decision not found" when any of them is hidden from the person.
+ * answered the core's own "Decision not found" when any of them is hidden from the person. And the
+ * company export (`company_write`, judging writes): POST /companies/:id/export, /exports and
+ * /exports/preview (routes/companies.js:429, :979 and :971), which answer the whole company's bundle,
+ * every task with its comments and documents included, to any member but a viewer
+ * (assertSameCompanyCeoAgentOrBoard checks only membership for a person): refused to a restricted
+ * person. GET …/export/fidelity (:437) answers company-wide counts only and stays open; no route
+ * downloads a finished export, the bundle being the POST's answer. The company import routes are not
+ * gated (see SECURITY.md).
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -128,6 +135,8 @@ export const ROUTE_GATE_PATHS = [
   ["company", "/companies/:kyoubeCompanyId/attention/history"],
   ["company", "/companies/:kyoubeCompanyId/decisions"],
   ["decision", "/decisions/:kyoubeRef"],
+  ["company_write", "/companies/:kyoubeCompanyId/export"],
+  ["company_write", "/companies/:kyoubeCompanyId/exports"],
 ];
 
 /**

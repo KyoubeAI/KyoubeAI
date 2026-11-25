@@ -194,10 +194,11 @@ Some lists that any member, viewers included, could read before are refused too:
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is
-refused. Nor can a restricted person change anything on a chat endpoint: set it up, test it, change its
-resources, GitHub settings or links, link their own GitHub identity to it, replay or resolve its
-deliveries, publications and actions, or publish a task's comment to a chat conversation (which shows
-the comment and sends it to the external chat).
+refused. Nor can a restricted person export the company (the export carries every task), or change
+anything on a chat endpoint: set it up, test it, change its resources, GitHub settings or links, link
+their own GitHub identity to it, replay or resolve its deliveries, publications and actions, or
+publish a task's comment to a chat conversation (which shows the comment and sends it to the external
+chat).
 
 The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
 allow or decline a tool action there, including one for their own task. They can still do so from

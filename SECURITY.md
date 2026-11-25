@@ -476,17 +476,23 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     another company, goes on to the core.
 
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId` and
-    `/decisions/:decisionId`, where it judges every method, and only writes on one more: changes to the company's
-    observability export (`PUT` and `DELETE /companies/:companyId/observability`, and
+    `/decisions/:decisionId`, where it judges every method, and only writes on three more. The
+    first is changes to the company's observability export (`PUT` and
+    `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
     every agent run's telemetry to a destination of the caller's choosing. The core allows them to
     any member but a viewer who may configure AI connections (`connections:configure`), not only
     owners and admins; the gate refuses them to a restricted person with a 403 ("Company-wide
     settings are outside this actor's authorization boundary"). Reading the settings (`GET`) stays
-    open: it carries the configuration only. The core's other writes under these paths keep the
-    core's own checks: making a trust rule from an action request, and the writes to a case (its
-    fields, documents, annotations, attachments, links and handoffs), which core 2026.1117.0 checks with its
-    own case access. From core 2026.1117.0 linking a task to a case (`POST /cases/:caseId/links`)
+    open: it carries the configuration only. The other two are the company export:
+    `POST /companies/:companyId/export`, `/exports` and `/exports/preview` (`routes/companies.js`),
+    whose answer is the whole company's bundle, every task with its comments and documents included,
+    and which the core allows to any member but a viewer. The gate refuses them to a restricted person
+    with the same 403. `GET /companies/:companyId/export/fidelity` stays open: it answers company-wide
+    counts only. No route downloads a finished export; the bundle is the answer to the POST. The
+    core's other writes under these paths keep the core's own checks: making a trust rule from an
+    action request, and the writes to a case (its fields, documents, annotations, attachments, links
+    and handoffs), which core 2026.1117.0 checks with its own case access. From core 2026.1117.0 linking a task to a case (`POST /cases/:caseId/links`)
     asks the decision whether the person may read the task, so need-to-know applies there too.
 
   Nine entries in all, in `docker/core-patches/patches.mjs`. The decision module is
@@ -518,8 +524,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read, on the observability export only for a change, and under a chat endpoint or one
-  decision for every request.
+  for a read, on the observability export and the company export only for a change, and under a chat
+  endpoint or one decision for every request.
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -660,7 +666,8 @@ What is not covered:
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still
-  opens and offers to save, and saving is refused. And it answers 403 to every change under a chat
+  opens and offers to save, and saving is refused. It answers 403 to a company export and its
+  preview, which carry every task. And it answers 403 to every change under a chat
   endpoint: setting it up, finishing or testing it (the Slack test message included), changing its
   resources, GitHub settings, repositories or principal links, linking one's own GitHub identity to
   it, replaying its deliveries or publications, resolving its publications or actions, and
@@ -699,6 +706,13 @@ What is not covered:
   a core-private task or project the person may not read; it knows nothing of need-to-know. The
   routes that list or show execution workspaces refuse a restricted person, but such an id can still
   reach them: a live event about a workspace carries it.
+- **Residual: company import is not gated.** The core lets any member but a viewer import a package
+  into their own company (`POST /companies/import`, `/companies/import/preview` and the chunked
+  `/companies/import/transfers/…`, checked by company membership alone; the safe
+  `/companies/:companyId/imports/…` routes refuse a replace). With the replace strategy an import
+  updates existing projects, agents and skills matched by their slug, hidden projects included, and
+  its preview lists the existing projects and agents it would update by name. Imported tasks are
+  always created new, so an import does not read or overwrite an existing task.
 - **Residual: writes into hidden places through a `suggest_tasks` card or `PATCH /issues/:id`.** With
   the route gate, a card on a hidden task cannot be reached. A card the person authors on their own task
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write

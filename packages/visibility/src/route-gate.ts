@@ -26,10 +26,13 @@ export { toCanonicalUuid };
  * routes/cases.js and routes/case-handoffs.js) or a chat endpoint (every request under
  * /chat-endpoints/:id, routes/chat-channels.js, whose reads check only connections:read, a grant every
  * member holds, and whose writes include publishing a task's comment to the external chat, which
- * answers the comment's body and checks only membership: judged on every method). One kind judges writes instead: `company_write`, a company-wide setting named by the
- * path that a restricted person may not change (PUT and DELETE /companies/:id/observability and POST
- * …/observability/test, routes/agent-observability.js, new in 2026.1117.0: the company's OTLP export
- * of every agent run, prompts, responses and tool content included). Core 2026.1117.0 has no pipeline
+ * answers the comment's body and checks only membership: judged on every method). One kind judges
+ * writes instead: `company_write`, a company-wide action named by the path that a restricted person
+ * may not take (PUT and DELETE /companies/:id/observability and POST …/observability/test,
+ * routes/agent-observability.js, new in 2026.1117.0: the company's OTLP export of every agent run,
+ * prompts, responses and tool content included; and POST /companies/:id/export, /exports and
+ * /exports/preview, routes/companies.js, the company export, which answers every task in its bundle
+ * to any member but a viewer). Core 2026.1117.0 has no pipeline
  * routes, so the pipeline case and pipeline kinds of 1.18.3 are gone.
  */
 export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write";
