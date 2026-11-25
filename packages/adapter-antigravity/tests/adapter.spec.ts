@@ -509,6 +509,85 @@ describe("execute & testEnvironment", () => {
     expect(res.errorMessage).toContain("choose Google OAuth");
   });
 
+  it("keeps the server's database and auth secrets out of the child and out of run metadata", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-secrets-"));
+    const fakeBin = path.join(tmp, "fake-agy.sh");
+    await writeFile(
+      fakeBin,
+      [
+        "#!/usr/bin/env bash",
+        "cat > /dev/null",
+        "env > \"$(dirname \"$0\")/child-env.txt\"",
+        "echo '{\"event\":\"result\",\"result\":{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"response\":\"ok\"}}'",
+      ].join("\n"),
+    );
+    await chmod(fakeBin, 0o755);
+    const serverEnv: Record<string, string> = {
+      DATABASE_URL: "postgres://paperclip:dbpass-1@db:5432/paperclip",
+      KYOUBE_DATABASE_URL: "postgres://kyoube:dbpass-2@db:5432/kyoube",
+      BETTER_AUTH_SECRET: "auth-secret-3",
+      BETTER_AUTH_URL: "http://auth.example",
+      KYOUBE_BOARD_API_KEY: "board-key-4",
+      POSTGRES_PASSWORD: "pg-pass-5",
+      POSTGRES_USER: "pg-user-6",
+      KEEP_ME_VISIBLE_TO_CHILD: "kept",
+    };
+    const saved: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(serverEnv)) {
+      saved[k] = process.env[k];
+      process.env[k] = v;
+    }
+    const metas: Array<{ env?: Record<string, string>; args?: string[] }> = [];
+    try {
+      await execute({
+        runId: "run-secrets",
+        agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+        runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+        config: {
+          command: fakeBin,
+          cwd: tmp,
+          env: { HOME: tmp, SOME_SERVICE: "postgres://u:svc-secret-7@h/db" },
+          extraArgs: ["--db", "postgres://u:arg-secret-8@h/db"],
+        },
+        context: {},
+        onLog: async () => {},
+        onMeta: async (meta) => {
+          metas.push(meta as { env?: Record<string, string>; args?: string[] });
+        },
+      });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+
+    const childEnv = await readFile(path.join(tmp, "child-env.txt"), "utf8");
+    const childKeys = childEnv.split("\n").map((l) => l.split("=")[0]);
+    for (const key of [
+      "DATABASE_URL",
+      "KYOUBE_DATABASE_URL",
+      "BETTER_AUTH_SECRET",
+      "BETTER_AUTH_URL",
+      "KYOUBE_BOARD_API_KEY",
+      "POSTGRES_PASSWORD",
+      "POSTGRES_USER",
+    ]) {
+      expect(childKeys).not.toContain(key);
+    }
+    expect(childKeys).toContain("KEEP_ME_VISIBLE_TO_CHILD");
+
+    const logged = JSON.stringify(metas);
+    for (const secret of ["dbpass-1", "dbpass-2", "auth-secret-3", "board-key-4", "pg-pass-5", "svc-secret-7", "arg-secret-8"]) {
+      expect(logged).not.toContain(secret);
+    }
+    // Only what the adapter sets itself is reported, not the inherited server env.
+    expect(metas[0]?.env).not.toHaveProperty("KEEP_ME_VISIBLE_TO_CHILD");
+    expect(metas[0]?.env).toHaveProperty("PAPERCLIP_AGENT_ID", "a1");
+    // The URL keeps its scheme, user and host so the line stays useful.
+    expect(metas[0]?.env?.SOME_SERVICE).toMatch(/^postgres:\/\/u:.+@h\/db$/);
+  });
+
   it("builds wake prompt with issue details and runtime env notes", () => {
     const prompt = buildPrompt(
       {

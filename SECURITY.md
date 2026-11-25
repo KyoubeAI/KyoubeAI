@@ -109,6 +109,12 @@ The container's start-up and the server's own Node are the exception: they run t
 absolute path, so a `node` or `chown` installed there cannot stop the container starting. Codex's sandbox
 bypass stays on, because its own sandbox cannot run in a container.
 
+An Antigravity agent's process is not given the server's `DATABASE_URL`, `KYOUBE_DATABASE_URL`,
+`BETTER_AUTH_*`, `KYOUBE_BOARD_API_KEY` or `POSTGRES_*` variables, and its run metadata records only
+the environment the adapter sets itself (with a password in any `scheme://user:password@host` value
+masked), not the server's inherited one. The agent still runs as the server's user and can read any
+file that user can read.
+
 **Trusted runtime host.** `KYOUBE_TRUSTED_RUNTIME_HOST` defaults to `auto`: the entrypoint
 (`docker/entrypoint.sh`) exports `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` set to the container's hostname,
 which tells the core that this container is a host where local tools may run. The core only checks it on

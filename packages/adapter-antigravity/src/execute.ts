@@ -28,6 +28,16 @@ import type {
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 const SENSITIVE_ENV_KEY = /(key|token|secret|password|passwd|authorization|cookie)/i;
 const REDACTED_VALUE = "***REDACTED***";
+// The server's own database and auth secrets never reach an agent's process (the agent runs
+// as the server's user, but it is not handed these).
+const SERVER_ONLY_ENV_KEY =
+  /^(DATABASE_URL|KYOUBE_DATABASE_URL|KYOUBE_BOARD_API_KEY|BETTER_AUTH_.*|POSTGRES_.*)$/i;
+// scheme://user:password@host -> the password is replaced, scheme, user and host stay.
+const URL_PASSWORD = /([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s@/]+@/gi;
+
+export function redactUrlPasswords(text: string): string {
+  return text.replace(URL_PASSWORD, `$1:${REDACTED_VALUE}@`);
+}
 
 function asObject(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -62,7 +72,7 @@ function appendWithCap(prev: string, chunk: string, cap = MAX_CAPTURE_BYTES): st
 export function redactEnvForLogs(env: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    out[key] = SENSITIVE_ENV_KEY.test(key) ? REDACTED_VALUE : value;
+    out[key] = SENSITIVE_ENV_KEY.test(key) ? REDACTED_VALUE : redactUrlPasswords(value);
   }
   return out;
 }
@@ -581,8 +591,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ) {
       continue;
     }
+    if (SERVER_ONLY_ENV_KEY.test(k)) continue;
     env[k] = v;
   }
+  const inheritedEnv = { ...env };
 
   Object.assign(env, buildPaperclipEnv(ctx.agent));
   Object.assign(env, buildRuntimeToolsEnv(ctx.runtimeTools));
@@ -733,9 +745,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       adapterType: ADAPTER_TYPE,
       command: executable,
       cwd: workspaceCwd,
-      args,
-      env: redactEnvForLogs(env),
-      prompt,
+      args: args.map(redactUrlPasswords),
+      // Only what the adapter sets or overrides itself, not the server's inherited environment.
+      env: redactEnvForLogs(
+        Object.fromEntries(Object.entries(env).filter(([k, v]) => inheritedEnv[k] !== v)),
+      ),
+      prompt: redactUrlPasswords(prompt),
       context: ctx.context,
     });
 
