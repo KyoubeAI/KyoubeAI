@@ -298,21 +298,27 @@ main div:has(> div > [data-kyoube-page]) > div:first-child:has(> a[href$="/dashb
    (.animate-pulse, or the agent page's .tc-live-ping) and a solid dot. Those
    are the hooks, so a blue utility used for anything else (status text,
    links, selected rows) keeps its colour. */
-/* The dots: a pulsing blue dot, or the solid dot beside a ping. */
-.animate-pulse.rounded-full[class*="bg-blue-"],
-.tc-live-ping[class*="bg-blue-"],
-:is(.animate-pulse, .tc-live-ping) + .rounded-full[class*="bg-blue-"] {
+/* The dots: a pulsing blue dot, or the solid dot beside a ping. A dot is an
+   empty span; the agent page's 24px running tool icon carries the same blue
+   and pulse classes but holds an svg, so it stays the core's (blue icon on its
+   own blue tint). */
+.animate-pulse.rounded-full[class*="bg-blue-"]:empty,
+.tc-live-ping[class*="bg-blue-"]:empty,
+:is(.animate-pulse[class*="bg-blue-"]:empty, .tc-live-ping[class*="bg-blue-"]:empty) + .rounded-full[class*="bg-blue-"]:empty {
   background-color: var(--kyoube-working);
 }
-/* The text of a count beside the dot (the sidebar's "N live"). */
-:has(> .animate-pulse, > .tc-live-ping) ~ [class*="text-blue-"] { color: var(--kyoube-accent); }
-/* A chip, pill or link that holds the dot (the "Live" badge, the agents list's
-   "N live" link): its text, tint and border. */
-[class*="text-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)) { color: var(--kyoube-accent); }
-[class*="bg-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)) { background-color: color-mix(in oklab, var(--kyoube-accent) 10%, transparent); }
-[class*="border-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)) { border-color: color-mix(in oklab, var(--kyoube-accent) 30%, transparent); }
+/* The text of a count beside a blue dot (the sidebar's "N live"). */
+:has(> :is(.animate-pulse[class*="bg-blue-"]:empty, .tc-live-ping[class*="bg-blue-"]:empty)) ~ [class*="text-blue-"] { color: var(--kyoube-accent); }
+/* A chip, pill or link that holds a blue dot (the "Live" badge, the agents
+   list's "N live" link): its text, tint and border. */
+[class*="text-blue-"]:has(> * > :is(.animate-pulse[class*="bg-blue-"]:empty, .tc-live-ping[class*="bg-blue-"]:empty)) { color: var(--kyoube-accent); }
+[class*="bg-blue-"]:has(> * > :is(.animate-pulse[class*="bg-blue-"]:empty, .tc-live-ping[class*="bg-blue-"]:empty)) { background-color: color-mix(in oklab, var(--kyoube-accent) 10%, transparent); }
+[class*="border-blue-"]:has(> * > :is(.animate-pulse[class*="bg-blue-"]:empty, .tc-live-ping[class*="bg-blue-"]:empty)) { border-color: color-mix(in oklab, var(--kyoube-accent) 30%, transparent); }
+/* The core deepens a hovered link's tint; teal text on a 15% or 20% teal tint
+   is under 4.5:1 in light mode (4.26 and 3.98 on #fafafa), so the tint stays
+   at its resting 10% (4.58) and a 1px teal ring shows the hover. */
 @media (hover: hover) {
-  a[class*="bg-blue-"]:has(> * > :is(.animate-pulse, .tc-live-ping)):hover { background-color: color-mix(in oklab, var(--kyoube-accent) 20%, transparent); }
+  a[class*="bg-blue-"]:has(> * > :is(.animate-pulse[class*="bg-blue-"]:empty, .tc-live-ping[class*="bg-blue-"]:empty)):hover { background-color: color-mix(in oklab, var(--kyoube-accent) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--kyoube-accent) 55%, transparent); }
 }
 
 /* ── The core agent page ──────────────────────────────────────────────── */

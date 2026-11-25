@@ -328,16 +328,58 @@ describe("theme.css", () => {
     expect(block(".dark")).toMatch(/--liveness-blue:\s*#0f766e;/);
   });
 
-  it("recolours the core's Live chips and counts by the pulsing dot they all hold, never by a bare blue utility", async () => {
+  /** Whether an element (class string, has children) matches a compound selector made of .class, [class*="x"] and :empty. */
+  function matchesCompound(compound, element) {
+    const classes = element.className.split(/\s+/);
+    for (const token of compound.match(/\.[\w-]+|\[class\*="[^"]+"\]|:empty/g) ?? []) {
+      if (token === ":empty") { if (element.children) return false; }
+      else if (token.startsWith("[")) { if (!element.className.includes(token.slice(9, -2))) return false; }
+      else if (!classes.includes(token.slice(1))) return false;
+    }
+    return true;
+  }
+
+  it("recolours the core's Live chips and counts by the pulsing blue dot they all hold, never by a bare blue utility", async () => {
     const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
     const live = rules(css).filter((rule) => !rule.selector.startsWith("@") && /blue-|animate-pulse|tc-live-ping/.test(rule.selector));
     expect(live.length).toBeGreaterThanOrEqual(5);
     // The core colours these with Tailwind blue classes (--liveness-blue reaches only the message bubbles), so each
-    // selector must be tied to a pulsing dot: a rule keyed on "text-blue-*" alone would recolour unrelated text.
-    const bare = live.flatMap((rule) => splitSelectors(rule.selector)).map((selector) => selector.trim()).filter((selector) => !/animate-pulse|tc-live-ping/.test(selector));
-    expect(bare).toEqual([]);
+    // selector must be tied to a pulsing BLUE dot: a rule keyed on "text-blue-*" alone would recolour unrelated text.
+    const selectors = live.flatMap((rule) => splitSelectors(rule.selector)).map((selector) => selector.trim());
+    expect(selectors.filter((selector) => !/(animate-pulse|tc-live-ping)/.test(selector))).toEqual([]);
+    // Wherever a rule names the pulse, it names a blue, empty dot: a skeleton wrapper, or the running tool icon (below), is not one.
+    for (const selector of selectors) for (const pulse of selector.match(/\.(?:animate-pulse|tc-live-ping)(?:\.[\w-]+|\[class\*="[^"]+"\]|:empty)*/g) ?? []) {
+      expect(pulse, selector).toContain('[class*="bg-blue-"]');
+      expect(pulse, selector).toContain(":empty");
+    }
     // Brand teal from the theme's own tokens, which are set again for dark mode.
     for (const rule of live) expect(rule.body).toMatch(/var\(--kyoube-(working|accent)\)/);
+  });
+
+  it("recolours a dot, and not the agent page's 24px running tool icon that carries the same blue and pulse classes", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const dotSelectors = rules(css)
+      .filter((rule) => /background-color: var\(--kyoube-working\)/.test(rule.body))
+      .flatMap((rule) => splitSelectors(rule.selector))
+      .map((selector) => selector.trim().split(/\s*\+\s*/).pop());
+    expect(dotSelectors.length).toBeGreaterThanOrEqual(3);
+    const dots = [
+      "animate-pulse absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75",
+      "tc-live-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-70",
+      "relative inline-flex rounded-full h-2 w-2 bg-blue-500",
+      "h-2 w-2 animate-pulse rounded-full bg-blue-400",
+    ];
+    // class string of the tool-call group's activity icon (AgentDetailPage, 2026.1117.0) while a run is active: it holds an svg
+    const toolIcon = "inline-flex h-6 w-6 items-center justify-center rounded-full border shadow-sm border-blue-500/25 bg-blue-500/[0.08] text-blue-600 dark:text-blue-300 animate-pulse";
+    for (const className of dots) expect(dotSelectors.some((selector) => matchesCompound(selector, { className, children: false })), className).toBe(true);
+    expect(dotSelectors.filter((selector) => matchesCompound(selector, { className: toolIcon, children: true }))).toEqual([]);
+  });
+
+  it("keeps a hovered Live link readable: the tint stays at 10% (4.58:1 on #fafafa), only the border strengthens", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const hover = css.slice(css.indexOf("@media (hover: hover)"), css.indexOf("/* ── The core agent page"));
+    expect(hover).not.toMatch(/(?:2|3)\d%, transparent/);
+    expect(hover).toMatch(/background-color: color-mix\(in oklab, var\(--kyoube-accent\) 10%, transparent\)/);
   });
 
   it("sets the agent's name in the display face and the role (the core's h1) as a small label, by structure and never by text", async () => {
