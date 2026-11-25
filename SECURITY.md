@@ -768,7 +768,7 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   |---|---|---|
   | Studio | agents' records, their access controls and ask levels (owners and admins), and the company's agent, member and project counts | its worker reads no task; the browser reads tasks through the core as the person |
   | Files | a project folder's files, and the project of a task for the toolbar button | its own check of the policy before every folder, and before it names a task's project |
-  | Apps | Data tables, apps, connections, typed decisions and groups; the tasks an app started | none for an app's tasks (below); the guardrail's cards go on the agent's own task, read through the core |
+  | Apps | Data tables, apps, connections, typed decisions and groups; the tasks an app started | its own check of the policy before it answers about an app's task (below); the guardrail's cards go on the agent's own task, read through the core |
   | Notify | push notices with a task's identifier and title | `canReadTask` before every task notice; approvals are not sent to restricted people; failure notices go to owners and admins and name no task |
   | Agent rules | agents' protection and group access | owners, admins and the kyoube CLI only; it reads no task |
   | Terminal | a shell on the instance | roles only (owners and admins by default); a shell reaches everything (below) |
