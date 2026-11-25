@@ -81,20 +81,30 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
 ## Who can delete a company
 
 Deleting a company (**Delete Organization** on the Organizations page,
-`DELETE /api/companies/:companyId`) terminates its agents and removes everything in it: tasks,
-comments, documents, projects, agents, secrets, memberships, costs and the activity log. Only
-restoring a database backup (`scripts/restore.sh`, which takes the whole instance back to that
-backup) brings it back. The core lets any member but a viewer do it. KyoubeAI's standing core patch
+`DELETE /api/companies/:companyId`) terminates its agents and removes everything the core holds for
+it: tasks, comments, documents, projects, agents, secrets, memberships, costs and the activity log.
+Its Apps data, in the separate `kyoube` database, is left behind, orphaned: its `kyoube_meta` rows
+and its `c_<hex>` schema with every table in it. Only restoring a database backup
+(`scripts/restore.sh`, which takes the whole instance back to that backup) brings the company back.
+The core lets any member but a viewer delete it. KyoubeAI's standing core patch
 `company-delete-owner-only` refuses it with a 403 (`company_delete_admin_required`) unless the person
-is an instance admin or holds `users:manage_permissions` in that company. That is the grant the core
-asks before a person manages members, roles and the skill and Inbox agent policies, and by default
-only owners hold it, so an owner who gives it to someone lets them delete the company too. Agents
-were already refused (the route is board-only). The page still offers Delete Organization to
-operators and admins; when the route refuses them, the confirmation stays on screen and nothing
-says why. The core's `PAPERCLIP_ENABLE_COMPANY_DELETION` setting is not enforced: the core only
-reports it in its health answer, and it is off by default outside local mode, so enforcing it would
-take deletion away from owners too. Archiving a company and changing its settings stay open to any
-member but a viewer, as in the core; an archived company can be restored.
+is an instance admin who is a member of the company (any role) or holds `users:manage_permissions`
+in that company. That is the grant the core asks before a person manages members, roles and the
+skill and Inbox agent policies, and by default only owners hold it, so an owner who gives it to
+someone lets them delete the company too. An instance admin who is no member is refused before the
+patch, by the core's own company check, which takes a person's companies from their active
+memberships only. Agents were already refused (the route is board-only). The page still offers
+Delete Organization to operators and admins; when the route refuses them, the confirmation stays on
+screen and nothing says why. The core's `PAPERCLIP_ENABLE_COMPANY_DELETION` setting is not enforced:
+the core only reports it in its health answer, and it is off by default outside local mode, so
+enforcing it would take deletion away from owners too. Archiving a company and changing its settings
+stay open to any member but a viewer, as in the core; an archived company can be restored.
+
+This rule holds for the route only. The [Terminal](#terminal) is open to owners and admins by default
+and is full instance access; agents run as the same user, with root in the container, and can read the
+server's database URL and board key (same section); and operators can create agents and give them
+tasks ([Groups](#groups): the Operator role's `agents:create`). So an admin with the Terminal, or an
+operator acting through an agent, can still remove a company outside the route.
 
 ## Terminal
 

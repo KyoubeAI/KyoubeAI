@@ -200,14 +200,27 @@ describe("company-delete-owner-only", () => {
     expect([after.error.message, after.removed, after.asked]).toEqual([before.error.message, [], []]);
   });
 
-  it("lets an instance admin and the local board delete without asking the grant", async () => {
+  it("lets an instance admin who is a member of the company, in any role, and the local board delete without asking the grant", async () => {
+    // The core builds a person's companyIds and memberships from the same active memberships, for a
+    // session (middleware/auth.js:78-86, :205-219) and a board key (services/board-auth.js:55-85) alike;
+    // assertCompanyAccess skips the role check for an instance admin, a viewer's included.
     for (const actor of [
-      person("u-admin-instance", undefined, { isInstanceAdmin: true, memberships: [] }),
-      { type: "board", source: "local_implicit", userId: "local-board", isInstanceAdmin: true },
+      ...["owner", "admin", "operator", "viewer"].map((role) => person("u-admin-instance", role, { isInstanceAdmin: true })),
+      // The core's local actor (middleware/auth.js:147-156): no companies, passed by its source.
+      { type: "board", source: "local_implicit", userId: "local-board", userName: "Local Board", userEmail: null, isInstanceAdmin: true },
     ]) {
+      const label = `${actor.source} ${actor.memberships?.[0]?.membershipRole ?? ""}`;
       const { removed, answered, error, asked } = await del(PATCHED(), actor, decision);
-      expect([error, removed, answered, asked], actor.source).toEqual([null, [C], [[200, { ok: true }]], []]);
+      expect([error, removed, answered, asked], label).toEqual([null, [C], [[200, { ok: true }]], []]);
     }
+  });
+
+  it("refuses an instance admin who is no member of the company before the patch, as the core does, and removes nothing", async () => {
+    const outsider = { type: "board", source: "session", userId: "u-admin-instance", isInstanceAdmin: true, companyIds: [], memberships: [] };
+    const before = await del(ROUTES, outsider, decision);
+    const after = await del(PATCHED(), outsider, decision);
+    expect({ status: after.error.status, message: after.error.message }).toEqual({ status: 403, message: "User does not have access to this company" });
+    expect([after.error.message, after.removed, after.answered, after.asked]).toEqual([before.error.message, [], [], []]);
   });
 
   it("leaves an agent as the core has it: the board-only refusal, nothing removed, no grant asked", async () => {

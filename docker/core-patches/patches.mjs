@@ -794,9 +794,11 @@ export const PATCHES = [
   // (routes/companies.js:1183-1193 in 2026.1117.0, :1174-1184 in 2026.1023.0) checks only
   // assertCompanyAccess and assertBoard, so any member but a viewer, an operator included, can delete
   // a whole company: svc.remove (services/company-deletion.js) terminates its agents and deletes every
-  // row of it, with no way back but a database restore. This entry makes the route ask what the core
-  // asks before it lets a person administer a company's members and policies: an instance admin (or
-  // the local board), or the `users:manage_permissions` grant through the core's own decision
+  // row the core holds for it, with no way back but a database restore (the Apps data in the kyoube
+  // database stays, orphaned). This entry makes the route ask what the core asks before it lets a
+  // person administer a company's members and policies: an instance admin who is a member of the
+  // company (assertCompanyAccess, which runs first, refuses one who is not), the local board, or the
+  // `users:manage_permissions` grant through the core's own decision
   // (access.canUser), which by default only owners hold (services/company-member-roles.js). It is the
   // check of the skill policy and the Inbox agent policy (routes/company-skill-policy.js:39-56,
   // routes/inbox-agent-policy.js:16-34) and the grant member and role changes ask
@@ -806,7 +808,7 @@ export const PATCHES = [
   // core reports it in /api/health only). When the anchor stops matching, redo the entry.
   {
     id: "company-delete-owner-only",
-    title: "company deletion: only a company administrator (users:manage_permissions) or an instance admin may delete a company",
+    title: "company deletion: only a company administrator (users:manage_permissions) or an instance admin who is a member may delete a company",
     standing: "KyoubeAI role boundaries: only company administrators delete a company",
     files: ["server/dist/routes/companies.js"],
     // The handler's own statements, from the route to the service call, occur once in companies.js
