@@ -179,7 +179,12 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * (`company_write` at /companies/:companyId/teams/catalog, routes/teams-catalog.js:74-93: the import
  * preview reads every project of the company, hidden ones included, and names the one whose slug a
  * bundled team's project collides with, its id and name, services/company-portability.js:4456-4493);
- * the catalogue and the installed list stay open.
+ * the catalogue and the installed list stay open. A member's profile (`company` at
+ * /companies/:companyId/users/:userSlug/profile, routes/user-profiles.js:248-290: the 8 tasks the
+ * member was last involved in, with identifier, title and status, their 12 latest activity entries
+ * with details, and costs by agent over those tasks, filtered only to leave out deleted and harness
+ * tasks, for any member), refused to a restricted person, their own profile included; the entry
+ * covers no other route under /users (the inbox agent policy routes end otherwise).
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -237,6 +242,7 @@ export const ROUTE_GATE_PATHS = [
   ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
   ["secret_usage", "/secrets/:kyoubeRef/usage"],
   ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
+  ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile"],
 ];
 
 /**

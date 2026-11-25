@@ -554,6 +554,10 @@ describe("routeGate on the company-wide reads", () => {
       // documents, attachments and work products, membership only; refused (a run's writes are judged
       // by its harness task, skill_test_run).
       "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs",
+      // Core 2026.1117.0 (routes/user-profiles.js:248-290): a member's profile, with the tasks they were
+      // last involved in and their latest activity, filtered only to leave out deleted and harness
+      // tasks, membership only; refused, the person's own profile included.
+      "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -669,6 +673,25 @@ describe("routeGate on the company-wide reads", () => {
       // A skill's test runs (below).
       ["skill_test_run", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRef"],
       ["company", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs"],
+    ]);
+  });
+
+  it("company: refuses a restricted person every member's profile, their own included, without reading the slug", async () => {
+    // Core 2026.1117.0, routes/user-profiles.js:248-290: membership only, then the 8 tasks the member was
+    // last involved in and their 12 latest activity entries, a hidden task's included. The slug names a
+    // member by id, name or email part (:45-79), so the gate does not try to tell whose profile it is.
+    const spec = KINDS.find(({ kind }) => kind === "company")!;
+    for (const slug of ["me", "u1", "1111aaaa-1111-4111-8111-11111111aaaa", "operator"]) {
+      const at = { method: "GET", params: { kyoubeCompanyId: C, kyoubeUserSlug: slug }, path: "/", baseUrl: `/api/companies/${C}/users/${slug}/profile` };
+      const restricted = wideGate(spec, { answer: restrictedIn(C) });
+      expect(await restricted.send(undefined, at), slug).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(restricted.asked.map(({ resource }) => resource), slug).toEqual([{ type: "company", companyId: C }]);
+      expect(restricted.calls, slug).toEqual([]);
+      expect(await wideGate(spec, { answer: allowed }).send(undefined, at), slug).toEqual({ sent: [], nexts: 1 });
+    }
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.includes("/users"))).toEqual([
+      ["company", "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile"],
     ]);
   });
 

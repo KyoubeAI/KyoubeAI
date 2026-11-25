@@ -473,6 +473,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       options, agent and project names and origin tasks. A decision aimed at a hidden task, or coming
       from a task of the conversation hidden from the person, would be among them, and the gate cannot
       cut the list down, so it is refused in the task's company.
+    - `GET /companies/:companyId/users/:userSlug/profile` (`routes/user-profiles.js`): a member's
+      profile, with the 8 tasks the member was last involved in (created, assigned or commented on)
+      with their identifiers, titles and statuses, their 12 latest activity entries with details, and
+      their costs by agent over those tasks. The core leaves out only deleted and harness tasks, and
+      the slug names a member by id, name or email, so the gate cannot tell a person's own profile
+      from another's cheaply; it refuses every profile, the person's own included. The account menu's
+      profile link then shows "User profile not found for this organization."
 
     There the gate asks the decision for company scope in the company the path names, or in the
     connection's, the case's, the chat endpoint's or the task's company. It answers a person it refuses
@@ -860,6 +867,9 @@ What is not covered:
     default. Core 2026.1117.0 has no pipelines;
   - the decision-training list and its export, which carry each example's full snapshot of its task;
   - the company's list of feedback traces;
+  - member profile pages, their own included: a profile lists the tasks the member was last involved
+    in and their latest activity, which the core does not filter for need-to-know (the account menu's
+    profile link shows "User profile not found for this organization.");
   - the decision receipts of their own conversation with an agent (resolved decisions with their
     titles, chosen options and origin tasks), which the core picks without need-to-know. The
     decisions themselves stay reachable in the Inbox and at `/decisions/:decisionId`, judged by their

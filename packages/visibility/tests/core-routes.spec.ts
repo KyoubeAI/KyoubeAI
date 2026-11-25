@@ -76,15 +76,11 @@ function gateEntriesFor(route: CoreRoute): string[] {
 }
 
 /**
- * Exactly the findings a ruling leaves open, each with the ruling: the test fails on any other
- * finding, and on one of these that is no longer a finding until it comes off the list.
+ * The findings a ruling leaves open: none. The last, a member's profile (routes/user-profiles.js),
+ * is refused to a restricted person since task 3e of the core 2026.1117.0 bump. The test pins the
+ * list empty, so a new finding fails it until the route is handled.
  */
-const OPEN_FINDINGS = [
-  // routes/user-profiles.js: any member's profile with the tasks that member was last involved in
-  // and their latest activity, hidden tasks included. Ruled a stop in task 3d of the core 2026.1117.0
-  // bump: closing it means filtering the profile's tasks per task, which no gate kind does.
-  "GET /companies/:companyId/users/:userSlug/profile",
-];
+const OPEN_FINDINGS: string[] = [];
 
 /** A pathless `use` is listed at its router's mount path, so several files, and several lines of one, can serve `USE /`: the file and that line are part of the key. */
 const key = (r: CoreRoute) => `${r.mount} ${r.method} ${r.path} (${r.file}${r.line === undefined ? "" : `:${r.line}`})`;
@@ -225,9 +221,10 @@ describe("core route classes", () => {
     expect(unnamed.map((r) => `${key(r)}: ${r.evidence}`)).toEqual([]);
   });
 
-  it("leave as findings exactly the ones a ruling leaves open", async () => {
+  it("leave no finding", async () => {
     const { classes } = await pinned();
     const findings = classes.routes.filter((r) => r.class === "finding").map((r) => `${r.method} ${r.path}`).sort();
-    expect(findings).toEqual([...OPEN_FINDINGS].sort());
+    expect(OPEN_FINDINGS).toEqual([]);
+    expect(findings).toEqual([]);
   });
 });

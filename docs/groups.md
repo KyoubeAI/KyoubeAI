@@ -196,6 +196,9 @@ Some lists that any member, viewers included, could read before are refused too:
 - the decision-training list and its export (each example carries a full snapshot of its task, with
   its comments); creating or previewing an example for a task they see still works;
 - the company's list of feedback traces (a task's own traces follow the task);
+- member profile pages, their own included: a profile lists the tasks the member was last involved
+  in and their recent activity, which the core does not filter for need-to-know. The account menu's
+  profile link shows "User profile not found for this organization.";
 - the decision receipts in their own chat with an agent (the resolved decisions of that conversation,
   with titles, chosen options and tasks, which the core picks without need-to-know). The decisions
   themselves stay in their Inbox;
