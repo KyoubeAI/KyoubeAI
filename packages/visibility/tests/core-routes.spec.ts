@@ -89,11 +89,6 @@ const OPEN_FINDINGS = [
   // company-skills.js: any project's workspace files
   "POST /companies/:companyId/skills/browse-project",
   "POST /companies/:companyId/skills/scan-projects",
-  // summary-slots.js (experimental)
-  "GET /companies/:companyId/summary-slots/:scopeKind/:slotKey",
-  "PUT /companies/:companyId/summary-slots/:scopeKind/:slotKey",
-  "POST /companies/:companyId/summary-slots/:scopeKind/:slotKey/generate",
-  "GET /companies/:companyId/summary-slots/:scopeKind/:slotKey/revisions",
   // user-profiles.js: another member's recent tasks and activity
   "GET /companies/:companyId/users/:userSlug/profile",
   // plugins.js: what a plugin's own routes answer

@@ -515,6 +515,10 @@ describe("routeGate on the company-wide reads", () => {
       // of matching tasks, filtered only by the core's private-task condition (experimental, off by
       // default); refused, with the create (company_write).
       "/companies/:kyoubeCompanyId/status-cards",
+      // Core 2026.1117.0 (routes/summary-slots.js:57, :69): a project's or a workspace's generated
+      // summary and its revisions, by scope id, membership only (experimental, off by default);
+      // refused, with writing and generating one (company_write).
+      "/companies/:kyoubeCompanyId/summary-slots",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -609,6 +613,7 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/imports"],
       ["company_write", "/companies/:kyoubeCompanyId/routines"],
       ["company_write", "/companies/:kyoubeCompanyId/status-cards"],
+      ["company_write", "/companies/:kyoubeCompanyId/summary-slots"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });

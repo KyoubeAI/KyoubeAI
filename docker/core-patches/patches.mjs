@@ -145,7 +145,10 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * revisions and dry run, and its changes, each found with membership alone through
  * getAccessibleResource), with the company's status cards and their create (`company`,
  * `company_write` at /companies/:companyId/status-cards), refused "Status cards are outside this
- * actor's authorization boundary". The core's status cards are experimental, off by default.
+ * actor's authorization boundary". The core's status cards are experimental, off by default. Under
+ * /companies/:companyId/summary-slots (`company`, `company_write`, routes/summary-slots.js:57-132): a
+ * project's or a workspace's generated summary and its revisions, by scope id with membership alone,
+ * and writing or generating one (experimental, off by default).
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -187,6 +190,8 @@ export const ROUTE_GATE_PATHS = [
   ["company", "/companies/:kyoubeCompanyId/status-cards"],
   ["company_write", "/companies/:kyoubeCompanyId/status-cards"],
   ["status_card", "/status-cards/:kyoubeRef"],
+  ["company", "/companies/:kyoubeCompanyId/summary-slots"],
+  ["company_write", "/companies/:kyoubeCompanyId/summary-slots"],
 ];
 
 /**

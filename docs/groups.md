@@ -203,7 +203,9 @@ Some lists that any member, viewers included, could read before are refused too:
   or running a routine and changing its triggers. Every routine is refused, those of projects they see
   included;
 - status cards (an experimental feature of the core, off by default): every card, whose summary can
-  name hidden tasks, with creating, changing, refreshing or deleting one.
+  name hidden tasks, with creating, changing, refreshing or deleting one;
+- summaries (experimental, off by default): every project's and workspace's generated summary, with
+  writing or generating one.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

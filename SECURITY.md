@@ -543,7 +543,12 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       summary revisions and dry run, and changing, recompiling, refreshing or deleting it. The core
       filters the list and a card only by its own private-task condition, so a card's summary can name
       hidden tasks ("Status cards are outside this actor's authorization boundary"). The core's status
-      cards are experimental, off by default.
+      cards are experimental, off by default;
+    - summaries: a project's or a workspace's generated summary and its revisions, and writing or
+      generating one (`/companies/:companyId/summary-slots/:scopeKind/:slotKey`,
+      `routes/summary-slots.js`), which the core reads by the scope's id with membership alone, a
+      hidden project's included (the 403 for a company-wide page). The core's summaries are
+      experimental, off by default.
 
     Where such a path names one row (an approval, a routine, a trigger, a status card), the gate reads that row's
     company with one read by the row's id (`ROW_COMPANY` in `packages/visibility`) and asks the decision
@@ -766,7 +771,9 @@ What is not covered:
     creating, changing or running a routine and changing its triggers. Every routine is refused,
     those of projects they see included;
   - status cards (experimental, off by default): the company's cards and every card, whose summaries
-    can name hidden tasks, and with them creating, changing, refreshing or deleting a card.
+    can name hidden tasks, and with them creating, changing, refreshing or deleting a card;
+  - summaries (experimental, off by default): every project's and workspace's generated summary, a
+    hidden project's included, with writing or generating one.
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still
