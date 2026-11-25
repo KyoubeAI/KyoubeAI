@@ -44,10 +44,11 @@ const fieldSchema = z.object({
   }).optional(),
 });
 
-/** New choices for an existing select field, checked as a new field's are: trimmed, none empty, at most 120 characters each and 200 in all. */
+/** New choices for an existing select field, checked as a new field's are: at least one, trimmed, none empty, at most 120 characters each and 200 in all. */
 export function normalizeChoices(raw: unknown): string[] {
   const parsed = choicesSchema.safeParse(raw);
   if (!parsed.success) throw new DataError("invalid", `invalid choices: ${parsed.error.issues.map((issue) => `${["choices", ...issue.path].join(".")} ${issue.message}`).join("; ")}`);
+  if (parsed.data.length === 0) throw new DataError("invalid", "choices must not be empty");
   return [...new Set(parsed.data)];
 }
 

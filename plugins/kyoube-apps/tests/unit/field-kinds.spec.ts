@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coerceValue, columnDefinition, normalizeFieldSpec } from "../../src/data/field-kinds.js";
+import { coerceValue, columnDefinition, normalizeChoices, normalizeFieldSpec } from "../../src/data/field-kinds.js";
 
 describe("normalizeFieldSpec", () => {
   it("fills defaults and validates kind-specific options", () => {
@@ -8,6 +8,14 @@ describe("normalizeFieldSpec", () => {
     expect(() => normalizeFieldSpec({ name: "stage", kind: "select" })).toThrow("choices");
     expect(() => normalizeFieldSpec({ name: "owner", kind: "relation" })).toThrow("relationTable");
     expect(() => normalizeFieldSpec({ name: "x", kind: "blob" })).toThrow("invalid");
+  });
+});
+
+describe("normalizeChoices", () => {
+  it("refuses a change to no choices at all, as a new select field without choices is refused", () => {
+    expect(() => normalizeChoices([])).toThrow(expect.objectContaining({ code: "invalid", message: "invalid: choices must not be empty" }));
+    expect(() => normalizeFieldSpec({ name: "stage", kind: "select", options: { choices: [] } })).toThrow(expect.objectContaining({ code: "invalid" }));
+    expect(normalizeChoices([" new ", "won", "new"])).toEqual(["new", "won"]);
   });
 });
 

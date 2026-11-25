@@ -206,7 +206,6 @@ export class SchemaService {
       options,
     };
     if (patch.choices && current.kind !== "select" && current.kind !== "multi_select") throw new DataError("invalid", `field "${name}" has no choices`);
-    if (patch.choices && patch.choices.length === 0) throw new DataError("invalid", "choices must not be empty");
     if (patch.decision !== undefined) assertAiSources(next, info.fields.filter((field) => field.name !== name), info.name);
     const choicesChanged = !sameChoices(current.options.choices, next.options.choices);
     const row = await this.tableRow(scope, info.name);
