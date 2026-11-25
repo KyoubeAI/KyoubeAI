@@ -51,7 +51,9 @@ export const ANCHORS = [
 export const SECTIONS = [
   {
     id: "top",
-    start: '"New Task"',
+    // The streamlined classic sidebar's top group opens with the Search link; "New Task" also appears
+    // in the Coordinator sidebar, the mobile bar and the older Layout chunk, so it no longer marks it.
+    start: 'to:"/search",label:"Search"',
     end: 'label:"Work",collapsible',
     expected: ["/search", "/dashboard", "/inbox", "/chats", "/decisions", "/status", "/board-chat"],
     mode: "contains",
@@ -61,7 +63,8 @@ export const SECTIONS = [
     start: 'label:"Work",collapsible',
     end: 'slotTypes:["sidebar"]',
     // /chats (2026.1023): with agent chat on, the streamlined shell moves Chat from the top group into Work.
-    expected: ["/chats", "/issues", "/projects", "/routines", "/artifacts", "/cases", "/pipelines", "/goals", "/workspaces"],
+    // /pipelines went with upstream's Pipelines feature (2026.1117).
+    expected: ["/chats", "/issues", "/projects", "/routines", "/artifacts", "/cases", "/goals", "/workspaces"],
     mode: "contains",
   },
   {

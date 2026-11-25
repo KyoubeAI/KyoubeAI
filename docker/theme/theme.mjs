@@ -53,6 +53,28 @@ export function sectionRoutes(text, start, end) {
   return [...text.slice(from, to).matchAll(/to:"(\/[^"]*)"/g)].map((m) => m[1]);
 }
 
+/**
+ * The section's routes from the first of `texts` that holds the section the skin was written for.
+ * Since core 2026.1117 the bundle carries more than one sidebar (the Coordinator workspace's, the
+ * streamlined classic one, and an older one in the lazily loaded Layout chunk), and chunk order is
+ * the file name's, not the code's. A text counts when it has the section and its routes match
+ * `section.expected` (all present; for an "exact" section, none extra); when none does, the text
+ * with the fewest differences is reported so the message names what moved.
+ */
+export function pickSectionRoutes(texts, section) {
+  let best = null;
+  for (const text of texts) {
+    const routes = sectionRoutes(text, section.start, section.end);
+    if (!routes) continue;
+    const missing = section.expected.filter((route) => !routes.includes(route));
+    const added = routes.filter((route) => !section.expected.includes(route));
+    const distance = missing.length + (section.mode === "exact" ? added.length : 0);
+    if (distance === 0) return routes;
+    if (best === null || distance < best.distance) best = { routes, distance };
+  }
+  return best?.routes ?? null;
+}
+
 /** The text of every file matched by `globs`, as a Map path → text, read once and shared by the checks. */
 async function loadFiles(root, globs, cache) {
   const files = (await Promise.all(globs.map((glob) => expandGlob(root, glob)))).flat();
@@ -102,11 +124,7 @@ export async function runTheme({ root, themeDir, dryRun = false, report = false,
   const bundleFiles = await loadFiles(root, ["ui/dist/assets/*.js"], texts);
   const sectionReport = [];
   for (const section of SECTIONS) {
-    let routes = null;
-    for (const file of bundleFiles) {
-      routes = sectionRoutes(texts.get(file), section.start, section.end);
-      if (routes) break;
-    }
+    const routes = pickSectionRoutes(bundleFiles.map((file) => texts.get(file)), section);
     if (!routes) {
       problems.push(`sidebar section "${section.id}" not found (between ${section.start} and ${section.end})`);
       continue;
