@@ -385,18 +385,42 @@ describe("theme.css", () => {
   it("sets the agent's name in the display face and the role (the core's h1) as a small label, by structure and never by text", async () => {
     const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
     const header = ':root[data-kyoube-shell="studio"] .agent-settings-content > header';
+    const nameLine = 'div:has(> h1) + div:has(> [aria-hidden="true"]:nth-last-child(2))';
     const rule = (selector) => {
       const start = css.indexOf(`${selector} {`);
       expect(start, selector).toBeGreaterThan(-1);
       return css.slice(start, css.indexOf("}", start));
     };
-    // The core's h1 is the agent's title (role); the name is the last child of the line under it.
-    expect(rule(`${header} div:has(> h1) + div > :last-child`)).toMatch(/font-family: var\(--kyoube-font-display\);[\s\S]*order: -1|order: -1;[\s\S]*font-family: var\(--kyoube-font-display\)/);
-    const h1 = rule(`${header} h1`);
+    // The core's h1 is the agent's title (role); the name is the last child of the line under it, after a bullet.
+    expect(rule(`${header} ${nameLine} > :last-child`)).toMatch(/font-family: var\(--kyoube-font-display\);[\s\S]*order: -1|order: -1;[\s\S]*font-family: var\(--kyoube-font-display\)/);
+    const h1 = rule(`${header} div:has(> h1):has(+ div > [aria-hidden="true"]:nth-last-child(2)) > h1`);
     expect(h1).not.toContain("--kyoube-font-display");
     expect(h1).toMatch(/color: var\(--muted-foreground\)/);
     // The core's own line under the heading is dissolved into the column, so the name can be ordered first.
-    expect(rule(`${header} div:has(> h1) + div`)).toMatch(/display: contents/);
+    expect(rule(`${header} ${nameLine}`)).toMatch(/display: contents/);
+  });
+
+  it("never nests :has() inside :has(), which browsers drop as invalid (the whole rule then silently does nothing)", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const nested = [];
+    for (const match of css.matchAll(/:has\(/g)) {
+      let depth = 1;
+      let i = match.index + match[0].length;
+      for (; i < css.length && depth > 0; i += 1) {
+        if (css[i] === "(") depth += 1;
+        else if (css[i] === ")") depth -= 1;
+      }
+      if (css.slice(match.index + match[0].length, i).includes(":has(")) nested.push(css.slice(match.index, Math.min(i, match.index + 100)));
+    }
+    expect(nested).toEqual([]);
+  });
+
+  it("restyles the agent header only when it is shaped the way it was read (title heading, then a line ending in bullet and name), so a changed core keeps its own look", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const own = rules(css).filter((rule) => rule.selector.includes(".agent-settings-content > header") && /\bh1\b|:last-child|nth-child\(n\+3\)|display: contents/.test(rule.selector + rule.body) && !rule.selector.includes("agent-character-header"));
+    expect(own.length).toBeGreaterThanOrEqual(5);
+    // Each of them (h1, name, bullet, name line, column) hangs on the bullet-before-the-name structure.
+    for (const rule of own) expect(rule.selector, rule.selector).toContain('[aria-hidden="true"]:nth-last-child(2)');
   });
 
   it("lets the core agent header wrap on a phone, with a smaller character, whatever layout is on", async () => {

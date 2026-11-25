@@ -45,7 +45,11 @@ KyoubeAI's own look ("Studio") comes from two parts, and neither edits the core:
   profile: the roster, Home, the org chart, the agents list and the task assignee links alike (the
   plugin redirects the core's `/agents/<agent>` and `/agents/<agent>/overview`, and the
   `/agents/<agent>/dashboard` of cores before 2026.916). The core's agent page keeps its other views,
-  with the agent's character over its header avatar and its name in the display face (the core heads its page with the agent's role, so the theme moves the name above it by structure and sets the role as a small label); its **Overview**
+  with the agent's character over its header avatar and its name in the display face. The core
+  heads its page with the agent's role, so the theme moves the name above it (by structure, never by
+  text) and sets the role as a small label; the move is visual only, so the keyboard order stays role,
+  harness link, name. Phones keep the core's own header, because the Studio shell flag is not set there
+  (the roster is not mounted); and a header not shaped as the theme read it keeps the core's look. Its **Overview**
   entry leads back to the profile. `/agents/<agent>/overview?classic=1` still shows the core's own
   overview.
 - **Characters.** Each agent gets a face drawn from the icon picked in its settings (tint, hairstyle,
@@ -60,9 +64,10 @@ KyoubeAI's own look ("Studio") comes from two parts, and neither edits the core:
 | Layer | Relies on | Guarded by |
 |---|---|---|
 | Tokens (`theme.css`, top) | the CSS custom properties the core's light/dark switch reads (`--background`, `--sidebar`, `--radius`, …) | `theme.mjs` fails the build if the core stops declaring any of them |
-| Skin (`theme.css`, rest) | route links (`href`), ARIA labels, `lucide-<name>` icon classes, and our own `data-kyoube-*` markers | every hook is an anchor in `anchors.mjs`; every rule that hides or moves core UI is gated (below) |
+| Skin (`theme.css`, rest) | route links (`href`), ARIA labels, `lucide-<name>` icon classes, and our own `data-kyoube-*` markers | the route, ARIA and icon hooks are anchors in `anchors.mjs`; every rule that hides or moves core UI is gated (below) |
 | Phone toast cap (`theme.css`, last block) | the toast viewport's `aria-live`/`aria-atomic` attributes and its column-reverse list; the core keeping the newest toast first | the `toast-viewport` and `toast-list` anchors; after a bump, check `ui/src/context/ToastContext.tsx` still prepends new toasts |
-| Live indicators (`theme.css`, "Live" block) | the pulsing dot every core liveness chip and "N live" count is built around (a wrapper holding `.animate-pulse`, or `.tc-live-ping` on the agent page); the core colours them with Tailwind blue utilities, so `--liveness-blue` reaches only the message bubbles | fails safe (a chip that stops matching shows the core's blue); the spec requires every selector in the block to hang on the dot. After a bump, look at a task header, the agents list and the sidebar while an agent runs |
+| Live indicators (`theme.css`, "Live" block) | the pulsing blue dot every core liveness chip and "N live" count is built around (an empty span with `.animate-pulse` or the agent page's `.tc-live-ping`, `bg-blue-*`); the core colours them with Tailwind blue utilities, so `--liveness-blue` reaches only the message bubbles. A dot is empty, so the running tool icon (same classes, holds an svg) stays blue | the `live-ping-dot` anchor, and the spec's selector and class-string cases. After a bump, look at a task header, the agents list and the sidebar while an agent runs |
+| Agent header (`theme.css`, "core agent page") | the h1 holding the agent's title and the line under it ending in bullet and name | the `agent-header-title` and `agent-header-name` anchors; every rule needs the bullet-then-name shape, so a different header keeps the core's look |
 | Text rules (`rules.mjs`) | string literals in the compiled bundle, never minifier names | each rule must match exactly its declared count or the build fails |
 | Studio plugin | the published plugin SDK (slots, `order`, `useHostNavigation`, `useHostLocation`, `ctx.agents/issues/approvals`) | the SDK pin, the plugin's tests, the smoke, and the weekly upstream-beta run |
 | Agent profile actions | the core's documented board API (`POST /api/agents/{id}/pause`, `/resume`, `POST /api/companies/{id}/issues`), called as the signed-in person | the core's own permission checks; the live check follows an agent through the profile and the core tabs |
@@ -158,7 +163,7 @@ Read the `theme:` lines in the build log:
 
 ```
 theme: 8 text rules applied in 2 file(s): home-sidebar-label 2/2, …
-theme: anchors 20/20; sidebar sections top=7, work=9, org=4 verified in ui/dist/assets/index-<hash>.js
+theme: anchors 23/23; sidebar sections top=7, work=9, org=4 verified in ui/dist/assets/index-<hash>.js
 theme: 52 core tokens overridden, all still declared by the core
 theme: linked /assets/kyoube-theme.css after the core stylesheet; 5 font files in /fonts/kyoube
 ```

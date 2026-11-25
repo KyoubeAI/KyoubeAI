@@ -35,6 +35,9 @@ export const ANCHORS = [
   { id: "agent-page-content", files: BUNDLE, literal: '"agent-settings-content ', min: 1, why: "the core agent page is recognised by its agent-settings-content wrapper, whose header holds the name and avatar" },
   { id: "agent-page-view-class", files: BUNDLE, literal: "`agent-settings-${", min: 1, why: "the wrapper also carries agent-settings-<view>; the overview's sections are found by agent-settings-overview" },
   { id: "agent-avatar-label", files: BUNDLE, literal: "} avatar`", min: 1, why: "the agent's character is painted over the header avatar, found by its aria-label \"<name> avatar\"" },
+  { id: "live-ping-dot", files: BUNDLE, literal: "animate-pulse absolute inline-flex h-full w-full rounded-full bg-blue-", min: 1, why: "the Live chips and N live counts are recoloured by the pulsing blue dot they all hold (the core colours them with Tailwind blue classes, not --liveness-blue)" },
+  { id: "agent-header-title", files: BUNDLE, literal: '.title??"",fitContent:!0,nullable:!0,placeholder:', min: 1, why: "the core agent page's h1 is the agent's title (its role); the theme sets it as a small label" },
+  { id: "agent-header-name", files: BUNDLE, literal: 'placeholder:"Agent name",className:"min-w-0 truncate text-sm leading-5 text-muted-foreground"', min: 1, why: "the agent's name is the last child of the line under the h1; the theme sets it in the display face" },
   { id: "toast-viewport", files: BUNDLE, literal: '"aria-live":"polite","aria-atomic":"false",className:"pointer-events-none fixed bottom-3 left-3', min: 1, why: "the phone toast cap targets the core's toast viewport (an aside with these attributes)" },
   // The core keeps the newest toast first (ui/src/context/ToastContext.tsx, `[nextToast, ...withoutCurrent]`),
   // and this column-reverse list shows it at the bottom, so :nth-child(n+3) are the older ones.
