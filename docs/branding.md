@@ -103,7 +103,7 @@ Read the `rebrand:` block in the build log, in this order:
 3. **The code-shaped list.** Matches in `packages` code the transform left alone as identifiers.
    It is empty on 2026.916.1; anything appearing there is either a genuine new identifier (fine) or
    display text the classifier misread (add the exact string to `phrases` in `brand.json`).
-4. **The `known residual` lines** — currently only the hash-pinned `packages/db` migrations.
+4. **The `known residual` lines** — the hash-pinned `packages/db` migrations, the runner's pi inputs and the license notices.
 
 A moved lockup or loading icon means updating the anchor in `docker/rebrand/lib/svg.mjs` (and its
 fixture in `docker/rebrand/tests/svg.spec.mjs`).
@@ -139,6 +139,24 @@ scripts, run with tsx from a source checkout, never by the image), and two known
 `pi-provision-inputs` (in `server/dist/vendor` and `packages`), the patch and extension it applies
 to pi when it provisions pi, whose result must match pinned sha256 values, and the `LICENSE` notices of upstream's
 bundled skills, whose attribution stays as written.
+
+On core 2026.1117.0 the sweep gained these allowlisted rows, each material no person sees:
+
+- `server/dist-runtime`: upstream's self-contained server bundle, which its own image starts. KyoubeAI
+  keeps starting `server/dist/index.js` through tsx, because every server-side patch lands in
+  `server/dist`, so nothing runs the bundle. `docker/Dockerfile` fails the build if the container's
+  start command ever names it, which is what keeps this row honest.
+- `maps` (Markdown maps of upstream's features and APIs), `rules` (`.mdc` rules its developers' tools
+  load) and `.greptile` (its review bot's configuration): repository guides. The server serves only
+  `ui/dist`, and none of them is a source map.
+- Two non-Markdown files under `doc/connections` (a partner-icon provenance note and a Mermaid
+  diagram), listed one by one: the rest of `doc` is Markdown the transform rewrites, so a new
+  unrewritten file there still fails the build.
+
+and one more known residual: the `LICENSE` notices under `packages/teams-catalog`, whose copyright
+line stays as written. The reference check no longer reports `./name` strings that carry no build
+hash (module keys such as `./elk-api.js` inside the ELK chunk, or a regex's `i.test`); a hashed
+chunk name that does not exist, and any `/assets/<name>`, still fail the build.
 
 Verified against the built image on 2026-09-14, after the final review fix wave (the history at the
 end of this section says what each round closed). That build's `rebrand:` header lines were

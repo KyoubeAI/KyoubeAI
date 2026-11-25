@@ -106,6 +106,27 @@ export function isCodeFile(relToRoot) {
  *   Claude and OpenAI (ChatGPT/Codex) plugins for its "Assistant connections
  *   (MCP)" feature, built and published upstream. Nothing in the image reads
  *   or serves it (only upstream's `tests/runner-e2e` mentions it).
+ * - `server/dist-runtime` (2026.1117): upstream's self-contained bundle of the
+ *   server (`node server/dist-runtime/index.mjs`, the core image's own CMD).
+ *   KyoubeAI's image starts the server from `server/dist/index.js` through tsx
+ *   instead, because every server-side build-time patch lands in
+ *   `server/dist` (the plan's Decision 1). Nothing under `server/dist`,
+ *   `packages` or the entrypoints loads this tree, so no person ever sees its
+ *   text; the Dockerfile fails the build if the final command ever names it,
+ *   which is what keeps this exclusion true.
+ * - `maps`, `rules`, `.greptile` (2026.1117): upstream's repository guides.
+ *   `maps` is Markdown (its feature map, agent access map and storybook map),
+ *   `rules` is the `.mdc` editor/review rules its developers' tools load, and
+ *   `.greptile` is its code-review bot's configuration. The server serves only
+ *   `ui/dist` (no route reaches the image root), nothing in `server/dist` or
+ *   `packages` reads them, and none is a source map (those are `.map` files,
+ *   which the sweep skips and the image does not serve).
+ * - `doc/connections/braintrust-brand-provenance-2026-10-21.json`,
+ *   `doc/connections/supabase-flow.mmd` (2026.1117): a provenance note for
+ *   upstream's partner icons and the Mermaid source of a design diagram. The
+ *   rest of `doc` is Markdown the transform rewrites, so only these two
+ *   non-Markdown files are listed, one by one, not the whole tree; the server
+ *   serves no `doc` file.
  *
  * An entry may be a multi-segment prefix or an exact file path; the longest
  * match names the row a file is counted under, otherwise it is counted under
@@ -116,10 +137,13 @@ export const SWEEP_ALLOWLIST = [
   ".devin",
   ".env.example",
   ".github",
+  ".greptile",
   "LICENSE",
   "announcements",
   "cli",
   "design",
+  "doc/connections/braintrust-brand-provenance-2026-10-21.json",
+  "doc/connections/supabase-flow.mmd",
   "doc/connections/tool-method-permission-reviews.json",
   "doc/connections/verified-mcp-qualification-2026-10-08.json",
   "doc/plans",
@@ -129,12 +153,15 @@ export const SWEEP_ALLOWLIST = [
   "evals",
   "feature-map",
   "integrations/assistant-plugins",
+  "maps",
   "packages/paperclip-runner/runner",
   "patches",
   "releases",
   "report",
+  "rules",
   "screenshots",
   "scripts",
+  "server/dist-runtime",
   "server/scripts",
   "server/src",
   "tests",
@@ -172,6 +199,18 @@ export const SWEEP_KNOWN_RESIDUALS = [
     pattern: /^skills\/[^/]+\/LICENSE$/,
     reason:
       "a skill's license notice: its attribution names upstream's adaptations, and rewriting an attribution would be a licensing problem, not a branding fix (the same reason the root LICENSE is allowlisted)",
+  },
+  {
+    // 2026.1117: the Antigravity native admission patch the vendored runner applies.
+    pattern: /^(?:server\/dist\/vendor\/paperclip-runner|packages\/paperclip-runner\/dist)\/cli\/patch-antigravity-runtime\.admission\.py$/,
+    reason:
+      "an Antigravity provisioning input: provision-antigravity.js refuses to provision unless this file's SHA-256 equals the distribution's pinned admissionSourceSha256 (\"Antigravity native admission patch source digest mismatch\"), so editing it would stop Antigravity from provisioning. Its messages only reach someone running the Antigravity harness, which the image does not ship",
+  },
+  {
+    // 2026.1117: the license notices of upstream's teams catalog entries.
+    pattern: /^packages\/teams-catalog\/(?:.+\/)?LICENSE$/,
+    reason:
+      "a teams-catalog entry's license notice: its copyright line names upstream, and a license text keeps the name of its licensor (the same reason as skills/*/LICENSE and the root LICENSE)",
   },
 ];
 

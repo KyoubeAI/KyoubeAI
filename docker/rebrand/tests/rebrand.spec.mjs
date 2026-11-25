@@ -290,6 +290,38 @@ describe("runRebrand", () => {
       }
     });
 
+    it("allows what core 2026.1117 added: the unrun server bundle and upstream's source-only trees, and nothing else beside them", async () => {
+      const { root, brandDir } = await makeTree({
+        "server/dist-runtime/chunk-2UJCUJ6U.mjs": 'const t = "Paperclip could not verify the unsaved file changes";\n',
+        "maps/agent-access-map/README.md": "# Paperclip agent access map\n",
+        "rules/module-boundaries.mdc": "Keep Paperclip source out of provider digests.\n",
+        ".greptile/files.json": '{ "description": "Existing Paperclip review guidance" }\n',
+        "doc/connections/supabase-flow.mmd": "participant Paperclip\n",
+        "doc/connections/braintrust-brand-provenance-2026-10-21.json": '{ "note": "Paperclip fixtures" }\n',
+        "packages/teams-catalog/catalog/optional/communications/speko-company-phone-agent/LICENSE": "Copyright (c) 2025 Paperclip AI\n",
+        "server/dist/vendor/paperclip-runner/cli/patch-antigravity-runtime.admission.py": '"""Paperclip-owned admission for the pinned native runtime."""\n',
+      });
+      const result = await runRebrand({ root, brandDir, verify: true, report: false, log: () => {} });
+      expect(result.sweepFailures).toEqual([]);
+      expect(result.sweep["server/dist-runtime"]).toBe(1);
+      expect(result.sweep.maps).toBe(1);
+      expect(result.sweep.rules).toBe(1);
+      expect(result.sweep[".greptile"]).toBe(1);
+      expect(result.sweep["doc/connections/supabase-flow.mmd"]).toBe(1);
+      expect(result.knownResiduals.join("\n")).toContain("packages/teams-catalog/catalog/optional/communications/speko-company-phone-agent/LICENSE");
+      expect(result.knownResiduals.join("\n")).toContain("server/dist/vendor/paperclip-runner/cli/patch-antigravity-runtime.admission.py");
+      expect(knownResidualReason("packages/teams-catalog/catalog/optional/x/LICENSE")).toBeDefined();
+      expect(knownResidualReason("server/dist/vendor/paperclip-runner/cli/other.py")).toBeUndefined();
+      for (const rel of ["packages/teams-catalog/catalog/optional/x/SKILL.md", "packages/teams-catalog/catalog/optional/x/LICENSE.md", "packages/other/LICENSE"]) {
+        expect(knownResidualReason(rel)).toBeUndefined();
+      }
+      // The server's own tree, the served UI and a new doc file stay checked.
+      for (const [rel, area] of [["server/dist-runtime-other/x.mjs", "server"], ["server/dist/x.txt", "server"], ["doc/connections/other.mmd", "doc"], ["maps-extra/x.md", "maps-extra"]]) {
+        const other = await makeTree({ [rel]: "Paperclip\n" });
+        await expect(runRebrand({ ...other, verify: true, report: false, log: () => {} })).rejects.toThrow(new RegExp(`sweep: ${area} still carries 1 display match`));
+      }
+    });
+
     it("still fails on a preview page or root file nobody has triaged", async () => {
       const preview = await makeTree({ "ui/other-preview.html": "<title>Paperclip preview</title>\n" });
       await expect(runRebrand({ ...preview, verify: true, report: false, log: () => {} })).rejects.toThrow(/sweep: ui still carries 1 display match/);
