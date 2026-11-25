@@ -380,13 +380,13 @@ describe("routeGate on the company-wide reads", () => {
         expect(await made.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
       });
 
-      it(spec.kind === "company_write" ? "judges only writes: a read under the path goes on to the core's own checks, without a decision" : "judges only reads: a write under the path goes on to the core's own checks, without a lookup or a decision", async () => {
+      it(spec.kind === "company_write" ? "judges only writes: a read under the path goes on to the core's own checks, without a decision" : spec.kind === "chat_endpoint" ? "judges every method: a write under the path is refused as a read is" : "judges only reads: a write under the path goes on to the core's own checks, without a lookup or a decision", async () => {
         const { ref, rows } = spec.named(C);
         const made = wideGate(spec, { rows, answer: restrictedIn(C) });
         const writes = ["POST", "PUT", "PATCH", "DELETE", "post"];
         // HEAD runs a GET route's handler; a request without a method is read as the core reads it, as a GET.
         const reads = ["GET", "HEAD", "get", undefined];
-        const [passed, judged] = spec.kind === "company_write" ? [[...reads, "OPTIONS"], writes] : [[...writes, "OPTIONS"], reads];
+        const [passed, judged] = spec.kind === "company_write" ? [[...reads, "OPTIONS"], writes] : spec.kind === "chat_endpoint" ? [[], [...reads, ...writes, "OPTIONS"]] : [[...writes, "OPTIONS"], reads];
         for (const method of passed) {
           expect(await made.send(ref, { method }), String(method)).toEqual({ sent: [], nexts: 1 });
         }
@@ -549,7 +549,7 @@ describe("routeGate on the company-wide reads", () => {
 
   // visibility-route-gate mounts the chat endpoint gate with api.use at /chat-endpoints/:kyoubeRef, which
   // Express matches as a prefix, as for a case.
-  it("chat_endpoint: refuses every read under /chat-endpoints/<id>, the endpoint and each page under it, and passes every write under it on", async () => {
+  it("chat_endpoint: refuses every request under /chat-endpoints/<id>, each read and each write, the comment publication included", async () => {
     const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.startsWith("/chat-endpoints"))).toEqual([["chat_endpoint", "/chat-endpoints/:kyoubeRef"]]);
     const under = (ref: string, method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/chat-endpoints/${ref}`, originalUrl: `/api/chat-endpoints/${ref}${rest === "/" ? "" : rest}` });
@@ -563,10 +563,24 @@ describe("routeGate on the company-wide reads", () => {
       expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
       expect(await wideGate(spec, { rows, answer: allowed }).send(ref, under(ref, "GET", rest)), `GET ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
     }
-    for (const [method, rest] of [["PATCH", "/"], ["POST", "/test"], ["PUT", "/resources"], ["POST", "/github/identity"], ["DELETE", "/principals/p1/link"], ["POST", "/deliveries/d1/replay"]]) {
+    // Every write routes/chat-channels.js serves under /chat-endpoints/:endpointId in 2026.1117.0
+    // (:141-:544). POST …/conversations/:id/publications with a commentId answers the comment's body and
+    // posts it to the external chat, checking only membership in the endpoint's company (:544-558).
+    const writes: Array<[string, string]> = [
+      ["POST", "/slack/managed/authorize"], ["POST", "/slack/managed/provision"], ["POST", "/slack/test-message"], ["POST", "/slack/registration"],
+      ["POST", "/slack/install"], ["POST", "/slack/resume"], ["PUT", "/github/configuration"], ["POST", "/github/verify"], ["PUT", "/github/progress"],
+      ["POST", "/github/identity"], ["POST", "/github/people/lookup"], ["POST", "/github/registration"], ["POST", "/github/registration/restart"],
+      ["PUT", "/github/draft"], ["POST", "/github/setup"], ["POST", "/github/identity/start"], ["POST", "/github/identity/confirm"], ["POST", "/github/app"],
+      ["POST", "/github/repositories/refresh"], ["PUT", "/github/repositories/access"], ["PATCH", "/"], ["POST", "/photon/inspect"], ["POST", "/setup"],
+      ["POST", "/setup-secret"], ["POST", "/test"], ["POST", "/finish"], ["PUT", "/resources"], ["POST", "/principals/p1/link-intent"],
+      ["DELETE", "/principals/p1/link"], ["POST", "/deliveries/d1/replay"], ["POST", "/publications/p1/replay"], ["POST", "/publications/p1/resolve"],
+      ["POST", "/actions/a1/resolve"], ["POST", "/conversations/c1/publications"],
+    ];
+    for (const [method, rest] of writes) {
       const made = wideGate(spec, { rows, answer: restrictedIn(C) });
-      expect(await made.send(ref, under(ref, method!, rest!)), `${method} ${rest}`).toEqual({ sent: [], nexts: 1 });
-      expect(made.asked).toEqual([]);
+      expect(await made.send(ref, under(ref, method, rest)), `${method} ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+      expect(await wideGate(spec, { rows, answer: allowed }).send(ref, under(ref, method, rest)), `${method} ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
     }
   });
 

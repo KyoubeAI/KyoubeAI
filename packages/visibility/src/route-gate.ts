@@ -23,9 +23,10 @@ export { toCanonicalUuid };
  * The paths that name a company-wide read rather than one task or project, by what names the company:
  * the path itself (`company`: GET /companies/:id/artifacts and /tools/action-requests), a tool
  * connection (GET /tool-connections/:id/activity), a case (every GET under /cases/:id,
- * routes/cases.js and routes/case-handoffs.js) or a chat endpoint (every GET under
- * /chat-endpoints/:id, routes/chat-channels.js, which checks only connections:read, a grant every
- * member holds). One kind judges writes instead: `company_write`, a company-wide setting named by the
+ * routes/cases.js and routes/case-handoffs.js) or a chat endpoint (every request under
+ * /chat-endpoints/:id, routes/chat-channels.js, whose reads check only connections:read, a grant every
+ * member holds, and whose writes include publishing a task's comment to the external chat, which
+ * answers the comment's body and checks only membership: judged on every method). One kind judges writes instead: `company_write`, a company-wide setting named by the
  * path that a restricted person may not change (PUT and DELETE /companies/:id/observability and POST
  * …/observability/test, routes/agent-observability.js, new in 2026.1117.0: the company's OTLP export
  * of every agent run, prompts, responses and tool content included). Core 2026.1117.0 has no pipeline
@@ -154,13 +155,16 @@ const WRITES: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  * retains as a source, or company scope for a case with none) and, for an agent, its write rule.
  * Linking a task to a case (POST /cases/:id/links) is checked against the task too: from 2026.1117.0
  * the core asks issue:read on it through the decision (routes/cases.js:1179), so need-to-know applies.
+ * A chat endpoint is judged on every method: POST …/conversations/:id/publications with a commentId
+ * (routes/chat-channels.js:544-558, publications/requests.js:47-94) answers any comment's body and
+ * posts it to the external chat, checking only membership in the endpoint's company, and a
+ * restricted person loses every read there already.
  */
 const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company: READS,
   tool_connection: READS,
   tool_run: READS,
   case: READS,
-  chat_endpoint: READS,
   company_write: WRITES,
 };
 

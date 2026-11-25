@@ -426,10 +426,12 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       From core 2026.1117.0 the core checks these itself too: it reads a case only for someone who
       may read every task and project the case keeps as a source (through the decision, so
       need-to-know applies), or who has company scope for a case with none.
-    - every read under `/chat-endpoints/:endpointId` (`routes/chat-channels.js`): the endpoint, its
-      test status, resources, principals, conversations, activity and publication status, and its
-      GitHub configuration, reviews, personal connections and repositories. They show chat-linked
-      conversations and tasks.
+    - every request under `/chat-endpoints/:endpointId` (`routes/chat-channels.js`), writes
+      included. Its reads (the endpoint, its test status, resources, principals, conversations,
+      activity and publication status, and its GitHub configuration, reviews, personal connections
+      and repositories) show chat-linked conversations and tasks. Among its writes, publishing a
+      comment to a chat conversation (`POST …/conversations/:conversationId/publications`) answers
+      the comment's body and posts it to the external chat, and the core checks only membership.
     - `GET /companies/:companyId/agents/:agentId/grok-binding` (new in core 2026.1117.0,
       `routes/grok-bot.js`): the Grok agent's binding, with its current task's identifier and title
       and how many tasks it has queued.
@@ -473,7 +475,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     company, which refuses a restricted person and nobody else. An unknown id, or a decision of
     another company, goes on to the core.
 
-    The gate judges only reads on these paths, and only writes on one more: changes to the company's
+    The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId` and
+    `/decisions/:decisionId`, where it judges every method, and only writes on one more: changes to the company's
     observability export (`PUT` and `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
     every agent run's telemetry to a destination of the caller's choosing. The core allows them to
@@ -515,7 +518,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read, and on the observability export only for a change.
+  for a read, on the observability export only for a change, and under a chat endpoint or one
+  decision for every request.
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -656,7 +660,13 @@ What is not covered:
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still
-  opens and offers to save, and saving is refused.
+  opens and offers to save, and saving is refused. And it answers 403 to every change under a chat
+  endpoint: setting it up, finishing or testing it (the Slack test message included), changing its
+  resources, GitHub settings, repositories or principal links, linking one's own GitHub identity to
+  it, replaying its deliveries or publications, resolving its publications or actions, and
+  publishing a task's comment to a chat conversation. The core lets any member publish a comment
+  and see its body in the answer. Creating an endpoint, the list of endpoints and chat identity
+  links (`/chat-identity-links/…`) are not under the path and stay as the core has them.
 
   The Apps review queue ("Ask first") reads those action requests, so a restricted person cannot
   allow or decline a tool action there, including one for their own task. They can still act on

@@ -76,11 +76,13 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * /companies/:id/tools/runs/:runId/decisions (:2327), refused when a task the run worked for is
  * hidden from the person; and every GET under /cases/:id (routes/cases.js and routes/case-handoffs.js:
  * the case, its events, documents, revisions, annotations and handoffs), refused in the case's
- * company; and every GET under /chat-endpoints/:id (routes/chat-channels.js :121-:560: the endpoint,
- * its GitHub configuration, reviews, personal connections and repositories, test status, resources,
- * principals, conversations, activity and publication status), which checks only connections:read,
- * a grant every member holds, and whose conversations, activity and GitHub reviews carry tasks'
- * identifiers, titles and the agent's review records, refused in the endpoint's company; and GET
+ * company; and every request under /chat-endpoints/:id (routes/chat-channels.js :121-:560), whose
+ * reads (the endpoint, its GitHub configuration, reviews, personal connections and repositories, test
+ * status, resources, principals, conversations, activity and publication status) check only
+ * connections:read, a grant every member holds, and carry tasks' identifiers, titles and the agent's
+ * review records, and whose writes include POST …/conversations/:id/publications (:544), which with a
+ * commentId answers any comment's body and posts it to the external chat, checking only membership:
+ * `chat_endpoint` judges every method, refused in the endpoint's company; and GET
  * /companies/:id/agents/:agentId/grok-binding (routes/grok-bot.js:52, new in 2026.1117.0), which checks
  * only membership and shows the Grok agent's current task's identifier and title, refused to a
  * restricted person (its writes, pairing, the routine, verify, retry, stop, recover and removal, keep
