@@ -23,7 +23,14 @@ case "$*" in
     echo "KYOUBE_VERSION=${STUB_KYOUBE_VERSION:-1.18.2}" ;;
   "compose exec -T db pg_dump "*) echo "-- dump" ;;
   "compose exec -T db pg_dumpall "*) echo 'CREATE ROLE kyoube;' ;;
-  "run --rm --volumes-from "*) echo "tgz" ;;
+  "run --rm --volumes-from "*)
+    # With STUB_HOME_FIXTURE the archive command really runs, on that folder standing in for /kyoubeai.
+    if [ -n "${STUB_HOME_FIXTURE:-}" ]; then
+      for last in "$@"; do :; done
+      sh -c "$(printf '%s' "$last" | sed "s#/kyoubeai#$STUB_HOME_FIXTURE#g")"
+    else
+      echo "tgz"
+    fi ;;
 esac
 exit 0
 EOF2
@@ -87,4 +94,32 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   out="$(sed -n 's/^backup written to //p' <<<"$output")"
   grep -Fx "kyoubeai_version=unknown" "$out/MANIFEST"
   grep -Fx "core_version=unknown" "$out/MANIFEST"
+}
+
+@test "the home archive holds the core's file storage (converted skill packages, since core 2026.1117.0) and the skill cache, and leaves out the download caches" {
+  # Core 2026.1117.0 moves skill package contents out of PostgreSQL into the core's file storage, by default
+  # <home>/instances/default/data/storage/<companyId>/skill-packages/<id>/ (files.tar.gz, manifest.json), and an older
+  # image cannot rebuild them. A backup without that folder restores a database whose skills point at nothing.
+  home="$BATS_TEST_TMPDIR/home"
+  pkg="$home/instances/default/data/storage/5e3f724c/skill-packages/8cddde9b"
+  mkdir -p "$pkg" "$home/instances/default/skills/5e3f724c/__packages__" "$home/.cache/apt" "$home/.npm/_cacache"
+  echo tgz > "$pkg/files.tar.gz"; echo '{}' > "$pkg/manifest.json"
+  echo x > "$home/.cache/apt/junk"; echo x > "$home/.npm/_cacache/junk"
+  STUB_HOME_FIXTURE="$home" run_backup
+  [ "$status" -eq 0 ]
+  out="$(sed -n 's/^backup written to //p' <<<"$output")"
+  listing="$(tar tzf "$out/kyoubeai-home.tgz")"
+  grep -Fx './instances/default/data/storage/5e3f724c/skill-packages/8cddde9b/files.tar.gz' <<<"$listing"
+  grep -Fx './instances/default/data/storage/5e3f724c/skill-packages/8cddde9b/manifest.json' <<<"$listing"
+  grep -Fx './instances/default/skills/5e3f724c/__packages__/' <<<"$listing"
+  ! grep -F '.cache' <<<"$listing"
+  ! grep -F '.npm' <<<"$listing"
+}
+
+@test "restore.sh extracts the whole home archive, so the file storage comes back with the database that points at it" {
+  # The archive is replaced wholesale (everything under /kyoubeai is removed, then the archive is extracted): no path
+  # filter, no exclude, so whatever backup.sh archived is what returns.
+  line="$(grep -F 'tar xzf - -C /kyoubeai' "$BATS_TEST_DIRNAME/../restore.sh")"
+  [[ "$line" != *--exclude* && "$line" != *--wildcards* ]]
+  [[ "$line" == *"tar xzf - -C /kyoubeai'"* ]]
 }

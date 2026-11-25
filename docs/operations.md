@@ -100,9 +100,17 @@ Inside `/kyoubeai` (the `kyoubeai-home` volume):
 | `.kyoube/apt-packages.txt` | The system packages kept across recreates; `apt-restore.log` and `apt-restore.status` beside it say how the last restore at start-up went. |
 | `.cache/` | Download caches: apt's packages and index, so kept packages can come back without a network. Not backed up, and neither is `.npm/`, npm's cache. |
 | `instances/default/projects/<companyId>/<projectId>/` | Each project's managed working folder (`_default`, or the repository name for a cloned repo): what its agents have written, and what the project's **Files** tab shows and edits. |
+| `instances/default/data/storage/<companyId>/skill-packages/<id>/` | The core's file storage. Since core 2026.1117.0 (KyoubeAI 1.19) the contents of every skill (`files.tar.gz`, `manifest.json`) live here and no longer in PostgreSQL; the database keeps only the pointer and a checksum. It also holds the core's other uploaded files (attachments, assets). **It is part of the home backup, and a database restored without it has skills that point at nothing**, so back the two up together (`scripts/backup.sh` does). |
+| `instances/default/skills/<companyId>/` | The skills' working copies, rebuilt from the file storage above when missing. Included in the backup, not needed in it. |
 | `instances/default/workspaces/<agentId>/` | An agent's own default working directory, used for runs with no project folder. |
 | `instances/default/secrets/master.key` | The core's secrets master key, mode `600`. It encrypts the secrets the core stores and, from 1.15 (core 2026.1023.0), each agent's private signing key. Back it up with the databases and restore them together: with another key, the stored secrets cannot be read and agent runs fail. Never rotate it by deleting it. |
 | `instances/default/ai-local-logins/<attempt>/` | A browser sign-in in progress (a Claude or Codex subscription): the CLI's login folder for that attempt, mode `700`. The core moves the credential into the connection when you click **Connect** and removes the folder. |
+
+The core keeps its file storage on this volume (`PAPERCLIP_STORAGE_PROVIDER` unset, which means
+`local_disk`). An install changed to the core's S3 storage (not something KyoubeAI sets up or
+passes through `.env`; it takes a compose override) keeps the skill packages in the bucket instead,
+and **`scripts/backup.sh` does not copy a bucket**: back it up with the bucket's own versioning or
+replication, and restore the database and the bucket from the same moment.
 
 ## Backups
 
