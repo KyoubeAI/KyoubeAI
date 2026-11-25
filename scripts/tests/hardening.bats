@@ -22,6 +22,12 @@ ROOT="$BATS_TEST_DIRNAME/../.."
   grep -F 'test: ["CMD-SHELL", "/usr/bin/curl -fsS http://127.0.0.1:3100/api/health' "$ROOT/docker-compose.yml"
 }
 
+@test "the app's healthcheck allows a start as long as KYOUBE_START_TIMEOUT, with the scripts' default, documented in .env.example" {
+  grep -Fx '      start_period: "${KYOUBE_START_TIMEOUT:-600}s"' "$ROOT/docker-compose.yml"
+  grep -Fx 'KYOUBE_START_TIMEOUT="${KYOUBE_START_TIMEOUT:-600}"' "$ROOT/scripts/lib/host.sh"
+  grep -Fx '# KYOUBE_START_TIMEOUT=600' "$ROOT/.env.example"
+}
+
 @test "the Dockerfile asserts at build time that everything the container starts by path is there" {
   line="$(grep -F 'test -x /usr/bin/curl' "$ROOT/docker/Dockerfile")"
   for p in /usr/bin/tini /usr/sbin/gosu /usr/local/bin/docker-entrypoint.sh /usr/local/bin/node; do

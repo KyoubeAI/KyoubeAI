@@ -74,7 +74,7 @@ Compose project (for a second instance on one machine), `--yes` accepts every de
 | --- | --- |
 | "Docker is installed but not reachable" | Start Docker Desktop. On Linux, start the daemon and add your user to the `docker` group, then log in again. |
 | The download fails, or says `denied` | Check the network and run `./install.sh` again; completed layers are kept. `denied` means this machine cannot read the image ([docs/operations.md](docs/operations.md#the-published-image-on-ghcr)). |
-| "did not become healthy" | Read the log lines it printed. `docker compose logs -f app` shows more. A big database can need longer than the default 600 seconds: `KYOUBE_START_TIMEOUT=1200 ./install.sh`. |
+| "did not become healthy" | Read the log lines it printed. `docker compose logs -f app` shows more. A big database can need longer than the default 600 seconds: put `KYOUBE_START_TIMEOUT=1200` in `.env` and run `./install.sh` again. It sets both how long the app's healthcheck allows for a start and how long install and update wait. |
 | Sign-in fails with a 403 or an origin error | The address in the browser must match `KYOUBE_PUBLIC_URL` in `.env` exactly. Behind a proxy, set `TRUST_PROXY` ([docs/operations.md](docs/operations.md#reaching-kyoubeai-from-other-machines)). |
 | "blocks the browser claim" | `KYOUBE_DEPLOYMENT_EXPOSURE` is `public`. Set it to `private`, run `./install.sh`, claim, then switch back and run `docker compose up -d`. |
 | `kyoube doctor` shows a plugin that is not `=ready` | Read the plugin's log under **Settings → Plugins → *plugin* → Logs**, and `docker compose logs -f app`. |

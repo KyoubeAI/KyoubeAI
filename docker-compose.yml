@@ -92,12 +92,14 @@ services:
     healthcheck:
       # curl comes with the core image. start_period covers first-boot
       # migrations and the apt restore (up to 180 s of its own), which are
-      # much slower than a warm start.
+      # much slower than a warm start. It is KYOUBE_START_TIMEOUT, as long
+      # as install.sh and update.sh wait: set it in .env, so a plain
+      # `docker compose up` gives the same healthcheck.
       test: ["CMD-SHELL", "/usr/bin/curl -fsS http://127.0.0.1:3100/api/health >/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 600s
+      start_period: "${KYOUBE_START_TIMEOUT:-600}s"
 
 volumes:
   pgdata:

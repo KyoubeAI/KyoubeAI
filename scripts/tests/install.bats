@@ -24,6 +24,8 @@ case "$*" in
   "image inspect -f {{.Id}} "*) echo sha256:stub ;;
   "compose exec -T app curl "*) echo '{"status":"ok","bootstrapStatus":"ready"}' ;;
   "compose exec -T -u node app kyoube agent-rules "*) [ -z "${STUB_FAIL_AGENT_RULES:-}" ] || exit 1 ;;
+  # What compose puts in the healthcheck's start period: a value in the environment wins over .env.
+  "compose up "*) echo "start period ${KYOUBE_START_TIMEOUT:-from .env}" >> "$STUB_LOG.start-period" ;;
 esac
 exit 0
 EOF
@@ -226,6 +228,40 @@ changed_nothing() {
   KYOUBE_START_TIMEOUT=1200 run_install --yes
   [ "$status" -eq 0 ]
   grep -Fx "compose up -d --no-build --wait --wait-timeout 1200" "$STUB_LOG"
+}
+
+@test "install.sh takes KYOUBE_START_TIMEOUT from .env, for its wait and the healthcheck alike" {
+  installed_at 1.2.0
+  printf 'KYOUBE_START_TIMEOUT=1200\n' >> "$INST/.env"
+  run_install --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 1200" "$STUB_LOG"
+  [ "$(sort -u "$STUB_LOG.start-period")" = "start period 1200" ]
+  [[ "$output" != *"KYOUBE_START_TIMEOUT"* ]]
+  [[ "$output" == *"up to 20 minutes"* ]]
+}
+
+@test "install.sh says in one line to put a shell KYOUBE_START_TIMEOUT that differs from .env in .env, and leaves .env alone" {
+  installed_at 1.2.0
+  printf 'KYOUBE_START_TIMEOUT=1200\n' >> "$INST/.env"
+  cp "$INST/.env" "$BATS_TEST_TMPDIR/env-before"
+  KYOUBE_START_TIMEOUT=900 run_install --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 900" "$STUB_LOG"
+  [ "$(grep -c 'KYOUBE_START_TIMEOUT' <<< "$output")" -eq 1 ]
+  [[ "$output" == *"put KYOUBE_START_TIMEOUT=900 in .env"* ]]
+  cmp "$INST/.env" "$BATS_TEST_TMPDIR/env-before"
+  KYOUBE_START_TIMEOUT=1200 run_install --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"KYOUBE_START_TIMEOUT"* ]]
+}
+
+@test "install.sh names a wait of one to two minutes in the singular" {
+  installed_at 1.2.0
+  printf 'KYOUBE_START_TIMEOUT=90\n' >> "$INST/.env"
+  run_install --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"up to 1 minute)"* ]]
 }
 
 @test "install.sh refuses a KYOUBE_START_TIMEOUT that is not a number" {

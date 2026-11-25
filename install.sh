@@ -180,7 +180,9 @@ main() {
   fi
 
   # 4. Start.
-  if [ "$KYOUBE_START_TIMEOUT" -lt 60 ]; then waits="$KYOUBE_START_TIMEOUT seconds"; else waits="$((KYOUBE_START_TIMEOUT / 60)) minutes"; fi
+  if [ "$KYOUBE_START_TIMEOUT" -lt 60 ]; then waits="$KYOUBE_START_TIMEOUT seconds"
+  elif [ "$KYOUBE_START_TIMEOUT" -lt 120 ]; then waits="1 minute"
+  else waits="$((KYOUBE_START_TIMEOUT / 60)) minutes"; fi
   say "==> starting KyoubeAI (the first start runs database migrations; up to $waits)"
   if ! docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT"; then
     docker compose logs --tail 50 app >&2 || true

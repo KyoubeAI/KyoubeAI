@@ -18,21 +18,36 @@ KYOUBE_BUILT=".kyoube/built-commit"
 YES="${YES:-0}"
 # How long install.sh and update.sh wait for the app to report healthy after `docker compose up`, in seconds. The first
 # start after an update runs the core's and the plugins' database migrations, which can take minutes on a big database.
+# The same variable is the healthcheck's start period in docker-compose.yml, which a plain `docker compose up` reads
+# from .env: so check_start_timeout reads it from .env when the shell does not set it.
+KYOUBE_START_TIMEOUT_FROM_SHELL="${KYOUBE_START_TIMEOUT:-}"
 KYOUBE_START_TIMEOUT="${KYOUBE_START_TIMEOUT:-600}"
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# check_start_timeout: dies unless KYOUBE_START_TIMEOUT is a positive whole number of seconds; leaves it as a plain
-# decimal (09 is 9, 0600 is 600, never octal).
+# check_start_timeout: takes KYOUBE_START_TIMEOUT from .env (in the current folder) when the shell did not set it;
+# dies unless it is a positive whole number of seconds; leaves it as a plain decimal (09 is 9, 0600 is 600, never
+# octal) and exported, so compose's healthcheck gets what the scripts wait. A shell value that differs from what .env
+# gives compose is used for this run, with one line saying to put it in .env; .env is never changed here.
 check_start_timeout() {
+  local saved
+  saved="$(env_get .env KYOUBE_START_TIMEOUT)"
+  [ -n "$KYOUBE_START_TIMEOUT_FROM_SHELL" ] || [ -z "$saved" ] || KYOUBE_START_TIMEOUT="$saved"
   case "$KYOUBE_START_TIMEOUT" in
     ''|*[!0-9]*) die "KYOUBE_START_TIMEOUT must be a whole number of seconds greater than 0 (got '$KYOUBE_START_TIMEOUT')" ;;
   esac
   KYOUBE_START_TIMEOUT="$((10#$KYOUBE_START_TIMEOUT))"
   [ "$KYOUBE_START_TIMEOUT" -gt 0 ] || die "KYOUBE_START_TIMEOUT must be a whole number of seconds greater than 0 (got '0')"
   export KYOUBE_START_TIMEOUT
+  if [ -n "$KYOUBE_START_TIMEOUT_FROM_SHELL" ]; then
+    case "$saved" in
+      '') [ "$KYOUBE_START_TIMEOUT" = 600 ] || warn "KYOUBE_START_TIMEOUT is $KYOUBE_START_TIMEOUT here and not set in .env (the default 600): this run waits $KYOUBE_START_TIMEOUT seconds, but a plain docker compose up reads .env and would restart the app to change its healthcheck; put KYOUBE_START_TIMEOUT=$KYOUBE_START_TIMEOUT in .env to keep it" ;;
+      *[!0-9]*) warn "KYOUBE_START_TIMEOUT is $KYOUBE_START_TIMEOUT here and '$saved' in .env, which is not a number of seconds: this run waits $KYOUBE_START_TIMEOUT seconds; put KYOUBE_START_TIMEOUT=$KYOUBE_START_TIMEOUT in .env" ;;
+      *) [ "$((10#$saved))" = "$KYOUBE_START_TIMEOUT" ] || warn "KYOUBE_START_TIMEOUT is $KYOUBE_START_TIMEOUT here and $saved in .env: this run waits $KYOUBE_START_TIMEOUT seconds, but a plain docker compose up reads .env and would restart the app to change its healthcheck; put KYOUBE_START_TIMEOUT=$KYOUBE_START_TIMEOUT in .env to keep it" ;;
+    esac
+  fi
 }
 
 # confirm QUESTION: 0 for yes. YES=1 (--yes, or no terminal) answers yes.

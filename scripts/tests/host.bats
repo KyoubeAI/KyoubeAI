@@ -232,6 +232,42 @@ fake_docker() {
   KYOUBE_START_TIMEOUT=900 check_start_timeout
 }
 
+@test "check_start_timeout takes the value from .env when the shell does not set it" {
+  printf 'KYOUBE_START_TIMEOUT=1200\n' > .env
+  run check_start_timeout
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  check_start_timeout
+  [ "$KYOUBE_START_TIMEOUT" = 1200 ]
+  printf 'KYOUBE_START_TIMEOUT=0900\n' > .env
+  check_start_timeout
+  [ "$KYOUBE_START_TIMEOUT" = 900 ]
+}
+
+@test "check_start_timeout refuses a value from .env that is not a positive whole number, naming the variable" {
+  printf 'KYOUBE_START_TIMEOUT=soon\n' > .env
+  run check_start_timeout
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"KYOUBE_START_TIMEOUT"* ]]
+}
+
+@test "check_start_timeout keeps the shell's value, and says in one line to put it in .env when .env differs" {
+  for case in "1200|900|1200" "|900|the default 600" "0900|900|" "|600|" "1200|1200|"; do
+    IFS='|' read -r saved shell named <<< "$case"
+    if [ -n "$saved" ]; then printf 'KYOUBE_START_TIMEOUT=%s\n' "$saved" > .env; else rm -f .env; fi
+    run bash -c 'KYOUBE_START_TIMEOUT="$2"; . "$1"; check_start_timeout; echo "waits $KYOUBE_START_TIMEOUT"' _ "$BATS_TEST_DIRNAME/../lib/host.sh" "$shell"
+    [ "$status" -eq 0 ] || { echo "$case: $output"; return 1; }
+    [ "${lines[${#lines[@]}-1]}" = "waits $shell" ] || { echo "$case: $output"; return 1; }
+    if [ -n "$named" ]; then
+      [ "${#lines[@]}" -eq 2 ] || { echo "$case: $output"; return 1; }
+      [[ "${lines[0]}" == *"KYOUBE_START_TIMEOUT=$shell in .env"* && "${lines[0]}" == *"$named"* ]] || { echo "$case: $output"; return 1; }
+    else
+      [ "${#lines[@]}" -eq 1 ] || { echo "$case: $output"; return 1; }
+    fi
+  done
+  [ "$(cat .env)" = "KYOUBE_START_TIMEOUT=1200" ]
+}
+
 @test "check_start_timeout refuses a value that is not a positive whole number, naming the variable" {
   for bad in abc 10s -5 0 "" 1.5 "6 00"; do
     KYOUBE_START_TIMEOUT="$bad" run check_start_timeout

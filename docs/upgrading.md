@@ -532,8 +532,11 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   loosen the smoke's assertions to make the bump pass.
 - **The core's own migrations run on first start** against the `kyoubeai` database, before the app
   serves anything. Give it time — the compose healthcheck allows a 600-second start period for
-  exactly this, and `./update.sh` and `./install.sh` wait that long (`KYOUBE_START_TIMEOUT=1200
-  ./update.sh` waits 20 minutes on a very large database). If the wait runs out, read
+  exactly this, and `./update.sh` and `./install.sh` wait that long. On a very large database put
+  `KYOUBE_START_TIMEOUT=1200` (20 minutes) in `.env`: it sets both the healthcheck's start period
+  and how long the scripts wait. Set it in `.env`, not only in the shell, or a later plain
+  `docker compose up -d` reads a different start period and recreates the app (the scripts say so
+  when the two differ). If the wait runs out, read
   `docker compose logs -f app` and run `./update.sh` again rather than restarting into a half-migrated
   database; roll back only when the log shows an error.
 

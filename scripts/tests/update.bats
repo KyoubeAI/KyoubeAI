@@ -1155,6 +1155,23 @@ stayed_put() {
   grep -Fx "compose up -d --no-build --wait --wait-timeout 1200" "$STUB_LOG"
 }
 
+@test "update.sh takes KYOUBE_START_TIMEOUT from .env when the shell does not set it" {
+  printf 'KYOUBE_START_TIMEOUT=1200\n' >> "$INST/.env"
+  run_update --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 1200" "$STUB_LOG"
+  ! grep -F -- "--wait-timeout 600" "$STUB_LOG" || false
+  [[ "$output" != *"put KYOUBE_START_TIMEOUT="* ]]
+}
+
+@test "update.sh says in one line to put a shell KYOUBE_START_TIMEOUT that differs from .env in .env" {
+  KYOUBE_START_TIMEOUT=1200 run_update --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "compose up -d --no-build --wait --wait-timeout 1200" "$STUB_LOG"
+  [[ "$output" == *"put KYOUBE_START_TIMEOUT=1200 in .env"* ]]
+  ! grep -F KYOUBE_START_TIMEOUT "$INST/.env" || false
+}
+
 @test "update.sh refuses a KYOUBE_START_TIMEOUT that is not a number, before it changes anything" {
   KYOUBE_START_TIMEOUT=ten run_update --yes
   [ "$status" -ne 0 ]
