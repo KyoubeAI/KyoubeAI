@@ -15,6 +15,9 @@
 # and the home volume is archived live. Stop the app first if you need the home
 # volume to be point-in-time consistent with the databases.
 set -euo pipefail
+# A backup holds the user table, the board key and secrets/master.key: only the person who ran it may read it.
+# Every file and directory below is created under this mask (directory 700, files 600).
+umask 077
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -101,7 +104,7 @@ grep -qE '^CREATE ROLE "?kyoube"?;' "$OUT/roles.sql" || {
 # through `sh -c` for the same reason: a bare `-C /kyoubeai` argument is a
 # lone POSIX path, which MSYS rewrites to a Windows path before docker sees it.
 echo "backup: archiving the kyoubeai-home volume"
-docker run --rm --volumes-from "$APP_CID" "$TAR_IMAGE" \
+docker run --rm --volumes-from "$APP_CID:ro" "$TAR_IMAGE" \
   sh -c 'exec tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm .' > "$OUT/kyoubeai-home.tgz"
 
 for file in kyoubeai.dump kyoube.dump roles.sql kyoubeai-home.tgz; do

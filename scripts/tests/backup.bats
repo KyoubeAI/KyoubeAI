@@ -1,0 +1,64 @@
+#!/usr/bin/env bats
+# backup.sh in a scratch copy of the repo, with a docker stub that logs every call and answers like a running stack.
+# The real scripts/lib/host.sh is used.
+
+setup() {
+  export STUB_LOG="$BATS_TEST_TMPDIR/docker-calls"
+  STUB_BIN="$BATS_TEST_TMPDIR/bin"; REPO="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$STUB_BIN" "$REPO/scripts/lib"
+  cp "$BATS_TEST_DIRNAME/../backup.sh" "$REPO/scripts/"
+  cp "$BATS_TEST_DIRNAME/../lib/host.sh" "$REPO/scripts/lib/"
+  # A running stack: a db, an app container (id app123) whose image carries KYOUBE_VERSION and PAPERCLIP_BUILD_VERSION.
+  cat > "$STUB_BIN/docker" <<'EOF2'
+#!/bin/sh
+echo "$*" >> "$STUB_LOG"
+case "$*" in
+  "compose ps -q db") echo db123 ;;
+  "compose ps -aq app") echo app123 ;;
+  "inspect -f {{ index .Config.Labels \"com.docker.compose.project\" }} app123") echo stubproj ;;
+  "inspect -f {{range .Config.Env}}{{println .}}{{end}} app123")
+    echo "PATH=/usr/bin"
+    [ -z "${STUB_NO_VERSION:-}" ] || exit 0
+    echo "PAPERCLIP_BUILD_VERSION=v2026.1023.0-0-g1b4c80381"
+    echo "KYOUBE_VERSION=${STUB_KYOUBE_VERSION:-1.18.2}" ;;
+  "compose exec -T db pg_dump "*) echo "-- dump" ;;
+  "compose exec -T db pg_dumpall "*) echo 'CREATE ROLE kyoube;' ;;
+  "run --rm --volumes-from "*) echo "tgz" ;;
+esac
+exit 0
+EOF2
+  chmod +x "$STUB_BIN/docker"
+  export BACKUP_DIR="$BATS_TEST_TMPDIR/backups"
+}
+
+run_backup() { run env PATH="$STUB_BIN:$PATH" bash "$REPO/scripts/backup.sh" "$@"; }
+
+# mode FILE: the permission bits in octal (GNU stat, then BSD stat).
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+@test "backup.sh writes a directory only its owner can enter, and files only its owner can read" {
+  # A permissive caller umask is the common case on a server.
+  umask 022
+  run_backup
+  [ "$status" -eq 0 ]
+  out="$(sed -n 's/^backup written to //p' <<<"$output")"
+  [ -d "$out" ]
+  [ "$(mode "$out")" = 700 ]
+  [ -n "$(ls "$out")" ]
+  for f in "$out"/*; do
+    [ "$(mode "$f")" = 600 ] || { echo "$f is mode $(mode "$f")"; return 1; }
+  done
+}
+
+@test "backup.sh archives the home volume through a read-only mount" {
+  run_backup
+  [ "$status" -eq 0 ]
+  grep -E '^run --rm --volumes-from app123:ro ' "$STUB_LOG"
+}
+
+@test "migrate-from-0.1.sh sets umask 077 before it creates its snapshot directory" {
+  umask_line="$(grep -n '^  umask 077' "$BATS_TEST_DIRNAME/../migrate-from-0.1.sh" | head -1 | cut -d: -f1)"
+  mkdir_line="$(grep -n 'mkdir -p "\$SNAP"' "$BATS_TEST_DIRNAME/../migrate-from-0.1.sh" | head -1 | cut -d: -f1)"
+  [ -n "$umask_line" ] && [ -n "$mkdir_line" ]
+  [ "$umask_line" -lt "$mkdir_line" ]
+}

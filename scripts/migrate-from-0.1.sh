@@ -137,6 +137,7 @@ log "project '$PROJECT', env file $ENV_FILE, cluster superuser '$ADMIN'"
 #    the roles' password hashes out of a file that lands in ./backups: the
 #    passwords are in .env and are re-applied by hand on a restore.
 if [[ "$NO_BACKUP" == "0" ]]; then
+  umask 077  # the snapshot holds every role and database of the cluster
   SNAP="${BACKUP_DIR:-$ROOT/backups}/pre-0.2-migration-$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p "$SNAP"
   log "snapshotting the cluster and the home volume to $SNAP"

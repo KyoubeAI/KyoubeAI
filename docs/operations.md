@@ -141,7 +141,8 @@ docker compose stop app && bash scripts/backup.sh && docker compose start app
 ```
 
 `backups/` is git-ignored. The dumps contain everything: user records, agent credentials and the
-board API key. Treat a backup directory as being as sensitive as `.env`.
+board API key. Treat a backup directory as being as sensitive as `.env`: the script creates it mode 700 and
+every file in it mode 600, so only the user who ran it can read it (run it, and `restore.sh`, as the same user).
 
 ### A nightly cron entry
 
