@@ -102,7 +102,9 @@ backup. Harnesses, their logins and kept system packages carry over ([Harnesses]
 If an update goes wrong, `./update.sh --rollback` goes back to the previous release and restores the
 backup taken just before the update. Anything written since then is replaced, because databases only
 migrate forward; the `.env` it replaces is kept as `.kyoube/env.before-rollback`. A rollback that stops
-part way is finished by running `./update.sh --rollback` again.
+part way is finished by running `./update.sh --rollback` again. Once 1.19.0 has started, going back to
+1.18 always means restoring a backup from before it
+([1.19.0 is a rollback floor](docs/upgrading.md#1190-is-a-rollback-floor)).
 
 An install built from source (`./install.sh --edge`) updates with `./update.sh --edge`, which
 fast-forwards the current branch and rebuilds. [docs/upgrading.md](docs/upgrading.md) covers moving to
@@ -250,11 +252,16 @@ backups with cron, off-site copies, logs, health checks, rotating the board key 
 ### Studio
 
 KyoubeAI opens dark, in the palette and type of the KyoubeAI website. The sidebar keeps what you use
-every day: a search field, one **New task** button, Home, Inbox, Tasks and Projects, a **Build** group
-(Data, Apps, Routines) and a **Team** roster where every agent has a face, a live status dot and a line
-saying what it is doing. Everything else is on the **Workspace** page at the bottom of the sidebar, and
-still one ⌘K away: All agents and the org chart, Audit, Timeline, Costs, Approvals, Skills, Artifacts,
+every day: a search field, one **New task** button, Home, Inbox, Chat, Tasks and Projects, a **Build**
+group (Data, Apps, Routines) and a **Team** roster where every agent has a face, a live status dot and a
+line saying what it is doing. Everything else is on the **Workspace** page at the bottom of the sidebar,
+and still one ⌘K away: All agents and the org chart, Audit, Timeline, Costs, Approvals, Skills, Artifacts,
 Connectors, Settings, and for owners and admins Plugins and Terminal.
+
+This is the core's **Classic** layout, which KyoubeAI puts each person on once. The core's own default,
+the Coordinator layout, can be chosen under Settings → Experimental; it works, but it is not restyled
+and its sidebar has no Build group, Team roster or Workspace link
+([docs/operations.md](docs/operations.md#the-classic-layout-is-the-default)).
 
 **Home** replaces the top half of the stock dashboard. It shows how many things need you, a
 getting-started strip for new workspaces, **Needs you** (approvals, reviews, blocked tasks, agents in
