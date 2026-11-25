@@ -484,9 +484,11 @@ What is not covered:
 - **Residual: an execution workspace's write routes are not gated.** An operator who has the id of
   the execution workspace of a task hidden from them can start or stop its services, run a runtime
   command, reconcile its branch, hand off a login or patch it through `/execution-workspaces/:id/…`,
-  which check only `runtime:manage` and membership. The routes that list or show execution
-  workspaces refuse a restricted person, but such an id can still reach them: a live event about a
-  workspace carries it.
+  which check only membership, `runtime:manage` and the core's own private-workspace check
+  (`assertWorkspacePrivacy` in `routes/execution-workspaces.js`). That check refuses the workspace of
+  a core-private task or project the person may not read; it knows nothing of need-to-know. The
+  routes that list or show execution workspaces refuse a restricted person, but such an id can still
+  reach them: a live event about a workspace carries it.
 - **Residual: tool calls made for a hidden task can be read outside the tool audit.**
   `GET /tool-connections/:connectionId/activity` returns a connection's latest tool calls with their
   argument and result summaries and the title of the task each was made for, and
