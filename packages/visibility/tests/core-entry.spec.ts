@@ -16,15 +16,32 @@ const TASKS = [
   { id: "v", parentId: null, projectId: "p1", createdByUserId: "bob", assigneeUserId: null, responsibleUserId: null, conversationUserId: null },
   { id: "a", parentId: null, projectId: "p2", createdByUserId: "bob", assigneeUserId: "ann", responsibleUserId: null, conversationUserId: null }, // given to ann in the hidden project p2
 ];
-function helpers(roles: Record<string, string | null>, omitFromMap: string[] = []) {
-  const queries: string[] = [];
-  const db = { select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: unknown) => {
-    const keys = Object.keys(cols).sort().join(",");
-    queries.push(keys);
-    if (keys === "id,parentId,projectId") return TASKS.filter((t) => !omitFromMap.includes(t.id)).map(({ id, parentId, projectId }) => ({ id, parentId, projectId }));
-    if (keys === "id") { const userId = JSON.stringify(cond).includes("ann") ? "ann" : "bob"; return TASKS.filter((t) => [t.createdByUserId, t.assigneeUserId, t.responsibleUserId, t.conversationUserId].includes(userId) || (userId === "ann" && t.projectId === "p1")).map((t) => ({ id: t.id })); }
-    const ids = [...JSON.stringify(cond).matchAll(/"v":"([^"]+)"/g)].map((m) => m[1]);
-    return TASKS.filter((t) => ids.includes(t.id));
+type Task = (typeof TASKS)[number];
+/** A condition as the fake ops below build it: and (an array), eq, inArray, sql`(…)` and sql.join(…, OR). */
+type Cond = Cond[] | { col: string; v: unknown } | { col: string; in: unknown[] } | { strings: unknown; values: Cond[] } | { parts: Cond[]; sep: unknown };
+function matches(task: Task, cond: Cond): boolean {
+  if (Array.isArray(cond)) return cond.every((part) => matches(task, part));
+  if ("v" in cond) return cond.col === "companyId" ? cond.v === C : (task as Record<string, unknown>)[cond.col] === cond.v;
+  if ("in" in cond) return cond.in.includes((task as Record<string, unknown>)[cond.col]);
+  if ("strings" in cond) return matches(task, cond.values[0]!);
+  return cond.parts.some((part) => matches(task, part));
+}
+function byId(cond: Cond): boolean {
+  return Array.isArray(cond) ? cond.some(byId) : "v" in cond && cond.col === "id";
+}
+/**
+ * The core's helpers over `tasks`, all in company C: each select answers the rows its condition
+ * matches, with the columns it asked for. A task in `omitFromMap` is missing from every query that
+ * does not ask for it by id, as one created after a company-wide load would be.
+ */
+function helpers(roles: Record<string, string | null>, omitFromMap: string[] = [], tasks: Task[] = TASKS) {
+  const queries: Array<{ columns: string; byId: boolean }> = [];
+  const db = { select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: Cond) => {
+    const columns = Object.keys(cols).sort().join(",");
+    queries.push({ columns, byId: byId(cond) });
+    return tasks
+      .filter((task) => matches(task, cond) && (byId(cond) || !omitFromMap.includes(task.id)))
+      .map((task) => Object.fromEntries(Object.keys(cols).map((key) => [key, (task as Record<string, unknown>)[key]])));
   } }) }) };
   const sql = Object.assign((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values }), { join: (parts: unknown[], sep: unknown) => ({ parts, sep }) });
   return { queries, helpers: { getActiveMembership: async (_c: string, _t: string, userId: string) => (userId in roles ? { membershipRole: roles[userId] } : null), db, tables: { issues: { id: "id", parentId: "parentId", projectId: "projectId", companyId: "companyId", createdByUserId: "createdByUserId", assigneeUserId: "assigneeUserId", responsibleUserId: "responsibleUserId", conversationUserId: "conversationUserId" } }, ops: { and: (...c: unknown[]) => c, eq: (col: unknown, v: unknown) => ({ col, v }), inArray: (col: unknown, v: unknown) => ({ col, in: v }), sql } } };
@@ -77,12 +94,42 @@ describe("decideBoard", () => {
     // An existing task is judged on its own visibility: ann holds "a", so she may reassign it although p2 is not on her list.
     expect(await decide("ann", "tasks:assign", { issueId: "a", parentIssueId: null, projectId: "p2" })).toBeNull();
   });
-  it("judges a task missing from the map by loading it", async () => {
-    // "r" is left out of the parent map (as a task created a moment ago would be); the one-row load answers for it.
+  it("judges a task missing from the snapshot by loading it", async () => {
+    // "r" is left out of the company's snapshot (as a task created a moment ago would be); the one-row load answers for it.
     const h = helpers(roles, ["r"]);
     expect(await decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId: "r" }, companyId: C, helpers: h.helpers })).toBeNull();
     expect(await decideBoard({ actor: board("bob"), action: "issue:read", resource: { issueId: "r" }, companyId: C, helpers: h.helpers })).toMatchObject({ reason: "deny_kyoube_visibility" });
-    expect(h.queries.filter((q) => q.includes("createdByUserId")).length).toBeGreaterThanOrEqual(1);
+    expect(h.queries.filter((q) => q.byId).length).toBeGreaterThanOrEqual(1);
+  });
+  /**
+   * Bob's decision loads the company at 0 and Ann's her own share at 1 000 (the two loads the code
+   * once made, on two clocks); a task appears at 1 500. From then on every 100 ms Ann asks about it
+   * and Bob keeps the company's caches turning over, past the point where every cache has expired.
+   */
+  async function everyInstant(task: Task, expectForAnn: (decision: unknown, now: number) => void): Promise<void> {
+    let now = 0;
+    _internals.setNow(() => now);
+    const tasks = [...TASKS];
+    const h = helpers(roles, [], tasks);
+    const ask = (userId: string, issueId: string) => decideBoard({ actor: board(userId), action: "issue:read", resource: { issueId }, companyId: C, helpers: h.helpers });
+    expect(await ask("bob", "h")).toBeNull();
+    now = 1_000;
+    expect(await ask("ann", "r")).toBeNull();
+    now = 1_500;
+    tasks.push(task);
+    for (; now <= 5_000; now += 100) {
+      expectForAnn(await ask("ann", task.id), now);
+      expect(await ask("bob", "h")).toBeNull();
+    }
+  }
+  it("never refuses a person the task they just created, at any instant between the cache loads", async () => {
+    // In the hidden project p2, so only being its creator lets Ann see it.
+    const own = { id: "n", parentId: null, projectId: "p2", createdByUserId: "ann", assigneeUserId: null, responsibleUserId: null, conversationUserId: null };
+    await everyInstant(own, (decision, now) => expect(decision, `at ${now} ms`).toBeNull());
+  });
+  it("never shows a restricted person a new task they have nothing to do with, at any instant between the cache loads", async () => {
+    const other = { id: "m", parentId: null, projectId: "p2", createdByUserId: "bob", assigneeUserId: null, responsibleUserId: null, conversationUserId: null };
+    await everyInstant(other, (decision, now) => expect(decision, `at ${now} ms`).toMatchObject({ reason: "deny_kyoube_visibility" }));
   });
   it("is closed for operators and open for admins when the company file is gone", async () => {
     await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }], "y"), companies: [] });
@@ -101,11 +148,12 @@ describe("decideBoard", () => {
     now = 2_001;
     expect(await decideBoard({ actor: board("ann"), action: "company_scope:read", resource: {}, companyId: C, helpers: h.helpers })).toMatchObject({ reason: "deny_kyoube_visibility" });
   });
-  it("runs the parent map and roots queries once per two seconds, not per decision", async () => {
+  it("loads the company's tasks once per two seconds, with the involvement columns, and nothing per person", async () => {
     const h = helpers(roles);
-    for (const id of ["r", "c", "g", "h", "v"]) await decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId: id }, companyId: C, helpers: h.helpers });
-    expect(h.queries.filter((q) => q === "id,parentId,projectId")).toHaveLength(1);
-    expect(h.queries.filter((q) => q === "id")).toHaveLength(1);
+    for (const userId of ["ann", "bob"]) {
+      for (const id of ["r", "c", "g", "h", "v"]) await decideBoard({ actor: board(userId), action: "issue:read", resource: { issueId: id }, companyId: C, helpers: h.helpers });
+    }
+    expect(h.queries).toEqual([{ columns: "assigneeUserId,conversationUserId,createdByUserId,id,parentId,projectId,responsibleUserId", byId: false }]);
   });
   it("never throws: a failing helper is closed for a covered action and no opinion for an uncovered one, logged once a minute", async () => {
     let now = 0;

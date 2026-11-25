@@ -61,7 +61,7 @@ export function searchAnswer(result: SearchResult, results: SearchResult["result
   return { ...answer, results, countsByType, filterOptionCounts, zeroResults: null, hasMore: false };
 }
 
-/** How long a role, a company's parent map and a person's root set are trusted. */
+/** How long a role and a company's task snapshot are trusted. */
 const CACHE_MS = 2_000;
 /** How often an open live-events socket re-decides whether its person is restricted. */
 const LIVE_RECHECK_MS = 30_000;
@@ -72,14 +72,14 @@ interface Cached<T> {
   value: Promise<T>;
 }
 
-type ParentMap = Map<string, { parentId: string | null; projectId: string | null }>;
+/** Every task of a company, by id, with the columns `taskVisible` judges. */
+type Snapshot = Map<string, TaskFacts>;
 
 let reader: PolicyReader = createPolicyReader();
 let now: () => number = Date.now;
 let lastFailureLogAt = Number.NEGATIVE_INFINITY;
 const memberships = new Map<string, Cached<Membership | null>>();
-const parentMaps = new Map<string, Cached<ParentMap>>();
-const rootSets = new Map<string, Cached<Set<string>>>();
+const snapshots = new Map<string, Cached<Snapshot>>();
 
 /** Concurrent decisions share one query; a failed one is forgotten so the next decision asks again. */
 function cached<T>(cache: Map<string, Cached<T>>, key: string, load: () => Promise<T>): Promise<T> {
@@ -117,40 +117,12 @@ interface Restricted {
   helpers: CoreHelpers;
 }
 
-function parentMap({ companyId, helpers }: Restricted): Promise<ParentMap> {
-  return cached(parentMaps, companyId, async () => {
-    const { db, tables: { issues }, ops: { eq } } = helpers;
-    const rows: Array<{ id: string; parentId: string | null; projectId: string | null }> = await db
-      .select({ id: issues.id, parentId: issues.parentId, projectId: issues.projectId })
-      .from(issues)
-      .where(eq(issues.companyId, companyId));
-    return new Map(rows.map((row) => [row.id, { parentId: row.parentId ?? null, projectId: row.projectId ?? null }]));
-  });
+/** The columns of a task that `taskVisible` judges: where it hangs and the four that name a person. */
+function factColumns(issues: any): Record<keyof TaskFacts, unknown> {
+  return { id: issues.id, projectId: issues.projectId, parentId: issues.parentId, createdByUserId: issues.createdByUserId, assigneeUserId: issues.assigneeUserId, responsibleUserId: issues.responsibleUserId, conversationUserId: issues.conversationUserId };
 }
 
-/** The tasks the person is involved in directly: one of the four columns, or a project on their list. */
-function roots({ companyId, person, policy, helpers }: Restricted): Promise<Set<string>> {
-  return cached(rootSets, `${companyId}:${person.userId}`, async () => {
-    const { db, tables: { issues }, ops: { and, eq, inArray, sql } } = helpers;
-    const { userId } = person;
-    const projectIds = Object.keys(policy.projects).filter((projectId) => projectVisible(policy, person, projectId));
-    const rows: Array<{ id: string }> = await db
-      .select({ id: issues.id })
-      .from(issues)
-      .where(and(eq(issues.companyId, companyId), sql`(${sql.join([eq(issues.createdByUserId, userId), eq(issues.assigneeUserId, userId), eq(issues.responsibleUserId, userId), eq(issues.conversationUserId, userId), ...(projectIds.length ? [inArray(issues.projectId, projectIds)] : [])], sql` OR `)})`));
-    return new Set(rows.map((row) => row.id));
-  });
-}
-
-/** A task the parent map does not know yet (created a moment ago), with its involvement columns. */
-async function loadTask({ companyId, helpers }: Restricted, id: string): Promise<TaskFacts | null> {
-  const { db, tables: { issues }, ops: { and, eq } } = helpers;
-  const rows: Array<Partial<TaskFacts>> = await db
-    .select({ id: issues.id, projectId: issues.projectId, parentId: issues.parentId, createdByUserId: issues.createdByUserId, assigneeUserId: issues.assigneeUserId, responsibleUserId: issues.responsibleUserId, conversationUserId: issues.conversationUserId })
-    .from(issues)
-    .where(and(eq(issues.companyId, companyId), eq(issues.id, id)));
-  const row = rows.find((candidate) => candidate.id === id);
-  if (row === undefined) return null;
+function factsOf(id: string, row: Partial<TaskFacts>): TaskFacts {
   return {
     id,
     projectId: row.projectId ?? null,
@@ -163,24 +135,36 @@ async function loadTask({ companyId, helpers }: Restricted, id: string): Promise
 }
 
 /**
- * A task from the parent map. The roots query has already matched the four involvement columns,
- * so a root carries the person as its creator for `involved` to count, and any other task none.
+ * Every task of the company with its real facts, in one query shared by everyone in the company. A
+ * task and the people it names are read together, so no task can be in the snapshot without the
+ * columns that say who it belongs to.
  */
-function mapFacts(id: string, known: { parentId: string | null; projectId: string | null }, isRoot: boolean, userId: string): TaskFacts {
-  return { id, parentId: known.parentId, projectId: known.projectId, createdByUserId: isRoot ? userId : null, assigneeUserId: null, responsibleUserId: null, conversationUserId: null };
+function snapshot({ companyId, helpers }: Restricted): Promise<Snapshot> {
+  return cached(snapshots, companyId, async () => {
+    const { db, tables: { issues }, ops: { eq } } = helpers;
+    const rows: Array<Partial<TaskFacts> & { id: string }> = await db.select(factColumns(issues)).from(issues).where(eq(issues.companyId, companyId));
+    return new Map(rows.map((row) => [row.id, factsOf(row.id, row)]));
+  });
+}
+
+/** A task the snapshot does not know yet (created after it was taken), read on its own. */
+async function loadTask({ companyId, helpers }: Restricted, id: string): Promise<TaskFacts | null> {
+  const { db, tables: { issues }, ops: { and, eq } } = helpers;
+  const rows: Array<Partial<TaskFacts>> = await db.select(factColumns(issues)).from(issues).where(and(eq(issues.companyId, companyId), eq(issues.id, id)));
+  const row = rows.find((candidate) => candidate.id === id);
+  return row === undefined ? null : factsOf(id, row);
 }
 
 /** The task and as many ancestors as `taskVisible` looks at, then the rule. */
 async function visible(ctx: Restricted, issueId: unknown): Promise<boolean> {
   if (!nonEmptyString(issueId)) return false;
-  const [map, rootIds] = await Promise.all([parentMap(ctx), roots(ctx)]);
+  const known = await snapshot(ctx);
   const chain: TaskFacts[] = [];
   const seen = new Set<string>();
   let id: string | null = issueId;
   while (id !== null && !seen.has(id) && chain.length <= MAX_ANCESTORS) {
     seen.add(id);
-    const known = map.get(id);
-    const facts: TaskFacts | null = known === undefined ? await loadTask(ctx, id) : mapFacts(id, known, rootIds.has(id), ctx.person.userId);
+    const facts: TaskFacts | null = known.get(id) ?? (await loadTask(ctx, id));
     if (facts === null) break;
     chain.push(facts);
     id = facts.parentId;
@@ -339,8 +323,7 @@ export const _internals = {
     now = Date.now;
     lastFailureLogAt = Number.NEGATIVE_INFINITY;
     memberships.clear();
-    parentMaps.clear();
-    rootSets.clear();
+    snapshots.clear();
   },
   setReader(next: PolicyReader): void {
     reader = next;
