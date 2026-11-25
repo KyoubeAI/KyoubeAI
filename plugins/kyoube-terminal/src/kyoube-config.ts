@@ -5,12 +5,9 @@ export const DEFAULT_KYOUBE_CONFIG_PATH = "/kyoubeai/kyoube/config.json";
 export interface KyoubeRuntimeConfig {
   home: string;
   hermesHome: string;
-  dataDatabaseUrl: string;
-  publicUrl: string;
-  paperclipApiUrl: string;
 }
 
-const FIELDS: Array<keyof KyoubeRuntimeConfig> = ["home", "hermesHome", "dataDatabaseUrl", "publicUrl", "paperclipApiUrl"];
+const FIELDS: Array<keyof KyoubeRuntimeConfig> = ["home", "hermesHome"];
 
 /** Reads the file the Kyoube entrypoint renders at container start (plugin workers receive no environment). */
 export async function readKyoubeConfig(

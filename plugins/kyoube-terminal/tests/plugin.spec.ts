@@ -18,7 +18,7 @@ const MEMBERS = [
   { id: "m3", companyId: OTHER_COMPANY, principalType: "user" as const, principalId: "admin-1", status: "active" as const, membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" },
 ];
 
-const KYOUBE_CONFIG = { home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes", dataDatabaseUrl: "postgres://x", publicUrl: "http://localhost:3100", paperclipApiUrl: "http://127.0.0.1:3100" };
+const KYOUBE_CONFIG = { home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes" };
 
 async function setup(config: Record<string, unknown> = {}, deps: Partial<TerminalPluginDeps> = {}, spawner = fakeSpawner()) {
   const harness = createTestHarness({ manifest, config });
@@ -107,6 +107,12 @@ describe("kyoube.terminal actions", () => {
     now += 60_000;
     await expect(act("terminal.list", {}, MEMBER)).rejects.toThrow("forbidden");
     expect(harness.activity.filter((entry) => entry.message.includes("denied"))).toHaveLength(3);
+  });
+
+  it("opens a session from a config that has only home and hermesHome", async () => {
+    const { act, pty } = await setup({}, { loadKyoubeConfig: async () => ({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes" }) });
+    await expect(act("terminal.open", {})).resolves.toMatchObject({ sessionId: expect.any(String) });
+    expect(pty()).toBeDefined();
   });
 
   it("denies a system (unattributed) actor with forbidden and audits it", async () => {
@@ -214,7 +220,7 @@ describe("kyoube.terminal actions", () => {
     };
     const plugin = createTerminalPlugin({
       createSpawner: () => spawner.spawn,
-      loadKyoubeConfig: async () => ({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes", dataDatabaseUrl: "postgres://x", publicUrl: "http://localhost:3100", paperclipApiUrl: "http://127.0.0.1:3100" }),
+      loadKyoubeConfig: async () => ({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes" }),
       randomId: () => "idX",
       sweepIntervalMs: 0,
     });

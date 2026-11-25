@@ -9,7 +9,14 @@ describe("readKyoubeConfig", () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "kyoube-cfg-"));
     const file = path.join(dir, "config.json");
     await writeFile(file, JSON.stringify({ version: 1, home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes", dataDatabaseUrl: "postgres://x", publicUrl: "http://localhost:3100", paperclipApiUrl: "http://127.0.0.1:3100", pluginRoot: "/opt/kyoube/plugins", imageVersion: "dev" }));
-    expect(await readKyoubeConfig(file)).toEqual({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes", dataDatabaseUrl: "postgres://x", publicUrl: "http://localhost:3100", paperclipApiUrl: "http://127.0.0.1:3100" });
+    expect(await readKyoubeConfig(file)).toEqual({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes" });
+  });
+
+  it("reads a config that has no database or URL fields", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kyoube-cfg-"));
+    const file = path.join(dir, "config.json");
+    await writeFile(file, JSON.stringify({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes" }));
+    expect(await readKyoubeConfig(file)).toEqual({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes" });
   });
 
   it("fails loudly when a field is missing", async () => {
