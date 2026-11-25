@@ -79,10 +79,12 @@ Core 2026.1117 ships three sidebars in the bundle: the Coordinator workspace's (
 classic one in the main chunk (people reach it with Settings → Experimental → **Classic workspace**),
 and an older one in the lazily loaded `Layout.production` chunk.
 
-**The build's sidebar check covers the classic sidebar only.** `SECTIONS` picks the one file in which
-every section matches and fails if none or more than one does; `--report` prints that file. A pass
-says nothing about the Coordinator sidebar or the legacy chunk: they are not read, so the default
-layout can change, or show no Studio roster, with the check green. Upstream's Pipelines are gone, so
+**The build's sidebar check covers the classic sidebar only.** The check reads every bundle file
+against `SECTIONS`, picks the one file in which every section matches, and fails if none or more than
+one does; `--report` prints that file. The Coordinator sidebar and the legacy chunk are read too, and
+rejected because their sections do not match, so a pass says nothing about them: the default layout
+can change, or show no Studio roster, with the check green. When no file matches, the failure names
+the routes that differ in the closest file, but not which file that is. Upstream's Pipelines are gone, so
 `/pipelines` is no longer expected. The skin does not style the Coordinator layout.
 
 **The theme and the Studio sidebar are built for the Classic layout**, so KyoubeAI 1.19 puts each
