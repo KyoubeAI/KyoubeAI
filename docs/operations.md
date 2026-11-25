@@ -460,6 +460,7 @@ through here.
 | `PAPERCLIP_WORKSPACE_COMPACTION_DELAY_HOURS` | `1` | Hours after a task tree finishes before that removal. `0`: at the next sweep. |
 | `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED` | `true` | `false` keeps skill contents in PostgreSQL. It exists for a rolling upgrade in which old and new servers run at the same time, which a single compose stack never does. Not a way back to an older image: see [Going back](upgrading.md#rolling-back). |
 | `PAPERCLIP_CONTROLLER_INSTANCE_LEASE` | `on` | `off` stops the server from exiting when it loses its instance lease (see [When the database goes away](#when-the-database-goes-away)). |
+| `KYOUBE_CLASSIC_LAYOUT` | `on` | Each person is put on the Classic layout once, the first time KyoubeAI sees them. `off` leaves people on the core's default (Coordinator) layout. |
 
 A value that is empty, negative or not a number counts as unset for the first three.
 

@@ -80,6 +80,7 @@ services:
       # `kyoube ensure-plugins --watch` background watcher (see .env.example).
       KYOUBE_BOOTSTRAP_DISABLED: ${KYOUBE_BOOTSTRAP_DISABLED:-}
       KYOUBE_AGENT_RULES: ${KYOUBE_AGENT_RULES:-on}
+      KYOUBE_CLASSIC_LAYOUT: ${KYOUBE_CLASSIC_LAYOUT:-on}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}

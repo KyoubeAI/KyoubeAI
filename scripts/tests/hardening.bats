@@ -71,3 +71,9 @@ CORE_PASSTHROUGHS="PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=1 PAPERCLIP_WORKSPAC
     ! grep -E "^${pair%%=*}=" "$ROOT/.env.example" || { echo "${pair%%=*} is active in .env.example"; return 1; }
   done
 }
+
+@test "KYOUBE_CLASSIC_LAYOUT reaches the app's environment, unset meaning on, and .env.example shows it" {
+  grep -Fx '      KYOUBE_CLASSIC_LAYOUT: ${KYOUBE_CLASSIC_LAYOUT:-on}' "$ROOT/docker-compose.yml"
+  grep -Fx 'KYOUBE_CLASSIC_LAYOUT=on' "$ROOT/.env.example"
+  grep -F '`KYOUBE_CLASSIC_LAYOUT`' "$ROOT/docs/operations.md" >/dev/null
+}
