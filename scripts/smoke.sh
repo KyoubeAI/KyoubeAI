@@ -64,9 +64,32 @@ OLD_ICON_TYPE="$(curl -sS -o /dev/null -w '%{content_type}' "$BASE_URL/paperclip
 MAIN_JS="$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' "$TMP/index.html" | head -1)"
 [[ "$MAIN_JS" =~ -[0-9a-f]{8}\.js$ ]] || { echo "the main bundle was not re-hashed: $MAIN_JS" >&2; exit 1; }
 curl -fsS "$BASE_URL$MAIN_JS" >"$TMP/main.js"
-grep -q 'Welcome to KyoubeAI' "$TMP/main.js" || { echo "the main bundle does not say 'Welcome to KyoubeAI'" >&2; exit 1; }
-! grep -qE '(^|[^A-Za-z0-9_$-])Paperclip([^A-Za-z0-9_$]|$)' "$TMP/main.js" \
-  || { echo "the main bundle still contains a display-text Paperclip:" >&2; grep -oE '.{30}([^A-Za-z0-9_$-])Paperclip([^A-Za-z0-9_$]).{30}' "$TMP/main.js" | head -5 >&2; exit 1; }
+# The core splits its UI into chunks loaded on demand (since 2026.1117.0 the
+# dashboard's "Welcome to …" lives in its own), so the text checks read every
+# chunk the page can load, as served: the main bundle, then each chunk a loaded
+# one imports ("./Name-hash.js", or "assets/Name-hash.js" in Vite's preload
+# list). A name a library only mentions is not served as JavaScript (the SPA
+# catch-all answers it with index.html) and is not a chunk.
+UI_JS="$TMP/ui-js"
+mkdir -p "$UI_JS"
+UI_QUEUE=("${MAIN_JS#/assets/}")
+UI_NEXT=0
+UI_SEEN=$'\n'
+while ((UI_NEXT < ${#UI_QUEUE[@]})); do
+  CHUNK="${UI_QUEUE[$UI_NEXT]}"
+  UI_NEXT=$((UI_NEXT + 1))
+  [[ "$UI_SEEN" != *$'\n'"$CHUNK"$'\n'* ]] || continue
+  UI_SEEN+="$CHUNK"$'\n'
+  if [[ "$(curl -sS -o "$UI_JS/$CHUNK" -w '%{http_code} %{content_type}' "$BASE_URL/assets/$CHUNK")" != "200 "*javascript* ]]; then
+    rm -f "$UI_JS/$CHUNK"
+    continue
+  fi
+  while read -r NEXT; do UI_QUEUE+=("$NEXT"); done < <(grep -oE '(\./|assets/)[A-Za-z0-9_.-]+\.js' "$UI_JS/$CHUNK" | sed -E 's#^(\./|assets/)##' | sort -u)
+done
+UI_CHUNKS=("$UI_JS"/*.js)
+grep -q 'Welcome to KyoubeAI' "${UI_CHUNKS[@]}" || { echo "none of the ${#UI_CHUNKS[@]} UI chunks says 'Welcome to KyoubeAI'" >&2; exit 1; }
+! grep -qE '(^|[^A-Za-z0-9_$-])Paperclip([^A-Za-z0-9_$]|$)' "${UI_CHUNKS[@]}" \
+  || { echo "a UI chunk still contains a display-text Paperclip:" >&2; grep -oE '.{30}([^A-Za-z0-9_$-])Paperclip([^A-Za-z0-9_$]).{30}' "${UI_CHUNKS[@]}" | head -5 >&2; exit 1; }
 # Exit 2 means "no Chrome": a real skip, not a pass. It fails the smoke unless
 # the operator opts out, so the one check that sees the rendered DOM cannot go
 # quiet on a CI runner whose Chrome disappeared.
