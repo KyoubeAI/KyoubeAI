@@ -204,8 +204,6 @@ describe("coreLookups for the company-wide reads", () => {
     projects: { id: "projects.id" },
     toolConnections: { id: "tool_connections.id", uid: "tool_connections.uid", companyId: "tool_connections.company_id" },
     cases: { id: "cases.id", identifier: "cases.identifier", companyId: "cases.company_id" },
-    pipelineCases: { id: "pipeline_cases.id", companyId: "pipeline_cases.company_id" },
-    pipelines: { id: "pipelines.id", companyId: "pipelines.company_id" },
     heartbeatRuns: { id: "heartbeat_runs.id", companyId: "heartbeat_runs.company_id", issueId: "heartbeat_runs.issue_id" },
     toolInvocations: { companyId: "tool_invocations.company_id", runId: "tool_invocations.run_id", issueId: "tool_invocations.issue_id" },
   };
@@ -281,22 +279,6 @@ describe("coreLookups for the company-wide reads", () => {
     // Only canonical UUIDs reach the uuid column; the identifier is always looked for upper-cased.
     expect(queries.filter(({ where }) => where[0] === "cases.id").map(({ where }) => where[1])).toEqual([ROW, ROW, ROW, ROW, "8888aaaa-8888-4888-8888-88888888aaaa"]);
     expect(queries.filter(({ where }) => where[0] === "cases.identifier").map(({ where }) => where[1])).toContain("CASE-12");
-  });
-
-  // Pipelines are gone from core 2026.1117.0; this test goes with them.
-  it("finds a pipeline case's or a pipeline's company by its id in any spelling, and null for an unknown id or one that is no UUID, which it never sends to the database", async () => {
-    const { db, queries } = fakeDb([{ "pipeline_cases.id": ROW, "pipeline_cases.company_id": C }, { "pipelines.id": ROW, "pipelines.company_id": D }]);
-    const { pipelineCaseCompany, pipelineCompany } = coreLookups({ db, tables, ops });
-    for (const [lookup, table, companyId] of [[pipelineCaseCompany, "pipeline_cases", C], [pipelineCompany, "pipelines", D]] as const) {
-      queries.length = 0;
-      for (const spelling of [ROW, ...respell(ROW)]) expect(await lookup(spelling), `${table} ${spelling}`).toBe(companyId);
-      expect(await lookup("8888aaaa-8888-4888-8888-88888888aaaa")).toBeNull();
-      expect(queries.map(({ columns, where }) => [columns, where])).toEqual([...Array(4).fill([["companyId"], [`${table}.id`, ROW]]), [["companyId"], [`${table}.id`, "8888aaaa-8888-4888-8888-88888888aaaa"]]]);
-      for (const malformed of ["not-a-case", "PAP-17", `${ROW}0`, ""]) {
-        await expect(lookup(malformed), malformed).resolves.toBeNull();
-      }
-      expect(queries).toHaveLength(5);
-    }
   });
 
   it("finds a run's tasks in the company the path names: the task it is bound to and every task its tool calls were made for, once each", async () => {

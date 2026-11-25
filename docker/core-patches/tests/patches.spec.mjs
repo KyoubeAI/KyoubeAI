@@ -2148,6 +2148,7 @@ async function runPatchedGate({ answer = { allowed: true, reason: "allow_company
       "  next(); }; }\n",
     "./services/authorization.js": "export function authorizationService(db) { return { decide: async (input) => db.decide(input) }; }\n",
     "./services/projects.js": "export function projectService(db) { return { resolveByReference: async () => ({ project: null, ambiguous: false }), db }; }\n",
+    // Core 2026.1117.0's @paperclipai/db still exports pipelineCases and pipelines (its tables stay), so the stand-in does too: the gate must not hand them on.
     "@paperclipai/db": `export const issues = { name: "issues" }; export const projects = { name: "projects" }; export const toolConnections = { name: "tool_connections" }; export const heartbeatRuns = { name: "heartbeat_runs" }; export const toolInvocations = { name: "tool_invocations" }; export const cases = { name: "cases" }; export const pipelineCases = { name: "pipeline_cases" }; export const pipelines = { name: "pipelines" };\n`,
     "drizzle-orm": "export const eq = (column, value) => ({ eq: [column, value] }); export const and = (...conditions) => ({ and: conditions });\n",
   };
@@ -2195,7 +2196,7 @@ describe("visibility route gate patch", () => {
   const rows = [{ id: T, identifier: "PAP-17", companyId: "c1" }];
   /** The core's tables the lookups are handed, as the stand-in @paperclipai/db exports them. */
   const ALL_TABLES = Object.fromEntries(
-    [["issues", "issues"], ["projects", "projects"], ["toolConnections", "tool_connections"], ["heartbeatRuns", "heartbeat_runs"], ["toolInvocations", "tool_invocations"], ["cases", "cases"], ["pipelineCases", "pipeline_cases"], ["pipelines", "pipelines"]].map(([key, name]) => [key, { name }]),
+    [["issues", "issues"], ["projects", "projects"], ["toolConnections", "tool_connections"], ["heartbeatRuns", "heartbeat_runs"], ["toolInvocations", "tool_invocations"], ["cases", "cases"]].map(([key, name]) => [key, { name }]),
   );
   const runs = [];
   const run = async (options) => {
@@ -2229,21 +2230,16 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "company", "company", "tool_connection", "tool_run", "case", "pipeline_case", "pipeline"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case"]);
   });
 
   // The paths after the five task and project prefixes, each with the params its gate reads.
   const WIDE_PATHS = [
     ["company", "/companies/:kyoubeCompanyId/artifacts", { kyoubeCompanyId: "c1" }],
     ["company", "/companies/:kyoubeCompanyId/tools/action-requests", { kyoubeCompanyId: "c1" }],
-    // Pipelines are gone from core 2026.1117.0; these two entries go with them.
-    ["company", "/companies/:kyoubeCompanyId/pipelines-attention", { kyoubeCompanyId: "c1" }],
-    ["company", "/companies/:kyoubeCompanyId/case-events", { kyoubeCompanyId: "c1" }],
     ["tool_connection", "/tool-connections/:kyoubeRef/activity", { kyoubeRef: T }],
     ["tool_run", "/companies/:kyoubeCompanyId/tools/runs/:kyoubeRef/decisions", { kyoubeCompanyId: "c1", kyoubeRef: T }],
     ["case", "/cases/:kyoubeRef", { kyoubeRef: T }],
-    ["pipeline_case", "/cases/:kyoubeRef", { kyoubeRef: T }],
-    ["pipeline", "/pipelines/:kyoubeRef/cases", { kyoubeRef: T }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
@@ -2256,11 +2252,10 @@ describe("visibility route gate patch", () => {
 
   it("hands the gate each path's kind, and the lookups the core's tables and `and`", async () => {
     const { request, seen, kinds } = await run({ rows });
-    // Both /cases/:kyoubeRef gates run on one request, the case's first.
     for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "company", "company", "tool_connection", "tool_run", "case", "pipeline_case", "pipeline"]);
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });
@@ -2275,10 +2270,8 @@ describe("visibility route gate patch", () => {
         tool_connection: [403, "Tool connection activity is outside this actor's authorization boundary"],
         tool_run: [404, "Run not found"],
         case: [403, "Case is outside this actor's authorization boundary"],
-        pipeline_case: [403, "Pipeline case is outside this actor's authorization boundary"],
-        pipeline: [403, "Pipeline cases are outside this actor's authorization boundary"],
       };
-      for (const [kind, at, params] of WIDE_PATHS.filter(([kind]) => kind !== "pipeline_case")) {
+      for (const [kind, at, params] of WIDE_PATHS) {
         // The fallback answers without looking at the method: a write is refused as a read is.
         for (const method of ["GET", "POST", "DELETE"]) {
           const { res, nexts } = await request(at, { actor: person, method, params });

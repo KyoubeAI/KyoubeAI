@@ -246,7 +246,7 @@ describe("routeGate", () => {
 });
 
 describe("routeGate on the company-wide reads", () => {
-  const ROW = "5555eeee-5555-4555-8555-55555555eeee"; // a tool connection, a case, a pipeline case or a pipeline; hex letters, so its upper case differs
+  const ROW = "5555eeee-5555-4555-8555-55555555eeee"; // a tool connection or a case; hex letters, so its upper case differs
   type Rows = Record<string, string[]>;
   type Calls = Array<[string, string]>;
   type Answer = (input: { action: string; resource: Record<string, unknown> }) => unknown;
@@ -276,21 +276,6 @@ describe("routeGate on the company-wide reads", () => {
       lookups: (rows, calls) => ({ caseCompanies: async (ref: string) => { calls.push(["case", ref]); return rows[ref] ?? []; } }),
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Case is outside this actor's authorization boundary",
-    },
-    // Pipelines are gone from core 2026.1117.0; these two kinds go with them.
-    {
-      kind: "pipeline_case",
-      params: (ref) => ({ kyoubeRef: ref }),
-      lookups: (rows, calls) => ({ pipelineCaseCompany: async (ref: string) => { calls.push(["pipeline_case", ref]); return rows[ref]?.[0] ?? null; } }),
-      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
-      refused: "Pipeline case is outside this actor's authorization boundary",
-    },
-    {
-      kind: "pipeline",
-      params: (ref) => ({ kyoubeRef: ref }),
-      lookups: (rows, calls) => ({ pipelineCompany: async (ref: string) => { calls.push(["pipeline", ref]); return rows[ref]?.[0] ?? null; } }),
-      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
-      refused: "Pipeline cases are outside this actor's authorization boundary",
     },
   ];
   type Kind = (typeof KINDS)[number];
@@ -403,7 +388,7 @@ describe("routeGate on the company-wide reads", () => {
     });
   }
 
-  it("answers 503 when a tool connection's, a case's or a pipeline's lookup fails where any company may be need-to-know or the policy cannot be read, and goes on where none is", async () => {
+  it("answers 503 when a tool connection's or a case's lookup fails where any company may be need-to-know or the policy cannot be read, and goes on where none is", async () => {
     for (const spec of KINDS.filter(({ kind }) => kind !== "company")) {
       const { ref } = spec.named(C);
       const cases: Array<[() => Promise<boolean>, unknown]> = [
@@ -431,14 +416,12 @@ describe("routeGate on the company-wide reads", () => {
     }
   });
 
-  it("company: stands in front of every company-wide read that names its company in the path, the pipelines needing attention and the case automation events among them", async () => {
-    // Both list linked tasks: a case's in-progress task's identifier and title, an event's task's identifier, title and status.
+  it("company: stands in front of every company-wide read that names its company in the path, and no longer of the pipeline reads core 2026.1117.0 removed", async () => {
+    // Core 2026.1117.0 has no routes/pipelines.js: GET /companies/:id/pipelines-attention and /case-events are served by nothing.
     const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "company").map(([, at]) => at)).toEqual([
       "/companies/:kyoubeCompanyId/artifacts",
       "/companies/:kyoubeCompanyId/tools/action-requests",
-      "/companies/:kyoubeCompanyId/pipelines-attention",
-      "/companies/:kyoubeCompanyId/case-events",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -447,27 +430,39 @@ describe("routeGate on the company-wide reads", () => {
     expect(await open.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
   });
 
-  // visibility-route-gate mounts the case and pipeline case gates with api.use at /cases/:kyoubeRef,
-  // which Express matches as a prefix: for GET /api/cases/<id>/outputs a gate gets params
-  // { kyoubeRef: <id> }, path "/outputs" and baseUrl "/api/cases/<id>". This workspace has no Express,
-  // so each request is shaped as Express shapes it rather than routed by a real router.
-  it("case and pipeline_case: refuse every read under /cases/<id>, the case and each page under it, and pass a write under it on", async () => {
+  // visibility-route-gate mounts the case gate with api.use at /cases/:kyoubeRef, which Express matches
+  // as a prefix: for GET /api/cases/<id>/events the gate gets params { kyoubeRef: <id> }, path "/events"
+  // and baseUrl "/api/cases/<id>". This workspace has no Express, so each request is shaped as Express
+  // shapes it rather than routed by a real router.
+  it("case: refuses every read under /cases/<id>, the case and each page under it, and passes a write under it on", async () => {
     const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "case" || kind === "pipeline_case")).toEqual([["case", "/cases/:kyoubeRef"], ["pipeline_case", "/cases/:kyoubeRef"]]);
+    // Core 2026.1117.0 serves /cases/:id from routes/cases.js and routes/case-handoffs.js only; routes/pipelines.js is gone.
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.startsWith("/cases/"))).toEqual([["case", "/cases/:kyoubeRef"]]);
     const underCase = (ref: string, method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/cases/${ref}`, originalUrl: `/api/cases/${ref}${rest === "/" ? "" : rest}` });
-    for (const spec of KINDS.filter(({ kind }) => kind === "case" || kind === "pipeline_case")) {
-      const { ref, rows } = spec.named(C);
-      for (const rest of ["/", "/outputs", "/context-pack", "/children", "/issue-links"]) {
-        const made = wideGate(spec, { rows, answer: restrictedIn(C) });
-        expect(await made.send(ref, underCase(ref, "GET", rest)), `${spec.kind} GET ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
-        expect(await wideGate(spec, { rows, answer: allowed }).send(ref, underCase(ref, "GET", rest)), `${spec.kind} GET ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
-      }
-      for (const rest of ["/", "/issue-links", "/open-conversation"]) {
-        const made = wideGate(spec, { rows, answer: restrictedIn(C) });
-        expect(await made.send(ref, underCase(ref, "POST", rest)), `${spec.kind} POST ${rest}`).toEqual({ sent: [], nexts: 1 });
-        expect(made.asked).toEqual([]);
-      }
+    const spec = KINDS.find(({ kind }) => kind === "case")!;
+    const { ref, rows } = spec.named(C);
+    // Every GET routes/cases.js and routes/case-handoffs.js serve under /cases/:id in 2026.1117.0.
+    for (const rest of ["/", "/events", "/documents/plan", "/documents/plan/revisions", "/documents/plan/annotations", "/documents/plan/annotations/t1", "/handoffs"]) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(ref, underCase(ref, "GET", rest)), `GET ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(await wideGate(spec, { rows, answer: allowed }).send(ref, underCase(ref, "GET", rest)), `GET ${rest}, allowed`).toEqual({ sent: [], nexts: 1 });
     }
+    for (const [method, rest] of [["PATCH", "/"], ["POST", "/links"], ["POST", "/attachments"], ["PUT", "/documents/plan"], ["POST", "/handoffs/h1/retry"]]) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(ref, underCase(ref, method!, rest!)), `${method} ${rest}`).toEqual({ sent: [], nexts: 1 });
+      expect(made.asked).toEqual([]);
+    }
+  });
+
+  it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
+    const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["case", "company", "issue", "project", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["case", "company", "tool_connection"]);
+    const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
+    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "findIssues", "findProjects", "runTasks", "toolConnectionCompanies"]);
+    // The paths the removed entries named are mounted by nothing.
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /pipeline|case-events/.test(at))).toEqual([]);
   });
 
   it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
@@ -484,8 +479,6 @@ describe("routeGate on the company-wide reads", () => {
       projects: { id: "projects.id" },
       toolConnections: { id: "tool_connections.id", uid: "tool_connections.uid", companyId: "tool_connections.company_id" },
       cases: { id: "cases.id", identifier: "cases.identifier", companyId: "cases.company_id" },
-      pipelineCases: { id: "pipeline_cases.id", companyId: "pipeline_cases.company_id" },
-      pipelines: { id: "pipelines.id", companyId: "pipelines.company_id" },
     };
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
