@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
-import { promises as fs } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { constants as fsConstants, promises as fs, type Stats } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { FilesError } from "./errors.js";
 import { baseName, isWithin, joinRelative, looksLikeText, normalizeRelativePath, parentOf, validateEntryName } from "./paths.js";
@@ -86,6 +88,37 @@ function isErrno(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === code;
 }
 
+/** The mode a new file is created with, before the umask: what `fs.writeFile` uses. */
+const NEW_FILE_MODE = 0o666;
+
+/**
+ * The start of the name of the file a save writes next to its target before renaming it into
+ * place. The plugin has no hidden-name rule, so a leftover from a crash shows in the Files tab as a
+ * dot-file with this prefix and a random suffix, and can be deleted there.
+ */
+export const SAVE_TEMP_PREFIX = ".kyoube-save-";
+
+/** Refuses anything but a regular file, with the words the service has always used. */
+function assertRegularFile(stat: Stats, rel: string): void {
+  if (stat.isSymbolicLink()) throw new FilesError("invalid", `${rel} is a symbolic link; links are not followed`);
+  if (stat.isDirectory()) throw new FilesError("invalid", `${rel} is a folder`);
+  if (!stat.isFile()) throw new FilesError("invalid", `${rel} is not a regular file`);
+}
+
+/** Writes `bytes` through `handle` (after setting `mode`, when given) and closes it, on failure too; answers the file as written. */
+async function writeAndClose(handle: FileHandle, bytes: Buffer, mode?: number): Promise<Stats> {
+  try {
+    if (mode !== undefined) await handle.chmod(mode);
+    await handle.writeFile(bytes);
+    const stat = await handle.stat();
+    await handle.close();
+    return stat;
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+}
+
 /**
  * Every filesystem operation the plugin performs, bound to one workspace root.
  *
@@ -101,7 +134,13 @@ function isErrno(error: unknown, code: string): boolean {
  *    renamed or deleted (which acts on the link itself), and are refused for
  *    read and write. Following one would let a link to, say,
  *    `/kyoubeai/.claude/.credentials.json` be read by anyone who can browse
- *    the project.
+ *    the project. A file is read through an `O_NOFOLLOW` handle, so one an
+ *    agent swaps for a link after the checks is refused, not read through.
+ *
+ * Writes never overwrite what they did not mean to: a new file is created
+ * exclusively (`wx`), and a save replaces a file by renaming a complete copy
+ * over it (see `replaceFile`), so a reader never sees half a file and a change
+ * that lands while the copy is written is refused as `conflict`.
  */
 export class WorkspaceFiles {
   constructor(readonly root: string, private readonly opts: WorkspaceFilesOptions) {
@@ -200,14 +239,10 @@ export class WorkspaceFiles {
     if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
     const encoding = options.encoding ?? "utf8";
     const maxBytes = Math.min(this.opts.maxReadBytes, options.maxBytes ?? this.opts.maxReadBytes);
-    const abs = await this.resolveExisting(rel);
-    const stat = await fs.lstat(abs);
-    if (stat.isSymbolicLink()) throw new FilesError("invalid", `${rel} is a symbolic link; links are not followed`);
-    if (stat.isDirectory()) throw new FilesError("invalid", `${rel} is a folder`);
-    if (!stat.isFile()) throw new FilesError("invalid", `${rel} is not a regular file`);
+    const { abs } = await this.existingFile(rel);
+    const { stat, bytes } = await this.readNoFollow(abs, rel, maxBytes);
     const base = { path: rel, name: baseName(rel), size: stat.size, mtimeMs: stat.mtimeMs };
-    if (stat.size > maxBytes) return { ...base, encoding: "none", content: null, binary: false, tooLarge: true };
-    const bytes = await fs.readFile(abs);
+    if (bytes === null) return { ...base, encoding: "none", content: null, binary: false, tooLarge: true };
     if (encoding === "base64") return { ...base, encoding: "base64", content: bytes.toString("base64"), binary: false, tooLarge: false };
     if (!looksLikeText(bytes)) return { ...base, encoding: "none", content: null, binary: true, tooLarge: false };
     return { ...base, encoding: "utf8", content: bytes.toString("utf8"), binary: false, tooLarge: false };
@@ -226,10 +261,10 @@ export class WorkspaceFiles {
     if (!Number.isInteger(offset) || offset < 1) throw new FilesError("invalid", "offset must be a whole number of 1 or more");
     if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new FilesError("invalid", "limit must be a whole number from 1 to 2000");
     const maxBytes = Math.min(this.opts.maxReadBytes, options.maxBytes);
-    const { abs, stat } = await this.existingFile(rel);
+    const { abs } = await this.existingFile(rel);
+    const { stat, bytes } = await this.readNoFollow(abs, rel, maxBytes);
     const base = { path: rel, size: stat.size, mtimeMs: stat.mtimeMs };
-    if (stat.size > maxBytes) return { kind: "too_large", ...base };
-    const bytes = await fs.readFile(abs);
+    if (bytes === null) return { kind: "too_large", ...base };
     if (!looksLikeText(bytes)) return { kind: "binary", ...base };
     const text = bytes.toString("utf8");
     const starts: number[] = [];
@@ -253,12 +288,12 @@ export class WorkspaceFiles {
     if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
     if (typeof options.oldText !== "string" || typeof options.newText !== "string") throw new FilesError("invalid", "oldText and newText must be strings");
     if (options.oldText === "") throw new FilesError("invalid", "oldText must not be empty");
-    const { abs, stat } = await this.existingFile(rel);
-    if (stat.size > options.maxBytes) throw new FilesError("limit", `${rel} is ${stat.size} bytes; the limit is ${options.maxBytes}`);
+    const { abs } = await this.existingFile(rel);
+    const { stat, bytes } = await this.readNoFollow(abs, rel, options.maxBytes);
+    if (bytes === null) throw new FilesError("limit", `${rel} is ${stat.size} bytes; the limit is ${options.maxBytes}`);
     if (options.baseMtimeMs !== undefined && options.baseMtimeMs !== null && Math.floor(stat.mtimeMs) !== Math.floor(options.baseMtimeMs)) {
       throw new FilesError("conflict", `${rel} changed on disk since it was read`);
     }
-    const bytes = await fs.readFile(abs);
     if (!looksLikeText(bytes)) throw new FilesError("invalid", `${rel} is not a text file`);
     const text = bytes.toString("utf8");
     let count = 0;
@@ -278,10 +313,30 @@ export class WorkspaceFiles {
   private async existingFile(rel: string) {
     const abs = await this.resolveExisting(rel);
     const stat = await fs.lstat(abs);
-    if (stat.isSymbolicLink()) throw new FilesError("invalid", `${rel} is a symbolic link; links are not followed`);
-    if (stat.isDirectory()) throw new FilesError("invalid", `${rel} is a folder`);
-    if (!stat.isFile()) throw new FilesError("invalid", `${rel} is not a regular file`);
+    assertRegularFile(stat, rel);
     return { abs, stat };
+  }
+
+  /**
+   * The file's `stat` and, unless it is larger than `maxBytes`, its bytes (`null` when larger).
+   * It is opened with `O_NOFOLLOW` and checked again through the open handle, so a file an agent
+   * swapped for a link (or a folder) after the caller's checks is refused, never read through.
+   */
+  private async readNoFollow(abs: string, rel: string, maxBytes: number): Promise<{ stat: Stats; bytes: Buffer | null }> {
+    let handle: FileHandle;
+    try {
+      handle = await fs.open(abs, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    } catch (error) {
+      if (isErrno(error, "ELOOP")) throw new FilesError("invalid", `${rel} is a symbolic link; links are not followed`);
+      throw error;
+    }
+    try {
+      const stat = await handle.stat();
+      assertRegularFile(stat, rel);
+      return { stat, bytes: stat.size > maxBytes ? null : await handle.readFile() };
+    } finally {
+      await handle.close();
+    }
   }
 
   async write(relative: unknown, content: string, options: WriteOptions = {}): Promise<FileEntry> {
@@ -294,22 +349,68 @@ export class WorkspaceFiles {
     }
     const abs = await this.resolveForWrite(rel);
     const existing = await lstatOrNull(abs);
+    let written: Stats;
     if (existing) {
       if (options.mustCreate) throw new FilesError("exists", `${rel} already exists`);
-      if (existing.isSymbolicLink()) throw new FilesError("invalid", `${rel} is a symbolic link; links are not followed`);
-      if (existing.isDirectory()) throw new FilesError("invalid", `${rel} is a folder`);
-      if (!existing.isFile()) throw new FilesError("invalid", `${rel} is not a regular file`);
-      if (options.baseMtimeMs !== undefined && options.baseMtimeMs !== null && Math.floor(existing.mtimeMs) !== Math.floor(options.baseMtimeMs)) {
-        throw new FilesError("conflict", `${rel} changed on disk since it was opened`);
-      }
+      assertRegularFile(existing, rel);
+      if (changedSince(existing, options.baseMtimeMs)) throw new FilesError("conflict", `${rel} changed on disk since it was opened`);
+      written = await this.replaceFile(abs, rel, bytes, existing, options);
     } else if (options.mustExist) {
       throw new FilesError("not_found", `${rel} no longer exists`);
-    } else if (options.checkNewName) {
-      validateEntryName(baseName(rel));
+    } else {
+      if (options.checkNewName) validateEntryName(baseName(rel));
+      written = await this.createFile(abs, rel, bytes, options.mustCreate === true);
     }
-    await fs.writeFile(abs, bytes);
-    const stat = await fs.lstat(abs);
-    return { name: baseName(rel), path: rel, kind: "file", size: stat.size, mtimeMs: stat.mtimeMs };
+    // The file as this call wrote it: a writer that replaced it since must not lend this answer its mtime.
+    return { name: baseName(rel), path: rel, kind: "file", size: written.size, mtimeMs: written.mtimeMs };
+  }
+
+  /**
+   * Creates a file that was not there at the check, exclusively (`wx`): if anything took the name
+   * since, a link included, nothing is overwritten and the caller is told. A failed write removes
+   * the half-made file.
+   */
+  private async createFile(abs: string, rel: string, bytes: Buffer, mustCreate: boolean): Promise<Stats> {
+    let handle: FileHandle;
+    try {
+      handle = await fs.open(abs, "wx", NEW_FILE_MODE);
+    } catch (error) {
+      if (!isErrno(error, "EEXIST")) throw error;
+      throw mustCreate ? new FilesError("exists", `${rel} already exists`) : new FilesError("conflict", `${rel} was created by someone else while this was being saved`);
+    }
+    try {
+      return await writeAndClose(handle, bytes);
+    } catch (error) {
+      await fs.unlink(abs).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
+   * Replaces an existing file so that no reader ever sees it half-written: the bytes go to a new
+   * file in the same folder (created `wx` with the mode a direct create uses, then given the old
+   * file's permission bits), which is renamed over the target. Just before the rename the target is
+   * looked at again: a change since `baseMtimeMs` is refused as `conflict`, and a target that has
+   * become a link or a folder is refused as at the first check. The temporary file is removed on
+   * every failure. What stays racy by nature is the moment between that last look and the rename.
+   */
+  private async replaceFile(abs: string, rel: string, bytes: Buffer, existing: Stats, options: WriteOptions): Promise<Stats> {
+    // A file the server may not write stays unwritten, as it did when a save wrote in place.
+    await fs.access(abs, fsConstants.W_OK);
+    const temp = path.join(path.dirname(abs), `${SAVE_TEMP_PREFIX}${randomBytes(8).toString("hex")}`);
+    const handle = await fs.open(temp, "wx", NEW_FILE_MODE);
+    try {
+      const written = await writeAndClose(handle, bytes, existing.mode & 0o777);
+      const now = await lstatOrNull(abs);
+      if (now) assertRegularFile(now, rel);
+      if (changedSince(now, options.baseMtimeMs)) throw new FilesError("conflict", `${rel} changed on disk while it was being saved`);
+      if (!now && options.mustExist) throw new FilesError("not_found", `${rel} no longer exists`);
+      await fs.rename(temp, abs);
+      return written;
+    } catch (error) {
+      await fs.unlink(temp).catch(() => undefined);
+      throw error;
+    }
   }
 
   /** Creates a folder; `checkNewName` holds its name to the rules for a new name (`validateEntryName`). */
@@ -324,7 +425,12 @@ export class WorkspaceFiles {
     return { name: baseName(rel), path: rel, kind: "dir", size: 0, mtimeMs: stat.mtimeMs };
   }
 
-  /** Renames or moves. The target's parent must already exist; nothing is overwritten. */
+  /**
+   * Renames or moves. The target's parent must already exist; nothing is overwritten. `rename(2)`
+   * replaces whatever is at the target, so the name is first claimed exclusively — an empty file
+   * (`wx`), or an empty folder for a folder — and the entry is renamed over that claim: a name
+   * someone takes after the check fails the claim with `exists` instead of being overwritten.
+   */
   async rename(fromRelative: unknown, toRelative: unknown): Promise<FileEntry> {
     const from = normalizeRelativePath(fromRelative);
     const to = normalizeRelativePath(toRelative);
@@ -335,7 +441,21 @@ export class WorkspaceFiles {
     const fromAbs = await this.resolveExisting(from);
     const toAbs = await this.resolveForWrite(to);
     if (await lstatOrNull(toAbs)) throw new FilesError("exists", `${to} already exists`);
-    await fs.rename(fromAbs, toAbs);
+    const folder = (await fs.lstat(fromAbs)).isDirectory();
+    try {
+      if (folder) await fs.mkdir(toAbs);
+      else await (await fs.open(toAbs, "wx", NEW_FILE_MODE)).close();
+    } catch (error) {
+      if (isErrno(error, "EEXIST")) throw new FilesError("exists", `${to} already exists`);
+      throw error;
+    }
+    try {
+      await fs.rename(fromAbs, toAbs);
+    } catch (error) {
+      // Give the name back; `rmdir` leaves a claimed folder that someone has put something in.
+      await (folder ? fs.rmdir(toAbs) : fs.unlink(toAbs)).catch(() => undefined);
+      throw error;
+    }
     const stat = await fs.lstat(toAbs);
     return {
       name: baseName(to),
@@ -432,6 +552,12 @@ export class WorkspaceFiles {
       throw error;
     }
   }
+}
+
+/** Whether a file is gone or carries another mtime than the caller last saw (none given: never). */
+function changedSince(stat: Stats | null, baseMtimeMs: number | null | undefined): boolean {
+  if (baseMtimeMs === undefined || baseMtimeMs === null) return false;
+  return stat === null || Math.floor(stat.mtimeMs) !== Math.floor(baseMtimeMs);
 }
 
 async function lstatOrNull(abs: string) {

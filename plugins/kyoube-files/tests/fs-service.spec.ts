@@ -1,7 +1,8 @@
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { promises as fsp, readdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceFiles } from "../src/fs-service.js";
 
 let base: string;
@@ -20,8 +21,28 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await rm(base, { recursive: true, force: true });
 });
+
+/**
+ * Runs `hook` once, the first time the service opens, reads, writes or renames a path inside
+ * `dir`: the moment after its checks and before its I/O, which is where an agent's change lands
+ * when it races a person's save.
+ */
+function beforeFirstIo(dir: string, hook: () => void): void {
+  let fired = false;
+  for (const name of ["open", "readFile", "writeFile", "rename"] as const) {
+    const original = fsp[name] as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(fsp, name).mockImplementation(((...args: unknown[]) => {
+      if (!fired && typeof args[0] === "string" && args[0].startsWith(dir + path.sep)) {
+        fired = true;
+        hook();
+      }
+      return original.apply(fsp, args);
+    }) as never);
+  }
+}
 
 describe("WorkspaceFiles listing and reading", () => {
   it("lists folders first, then files, case-insensitively, with kinds and sizes", async () => {
@@ -296,5 +317,92 @@ describe("WorkspaceFiles deep listing", () => {
     const all = await files.list("");
     expect(all.entries).toHaveLength(600);
     expect(all.cut).toBe(false);
+  });
+});
+
+describe("WorkspaceFiles writes racing other writers", () => {
+  it("lets exactly one of two concurrent creates of one name succeed, and tells the other it exists", async () => {
+    const results = await Promise.allSettled([
+      files.write("same.txt", "first", { mustCreate: true }),
+      files.write("same.txt", "second", { mustCreate: true }),
+    ]);
+    const fulfilled = results.filter((result) => result.status === "fulfilled");
+    const rejected = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected.map((result) => (result.reason as { code: string }).code)).toEqual(["exists"]);
+    expect(await readFile(path.join(root, "same.txt"), "utf8")).toBe(results[0]?.status === "fulfilled" ? "first" : "second");
+  });
+
+  it("refuses a save as conflict when the file changes while it is being written, and keeps the other writer's text", async () => {
+    const target = path.join(root, "shared.txt");
+    await writeFile(target, "v1");
+    const seen = await files.read("shared.txt");
+    beforeFirstIo(await realpath(root), () => {
+      // An agent saves the same file in the same moment.
+      writeFileSync(target, "agent");
+      utimesSync(target, new Date(seen.mtimeMs + 5_000), new Date(seen.mtimeMs + 5_000));
+    });
+    const failure = await codeOf(files.write("shared.txt", "mine", { baseMtimeMs: seen.mtimeMs, mustExist: true }));
+    expect(failure.code).toBe("conflict");
+    expect(await readFile(target, "utf8")).toBe("agent");
+    expect(readdirSync(root)).toEqual(["shared.txt"]);
+  });
+
+  it("never lets a reader see a short file while a large file is replaced", async () => {
+    const size = 8 * 1024 * 1024;
+    const large = new WorkspaceFiles(root, { maxReadBytes: 4 * size, maxWriteBytes: 4 * size });
+    const target = path.join(root, "big.txt");
+    await writeFile(target, "a".repeat(size));
+    let done = false;
+    const saving = large.write("big.txt", "b".repeat(size)).finally(() => { done = true; });
+    const short: number[] = [];
+    let reads = 0;
+    while (!done) {
+      const bytes = await readFile(target);
+      reads += 1;
+      if (bytes.length !== size || bytes[0] !== bytes[size - 1]) short.push(bytes.length);
+    }
+    await saving;
+    expect(reads).toBeGreaterThan(0);
+    expect(short).toEqual([]);
+    expect((await readFile(target, "utf8")) === "b".repeat(size)).toBe(true);
+    expect(readdirSync(root)).toEqual(["big.txt"]);
+  });
+
+  it("does not read through a file swapped for a symlink after its checks", async () => {
+    const target = path.join(root, "swap.txt");
+    const swap = () => {
+      unlinkSync(target);
+      symlinkSync(path.join(outside, "secret.txt"), target);
+    };
+    await writeFile(target, "harmless");
+    beforeFirstIo(await realpath(root), swap);
+    expect((await codeOf(files.read("swap.txt"))).message).toContain("swap.txt is a symbolic link; links are not followed");
+    vi.restoreAllMocks();
+    await rm(target);
+    await writeFile(target, "harmless");
+    beforeFirstIo(await realpath(root), swap);
+    expect((await codeOf(files.readLines("swap.txt", { maxBytes: 1000 }))).message).toContain("swap.txt is a symbolic link; links are not followed");
+  });
+
+  it("does not move a file onto a name someone created after the check", async () => {
+    await writeFile(path.join(root, "draft.txt"), "draft");
+    const taken = path.join(root, "final.txt");
+    beforeFirstIo(await realpath(root), () => writeFileSync(taken, "theirs"));
+    expect((await codeOf(files.rename("draft.txt", "final.txt"))).code).toBe("exists");
+    expect(await readFile(taken, "utf8")).toBe("theirs");
+    expect(await readFile(path.join(root, "draft.txt"), "utf8")).toBe("draft");
+  });
+
+  it("keeps the mode of the file it replaces, and makes a new file as a direct create does", async () => {
+    const target = path.join(root, "script.sh");
+    await writeFile(target, "#!/bin/sh\n", { mode: 0o750 });
+    const { chmod } = await import("node:fs/promises");
+    await chmod(target, 0o750);
+    await files.write("script.sh", "#!/bin/sh\necho hi\n");
+    expect((await stat(target)).mode & 0o777).toBe(0o750);
+    await writeFile(path.join(root, "direct.txt"), "x");
+    await files.write("made.txt", "x");
+    expect((await stat(path.join(root, "made.txt"))).mode & 0o777).toBe((await stat(path.join(root, "direct.txt"))).mode & 0o777);
   });
 });
