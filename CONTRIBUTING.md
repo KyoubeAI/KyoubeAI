@@ -100,7 +100,7 @@ The workspace is the private root and these build-time or deployable members:
 | Path | Package | What it is |
 |---|---|---|
 | *(root)* | `kyoubeai` | Workspace root: `install.sh`, `update.sh`, `docker-compose.yml`, `docker/`, `docs/`, `scripts/`, `.github/`. |
-| `docker/bootstrap/` | `@kyoube/bootstrap` | The `kyoube` CLI (`setup`, `ensure-plugins`, `agent-rules`, `license`, `users`, `doctor`, `harness`, `connect`). |
+| `docker/bootstrap/` | `@kyoube/bootstrap` | The `kyoube` CLI (`setup`, `ensure-plugins`, `agent-rules`, `layout`, `license`, `users`, `doctor`, `harness`, `connect`). |
 | `docker/system/` | *(not a package)* | What the image adds for the Terminal: passwordless `sudo`, the apt hook that keeps installed system packages (`apt-record`, `apt-restore`), `/etc/profile.d` and npm's prefix. |
 | `docker/rebrand/` | `@kyoube/rebrand` | The build-time brand transform: names, logo and artwork (see `docs/branding.md`). |
 | `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector and New task files entries (see "Never patch the core"). |
