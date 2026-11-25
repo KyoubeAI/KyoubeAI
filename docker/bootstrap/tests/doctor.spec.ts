@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import {
@@ -438,6 +438,39 @@ describe("refusedProjectFolder", () => {
       expect(await refusedProjectFolderOnDisk(path.join(base, "home-link", ".claude"), home, company, project)).toBe(true);
       expect(await refusedProjectFolderOnDisk(path.join(projects, project, "_default"), home, company, project)).toBe(false);
       expect(await refusedProjectFolderOnDisk(path.join(base, "srv"), home, company, project)).toBe(false);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("warns for a folder behind more links than the system follows in one go, as the plugin refuses it", async () => {
+    const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "kyoube-doctor-eloop-")));
+    try {
+      const company = "6f1c0a2e-5b7d-4c3e-9a1f-2b3c4d5e6f70";
+      const project = "8a7b6c5d-4e3f-4a2b-9c1d-0e1f2a3b4c5d";
+      const home = path.join(base, "home");
+      const secrets = path.join(home, "instances", "default", "secrets");
+      const repo = path.join(home, "instances", "default", "projects", company, project, "some-repo");
+      await mkdir(secrets, { recursive: true });
+      // a -> l1 -> ... -> l29 -> d (30 links), d/b -> m1 -> ... -> m14 -> the secrets folder (15 links).
+      await mkdir(path.join(repo, "d"), { recursive: true });
+      const first = ["a", ...Array.from({ length: 29 }, (_, i) => `l${i + 1}`)];
+      for (const [i, name] of first.entries()) await symlink(first[i + 1] ?? "d", path.join(repo, name));
+      const second = ["b", ...Array.from({ length: 14 }, (_, i) => `m${i + 1}`)];
+      for (const [i, name] of second.entries()) await symlink(second[i + 1] ?? path.relative(path.join(repo, "d"), secrets), path.join(repo, "d", name));
+      const folder = path.join(repo, "a", "b");
+      await expect(realpath(folder)).rejects.toMatchObject({ code: "ELOOP" });
+      expect(await refusedProjectFolderOnDisk(folder, home, company, project)).toBe(true);
+      const client = {
+        listCompanies: async () => [{ id: company, name: "Acme" }],
+        listProjectFolders: async () => [{ projectId: project, projectName: "Site", workspaceName: "main", cwd: folder }],
+      };
+      expect(await projectFoldersDoctorCheck(home, client)).toMatchObject({ name: "project folders", warn: true, detail: expect.stringContaining(`Acme / Site (${folder})`) });
+      // A link that leads nowhere, and a folder under a file, cannot be resolved either.
+      await symlink(path.join(base, "nowhere"), path.join(base, "dangling"));
+      expect(await refusedProjectFolderOnDisk(path.join(base, "dangling"), home, company, project)).toBe(true);
+      await writeFile(path.join(base, "file.txt"), "x");
+      expect(await refusedProjectFolderOnDisk(path.join(base, "file.txt", "x"), home, company, project)).toBe(true);
     } finally {
       await rm(base, { recursive: true, force: true });
     }

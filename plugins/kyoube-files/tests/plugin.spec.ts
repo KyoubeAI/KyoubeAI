@@ -1,3 +1,4 @@
+import { promises as fsp } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -502,6 +503,47 @@ describe("workspace folders the plugin will not open", () => {
     await writeFile(path.join(theirs, "hidden.md"), "a project the caller may not see");
     const { act } = await withFolder(theirs);
     await expect(act("files.read", { path: "hidden.md" })).rejects.toThrow("forbidden: this project's folder is the core's own folder, outside this project's own folders");
+  });
+
+  it("refuses a folder behind more links than the system follows in one go, and lists nothing, though half-resolved it leads to the secrets folder", async () => {
+    const secrets = path.join(home, "instances", "default", "secrets");
+    await mkdir(secrets, { recursive: true });
+    await writeFile(path.join(secrets, "master.key"), "the key to every secret");
+    // A repository cloned into this project's own managed folder keeps its committed links:
+    // a -> l1 -> ... -> l29 -> d (30 links), d/b -> m1 -> ... -> m14 -> the secrets folder (15 links).
+    const repo = path.join(home, "instances", "default", "projects", COMPANY, PROJECT, "some-repo");
+    await mkdir(path.join(repo, "d"), { recursive: true });
+    const first = ["a", ...Array.from({ length: 29 }, (_, i) => `l${i + 1}`)];
+    for (const [i, name] of first.entries()) await symlink(first[i + 1] ?? "d", path.join(repo, name));
+    const second = ["b", ...Array.from({ length: 14 }, (_, i) => `m${i + 1}`)];
+    for (const [i, name] of second.entries()) await symlink(second[i + 1] ?? path.relative(path.join(repo, "d"), secrets), path.join(repo, "d", name));
+    const { act, opened } = await withFolder(path.join(repo, "a", "b"));
+    await expect(act("files.list", { path: "" })).rejects.toThrow("forbidden: this project's folder is a path that cannot be resolved");
+    await expect(act("files.read", { path: "master.key" })).rejects.toThrow("forbidden: ");
+    expect(opened).toEqual([]);
+  });
+
+  it("refuses a folder that no longer resolves to what was judged when it is about to be opened", async () => {
+    const work = path.join(base, "work");
+    await mkdir(work);
+    await writeFile(path.join(work, "real.txt"), "r");
+    const secrets = path.join(home, "instances", "default", "secrets");
+    await mkdir(secrets, { recursive: true });
+    const { act, opened } = await withFolder(work);
+    // A link swapped in for the folder between the judgement and the open: the disk's answer for
+    // the folder changes after the judgement has resolved it.
+    const realRealpath = fsp.realpath.bind(fsp);
+    let asked = 0;
+    vi.spyOn(fsp, "realpath").mockImplementation(((target: string, ...rest: unknown[]) => {
+      if (target === work && ++asked > 1) return Promise.resolve(secrets);
+      return (realRealpath as (...args: unknown[]) => Promise<string>)(target, ...rest);
+    }) as typeof fsp.realpath);
+    try {
+      await expect(act("files.list", { path: "" })).rejects.toThrow("forbidden: this project's folder is a path that changed while it was checked");
+      expect(opened).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("opens the folder a link leads to, so what was checked is what is listed", async () => {

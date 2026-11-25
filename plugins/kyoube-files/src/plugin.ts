@@ -10,7 +10,7 @@ import { PLUGIN_ID, PLUGIN_VERSION } from "./constants.js";
 import { joinRelative, normalizeRelativePath, validateEntryName } from "./paths.js";
 import { resolveSettings, type FilesSettings } from "./settings.js";
 import { projectVisibleFor } from "./visibility.js";
-import { judgeWorkspaceRoot, readKyoubeHome } from "./workspace-roots.js";
+import { judgeWorkspaceRoot, opensAsJudged, readKyoubeHome } from "./workspace-roots.js";
 
 export interface FilesPluginDeps {
   now?: () => number;
@@ -156,8 +156,10 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
         const workspaces = await resolveWorkspaces(ctx.projects, projectId, companyId);
         const workspace = folderId ? workspaces.find((item) => item.id === folderId) : workspaces[0];
         if (!workspace) throw new FilesError("not_found", folderId ? "no such workspace in this project" : "this project has no folder");
+        const refuse = (reason: string) => new FilesError("forbidden", `this project's folder is ${reason}, which project files never open; set the project's folder to one of its own`);
         const judged = await judgeWorkspaceRoot(workspace.path, await kyoubeHome(), companyId, projectId);
-        if ("refused" in judged) throw new FilesError("forbidden", `this project's folder is ${judged.refused}, which project files never open; set the project's folder to one of its own`);
+        if ("refused" in judged) throw refuse(judged.refused);
+        if (!(await opensAsJudged(judged.root))) throw refuse("a path that changed while it was checked");
         const files = createFiles(judged.root, { maxReadBytes: settings.maxDownloadMb * MB, maxWriteBytes: settings.maxUploadMb * MB });
         return { companyId, userId, role, settings, projectId, workspace, files };
       }

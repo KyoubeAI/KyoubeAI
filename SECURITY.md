@@ -684,8 +684,11 @@ so the plugin does not trust the folder. On every action, before touching the di
 plain absolute path: absolute, with no `.` or `..` segment and no empty segment except one trailing
 slash. Only such a path means what it says: in `/var/run/../x` the system follows the link `/var/run`
 first and then goes up from wherever it leads. The plugin then follows every link in the path, as the
-system will, and refuses the folder if either the path as written or the folder it leads to is `/`,
-or is one of these or inside one:
+system will. A folder whose links it cannot follow to the end is refused: more links in a row than
+the system follows in one go (a cloned repository can hold such chains), a folder on the way it may
+not look into, a file where a folder should be, or a link that leads nowhere. Otherwise it refuses
+the folder if either the path as written or the folder it leads to is `/`, or is one of these or
+inside one:
 
 - `/proc`, `/sys`, `/dev`, `/etc` and `/run`: process memory and environment, devices, the system's
   configuration and mounted secrets;
@@ -702,7 +705,9 @@ or is one of these or inside one:
   edit a project they can see cannot reach the managed folder of a project hidden from them by
   pointing their project's folder at it.
 
-The folder the plugin then opens is the one the links led to, so what was checked is what is opened.
+The folder the plugin then opens is the one the links led to, with no link left in it, and just
+before opening it the plugin asks the disk again and refuses it unless it still resolves to itself,
+so what was checked is what is opened.
 The Files tab and the assistant connections' files tools answer `forbidden` without naming the
 folder, and `kyoube doctor` warns for each project configured that way.
 
@@ -711,7 +716,7 @@ may edit the project sets its folder there (for example, another application's d
 container). So who may edit projects matters, and `readRoles` should be no wider than the people
 trusted with whatever a project's folder can reach. The check is made on each action against the
 folder as it is at that moment; a link put in place of one of the folder's parents in the instant
-between the check and the action is not caught. Agents that run in a project's folder are not
+between that last check and the action's own reads and writes is not caught. Agents that run in a project's folder are not
 confined by this rule at all: it protects people browsing, not the agent runtime (see
 [Trust zones](#trust-zones)).
 

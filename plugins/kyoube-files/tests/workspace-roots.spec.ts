@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_KYOUBE_HOME, judgeWorkspaceRoot, readKyoubeHome, refusedRootReason } from "../src/workspace-roots.js";
+import { DEFAULT_KYOUBE_HOME, judgeWorkspaceRoot, opensAsJudged, readKyoubeHome, refusedRootReason } from "../src/workspace-roots.js";
 
 /** The cases the Files plugin and `kyoube doctor` (docker/bootstrap/src/commands/doctor.ts) must agree on. */
 interface RootCase { path: string; companyId: string; projectId: string; home: string; refused: boolean; why: string }
@@ -78,10 +78,92 @@ describe("judgeWorkspaceRoot on disk", () => {
   it("answers the folder as the disk resolves it, which is what is opened", async () => {
     expect(await judgeWorkspaceRoot(path.join(base, "work-link"), home, company, project)).toEqual({ root: path.join(base, "work") });
     expect(await judgeWorkspaceRoot(`${path.join(base, "work-link")}/`, home, company, project)).toEqual({ root: path.join(base, "work") });
-    expect(await judgeWorkspaceRoot(path.join(base, "work-link", "not", "made", "yet"), home, company, project)).toEqual({ root: path.join(base, "work", "not", "made", "yet") });
     expect(await judgeWorkspaceRoot(managed, home, company, project)).toEqual({ root: managed });
   });
+
+  it("allows a folder not made yet under an existing parent, as the real parent with the missing rest", async () => {
+    expect(await judgeWorkspaceRoot(path.join(base, "work-link", "not", "made", "yet"), home, company, project)).toEqual({ root: path.join(base, "work", "not", "made", "yet") });
+    expect(await judgeWorkspaceRoot(path.join(managed, "next"), home, company, project)).toEqual({ root: path.join(managed, "next") });
+  });
+
+  it("refuses a folder behind more links than the system follows in one go, which half-resolved would open the secrets folder", async () => {
+    for (const repo of [path.join(managed, "..", "some-repo"), path.join(base, "srv", "repo")]) {
+      await plantLinkChains(repo, secrets);
+      const folder = path.join(repo, "a", "b");
+      await expect(realpath(folder), repo).rejects.toMatchObject({ code: "ELOOP" });
+      // Half-resolved (the first 30 links followed), the rest of the links lead to the secrets folder.
+      expect(await realpath(path.join(repo, "d", "b")), repo).toBe(secrets);
+      expect(await judgeWorkspaceRoot(folder, home, company, project), repo).toEqual({ refused: "a path that cannot be resolved" });
+    }
+  });
+
+  it("refuses such a folder wherever its links lead: what cannot be resolved cannot be judged", async () => {
+    const repo = path.join(base, "srv", "repo");
+    await plantLinkChains(repo, path.join(base, "work"));
+    expect(await judgeWorkspaceRoot(path.join(repo, "a", "b"), home, company, project)).toEqual({ refused: "a path that cannot be resolved" });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("refuses a folder under a folder it may not look into", async () => {
+    const locked = path.join(base, "locked");
+    await mkdir(path.join(locked, "inside"), { recursive: true });
+    await chmod(locked, 0o000);
+    try {
+      await expect(realpath(path.join(locked, "inside"))).rejects.toMatchObject({ code: "EACCES" });
+      expect(await judgeWorkspaceRoot(path.join(locked, "inside"), home, company, project)).toEqual({ refused: "a path that cannot be resolved" });
+    } finally {
+      await chmod(locked, 0o700);
+    }
+  });
+
+  it("refuses a folder under a file", async () => {
+    await writeFile(path.join(base, "file.txt"), "not a folder");
+    await expect(realpath(path.join(base, "file.txt", "x"))).rejects.toMatchObject({ code: "ENOTDIR" });
+    expect(await judgeWorkspaceRoot(path.join(base, "file.txt", "x"), home, company, project)).toEqual({ refused: "a path that cannot be resolved" });
+  });
+
+  it("refuses a folder through a link that leads nowhere yet, which could later lead anywhere", async () => {
+    await symlink(path.join(base, "nowhere"), path.join(base, "dangling"));
+    expect(await judgeWorkspaceRoot(path.join(base, "dangling"), home, company, project)).toEqual({ refused: "a path that cannot be resolved" });
+    expect(await judgeWorkspaceRoot(path.join(base, "dangling", "x"), home, company, project)).toEqual({ refused: "a path that cannot be resolved" });
+  });
 });
+
+describe("opensAsJudged", () => {
+  let base: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(path.join(tmpdir(), "kyoube-opens-")));
+    await mkdir(path.join(base, "work"));
+    await symlink(path.join(base, "work"), path.join(base, "work-link"));
+    await symlink(path.join(base, "nowhere"), path.join(base, "dangling"));
+  });
+  afterEach(async () => { await rm(base, { recursive: true, force: true }); });
+
+  it("is true for a folder the disk resolves to itself, or one with nothing of it made yet", async () => {
+    expect(await opensAsJudged(path.join(base, "work"))).toBe(true);
+    expect(await opensAsJudged(path.join(base, "work", "not", "made"))).toBe(true);
+  });
+
+  it("is false for a folder the disk would resolve elsewhere, or not at all", async () => {
+    expect(await opensAsJudged(path.join(base, "work-link"))).toBe(false);
+    expect(await opensAsJudged(path.join(base, "dangling"))).toBe(false);
+    expect(await opensAsJudged(path.join(base, "dangling", "x"))).toBe(false);
+    await plantLinkChains(path.join(base, "repo"), path.join(base, "work"));
+    expect(await opensAsJudged(path.join(base, "repo", "a", "b"))).toBe(false);
+  });
+});
+
+/**
+ * A "repository" of relative links, as a clone keeps them: `a -> l1 -> ... -> l29 -> d` (30 links)
+ * and `d/b -> m1 -> ... -> m14 -> target` (15 links). `a/b` takes 45 links, more than the 40 the
+ * system follows in one go, so it cannot be resolved; `d/b` takes 15 and leads to `target`.
+ */
+async function plantLinkChains(repo: string, target: string): Promise<void> {
+  await mkdir(path.join(repo, "d"), { recursive: true });
+  const first = ["a", ...Array.from({ length: 29 }, (_, i) => `l${i + 1}`)];
+  for (const [i, name] of first.entries()) await symlink(first[i + 1] ?? "d", path.join(repo, name));
+  const second = ["b", ...Array.from({ length: 14 }, (_, i) => `m${i + 1}`)];
+  for (const [i, name] of second.entries()) await symlink(second[i + 1] ?? path.relative(path.join(repo, "d"), target), path.join(repo, "d", name));
+}
 
 describe("readKyoubeHome", () => {
   let dir: string;

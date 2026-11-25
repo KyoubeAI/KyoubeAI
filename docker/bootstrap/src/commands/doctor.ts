@@ -1,4 +1,4 @@
-import { access, readdir, readFile, realpath } from "node:fs/promises";
+import { access, lstat, readdir, readFile, realpath } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { readConfig, resolveConfigPath, type KyoubeConfig } from "../config.js";
@@ -178,25 +178,46 @@ export function refusedProjectFolder(folder: string, home: string, companyId: st
   return !(segments.length >= 5 && segments[2] === "projects" && sameId(segments[3], companyId) && sameId(segments[4], projectId));
 }
 
-/** A plain absolute path with the links in the part of it that exists followed, as the plugin resolves a folder; never collapses `..` as text. */
-async function resolvedAsFarAsExists(absolute: string): Promise<string> {
+/**
+ * A plain absolute path with the links in the part of it that exists followed, as the plugin
+ * resolves a folder, or `null` when it cannot be resolved: it goes up a folder only when the last
+ * part does not exist at all (not even as a link that leads nowhere), and any other failure
+ * (`ELOOP`, `EACCES`, `ENOTDIR`…) gives `null`. Never collapses `..` as text.
+ */
+async function resolvedAsFarAsExists(absolute: string): Promise<string | null> {
   const rest: string[] = [];
   for (let head = absolute; ; head = path.posix.dirname(head)) {
     try {
       return path.posix.join(await realpath(head), ...rest);
-    } catch {
-      if (path.posix.dirname(head) === head) return absolute;
+    } catch (error) {
+      if (!isMissing(error) || path.posix.dirname(head) === head) return null;
+      try {
+        await lstat(head);
+        return null;
+      } catch (lstatError) {
+        if (!isMissing(lstatError)) return null;
+      }
       rest.unshift(path.posix.basename(head));
     }
   }
 }
 
-/** `refusedProjectFolder` for the folder as written and as the disk resolves it, against the home as written and resolved, as the plugin judges it. */
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/**
+ * `refusedProjectFolder` for the folder as written and as the disk resolves it, against the home as
+ * written and resolved, as the plugin judges it. A folder (or home) that cannot be resolved is
+ * refused, and so is one the disk no longer resolves to the judged folder when asked again.
+ */
 export async function refusedProjectFolderOnDisk(folder: string, home: string, companyId: string, projectId: string): Promise<boolean> {
   if (refusedProjectFolder(folder, home, companyId, projectId)) return true;
-  const folders = [folder, await resolvedAsFarAsExists(withoutTrailingSlash(folder))];
-  const homes = [home, await resolvedAsFarAsExists(path.posix.resolve(home))];
-  return folders.some((candidate) => homes.some((base) => refusedProjectFolder(candidate, base, companyId, projectId)));
+  const root = await resolvedAsFarAsExists(withoutTrailingSlash(folder));
+  const realHome = await resolvedAsFarAsExists(path.posix.resolve(home));
+  if (root === null || realHome === null) return true;
+  if ([folder, root].some((candidate) => [home, realHome].some((base) => refusedProjectFolder(candidate, base, companyId, projectId)))) return true;
+  return (await resolvedAsFarAsExists(root)) !== root;
 }
 
 /** WARN for the project folders the Files tab refuses (`refused`, out of `total` configured). */
@@ -205,7 +226,7 @@ export function projectFoldersCheck(total: number, refused: Array<ProjectFolder 
   if (refused.length === 0) return { name, ok: true, detail: `${total} configured, none on KyoubeAI's own or the system's folders` };
   const named = refused.slice(0, 3).map((folder) => `${folder.company} / ${folder.projectName} (${folder.cwd})`).join(", ");
   const more = refused.length > 3 ? ` and ${refused.length - 3} more` : "";
-  return { name, ok: true, warn: true, detail: `${named}${more}: not a plain absolute path, a system folder, the KyoubeAI home or above it, its kyoube or a hidden folder, or the core's instance folder outside the project's own folders; the Files tab will not open them — give each project a folder of its own` };
+  return { name, ok: true, warn: true, detail: `${named}${more}: not a plain absolute path or one that cannot be resolved, a system folder, the KyoubeAI home or above it, its kyoube or a hidden folder, or the core's instance folder outside the project's own folders; the Files tab will not open them — give each project a folder of its own` };
 }
 
 export async function projectFoldersDoctorCheck(home: string, client: Pick<CoreClient, "listCompanies" | "listProjectFolders">): Promise<Check> {
