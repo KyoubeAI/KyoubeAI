@@ -389,6 +389,19 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     looks an id up however the UUID is spelt (upper case, in braces, hyphens moved or left out), since
     the core passes a ref it cannot resolve on to its handlers and Postgres reads every such spelling
     as the same row; identifiers and project shortnames are looked up as the core resolves them.
+    The same gate stands in front of four company-wide reads that check only company membership and
+    show hidden tasks' content: `GET /companies/:companyId/artifacts` (the agent documents, work
+    products and attachments of every task, with the task's title and project name),
+    `GET /companies/:companyId/tools/action-requests` (tool action requests, pending ones or resolved
+    ones through `?status=`, each with its task id, its preview and its full arguments),
+    `GET /tool-connections/:connectionId/activity` (a connection's latest tool calls with their
+    argument, request and result summaries and each task's title; the connection named by id or by
+    uid) and `GET /cases/:caseId/issue-links` (the whole rows of a pipeline case's linked tasks).
+    There the gate asks the decision for company scope in the company the path names, or in the
+    connection's or the case's company, and answers a person it refuses with the core's own 403 for
+    a company-wide page. It judges only reads there: the core's writes under those paths (making a
+    trust rule from an action request; linking a task to a pipeline case or unlinking it, which the
+    core checks with `issue:mutate` on the task) keep the core's own checks.
 
   Eight entries in all, in `docker/core-patches/patches.mjs`. The decision module is
   `/opt/kyoube/visibility/decide.mjs`, built from `packages/visibility`. What none of them covers is
@@ -406,19 +419,21 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   actions to operators and viewers and finds nothing in search for them. Owners, admins and instance admins keep their
   access, so a broken policy cannot lock out the people who fix it. A closed state is re-read at the
   next two-second check. No index at all means the feature was never turned on, which is open.
-- **A failed check in the route gate reaches owners too.** When the gate's lookup of a task or project,
-  or the decision on it, throws (a database error, say), the gate cannot tell whether the person may
-  see it, so it answers `503` to every person, owners and admins included, for as long as the failure
-  lasts. It does so where need-to-know may be on: for a failed decision, when the task's or project's
-  company is need-to-know or its policy cannot be read; for a failed lookup, which leaves the company
-  unknown, when any company on the instance is need-to-know or the index cannot be read. Where it can
-  tell need-to-know is off (no index, or the company or every company open), the request goes on to
-  the core's route as before. Agents are not gated, so they never get this answer.
+- **A failed check in the route gate reaches owners too.** When the gate's lookup of a task, a
+  project, a tool connection or a pipeline case, or the decision on it, throws (a database error,
+  say), the gate cannot tell whether the person may see it, so it answers `503` to every person,
+  owners and admins included, for as long as the failure lasts; on the four company-wide reads above,
+  only to a read. It does so where need-to-know may be on: for a failed decision, when the company it
+  was about is need-to-know or its policy cannot be read; for a failed lookup, which leaves the
+  company unknown, when any company on the instance is need-to-know or the index cannot be read.
+  Where it can tell need-to-know is off (no index, or the company or every company open), the
+  request goes on to the core's route as before. Agents are not gated, so they never get this answer.
 - **A module that does not load reaches owners too.** The image checks at build that the module loads,
   so this needs a broken image. Until the image is fixed, every live-events socket carries stripped
-  events, owners' and admins' included, and every task and project route the gate covers answers 404
-  to every person, owners and admins included (agents are not gated). `kyoube doctor` shows it, with
-  the module, the eight patches (by marker count: one in `authorization.js`, one in
+  events, owners' and admins' included, every task and project route the gate covers answers 404 to
+  every person, owners and admins included, and every request under the four company-wide reads'
+  paths, writes included, answers 403 to every person (agents are not gated). `kyoube doctor` shows
+  it, with the module, the eight patches (by marker count: one in `authorization.js`, one in
   `live-events-ws.js`, five in `routes/issues.js`, one in `app.js`), the policy files, and the home
   directory.
 - **Shadow mode must stay off.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
@@ -437,17 +452,19 @@ What is not covered:
 - **Residual: a few write routes addressed by an attachment or work-product id check only company
   membership.** `DELETE /attachments/:id` and `PATCH`/`DELETE /work-products/:id` are not addressed by
   a task, so the gate does not see them. Those ids are UUIDs that only the hidden task's own pages
-  show. Reading an attachment's content goes through the decision.
+  show. Reading an attachment's content goes through the decision. The same holds for a tool action
+  request: `POST /tool-gateway/action-requests/:id/approve` and `/decline`, and
+  `POST /companies/:companyId/tools/action-requests/:id/trust-rule`, check only that the person is a
+  member who is not a viewer, so an operator who has the id of a hidden task's request can allow,
+  decline or make a trust rule from it, and the approve and decline answers carry the request with
+  its arguments. Those ids are UUIDs shown only in the list of action requests, which is refused to a
+  restricted person, and on the hidden task's own thread.
 - **Residual: an email sent from a hidden task can be read by its publication id.**
   `GET /companies/:companyId/email/deliveries/:publicationId` is addressed by the publication, not
   the task, so the gate does not see it, and the core's own read check there only runs for agents; a
   person is checked for company membership alone. A restricted person who learns a publication id
   (a UUID shown on the hidden task's email thread) can read that one delivery record. Resolving a
   delivery needs an owner or admin, so it has no such gap.
-- **Residual: a pipeline case lists its linked tasks whole.** `GET /cases/:caseId/issue-links` checks
-  only that the person is in the case's company, and returns every task linked to the case with its
-  full row (title, description, status and the rest), hidden ones included; it is addressed by a case,
-  not a task, so the route gate does not see it. Pipelines are gone from core 2026.1117.0.
 - **Residual: a visible task names hidden work.** A task the person can see still shows the titles of
   its hidden ancestors, the name of its project when that project is hidden, and its blocked-by and
   blocks relations. Search keeps an artifact of a visible task with its `issueTitle` and `projectName`.
@@ -475,9 +492,15 @@ What is not covered:
   person rather than being hidden. The agent-action audit (`audit:view_agent_actions`) and the tool
   audit (`tools:view_audit`) are refused to them too (the core answers 403), though operators hold
   both by default: one lists agent actions with the task's title and a comment excerpt, the other
-  every tool call's argument and result summaries. Decision queues are not refused: the core lists
-  and counts a queue's items only where the person may read the item's source, so a restricted person
-  sees those of tasks they may see and agents' error alerts.
+  every tool call's argument and result summaries. So are four reads any member, viewers included,
+  could make before (the route gate answers 403): the Artifacts page, which lists every task's agent
+  documents, work products and attachments with the task's title; the tool action requests, each
+  with its task and its full arguments; a tool connection's activity, with each tool call's summaries
+  and its task's title; and a pipeline case's linked tasks, whole. The Apps review queue ("Ask
+  first") reads those action requests, so a restricted person cannot allow or decline a tool action
+  there, including one for their own task. Decision queues are not refused: the core lists and counts
+  a queue's items only where the person may read the item's source, so a restricted person sees those
+  of tasks they may see and agents' error alerts.
 - **Residual: agents are visible.** A restricted person sees every agent by name, role and status.
 - **Residual: a person can reach hidden work through an agent with shell access.** An agent's shell
   reaches every project folder and the database, so a restricted person who can give such an agent a
@@ -497,15 +520,6 @@ What is not covered:
   a core-private task or project the person may not read; it knows nothing of need-to-know. The
   routes that list or show execution workspaces refuse a restricted person, but such an id can still
   reach them: a live event about a workspace carries it.
-- **Residual: what agents did with tools for a hidden task can be read through two tool routes.** Any
-  company member, viewers included, can read there what agents did with tools for tasks hidden from
-  them. `GET /tool-connections/:connectionId/activity` returns a connection's latest tool calls with
-  their argument, request and result summaries and the title of the task each was made for.
-  `GET /companies/:companyId/tools/action-requests` returns tool action requests, pending ones by
-  default and resolved ones (approved, rejected, executed, failed and the rest) through `?status=`,
-  each with its task id, its preview and its full arguments: `signedArguments` carries them as clear
-  JSON, signed but not encrypted. Both routes check company membership only and ask neither audit
-  permission. This is a known gap; the next release's route audit is to close it.
 - **Residual: writes into hidden places through a `suggest_tasks` card or `PATCH /issues/:id`.** With
   the route gate, a card on a hidden task cannot be reached. A card the person authors on their own task
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write

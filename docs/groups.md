@@ -163,8 +163,14 @@ as `PAP-17`, answers "not found", the same answer as for one that does not exist
 restricted person gets the core's error state instead: Activity, Approvals, Costs, Execution
 workspaces, Timeline, status cards and run telemetry. The agent-action audit and the tool audit are
 refused too, though operators hold both: they show hidden tasks' titles, comment excerpts and
-tool-call summaries. Approvals are the same: a restricted person sees none and cannot decide one,
-including one on their own task. Anyone who needs these should be in a group that sees everything.
+tool-call summaries. So are four lists that any member, viewers included, could read before: the
+Artifacts page (every task's agent documents, work products and attachments, with the task's title),
+the tool action requests (each with its task and its full arguments), a tool connection's activity
+(each tool call's summaries and its task's title) and a pipeline case's linked tasks. The Apps review
+queue ("Ask first") is built on those action requests, so a restricted person cannot allow or decline
+a tool action there, including one for their own task. Approvals are the same: a restricted person
+sees none and cannot decide one, including one on their own task. Anyone who needs these should be in
+a group that sees everything.
 Decision queues do not refuse: they show only the items whose task the person may see, and agents'
 error alerts.
 
@@ -195,11 +201,12 @@ decision module in the image does not load, operators and viewers are refused th
 writes: projects, tasks, comments and the two audits. Owners, admins and instance admins keep their
 access. A refused state is read again at the next two-second check, so it heals as soon as the file is
 back. A decision module that does not load (a broken image; the build checks it) is one of two cases
-that reach owners too: until the image is fixed, live updates are stripped for everyone, and every
-page or action on one task or project answers "not found" to every person. `kyoube doctor` shows it.
-The other is a database error while checking one task or project whose company is need-to-know (or,
-when the error leaves its company unknown, on an instance where any company is): that page or action
-is refused to everyone, owners included, with "try again in a moment", until the check succeeds again.
+that reach owners too: until the image is fixed, live updates are stripped for everyone, every page
+or action on one task or project answers "not found" to every person, and the four lists under "What
+refuses" are refused to every person. `kyoube doctor` shows it. The other is a database error while
+checking one task or project, or one of those four lists, whose company is need-to-know (or, when the
+error leaves its company unknown, on an instance where any company is): that page or action is
+refused to everyone, owners included, with "try again in a moment", until the check succeeds again.
 
 **Never set the shadow variables.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
 `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW` make the core only log an agent run that reaches past what
@@ -225,7 +232,10 @@ know about:
   attachment or work-product id (deleting an attachment, changing or deleting a work product) check
   only that the person is in the company. Those ids appear only on the hidden task's own pages. The
   same goes for reading one email delivery by its publication id: the core checks only agents there,
-  so a person who learns the id can read the record of that one email.
+  so a person who learns the id can read the record of that one email. And for a tool action request
+  addressed by its id: an operator who has the id of a hidden task's request can allow or decline it,
+  and see it with its arguments, or make a trust rule from it. Those ids appear only in the list of
+  action requests, which a restricted person is refused, and on the hidden task's own thread.
 - Task identifiers are sequential (`PREFIX-17`), and hidden task ids reach a restricted person in live
   updates and in a visible task's parent and ancestor links. They cannot be used to open anything: the
   task and project routes answer "not found".
@@ -242,10 +252,6 @@ know about:
   `suggest_tasks` card they wrote on their own task that names it, and can move a task they see there.
   They cannot read it afterwards.
 - Approvals, and the pages listed under "What refuses", are not cut down; they refuse.
-- Anyone in the company, viewers included, can read what agents did with tools for a hidden task: a
-  tool connection's activity shows each call's summaries and its task's title, and the list of tool
-  action requests (pending ones, or resolved ones on request) shows each request's task and its full
-  arguments. This is a known gap; the next release is to close it.
 - Disabling the `kyoube.apps` plugin leaves the last written policy in force. To lift need-to-know
   without it, delete `/kyoubeai/kyoube/visibility/index.json`, then restart or wait two seconds.
 
@@ -331,9 +337,10 @@ live-events socket and in its company search. Three, `visibility-create-check`,
 plan routes ask the same decision when a person creates a task without naming an assignee, which the
 core otherwise does not check. One, `visibility-route-gate`, puts the decision in front of every route
 addressed by a task or project id or task identifier, many of which check only that the person is in
-the company. The core's own private tasks hide a single task or project from everyone not named on
-it, but the core has no rule that hides by group, so without these patches everyone in a company sees
-all of its open tasks and projects. On core 2026.1023.0 the live-events patch filters what the core's
+the company, and in front of four company-wide lists that show hidden tasks' content to any member.
+The core's own private tasks hide a single task or project from everyone not named on it, but the
+core has no rule that hides by group, so without these patches everyone in a company sees all of its
+open tasks and projects. On core 2026.1023.0 the live-events patch filters what the core's
 own privacy check already lets through, and the search filter runs after the core's own private-task
 filter. The build fails if a core release moves the code one
 of them anchors on.
