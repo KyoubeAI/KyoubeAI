@@ -5,7 +5,7 @@ import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { FilesError } from "./errors.js";
 import { isFsError, mapFsError } from "./fs-errors.js";
-import { baseName, isWithin, joinRelative, looksLikeText, normalizeRelativePath, parentOf, validateEntryName } from "./paths.js";
+import { assertNotSaveCopyName, baseName, isSaveCopyName, isWithin, joinRelative, looksLikeText, normalizeRelativePath, parentOf, SAVE_TEMP_PREFIX, validateEntryName } from "./paths.js";
 
 export type EntryKind = "file" | "dir" | "symlink" | "other";
 
@@ -105,12 +105,35 @@ async function guarded<T>(rel: string, work: () => Promise<T>): Promise<T> {
 /** The mode a new file is created with, before the umask: what `fs.writeFile` uses. */
 const NEW_FILE_MODE = 0o666;
 
+export { SAVE_TEMP_PREFIX } from "./paths.js";
+
+/** How old a save's copy must be before a later save in its folder takes it for a crash's leftover. */
+const STALE_SAVE_COPY_MS = 60 * 60 * 1000;
+
 /**
- * The start of the name of the file a save writes next to its target before renaming it into
- * place. The plugin has no hidden-name rule, so a leftover from a crash shows in the Files tab as a
- * dot-file with this prefix and a random suffix, and can be deleted there.
+ * Removes the save copies in `dir` left over an hour ago (a crash between writing the copy and
+ * renaming it). Best effort: every error is ignored. Only regular files with the copy prefix are
+ * removed; `unlink` never follows a link, and a link or folder with that name is left alone.
  */
-export const SAVE_TEMP_PREFIX = ".kyoube-save-";
+async function sweepStaleSaveCopies(dir: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch {
+    return;
+  }
+  const cutoff = Date.now() - STALE_SAVE_COPY_MS;
+  for (const name of names) {
+    if (!isSaveCopyName(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      const stat = await fs.lstat(file);
+      if (stat.isFile() && stat.mtimeMs < cutoff) await fs.unlink(file);
+    } catch {
+      // gone already, or not ours to remove
+    }
+  }
+}
 
 /** Refuses anything but a regular file, with the words the service has always used. */
 function assertRegularFile(stat: Stats, rel: string): void {
@@ -195,7 +218,7 @@ export class WorkspaceFiles {
     });
   }
 
-  /** The sorted entries of one folder: folders first, then names case-insensitively. */
+  /** The sorted entries of one folder: folders first, then names case-insensitively. A save's copy (`SAVE_TEMP_PREFIX`) is never listed. */
   private async readFolder(abs: string, rel: string): Promise<FileEntry[]> {
     let dirents;
     try {
@@ -207,6 +230,7 @@ export class WorkspaceFiles {
     }
     const entries: FileEntry[] = [];
     for (const dirent of dirents) {
+      if (isSaveCopyName(dirent.name)) continue;
       const entryPath = joinRelative(rel, dirent.name);
       let stat;
       try {
@@ -372,6 +396,7 @@ export class WorkspaceFiles {
       if (bytes.byteLength > this.opts.maxWriteBytes) {
         throw new FilesError("limit", `content is ${bytes.byteLength} bytes; the limit is ${this.opts.maxWriteBytes}`);
       }
+      assertNotSaveCopyName(baseName(rel));
       const abs = await this.resolveForWrite(rel);
       const existing = await lstatOrNull(abs);
       let written: Stats;
@@ -419,10 +444,13 @@ export class WorkspaceFiles {
    * looked at again: a change since `baseMtimeMs` is refused as `conflict`, and a target that has
    * become a link or a folder is refused as at the first check. The temporary file is removed on
    * every failure. What stays racy by nature is the moment between that last look and the rename.
+   * The copy is named `SAVE_TEMP_PREFIX` + random hex, which listings skip; before writing it, the
+   * save removes copies in the same folder left over an hour ago by a crash.
    */
   private async replaceFile(abs: string, rel: string, bytes: Buffer, existing: Stats, options: WriteOptions): Promise<Stats> {
     // A file the server may not write stays unwritten, as it did when a save wrote in place.
     await fs.access(abs, fsConstants.W_OK);
+    await sweepStaleSaveCopies(path.dirname(abs));
     const temp = path.join(path.dirname(abs), `${SAVE_TEMP_PREFIX}${randomBytes(8).toString("hex")}`);
     const handle = await fs.open(temp, "wx", NEW_FILE_MODE);
     try {
@@ -444,6 +472,7 @@ export class WorkspaceFiles {
     const rel = normalizeRelativePath(relative);
     return guarded(rel, async () => {
       if (rel === "") throw new FilesError("invalid", "the project folder already exists");
+      assertNotSaveCopyName(baseName(rel));
       if (options.checkNewName) validateEntryName(baseName(rel));
       const abs = await this.resolveForWrite(rel);
       if (await lstatOrNull(abs)) throw new FilesError("exists", `${rel} already exists`);

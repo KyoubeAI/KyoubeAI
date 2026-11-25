@@ -323,7 +323,9 @@ exclusively (`wx`), so of two creates of one name exactly one succeeds and the o
 A save of an existing file writes a complete copy next to it (a `.kyoube-save-<random>` file, created
 `wx`, given the old file's permission bits) and renames it over the file after checking the mtime once
 more, so a reader never sees half a file and a change that lands during the save is refused as
-`conflict`; only the instant between that last check and the rename stays open. A save therefore
+`conflict`; only the instant between that last check and the rename stays open. Listings never show a
+`.kyoube-save-` name and no one may give a file or folder one, and a save first removes copies in its
+folder that a crash left more than an hour ago. A save therefore
 **replaces the file's inode**: a hard link to the file, or a process holding it open, keeps the old
 content, and the new file belongs to the server's user. A move claims the target name first (an empty
 file or folder, created exclusively) and renames over the claim, so it never overwrites a name taken in

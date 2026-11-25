@@ -29,9 +29,26 @@ export function normalizeRelativePath(value: unknown): string {
 /** The longest name, in UTF-8 bytes, that the file systems a project folder lives on (ext4, overlayfs, xfs) accept. */
 export const MAX_NAME_BYTES = 255;
 
-/** A single new file or folder name: one segment, no separators, not `.`/`..`, at most `MAX_NAME_BYTES` bytes. */
+/**
+ * The start of the name of the copy a save writes next to its target before renaming it into place
+ * (`WorkspaceFiles.replaceFile`). Listings never show such a name and no one may give one to a file
+ * or folder (`assertNotSaveCopyName`), so hiding them hides no one's file.
+ */
+export const SAVE_TEMP_PREFIX = ".kyoube-save-";
+
+export function isSaveCopyName(name: string): boolean {
+  return name.startsWith(SAVE_TEMP_PREFIX);
+}
+
+/** Refuses a name kept for save copies. */
+export function assertNotSaveCopyName(name: string): void {
+  if (isSaveCopyName(name)) throw new FilesError("invalid", `names starting with ${SAVE_TEMP_PREFIX} are kept for saves in progress`);
+}
+
+/** A single new file or folder name: one segment, no separators, not `.`/`..`, at most `MAX_NAME_BYTES` bytes, not a save copy's. */
 export function validateEntryName(value: unknown): string {
   if (typeof value !== "string" || value.length === 0) throw new FilesError("invalid", "name is required");
+  assertNotSaveCopyName(value);
   // Counted in bytes, as the file system counts: 100 CJK characters are 300 bytes.
   const bytes = new TextEncoder().encode(value).byteLength;
   if (bytes > MAX_NAME_BYTES) throw new FilesError("invalid", `name must be at most ${MAX_NAME_BYTES} bytes; this one is ${bytes}`);

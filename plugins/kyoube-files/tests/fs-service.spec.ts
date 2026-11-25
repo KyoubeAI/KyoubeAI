@@ -408,6 +408,66 @@ describe("WorkspaceFiles writes racing other writers", () => {
   });
 });
 
+describe("WorkspaceFiles save copies", () => {
+  const hour = 60 * 60 * 1000;
+  const age = async (file: string, ms: number) => {
+    const when = new Date(Date.now() - ms);
+    await utimes(file, when, when);
+  };
+
+  it("never lists a save's copy, in progress or left behind", async () => {
+    await writeFile(path.join(root, "notes.txt"), "n");
+    await writeFile(path.join(root, ".kyoube-save-x"), "half");
+    await mkdir(path.join(root, ".kyoube-save-dir"));
+    await writeFile(path.join(root, ".kyoube-saved"), "a person's dot-file");
+    expect((await files.list("")).entries.map((entry) => entry.name)).toEqual([".kyoube-saved", "notes.txt"]);
+    expect((await files.list("", { depth: 2 })).entries.map((entry) => entry.name)).toEqual([".kyoube-saved", "notes.txt"]);
+  });
+
+  it("refuses a name kept for save copies, so the listing hides no one's file", async () => {
+    await writeFile(path.join(root, "draft.txt"), "draft");
+    const attempts: Array<() => Promise<unknown>> = [
+      () => files.write(".kyoube-save-mine", "x"),
+      () => files.write(".kyoube-save-mine", "x", { checkNewName: true }),
+      () => files.write("sub/.kyoube-save-mine", "x"),
+      () => files.mkdir(".kyoube-save-mine"),
+      () => files.mkdir(".kyoube-save-mine", { checkNewName: true }),
+      () => files.rename("draft.txt", ".kyoube-save-mine"),
+    ];
+    for (const attempt of attempts) {
+      const failure = await codeOf(attempt());
+      expect(failure.code).toBe("invalid");
+      expect(failure.message).toContain(".kyoube-save-");
+    }
+    expect(readdirSync(root)).toEqual(["draft.txt"]);
+  });
+
+  it("removes its own copies left over an hour ago before a save, and nothing else", async () => {
+    await writeFile(path.join(root, "notes.txt"), "v1");
+    const stale = path.join(root, ".kyoube-save-0123456789abcdef");
+    const fresh = path.join(root, ".kyoube-save-fedcba9876543210");
+    const staleLink = path.join(root, ".kyoube-save-link");
+    const staleDir = path.join(root, ".kyoube-save-folder");
+    const otherDotFile = path.join(root, ".kyoube-other");
+    await writeFile(stale, "crashed");
+    await writeFile(fresh, "another save, now");
+    await writeFile(otherDotFile, "mine");
+    await symlink(path.join(outside, "secret.txt"), staleLink);
+    await mkdir(staleDir);
+    await writeFile(path.join(staleDir, "inside"), "kept");
+    for (const entry of [stale, otherDotFile, staleDir]) await age(entry, 2 * hour);
+    await fsp.lutimes(staleLink, new Date(Date.now() - 2 * hour), new Date(Date.now() - 2 * hour));
+    await age(fresh, 10 * 60 * 1000);
+
+    await files.write("notes.txt", "v2");
+
+    expect(readdirSync(root).sort()).toEqual([".kyoube-other", ".kyoube-save-fedcba9876543210", ".kyoube-save-folder", ".kyoube-save-link", "notes.txt"]);
+    expect(await readFile(path.join(root, "notes.txt"), "utf8")).toBe("v2");
+    expect(await readFile(path.join(staleDir, "inside"), "utf8")).toBe("kept");
+    expect(await readFile(path.join(outside, "secret.txt"), "utf8")).toBe("top secret");
+  });
+});
+
 describe("WorkspaceFiles errors from the file system", () => {
   // Permission bits do not stop root, so these cases only mean something for another user.
   const asRoot = process.getuid?.() === 0;

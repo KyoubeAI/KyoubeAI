@@ -63,3 +63,13 @@ describe("validateEntryName length", () => {
     expect(() => validateEntryName("漢".repeat(100))).toThrow("invalid");
   });
 });
+
+describe("validateEntryName and save copies", () => {
+  it("refuses a name starting like a save's copy, and only that", () => {
+    expect(() => validateEntryName(".kyoube-save-mine")).toThrow("invalid: names starting with .kyoube-save- are kept for saves in progress");
+    expect(() => validateEntryName(".kyoube-save-")).toThrow("invalid");
+    expect(validateEntryName(".kyoube-save")).toBe(".kyoube-save");
+    expect(validateEntryName(".kyoube-saved")).toBe(".kyoube-saved");
+    expect(validateEntryName("x.kyoube-save-1")).toBe("x.kyoube-save-1");
+  });
+});
