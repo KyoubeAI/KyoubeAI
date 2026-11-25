@@ -76,6 +76,9 @@ the end state is the plugin `ready` at the new version.
 
 `kyoube doctor` is the check that matters. Its `plugins` line lists every `kyoube.*` plugin as
 `key@version=status`; every one of them should read `=ready`, at the versions the new image ships.
+The watcher upgrades them only once the core answers, so just after a start (when `./update.sh`
+runs doctor) the line can warn that the plugin watcher is still at work: run `kyoube doctor` again
+a minute later. With no watcher running, a plugin behind the image or not installed fails the line.
 A plugin stuck in another status has its own log under **Settings → Plugins → *plugin* → Logs**.
 
 If a plugin is deliberately disabled by an operator, `ensure-plugins` leaves it alone and says so —

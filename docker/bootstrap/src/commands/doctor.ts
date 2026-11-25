@@ -659,8 +659,11 @@ export async function assistantConnectionsCheck(input: {
  * version it ships. The rows alone cannot say that a bundle was never installed or is a version
  * behind, so the bundles on disk are held against them with the planner `ensure-plugins` uses.
  * With no bundles on disk (a development shell) only the rows are judged.
+ * Plugins behind the image or not installed while the plugin watcher (`ensure-plugins --watch`,
+ * `watcherAlive`) is still at work give a WARN, not a FAIL: after an update the watcher upgrades
+ * them only once the core answers its health check, which is when `update.sh` runs doctor.
  */
-export function pluginsCheck(installed: InstalledPlugin[], bundles: LocalPluginBundle[]): Check {
+export function pluginsCheck(installed: InstalledPlugin[], bundles: LocalPluginBundle[], watcherAlive = false): Check {
   const ours = installed.filter((plugin) => plugin.pluginKey.startsWith("kyoube."));
   const list = ours.map((plugin) => `${plugin.pluginKey}@${plugin.version}=${plugin.status}`).join(", ") || "none installed";
   const plans = planPluginInstalls(bundles, installed);
@@ -673,8 +676,20 @@ export function pluginsCheck(installed: InstalledPlugin[], bundles: LocalPluginB
   if (missing.length > 0) problems.push(`not installed: ${missing.join(", ")}`);
   if (behind.length > 0) problems.push(`behind the image: ${behind.join("; ")}`);
   if (problems.length === 0 && (ours.length === 0 || notReady)) return { name: "plugins", ok: false, detail: list };
+  if (problems.length > 0 && watcherAlive) {
+    return { name: "plugins", ok: true, warn: true, detail: `${list} — ${problems.join("; ")}: the plugin watcher is still at work; run \`kyoube doctor\` again in a minute` };
+  }
   if (problems.length > 0) return { name: "plugins", ok: false, detail: `${list} — ${problems.join("; ")} (kyoube ensure-plugins)` };
   return { name: "plugins", ok: true, detail: list };
+}
+
+/** Whether the plugin watcher, `kyoube ensure-plugins --watch`, is running; false when the process list cannot be read. */
+export async function pluginWatcherAlive(readCmdlines: () => Promise<string[][]> = procCmdlines): Promise<boolean> {
+  try {
+    return (await readCmdlines()).some((argv) => argv.includes("ensure-plugins") && argv.includes("--watch"));
+  } catch {
+    return false;
+  }
 }
 
 /** Every readable process's command line as `/proc` lists it; `root` is a seam for tests. Unreadable or vanished entries are left out. */
@@ -765,7 +780,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
     try {
       const authed = createCoreClient({ apiBase: config.paperclipApiUrl, apiKey });
       const plugins = await authed.listPlugins();
-      checks.push(pluginsCheck(plugins, await scanPluginRoot(config.pluginRoot)));
+      checks.push(pluginsCheck(plugins, await scanPluginRoot(config.pluginRoot), await pluginWatcherAlive()));
     } catch (error) {
       checks.push({ name: "plugins", ok: false, detail: error instanceof Error ? error.message : String(error) });
     }
