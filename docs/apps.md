@@ -62,7 +62,7 @@ kyoube.tasks.start(template, { rowId?, inputs? })          // → task; also get
 ```
 `where` grammar: `{ field, op, value }` with `eq neq gt gte lt lte in contains starts_with is_null is_not_null`,
 combined with `{ and: [...] }`, `{ or: [...] }`, `{ not: {...} }`. Errors are thrown as `kyoube.Error` with
-`code` (`forbidden`, `invalid`, `not_found`, `conflict`, `limit`, `disabled`, `budget_exceeded`, `too_large`, `provider_rejected`, `provider_unavailable`, `timeout`, `declined`; connection calls use `forbidden`, `invalid`, `disabled`, `too_large`, `timeout`, `provider_unavailable` and `limit`; task calls use `forbidden`, `invalid`, `not_found`, `disabled`, `limit` and `conflict`; downloads use `invalid`, `too_large`, `limit`, `declined` and `disabled`). Every row has `id`, `created_at`, `updated_at`.
+`code` (`forbidden`, `invalid`, `not_found`, `conflict`, `limit`, `disabled`, `budget_exceeded`, `too_large`, `provider_rejected`, `provider_unavailable`, `timeout`, `declined`; connection calls use `forbidden`, `invalid`, `disabled`, `too_large`, `timeout`, `provider_unavailable` and `limit`; task calls use `forbidden`, `invalid`, `not_found`, `disabled`, `limit` and `conflict`, and `tasks.get` and `tasks.list` also `provider_unavailable` when need-to-know could not be checked just then (retry; `watch` waits it out); downloads use `invalid`, `too_large`, `limit`, `declined` and `disabled`). Every row has `id`, `created_at`, `updated_at`.
 
 `viewer.name` is always `""` in v1 — the host gives the worker ids, not display names — so greet the
 viewer with `viewer.id` or with nothing at all, and never print `viewer.name` expecting a person's name.

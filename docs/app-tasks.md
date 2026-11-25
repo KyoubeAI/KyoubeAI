@@ -127,7 +127,8 @@ Anyone who can open the app can read its tasks with `get` and `list`. In a need-
 ([groups.md](groups.md#visibility)) a restricted person reads only the tasks need-to-know lets them
 read, which for an app's task usually means the ones they started or were given. Any other task, like
 an id from another app or company, is `not_found`, for `cancel` too. If the company's visibility
-policy or the person's role cannot be read just then, the answer is `provider_unavailable`: try again.
+policy or the person's role cannot be read just then, `get` and `list` answer `provider_unavailable`
+(try again; `watch` waits it out), and `cancel` answers `not_found` for a task someone else started.
 
 ## Status and result
 
