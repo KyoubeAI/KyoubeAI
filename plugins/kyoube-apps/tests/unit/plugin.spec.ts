@@ -350,6 +350,56 @@ describe("kyoube.apps plugin wiring", () => {
     expect((await managed.get("kyoube-data", COMPANY)).status).toBe("resolved");
   });
 
+  it("installs a new company's skills one caller at a time, so callers that arrive together do not collide", async () => {
+    // A new company is touched by several callers at once: the company.created event, the
+    // sidebar's data.access reads, `kyoube ensure-plugins` through the route. Core 2026.1117.0
+    // imports a missing skill in its own transaction and refuses the second import of the same key
+    // ("A company skill with slug … already exists", logged by the host as an error). Modelled here:
+    // a reconcile that found the skill missing is refused if another one created it meanwhile.
+    const harness = createScopedHarness({ manifest });
+    harness.seed({ accessMembers: [{ id: "m1", companyId: COMPANY, principalType: "user", principalId: "admin-1", status: "active", membershipRole: "admin", grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }] });
+    const managed = harness.ctx.skills.managed;
+    const complaints: string[] = [];
+    const refused: string[] = [];
+    const dataHandlers = new Map<string, (params: Record<string, unknown>) => Promise<unknown>>();
+    const ctx = {
+      ...harness.ctx,
+      logger: { ...harness.ctx.logger, warn: (message: string) => void complaints.push(message), error: (message: string) => void complaints.push(message) },
+      data: { register: (key: string, handler: (params: Record<string, unknown>) => Promise<unknown>) => void dataHandlers.set(key, handler) },
+      skills: {
+        managed: {
+          ...managed,
+          reconcile: async (key: string, companyId: string) => {
+            const missing = (await managed.get(key, companyId)).status === "missing";
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            if (missing && (await managed.get(key, companyId)).status === "resolved") {
+              refused.push(key);
+              throw new Error(`A company skill with slug "plugin-apps-${key}" already exists.`);
+            }
+            return managed.reconcile(key, companyId);
+          },
+        },
+      },
+    };
+    const plugin = createAppsPlugin({ loadKyoubeConfig: async () => KYOUBE_CONFIG, migrationsDir: "/nowhere", visibilityDir: VISIBILITY_DIR, createPool: () => ({ query: async () => ({ rows: [] }), end: async () => {} }) as never, migrate: async () => [], createService: () => createStubService().service });
+    await harness.host.outside(() => plugin.definition.setup(ctx as never));
+    const read = dataHandlers.get("data.access")!;
+    // Each caller in its own host invocation, which closes when it settles: a caller that waited
+    // for another must still make its calls in its own scope, or the host refuses them.
+    const [, , , route] = await Promise.all([
+      harness.host.invoke(COMPANY, () => harness.emit("company.created", { id: COMPANY, name: "Acme" }, { companyId: COMPANY })),
+      harness.host.invoke(COMPANY, () => read({ companyId: COMPANY, userId: "admin-1" })),
+      harness.host.invoke(COMPANY, () => read({ companyId: COMPANY, userId: "admin-1" })),
+      harness.host.invoke(COMPANY, () => plugin.definition.onApiRequest?.(apiRequest({ routeKey: "skills.install", method: "POST", path: "/skills/install", body: { companyId: COMPANY } }))),
+    ]);
+    expect(refused).toEqual([]);
+    expect(complaints).toEqual([]);
+    expect(route?.status).toBe(200);
+    for (const key of ["kyoube-data", "kyoube-apps", "kyoube-decisions"]) expect((await managed.get(key, COMPANY)).status).toBe("resolved");
+    // Every caller made its own three calls, each admitted in its own invocation.
+    expect(harness.host.calls("skills.managed.reconcile", COMPANY)).toBe(12);
+  });
+
   it("answers a failed skills.install route call with a 5xx and no raw error", async () => {
     const harness = createScopedHarness({ manifest });
     const managed = harness.ctx.skills.managed;

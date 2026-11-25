@@ -556,11 +556,32 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       // run inside a host-issued invocation scoped to the company, which is what
       // the host requires for `skills.managed.reconcile` — the worker's own
       // start-up code has no such scope and cannot do this.
-      const installSkills = async (companyId: string) => ({
+      const reconcileSkills = async (companyId: string) => ({
         data: await ctx.skills.managed.reconcile(DATA_SKILL_KEY, companyId),
         apps: await ctx.skills.managed.reconcile(APPS_SKILL_KEY, companyId),
         decisions: await ctx.skills.managed.reconcile(DECISIONS_SKILL_KEY, companyId),
       });
+      // One caller at a time per company. A new company is reached by several
+      // of the paths above at once (the event, the sidebar's reads, the route);
+      // two reconciles that both find a skill missing both import it, and the
+      // host refuses the second ("A company skill with slug … already exists",
+      // core 2026.1117.0, logged as an error). Each caller waits for the one
+      // before it to settle and then makes its own calls, in its own
+      // invocation, by which time they are no-ops.
+      const installing = new Map<string, Promise<unknown>>();
+      const installSkills = async (companyId: string) => {
+        const before = installing.get(companyId);
+        const mine = (async () => {
+          if (before) await before.catch(() => undefined);
+          return reconcileSkills(companyId);
+        })();
+        installing.set(companyId, mine);
+        try {
+          return await mine;
+        } finally {
+          if (installing.get(companyId) === mine) installing.delete(companyId);
+        }
+      };
       installSkillsForCompany = installSkills;
       const skillsInstalled = new Set<string>();
       const ensureSkillsOnce = async (companyId: string) => {
