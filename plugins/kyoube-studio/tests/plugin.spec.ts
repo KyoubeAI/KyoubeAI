@@ -119,6 +119,16 @@ describe("an agent's permission to change agents", () => {
     expect(await keys(harness, "a1")).toEqual([]);
   });
 
+  it("reads a membership role in any letter case, as the agent rules plugin does", async () => {
+    const { harness } = await setup();
+    const member = (id: string, role: string) => ({ id: `m-${id}`, companyId: COMPANY, principalType: "user", principalId: id, status: "active", membershipRole: role, grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }) as never;
+    harness.seed({ accessMembers: [member("cap-owner", "Owner"), member("cap-admin", "ADMIN"), member("cap-member", "Member")] });
+    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "cap-owner" })).toMatchObject({ access: { canManage: true } });
+    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "cap-admin" })).toMatchObject({ access: { canManage: true } });
+    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "cap-member" })).toMatchObject({ access: { canManage: false } });
+    expect(await harness.performAction("agent.change-access", { agentId: "a1", on: true }, { actor: { type: "user", userId: "cap-admin" }, companyId: COMPANY })).toEqual({ canChangeAgents: true });
+  });
+
   it("refuses anyone but a company owner or admin, and agents", async () => {
     const { harness } = await setup();
     await expect(harness.performAction("agent.change-access", { agentId: "a1", on: true }, asUser("member-1"))).rejects.toThrow(/owners and admins/);

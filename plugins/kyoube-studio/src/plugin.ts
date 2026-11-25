@@ -65,7 +65,7 @@ function isUnscoped(grant: GrantLike): boolean {
 
 function isCompanyAdmin(members: MemberLike[], userId: string | null): boolean {
   const me = members.find((member) => member.principalType === "user" && member.principalId === userId && member.status === "active");
-  return me ? ADMIN_ROLES.has(me.membershipRole ?? "") : false;
+  return me ? ADMIN_ROLES.has((me.membershipRole ?? "").toLowerCase()) : false;
 }
 
 function companyOf(params: Params): string {
