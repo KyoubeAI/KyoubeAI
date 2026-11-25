@@ -18,6 +18,7 @@ import {
   parseAntigravityJsonl,
   parseModelsOutput,
   reconcileAntigravitySkills,
+  refreshModels,
   runChildProcess,
   resolveModelId,
   sessionCodec,
@@ -360,6 +361,53 @@ describe("redactUrlPasswords", () => {
       "https://example.com/a@b",
     ]) {
       expect(redactUrlPasswords(text)).toBe(text);
+    }
+  });
+});
+
+describe("the CLI's other child processes", () => {
+  it("never hand the server's database and auth secrets to agy for a model list or an environment test", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-envsites-"));
+    const fakeBin = path.join(tmp, "fake-agy.sh");
+    await writeFile(
+      fakeBin,
+      [
+        "#!/usr/bin/env bash",
+        "if [[ \"$1\" == models ]]; then f=models; else f=version; fi",
+        "env > \"$(dirname \"$0\")/env-$f.txt\"",
+        "if [[ \"$1\" == models ]]; then echo 'gemini-4-argon-high\tGemini 4 Argon (High)'; else echo '1.4.12'; fi",
+      ].join("\n"),
+    );
+    await chmod(fakeBin, 0o755);
+    const denied = {
+      DATABASE_URL: "postgres://x:y@db/z",
+      KYOUBE_DATABASE_URL: "postgres://x:y@db/z",
+      BETTER_AUTH_SECRET: "s",
+      KYOUBE_BOARD_API_KEY: "k",
+      POSTGRES_PASSWORD: "p",
+    };
+    const saved: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries({ ...denied, KEEP_FOR_SITES: "kept" })) {
+      saved[k] = process.env[k];
+      process.env[k] = v;
+    }
+    try {
+      await refreshModels({ config: { command: fakeBin } });
+      await testEnvironment({
+        companyId: "c1",
+        adapterType: "antigravity_local",
+        config: { command: fakeBin, cwd: tmp, env: { HOME: tmp } },
+      });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    for (const file of ["env-models.txt", "env-version.txt"]) {
+      const keys = (await readFile(path.join(tmp, file), "utf8")).split("\n").map((l) => l.split("=")[0]);
+      for (const key of Object.keys(denied)) expect(keys, `${file} has ${key}`).not.toContain(key);
+      expect(keys).toContain("KEEP_FOR_SITES");
     }
   });
 });

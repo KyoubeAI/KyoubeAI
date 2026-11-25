@@ -3,6 +3,7 @@ import { constants as fsConstants, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ADAPTER_TYPE, AGY_CLI, ANTIGRAVITY_MODELS, DEFAULT_MODEL, INSTALL_HINT, SIGN_IN_HINT } from "./constants.js";
+import { inheritableServerEnv } from "./env.js";
 import { detectModel } from "./models.js";
 import { resolveAntigravityHome } from "./skills.js";
 import type {
@@ -134,7 +135,7 @@ export async function testEnvironment(
     };
   }
 
-  const version = await checkCliVersion(resolvedBin, { ...process.env, PATH: searchPath });
+  const version = await checkCliVersion(resolvedBin, { ...inheritableServerEnv(), PATH: searchPath });
   if (!version) {
     checks.push({
       code: "antigravity_cli_broken",

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AGY_CLI, ANTIGRAVITY_MODELS, DEFAULT_MODEL } from "./constants.js";
+import { inheritableServerEnv } from "./env.js";
 import type { AdapterModel } from "./types.js";
 
 /**
@@ -63,7 +64,7 @@ function buildSearchEnv(): NodeJS.ProcessEnv {
   const userLocalBin = path.join(os.homedir(), ".local", "bin");
   const currentPath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
   return {
-    ...process.env,
+    ...inheritableServerEnv(),
     PATH: `${localBin}:${userLocalBin}:${currentPath}`,
   };
 }

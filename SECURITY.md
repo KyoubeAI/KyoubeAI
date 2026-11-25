@@ -109,13 +109,15 @@ The container's start-up and the server's own Node are the exception: they run t
 absolute path, so a `node` or `chown` installed there cannot stop the container starting. Codex's sandbox
 bypass stays on, because its own sandbox cannot run in a container.
 
-An Antigravity agent's process is not given the server's `DATABASE_URL`, `KYOUBE_DATABASE_URL`,
-`BETTER_AUTH_*`, `KYOUBE_BOARD_API_KEY` or `POSTGRES_*` variables, and its run metadata records only
-the environment the adapter sets itself, not the server's inherited one. In that record (environment
-values, arguments, prompt and context) the password of any `scheme://user:password@host` is masked up
-to the last `@` before a space, quote, `?` or `#`, so a `@` or `/` inside it is covered; a
-`host:port/path@x` shape is masked too (over-masking is preferred to leaking). The agent still runs as the server's user and can read any
-file that user can read.
+No process the Antigravity adapter starts (a run, the model list, the environment test) inherits the
+server's `DATABASE_URL`, `KYOUBE_DATABASE_URL`, `BETTER_AUTH_*`, `KYOUBE_BOARD_API_KEY` or
+`POSTGRES_*` variables, and its run metadata records only the environment the adapter sets itself,
+not the server's inherited one. In that record (environment values, arguments, prompt and context)
+the password of any `scheme://user:password@host` is masked up to the last `@` before a space, quote,
+`?` or `#`, so a `@` or `/` inside it is covered; a `host:port/path@x` shape is masked too
+(over-masking is preferred to leaking). An agent still runs as the same user as the server, so it can
+read the server's environment through `/proc/<pid>/environ`; this keeps those secrets out of what a
+child inherits and out of run records, it does not isolate them.
 
 **Trusted runtime host.** `KYOUBE_TRUSTED_RUNTIME_HOST` defaults to `auto`: the entrypoint
 (`docker/entrypoint.sh`) exports `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` set to the container's hostname,

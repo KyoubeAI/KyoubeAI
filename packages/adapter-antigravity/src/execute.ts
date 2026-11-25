@@ -10,6 +10,7 @@ import {
   INSTALL_HINT,
   SIGN_IN_HINT,
 } from "./constants.js";
+import { isServerOnlyEnvKey } from "./env.js";
 import { detectModel, inferProviderFromModel, resolveModelId } from "./models.js";
 import {
   detectAntigravityAuthRequired,
@@ -28,10 +29,6 @@ import type {
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 const SENSITIVE_ENV_KEY = /(key|token|secret|password|passwd|authorization|cookie)/i;
 const REDACTED_VALUE = "***REDACTED***";
-// The server's own database and auth secrets never reach an agent's process (the agent runs
-// as the server's user, but it is not handed these).
-const SERVER_ONLY_ENV_KEY =
-  /^(DATABASE_URL|KYOUBE_DATABASE_URL|KYOUBE_BOARD_API_KEY|BETTER_AUTH_.*|POSTGRES_.*)$/i;
 // scheme://user:password@host -> the password is replaced; scheme, user (which may be empty,
 // as in redis://:secret@host) and host stay. The password runs up to the LAST `@` in the
 // run of text before whitespace, a quote, `?` or `#`, so a raw `@` or `/` inside it is covered.
@@ -638,7 +635,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ) {
       continue;
     }
-    if (SERVER_ONLY_ENV_KEY.test(k)) continue;
+    if (isServerOnlyEnvKey(k)) continue;
     env[k] = v;
   }
   const inheritedEnv = { ...env };
