@@ -7,20 +7,74 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 ## 1.19.0 - 2026-11-26
 
 KyoubeAI moves to Paperclip core 2026.1117.0. Going back to 1.18 from here means restoring a backup
-from before the update.
+from before the update. It closes two security gaps of earlier releases: who may delete a company,
+and what need-to-know hides.
+
+### Security
+
+- **Deleting a company needs owner-level rights.** Every release before 1.19.0 lets any member of a
+  company who is not a viewer, operators included, delete the whole company for good through the API
+  (`DELETE /api/companies/:companyId`), and the Organizations page offers them **Delete
+  Organization**. Deletion removes its tasks, comments, documents, projects, agents, secrets,
+  memberships, costs and activity log, and only restoring a backup of the whole instance brings it
+  back. A new standing core patch, `company-delete-owner-only`, refuses it with a 403
+  (`company_delete_admin_required`) unless the person holds `users:manage_permissions` in that
+  company (owners by default; an owner can give it to anyone) or is an instance admin who is a member
+  of it. An admin without that grant is refused too. The Organizations page still offers them the
+  button and shows nothing when the deletion is refused. Archiving a company and changing its
+  settings are unchanged. The rule holds for the route only: an admin with the Terminal, or an
+  operator acting through an agent, can still remove a company outside it
+  ([SECURITY.md](SECURITY.md#who-can-delete-a-company)).
+- **Need-to-know reaches the rest of the core.** In 1.13.0 to 1.18.3, a person a need-to-know company
+  restricts (an operator or viewer in no group that sees everything) could read content of tasks
+  hidden from them through core pages and routes that need-to-know did not reach: the Inbox (items of
+  hidden tasks, with their titles); agents' decisions (each one's text, options and target tasks);
+  chat endpoint pages, with their conversations, linked tasks and GitHub reviews; the company export
+  (every task) and the import preview (hidden projects by name); routines, with their tasks'
+  identifiers and titles; approvals, decided or commented on by id; status cards and summaries
+  (agent-written summaries of tasks and projects); an agent's task sessions; skill test runs (their
+  harness tasks' documents and output); environment leases (a run's project folder, repository and a
+  branch named after its task); member profile pages (a member's latest tasks and activity); and, in
+  Apps, the tasks an app started, with the agent's reply. Some of these also let them act on hidden
+  work: change or run a routine, decide an approval, overwrite hidden projects with an import, or
+  publish a hidden task's comment to a chat.
+- **What a restricted person no longer gets.** Refused whole, their own work's included: Routines and
+  every routine (a built-in agent's too); approvals, by id too; status cards; summaries; the company's
+  list of agent decisions, and one decision that comes from or acts on a hidden task; an agent's
+  proposal to archive Inbox items; chat endpoint pages and every change under a chat endpoint; the
+  company export, and an import into their company or its preview; decision training and its
+  export; the company's feedback traces, and a trace of a hidden task; the decision receipts of their
+  own chats; triage, keep, archive and queue actions on a decision aimed at a hidden task; member
+  profile pages, their own too; an agent's runtime state and task sessions, resetting its session,
+  and the assigned agent's rate limits on a task; answering a run's runtime request when the run
+  worked for a hidden task; sending email from a task; browsing and scanning project folders on the
+  Skills page; installing a team from the catalogue and its preview; secret proposals and where a
+  secret is used; accounting; skill test runs; environment leases; and, for an operator, changing the
+  observability export. The core's new Inbox history, Commentary and Grok binding pages are refused
+  too. Filtered per item: the Inbox (its list, counts, badge and pages hold only the items whose tasks
+  they may see) and, in Apps, an app's task list, task read, cancel and watch, and the assistant's app
+  task tools, which answer only about the tasks they may read
+  ([docs/groups.md](docs/groups.md#visibility)).
+- **What to do.** If a company is need-to-know, check who is restricted and whether they relied on any
+  of this; routines and approvals are the ones people notice. Put anyone who needs them in a group
+  that sees everything. The gaps that remain are listed in [SECURITY.md](SECURITY.md#visibility),
+  among them: an app's "25 open tasks" refusal counts other people's open tasks; a member can start a
+  tool-gateway session for an active run whose id they know, and call its tools; any member can read
+  a plugin's own logs (KyoubeAI's plugins write nothing there); and a few answers carry hidden tasks'
+  ids.
 
 ### Upgrading
 
 - **1.19.0 is a rollback floor.** On the first start the core runs 118 database migrations
-  (0334–0451). Once the server is up it copies the files of each skill version into its file storage
-  in the home volume, checks them, and empties them in the database; the core's bundled skills keep
-  theirs there, and so does each skill's current text. No 1.18 image can run on that data.
-  `./update.sh --rollback` still returns to 1.18, because it restores the backup the update took; it
-  stops before changing anything only when that backup was itself written by 1.19.0 or later.
-  1.19's `update.sh` and `restore.sh` name the skill packages when they refuse an older release or a
-  newer backup. After a rollback to 1.18.2 the scripts are 1.18.2's, and its `restore.sh` checks no
-  version: never restore a backup taken on 1.19 there; update to 1.19 again first. Read
-  [docs/upgrading.md](docs/upgrading.md#moving-to-119) before you update.
+  (0334–0451). Once the server is up it copies the files of each skill version that did not come with
+  the core into its file storage in the home volume, checks them, and empties them in the database;
+  the core's bundled skills keep theirs there, and so does each skill's current text. No 1.18 image
+  can run on that data. `./update.sh --rollback` still returns to 1.18, because it restores the backup
+  the update took; it stops before changing anything only when that backup was itself written by
+  1.19.0 or later. 1.19's `update.sh` and `restore.sh` name the skill packages when they refuse an
+  older release or a newer backup. After a rollback to 1.18.2 the scripts are 1.18.2's, and its
+  `restore.sh` checks no version: never restore a backup taken on 1.19 there; update to 1.19 again
+  first. Read [docs/upgrading.md](docs/upgrading.md#moving-to-119) before you update.
 - **The first start takes a few seconds to a few minutes**, depending on how much the instance holds,
   and the healthcheck's 600-second start period stands. An update from 1.18.2 still runs 1.18.2's
   script, which waits 300 seconds and backs up with the app running.
@@ -42,7 +96,7 @@ from before the update.
   ([docs/groups.md](docs/groups.md#visibility)). On 1.18 the core let a CEO agent create agents
   whatever its **Can create new agents** switch said; 1.19 honours the switch for a CEO once it is
   turned off on 1.19, and a CEO whose switch was off before shows it as on. Turn it off again for a
-  CEO that should not hire.
+  CEO that should not hire (the agent's page, **Permissions / Trust** → **Capabilities**).
 - **The core's new Google Workspace connector is off (from the core).** It connects Gmail, Drive,
   Docs, Sheets, Slides and Calendar with one Google account, and while **Google Workspace connector
   (KyoubeAI)** under Settings → Experimental is off, the core neither sets up nor runs a connection
@@ -72,10 +126,11 @@ from before the update.
   line; **Command/Ctrl+Enter to Submit** under Settings → Experimental brings back the old keys. Task
   lists hide the tasks agents and automation created, app tasks included, until **Show agent-created
   tasks** is on; the app's link still opens them. The Inbox's **Mine** keeps only the tasks you
-  created, are assigned, commented on or have an open request on. Chat is always on and has its own
-  sidebar link. A subtask no longer takes over its parent's task workspace: where each task gets its
-  own Git worktree, the subtask gets its own instead of its parent's checkout, and where tasks work in
-  the project's folder itself, it works there too.
+  created, are assigned, commented on or have an open request on; in a need-to-know company, the
+  Inbox of a person it restricts holds only items about tasks they may see. Chat is always on and has
+  its own sidebar link. A subtask no longer takes over its parent's task workspace: where each task
+  gets its own Git worktree, the subtask gets its own instead of its parent's checkout, and where
+  tasks work in the project's folder itself, it works there too.
 - **Files added in the New task dialog** are still the task's first message, as in 1.18.2, and now
   also show in the core's Artifacts tab. If the task's creation is cut short and tried again, the
   files the first try uploaded show in the Artifacts tab only.
@@ -91,7 +146,11 @@ from before the update.
 - Core patches: `child-stdin-closed-early` and `setup-token-copy-hint` are gone, since the core carries
   upstream PRs #14057 and #15550. The `onboarding-skip-harness-*` entries are redone for the new
   first-run wizard, and the other `mcp-*` entries for the new core. `new-task-files-message` is now a
-  standing entry: KyoubeAI's own behaviour, not a wait for upstream. The theme's sidebar check now
+  standing entry: KyoubeAI's own behaviour, not a wait for upstream. Three standing entries are new:
+  `visibility-attention-filter` (the Inbox), `visibility-import-check` (company import) and
+  `company-delete-owner-only` (see Security), and the route gate judges many more routes;
+  `kyoube doctor` also checks the need-to-know markers in `routes/attention.js` and
+  `routes/companies.js`. The theme's sidebar check now
   picks the one bundle file whose sidebar sections all match, since the core ships three sidebars,
   and no longer expects a Pipelines link. The rebrand leaves the personal-Muse kit exactly as upstream
   ships it, so a person setting up a personal Muse sees upstream's name in it
@@ -102,6 +161,12 @@ from before the update.
   `PAPERCLIP_CONTROLLER_INSTANCE_LEASE`, each empty by default, which means the core's own default.
 - The smoke checks that every Tailwind class the plugin UIs use has a rule in the core's stylesheet
   (`scripts/plugin-css-check.mjs`).
+- Every route the core serves is listed in `packages/visibility/tests/fixtures/core-routes-<version>.json`
+  (1,177 for core 2026.1117.0, written by `packages/visibility/scripts/extract-core-routes.mjs`), and
+  `core-route-classes-<version>.json` beside it gives each one a need-to-know class with its evidence.
+  The visibility suite (`packages/visibility/tests/core-routes.spec.ts`) fails when the core pin moves
+  until the new core's routes are listed and each has a class, with no finding left open
+  ([docs/upgrading.md](docs/upgrading.md#what-can-break)).
 - The core image's own CLIs moved to Claude Code 2.1.325, Codex 0.169.0, OpenCode 1.19.5, Gemini CLI
   0.68.0 and Kimi Code 2.6.2.
 - Plugin versions: `kyoube.apps` 0.16.2, `kyoube.files` 0.5.2, `kyoube.license` 0.1.1,
@@ -134,6 +199,9 @@ from before the update.
 
 - **Pipelines (from the core).** Pipeline boards, stage settings, case automation and review queues
   are gone; their records stay in the database, and Cases and Routines remain.
+- The route gate's pipeline entries of 1.18.3 (the pipelines attention list, case events, a pipeline
+  case and a pipeline's cases) and their `pipeline` and `pipeline_case` kinds, since core 2026.1117.0
+  serves none of those routes.
 
 ## 1.18.3 - 2026-11-25
 
