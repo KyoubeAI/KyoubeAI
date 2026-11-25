@@ -289,9 +289,10 @@ cases that reach owners too. Until the image is fixed:
 `kyoube doctor` shows it.
 
 The second case is a database error while checking one of these, in a company that is need-to-know:
-one task or project, a run's tasks, a decision's tasks (also when triaging or archiving it), a
-feedback trace's task, one of those lists, or a change to the observability export, a company export
-or an import.
+one task or project, a run's tasks (also when answering its runtime request), a decision's tasks
+(also when triaging or archiving it), a feedback trace's task, the company of an approval, a routine,
+a status card or an agent, one of those lists, or a change to the observability export, a company
+export or an import.
 When the error leaves the company unknown, it is enough that any company on the instance is
 need-to-know. That page or action (for a list or a run's panel, only reading it; for the
 observability export, only changing it) is refused to everyone, owners included, with "try again in

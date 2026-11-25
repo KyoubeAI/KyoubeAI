@@ -561,7 +561,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       `POST /agents/:agentId/runtime-state/reset-session`, `routes/agents.js`): the agent's session
       for each task it has worked on, hidden ones included, and its runtime state, which the core
       allows to anyone who may create agents (operators by default). The gate reads the agent ref as
-        state is outside this actor's authorization boundary"). The rest of an agent's routes is not
+      the core does: an id, or a shortname in the company the `companyId` query names ("Agent runtime
+      state is outside this actor's authorization boundary"). The rest of an agent's routes is not
       gated: agents are visible to every member (below);
     - sending email from a task (`POST /companies/:companyId/email/send`, `routes/email.js`), which
       queues an email from the task the body names, with that task's attachments, out of the
@@ -587,8 +588,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
 
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
     `/decisions/:decisionId`, `/feedback-traces/:traceId`, the decision-queue routes and the features
-    refused whole above, where it judges every method, and only writes on four more. The
-    first is changes to the company's observability export (`PUT` and
+    refused whole above, where it judges every method, and only writes under a run's runtime
+    requests, on the email send and the skills browse and scan above, and on four more. The first is
+    changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
     every agent run's telemetry to a destination of the caller's choosing. The core allows them to
@@ -641,9 +643,10 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read, on a run's runtime requests, the observability export, the company export and the import into the path's company
-  only for a change, and under a chat endpoint, one decision, a decision-queue item, a feedback trace
-  or a feature refused whole for every request.
+  for a read; on a run's runtime requests, the email send, the skills browse and scan, the
+  observability export, the company export and the import into the path's company only for a change;
+  and under a chat endpoint, one decision, a decision-queue item, a feedback trace or a feature
+  refused whole for every request.
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
