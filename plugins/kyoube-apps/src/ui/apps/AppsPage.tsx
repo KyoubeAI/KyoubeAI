@@ -156,7 +156,7 @@ function Runner(props: { companyId: string; userId: string | null; slug: string 
       {error && (error.code === "forbidden" && error.message.includes(NO_ACCESS)
         ? <div role="alert" className="rounded border p-3 text-sm">{NO_ACCESS}</div>
         : <div className="text-sm text-red-600">{error.code === "not_found" ? "This app is not published yet." : error.message}</div>)}
-      {showSource && <SourcePanel companyId={props.companyId} userId={props.userId} slug={props.slug} onChanged={reload} />}
+      {showSource && <SourcePanel companyId={props.companyId} userId={props.userId} slug={props.slug} onChanged={() => { void load(); }} />}
       {state && (
         <AppRunner
           source={state.source}
@@ -232,8 +232,11 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
         editing.current = { ...editing.current, base: saved };
         setBase(saved);
         setNotes("");
+      } else {
+        // A draft is not what the app runs; only a publish or a roll back changes the running app, and
+        // it is refreshed in place (the frame is re-keyed by `appMountKey` only if the version moved).
+        props.onChanged();
       }
-      props.onChanged();
       return reload();
     })
     .catch((err: unknown) => { toast({ title: errorText(err), tone: "error" }); });

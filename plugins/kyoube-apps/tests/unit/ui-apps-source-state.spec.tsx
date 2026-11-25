@@ -106,3 +106,40 @@ describe("unsaved edits in the source panel", () => {
     expect(button("Publish latest")!.disabled).toBe(false);
   });
 });
+
+describe("saving a draft while the app runs", () => {
+  const running = { context: { companyId: "c1", app: { slug: "triage", name: "Triage", version: 2 }, tables: [] }, source: "<p>running</p>" };
+
+  it("keeps the running app: the same frame stays mounted and the app is not asked for again", async () => {
+    host.actions["apps.runtime"] = async () => running;
+    await openSource();
+    const frame = container.querySelector("iframe");
+    expect(frame).not.toBeNull();
+    const asked = sent("apps.runtime").length;
+
+    await typeInto(sourceBox(), "<p>draft</p>");
+    await click(button("Save draft"));
+    await act(async () => { releaseUpdate.shift()!(); });
+    await flush();
+
+    expect(sent("apps.update").length).toBe(1);
+    expect(container.querySelector("iframe")).toBe(frame);
+    expect(sent("apps.runtime").length).toBe(asked);
+  });
+
+  it("refreshes the app after a publish without taking the frame down while it loads", async () => {
+    host.actions["apps.runtime"] = async () => running;
+    host.actions["apps.publish_preview"] = async () => ({ version: 3, changed: true, provider: null, available: true, sets: [] });
+    host.actions["apps.publish"] = async () => ({});
+    await openSource();
+    const frame = container.querySelector("iframe");
+    const asked = sent("apps.runtime").length;
+
+    await click(button("Publish latest"));
+    await flush();
+
+    expect(sent("apps.publish").length).toBe(1);
+    expect(sent("apps.runtime").length).toBe(asked + 1);
+    expect(container.querySelector("iframe")).toBe(frame);
+  });
+});
