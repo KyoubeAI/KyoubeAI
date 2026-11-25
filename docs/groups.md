@@ -45,9 +45,10 @@ never lets them decide who else gets access.
 From KyoubeAI 1.15 (core 2026.1023.0) an operator holds fourteen grants from the core: creating and
 configuring agents (`agents:create`, `agents:configure`), skills, environments, inviting people,
 assigning tasks, pipelines, managing connections and tool profiles, using and administering tools,
-and reading the tool and agent audit. Joining approvals and member permissions stay with owners and
-admins, and an operator cannot invite an admin or an owner. Existing operators get the new grants on
-the first start. KyoubeAI follows the core here.
+and reading the tool and agent audit (a restricted operator in a need-to-know company is refused the
+two audits; see [Visibility](#visibility)). Joining approvals and member permissions stay with owners
+and admins, and an operator cannot invite an admin or an owner. Existing operators get the new grants
+on the first start. KyoubeAI follows the core here.
 
 Groups decide who may give an agent work, not who may change it. An operator can therefore open and
 change any agent's settings and instructions, including an agent in a group they are not in, and can
@@ -157,9 +158,12 @@ found", the same answer as for one that does not exist.
 
 **What refuses.** Some pages and answers are company-wide and cannot be cut down per person, so a
 restricted person gets the core's error state instead: Activity, Approvals, Costs, Execution
-workspaces, Timeline, status cards, decision queues and run telemetry. Approvals are the same: a
-restricted person sees none and cannot decide one, including one on their own task. Anyone who needs
-these should be in a group that sees everything.
+workspaces, Timeline, status cards and run telemetry. The agent-action audit and the tool audit are
+refused too, though operators hold both: they show hidden tasks' titles, comment excerpts and
+tool-call summaries. Approvals are the same: a restricted person sees none and cannot decide one,
+including one on their own task. Anyone who needs these should be in a group that sees everything.
+Decision queues do not refuse: they show only the items whose task the person may see, and agents'
+error alerts.
 
 **Agents.** An agent that works for a restricted person sees what that person sees during that run. A
 task it creates is visible to the person. An agent whose instructions assume company-wide context has
@@ -185,14 +189,14 @@ plugins read the same files.
 
 **Fails closed.** If the policy of a need-to-know company, or the index, cannot be read, or the
 decision module in the image does not load, operators and viewers are refused the covered reads and
-writes: projects, tasks and comments. Owners, admins and instance admins keep their access. A refused
-state is read again at the next two-second check, so it heals as soon as the file is back. A decision
-module that does not load (a broken image; the build checks it) is one of two cases that reach owners
-too: until the image is fixed, live updates are stripped for everyone, and every page or action on one
-task or project answers "not found" to every person. `kyoube doctor` shows it. The other is a database
-error while checking one task or project whose company is need-to-know (or, when the error leaves its
-company unknown, on an instance where any company is): that page or action is refused to everyone,
-owners included, with "try again in a moment", until the check succeeds again.
+writes: projects, tasks, comments and the two audits. Owners, admins and instance admins keep their
+access. A refused state is read again at the next two-second check, so it heals as soon as the file is
+back. A decision module that does not load (a broken image; the build checks it) is one of two cases
+that reach owners too: until the image is fixed, live updates are stripped for everyone, and every
+page or action on one task or project answers "not found" to every person. `kyoube doctor` shows it.
+The other is a database error while checking one task or project whose company is need-to-know (or,
+when the error leaves its company unknown, on an instance where any company is): that page or action
+is refused to everyone, owners included, with "try again in a moment", until the check succeeds again.
 
 **Never set the shadow variables.** `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_MODE=shadow` and
 `PAPERCLIP_RESPONSIBLE_USER_AUTHZ_SHADOW` make the core only log an agent run that reaches past what
@@ -235,6 +239,9 @@ know about:
   `suggest_tasks` card they wrote on their own task that names it, and can move a task they see there.
   They cannot read it afterwards.
 - Approvals, and the pages listed under "What refuses", are not cut down; they refuse.
+- A tool connection's activity and the list of tool action requests show tool calls with their
+  summaries and the task they were made for to anyone in the company, so a restricted person can read
+  there what an agent did with a tool for a hidden task.
 - Disabling the `kyoube.apps` plugin leaves the last written policy in force. To lift need-to-know
   without it, delete `/kyoubeai/kyoube/visibility/index.json`, then restart or wait two seconds.
 

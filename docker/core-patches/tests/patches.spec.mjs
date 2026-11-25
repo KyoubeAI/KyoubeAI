@@ -1628,6 +1628,11 @@ describe("visibility patches", () => {
       for (let i = 0; i < 2; i += 1) expect(await ask("operator")).toMatchObject({ allowed: false, reason: "deny_kyoube_visibility_unavailable" });
       expect(await ask("owner")).toEqual({ reached: "the core's own rules" });
       expect(await ask("operator", "agent:read")).toEqual({ reached: "the core's own rules" });
+      // The two audits are refused like company scope.
+      for (const action of ["company_scope:read", "audit:view_agent_actions", "tools:view_audit"]) {
+        expect(await ask("operator", action), action).toMatchObject({ allowed: false, reason: "deny_kyoube_visibility_unavailable" });
+        expect(await ask("owner", action), action).toEqual({ reached: "the core's own rules" });
+      }
       expect(error).toHaveBeenCalledTimes(1);
       expect(error).toHaveBeenCalledWith("[kyoube] visibility module unavailable", expect.anything());
       // A minute on, it says so again.

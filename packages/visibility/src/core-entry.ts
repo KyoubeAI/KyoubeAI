@@ -196,6 +196,8 @@ function projectOnList(ctx: Restricted, projectId: unknown): boolean {
 async function restrictedDecision(ctx: Restricted, action: string, resource: Record<string, unknown>): Promise<Denial | null> {
   switch (action) {
     case "company_scope:read":
+    case "audit:view_agent_actions":
+    case "tools:view_audit":
       return HIDDEN;
     case "project:read":
       return projectOnList(ctx, resource.projectId) ? null : HIDDEN;

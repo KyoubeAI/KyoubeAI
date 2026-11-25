@@ -88,8 +88,17 @@ export function taskVisible(policy: CompanyPolicy, person: Person, chain: TaskFa
   return false;
 }
 
-/** The authorization actions need-to-know applies to. Every other action passes through. */
-export const COVERED_ACTIONS = ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign"] as const;
+/**
+ * The authorization actions need-to-know applies to. Every other action passes through. The two
+ * audits are company-wide pages that show hidden tasks' content, so a restricted person is refused
+ * them as company scope is: `audit:view_agent_actions` (operators have it by default) alone opens
+ * GET /companies/:id/audit/agent-actions and its CSV (routes/activity.js:111, asked through
+ * access.canUser), which list agent actions with the task's identifier and title and a comment
+ * excerpt; `tools:view_audit` (operators too) opens GET /tool-gateway/audit (routes/tool-gateway.js:685,
+ * assertBoardPermission and so access.canUser), with every tool call's argument and result summaries.
+ * The copy in docker/core-patches/patches.mjs (visibility-board-decide) must match.
+ */
+export const COVERED_ACTIONS = ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign", "audit:view_agent_actions", "tools:view_audit"] as const;
 
 /**
  * The pinned core's other actions (its services/authorization.js), each left to the core's own rules
@@ -157,13 +166,6 @@ export const UNCOVERED_BY_DESIGN = [
  *   person is checked only for it, company membership and the core's own private-task condition;
  *   so an operator who has the execution workspace id of a hidden task can act on that workspace.
  *   Whether to cover it, gate those routes or list a residual is the owner's call.
- * - `audit:view_agent_actions` (resource: the company; operators have it by default) alone opens
- *   GET /companies/:id/audit/agent-actions and its CSV (routes/activity.js), which list every
- *   agent action in the company with the task's identifier and title and a comment excerpt
- *   (services/agent-action-audit.js), with no read condition for the person.
- * - `tools:view_audit` (operators have it by default) opens GET /tool-gateway/audit
- *   (routes/tool-gateway.js), which returns every tool call's argument and result summaries,
- *   whatever task the agent was working on.
  * - `pipelines:write` (resource: the company; operators have it by default) writes pipelines,
  *   stages, cases and their documents (routes/pipelines.js). The pipeline and case reads behind it
  *   check company membership only, and GET /cases/:caseId/issue-links returns each linked task's
@@ -176,8 +178,6 @@ export const UNCOVERED_BY_DESIGN = [
  */
 export const UNCLASSIFIED = [
   "runtime:manage",
-  "audit:view_agent_actions",
-  "tools:view_audit",
   "pipelines:write",
   "tools:admin",
   "tools:manage_runtime",

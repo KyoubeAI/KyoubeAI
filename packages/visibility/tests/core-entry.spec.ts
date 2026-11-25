@@ -131,6 +131,20 @@ describe("decideBoard", () => {
     const other = { id: "m", parentId: null, projectId: "p2", createdByUserId: "bob", assigneeUserId: null, responsibleUserId: null, conversationUserId: null };
     await everyInstant(other, (decision, now) => expect(decision, `at ${now} ms`).toMatchObject({ reason: "deny_kyoube_visibility" }));
   });
+  it("refuses the agent-action audit and the tool audit to a restricted person, as company scope, and leaves everyone else to the core", async () => {
+    for (const action of ["audit:view_agent_actions", "tools:view_audit"]) {
+      expect(await decide("ann", action, { type: "company", companyId: C }), action).toEqual({ reason: "deny_kyoube_visibility", explanation: expect.any(String) });
+      expect(await decide("ann", action, { type: "company", companyId: C }), action).toEqual(await decide("ann", "company_scope:read", { type: "company", companyId: C }));
+      expect(await decide("boss", action, { type: "company", companyId: C }), action).toBeNull();
+      expect(await decide("own", action, { type: "company", companyId: C }), action).toBeNull();
+    }
+    // A company that is open: nothing changes for anyone.
+    const D = "2222bbbb-2222-4222-8222-22222222bbbb";
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }, { companyId: D, mode: "open" }], "y"), companies: [compileCompanyPolicy({ companyId: C, mode: "need_to_know", groups: [{ seesAll: false, members: ["ann"], projects: ["p1"] }], writtenAt: "y" })!] });
+    for (const action of ["audit:view_agent_actions", "tools:view_audit"]) {
+      expect(await decideBoard({ actor: board("ann"), action, resource: { type: "company", companyId: D }, companyId: D, helpers: helpers(roles).helpers }), action).toBeNull();
+    }
+  });
   it("reads the company's policy whatever the case of its id, and is closed for an id that is not a UUID", async () => {
     expect(await decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId: "h" }, companyId: C.toUpperCase(), helpers: helpers(roles).helpers })).toMatchObject({ reason: "deny_kyoube_visibility" });
     expect(await decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId: "r" }, companyId: C.toUpperCase(), helpers: helpers(roles).helpers })).toBeNull();

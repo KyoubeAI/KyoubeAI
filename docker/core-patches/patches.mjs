@@ -580,7 +580,7 @@ export const PATCHES = [
       "(m) => m.decideBoard({ actor: input.actor, action: input.action, resource: input.resource, companyId, helpers: { getActiveMembership, db, tables: { issues }, ops: { and, eq, inArray, sql } } }), " +
       // Every decision lands here while the module is missing, so the log line is kept to once a minute.
       'async (error) => { const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } ' +
-      'if (!companyId || !["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign"].includes(input.action)) return null; ' +
+      'if (!companyId || !["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign", "audit:view_agent_actions", "tools:view_audit"].includes(input.action)) return null; ' +
       'const kyoubeMembership = await getActiveMembership(companyId, "user", input.actor.userId); const kyoubeRole = String(kyoubeMembership?.membershipRole ?? "").toLowerCase(); ' +
       'return kyoubeRole === "owner" || kyoubeRole === "admin" ? null : { reason: "deny_kyoube_visibility_unavailable", explanation: "KyoubeAI could not check work visibility, so this is refused. An instance admin can run kyoube doctor to see why." }; }); ' +
       "if (kyoubeVisibility) return deny({ action: input.action, reason: kyoubeVisibility.reason, explanation: kyoubeVisibility.explanation }); }\n$4",

@@ -459,8 +459,13 @@ What is not covered:
   entirely behind the company-scope guard, so a restricted person cannot see or decide any approval,
   including one on their own task.
 - **Residual: company-wide pages show an error state.** Activity, Approvals, Costs, Execution
-  workspaces, Timeline, status cards, decision queues and run telemetry show the core's error state
-  to a restricted person rather than being hidden.
+  workspaces, Timeline, status cards and run telemetry show the core's error state to a restricted
+  person rather than being hidden. The agent-action audit (`audit:view_agent_actions`) and the tool
+  audit (`tools:view_audit`) are refused to them too (the core answers 403), though operators hold
+  both by default: one lists agent actions with the task's title and a comment excerpt, the other
+  every tool call's argument and result summaries. Decision queues are not refused: the core lists
+  and counts a queue's items only where the person may read the item's source, so a restricted person
+  sees those of tasks they may see and agents' error alerts.
 - **Residual: agents are visible.** A restricted person sees every agent by name, role and status.
 - **Residual: a person can reach hidden work through an agent with shell access.** An agent's shell
   reaches every project folder and the database, so a restricted person who can give such an agent a
@@ -476,8 +481,15 @@ What is not covered:
   the execution workspace of a task hidden from them can start or stop its services, run a runtime
   command, reconcile its branch, hand off a login or patch it through `/execution-workspaces/:id/…`,
   which check only `runtime:manage` and membership. The routes that list or show execution
-  workspaces refuse a restricted person, but such an id can still reach them, since activity about a
-  workspace carries its id: in a live event, and in the agent-action audit.
+  workspaces refuse a restricted person, but such an id can still reach them: a live event about a
+  workspace carries it.
+- **Residual: tool calls made for a hidden task can be read outside the tool audit.**
+  `GET /tool-connections/:connectionId/activity` returns a connection's latest tool calls with their
+  argument and result summaries and the title of the task each was made for, and
+  `GET /companies/:companyId/tools/action-requests` returns tool action requests (pending ones by
+  default) with their argument summaries, previews and task ids. Both check company membership only
+  and ask neither audit permission, so a restricted person can read there what an agent did with a
+  tool for a hidden task.
 - **Residual: writes into hidden places through a `suggest_tasks` card or `PATCH /issues/:id`.** With
   the route gate, a card on a hidden task cannot be reached. A card the person authors on their own task
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write

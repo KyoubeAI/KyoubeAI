@@ -119,9 +119,19 @@ describe("taskVisible", () => {
 });
 
 describe("covered actions, messages and restrictedPeople", () => {
-  it("names exactly the six covered actions", () => {
-    for (const action of ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign"]) expect(isCoveredAction(action)).toBe(true);
-    for (const action of ["agent:read", "issue:delete", "secrets:propose", ""]) expect(isCoveredAction(action)).toBe(false);
+  it("names exactly the eight covered actions, the two audits among them", () => {
+    const covered = ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign", "audit:view_agent_actions", "tools:view_audit"];
+    for (const action of covered) expect(isCoveredAction(action)).toBe(true);
+    expect([...COVERED_ACTIONS].sort()).toEqual([...covered].sort());
+    for (const action of ["agent:read", "issue:delete", "secrets:propose", "pipelines:write", ""]) expect(isCoveredAction(action)).toBe(false);
+    for (const action of ["audit:view_agent_actions", "tools:view_audit"]) expect(UNCLASSIFIED as readonly string[], action).not.toContain(action);
+  });
+  it("the board patch refuses exactly the covered actions when the module cannot be loaded", async () => {
+    // visibility-board-decide carries its own copy for when this module is missing (docker/core-patches/patches.mjs).
+    const patches = await readFile(new URL("../../../docker/core-patches/patches.mjs", import.meta.url), "utf8");
+    const list = /!\[((?:"[^"]+", )*"[^"]+")\]\.includes\(input\.action\)/.exec(patches)?.[1];
+    expect(list, "the covered list in visibility-board-decide").toBeDefined();
+    expect((JSON.parse(`[${list}]`) as string[]).sort()).toEqual([...COVERED_ACTIONS].sort());
   });
   it("judges every action the pinned core names: covered, left to the core by design, or listed as unclassified", async () => {
     const { version, actions } = await pinnedCoreActions();
