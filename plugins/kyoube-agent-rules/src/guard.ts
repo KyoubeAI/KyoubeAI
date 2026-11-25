@@ -150,12 +150,14 @@ export async function reconcileGuard(port: GuardPort, companyId: string, keepPro
           ...record,
           scoped: isManager && !grants.some((grant) => isOwnTeamGrant(grant, agent.id)) ? sortedUnique([...record.scoped, agent.id]) : record.scoped,
           broadRemoved: grants.some(isBroadAssign) ? sortedUnique([...record.broadRemoved, agent.id]) : record.broadRemoved,
-          changeGranted,
+          // Recorded once the grants are set: one that failed is not "given", and the next pass tries again.
+          changeGranted: record.changeGranted,
         };
         applied = await remember(agent, planned);
         if (applied) {
           await port.setGrants(companyId, agent.id, next);
           wrote = true;
+          if (added) applied = await remember(agent, { ...record, changeGranted });
         }
       } else if (added) {
         // It held them already: remembered all the same, so taking them away later sticks.

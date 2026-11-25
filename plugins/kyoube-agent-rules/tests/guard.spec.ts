@@ -297,6 +297,25 @@ describe("the top agent's change grants", () => {
     expect(core.writes.length).toBe(writes);
   });
 
+  it("does not record the grants as given when setting them failed, and gives them on the next pass", async () => {
+    const core = company();
+    const setGrants = core.setGrants.bind(core);
+    let calls = 0;
+    core.setGrants = async (companyId, id, grants) => {
+      calls += 1;
+      if (calls === 1) throw new Error("refused once");
+      await setGrants(companyId, id, grants);
+    };
+    const first = await reconcileGuard(core, C);
+    expect(first.failures.map((failure) => failure.step)).toContain("grants");
+    expect(core.record.changeGranted).toEqual({});
+    expect(core.grants.get("top")?.some((grant) => grant.permissionKey === "agents:configure")).toBe(false);
+    await reconcileGuard(core, C);
+    expect(calls).toBeGreaterThan(1);
+    expect(core.grants.get("top")).toEqual(expect.arrayContaining([CONFIGURE, SKILLS, ownTeamGrant("top")]));
+    expect(core.record.changeGranted).toEqual({ top: ["agents:configure", "skills:create"] });
+  });
+
   it("never gives them back once a person has taken them away", async () => {
     const core = company();
     await reconcileGuard(core, C);
