@@ -421,10 +421,12 @@ describe("call budgets", () => {
 describe("appMountKey", () => {
   it("changes with the app and with the published version, and with nothing else", () => {
     const context = (slug: string, version: number) => ({ companyId: "c1", viewer: { id: "u1", name: "", level: "read" }, app: { slug, name: "CRM", version }, tables: ["contacts"] });
-    expect(appMountKey(context("crm", 3))).toBe("crm@3");
+    expect(appMountKey(context("crm", 3))).toBe("c1:crm@3");
     expect(appMountKey(context("crm", 3))).toBe(appMountKey(context("crm", 3)));
     expect(appMountKey(context("crm", 4))).not.toBe(appMountKey(context("crm", 3)));
     expect(appMountKey(context("orders", 3))).not.toBe(appMountKey(context("crm", 3)));
+    // The same slug and version in another company is another app: a new mount, not the old one reused.
+    expect(appMountKey({ ...context("crm", 3), companyId: "c2" })).not.toBe(appMountKey(context("crm", 3)));
     // The viewer changing is not a new document — the same published version is
     // still running, and re-keying on it would restart the app under someone's feet.
     const other = { ...context("crm", 3), viewer: { id: "u2", name: "", level: "schema" } };

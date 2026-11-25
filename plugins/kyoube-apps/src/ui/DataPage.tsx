@@ -10,15 +10,21 @@ const PAGE_SIZE = 50;
 type Row = Record<string, unknown>;
 
 export function DataPage({ context }: PluginPageProps) {
-  ensurePhoneStyles();
   const host = useHostContext();
   const companyId = context.companyId ?? host.companyId ?? "";
+  if (!companyId) return <div className="p-4 text-sm">Select a company.</div>;
+  // Keyed on the company: a switch is a fresh mount, with no table, search or rows from the last one.
+  return <CompanyData key={companyId} companyId={companyId} userId={host.userId} />;
+}
+
+function CompanyData({ companyId, userId }: { companyId: string; userId: string | null }) {
+  ensurePhoneStyles();
   const toast = usePluginToast();
   // Ruling P2-R26: usePluginData re-fetches whenever its params object's
   // identity changes, so a fresh `{ companyId, userId }` literal every render
   // would poll forever. Memoise on the scalar inputs; data.access and
   // data.tables share the same scope, so one object serves both calls.
-  const scopeParams = useMemo(() => ({ companyId, userId: host.userId }), [companyId, host.userId]);
+  const scopeParams = useMemo(() => ({ companyId, userId }), [companyId, userId]);
   const access = usePluginData<{ level: string; hint: string }>("data.access", scopeParams);
   const tables = usePluginData<UiTable[]>("data.tables", scopeParams);
   const [selected, setSelected] = useState<string | null>(null);
@@ -36,7 +42,6 @@ export function DataPage({ context }: PluginPageProps) {
 
   const notify = useCallback((title: string, tone: "success" | "error" = "success") => { toast({ title, tone }); }, [toast]);
 
-  if (!companyId) return <div className="p-4 text-sm">Select a company.</div>;
   if (access.data && access.data.level === "none") return <div className="p-4 text-sm">You do not have access to this company's data. {access.data.hint}</div>;
 
   return (
@@ -52,7 +57,7 @@ export function DataPage({ context }: PluginPageProps) {
       </aside>
       <main className="min-w-0 flex-1">
         <button type="button" className={`${button} kyoube-phone-only`} onClick={() => setPhoneView("list")}>← Tables</button>
-        {table ? <TableView key={table.name} companyId={companyId} userId={host.userId} table={table} allTables={(tables.data ?? []).map((item) => item.name)} canWrite={canWrite} canSchema={canSchema} onSchemaChange={() => tables.refresh()} onDropped={(droppedName) => { tables.refresh(); setSelected(nextSelectedAfterDrop(tables.data ?? null, droppedName)); }} notify={notify} /> : <div className="text-sm text-foreground/60">Select a table.</div>}
+        {table ? <TableView key={table.name} companyId={companyId} userId={userId} table={table} allTables={(tables.data ?? []).map((item) => item.name)} canWrite={canWrite} canSchema={canSchema} onSchemaChange={() => tables.refresh()} onDropped={(droppedName) => { tables.refresh(); setSelected(nextSelectedAfterDrop(tables.data ?? null, droppedName)); }} notify={notify} /> : <div className="text-sm text-foreground/60">Select a table.</div>}
       </main>
     </div>
   );

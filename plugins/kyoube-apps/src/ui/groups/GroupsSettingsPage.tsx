@@ -44,7 +44,12 @@ function CheckList(props: { title: string; items: Array<{ id: string; label: str
 }
 
 export function GroupsSettingsPage({ context }: PluginCompanySettingsPageProps) {
+  // Keyed on the company: a switch is a fresh mount, so no group, draft or option list carries over.
   const companyId = context.companyId ?? "";
+  return <CompanyGroups key={companyId} companyId={companyId} />;
+}
+
+function CompanyGroups({ companyId }: { companyId: string }) {
   const toast = usePluginToast();
   const list = usePluginAction("groups.list");
   const loadOptions = usePluginAction("groups.options");

@@ -527,7 +527,7 @@ export function taskPagePath(url: unknown): string | null {
 }
 
 /**
- * Which mount an app context belongs to: `"<slug>@<version>"`. `AppRunner` keys
+ * Which mount an app context belongs to: `"<companyId>:<slug>@<version>"`. `AppRunner` keys
  * the frame on it (ruling P4-R29), so a newly published version — or a
  * different app — is a new mount with its own nonce, load counter and budget,
  * while a re-render carrying the same published version keeps the mount it has.
@@ -538,8 +538,9 @@ export function taskPagePath(url: unknown): string | null {
  * which is the same behaviour as any single mount.
  */
 export function appMountKey(context: unknown): string {
-  const app = (context as { app?: { slug?: unknown; version?: unknown } } | null | undefined)?.app;
-  return `${String(app?.slug)}@${String(app?.version)}`;
+  const shaped = context as { companyId?: unknown; app?: { slug?: unknown; version?: unknown } } | null | undefined;
+  const app = shaped?.app;
+  return `${String(shaped?.companyId)}:${String(app?.slug)}@${String(app?.version)}`;
 }
 
 /**

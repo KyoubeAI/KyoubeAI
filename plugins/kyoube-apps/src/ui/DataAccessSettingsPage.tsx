@@ -13,7 +13,12 @@ interface PersonLevel { userId: string; role: string | null; level: string; sour
 interface GrantsData { settings: { defaultAgentLevel: string; hardDelete: boolean }; grants: Array<{ agentId: string; level: string; updatedAt: string }>; agents: Array<{ id: string; name: string; status: string }> }
 
 export function DataAccessSettingsPage({ context }: PluginCompanySettingsPageProps) {
+  // Keyed on the company: a switch is a fresh mount, so the last company's grants are never shown.
   const companyId = context.companyId ?? "";
+  return <CompanyDataAccess key={companyId} companyId={companyId} />;
+}
+
+function CompanyDataAccess({ companyId }: { companyId: string }) {
   const toast = usePluginToast();
   const loadGrants = usePluginAction("data.grants");
   const setGrant = usePluginAction("data.set_agent_grant");
@@ -88,8 +93,8 @@ export function DataAccessSettingsPage({ context }: PluginCompanySettingsPagePro
               </tbody>
             </table>
           </div>
-          <ConnectionsSection />
-          <AppTasksSection />
+          <ConnectionsSection key={companyId} />
+          <AppTasksSection key={companyId} />
           <DecisionsSettings companyId={companyId} />
         </>
       )}

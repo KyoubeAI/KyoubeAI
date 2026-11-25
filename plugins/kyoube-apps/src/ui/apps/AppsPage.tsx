@@ -26,7 +26,9 @@ export function AppsPage({ context }: PluginPageProps) {
   const location = useHostLocation();
   const { slug } = parseAppsPath(location.pathname);
   if (!companyId) return <div className="p-4 text-sm">Select a company.</div>;
-  return slug ? <Runner key={slug} companyId={companyId} userId={host.userId} slug={slug} /> : <Gallery companyId={companyId} userId={host.userId} />;
+  // The host re-renders this page, it does not remount it, when the person switches company; keying
+  // on the company makes a switch a fresh mount (no source panel, apps or uses left from the last one).
+  return slug ? <Runner key={`${companyId}:${slug}`} companyId={companyId} userId={host.userId} slug={slug} /> : <Gallery key={companyId} companyId={companyId} userId={host.userId} />;
 }
 
 function Gallery(props: { companyId: string; userId: string | null }) {
