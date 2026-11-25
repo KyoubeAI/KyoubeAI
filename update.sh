@@ -89,18 +89,26 @@ harness_types_in_use() {
     "select adapter_type || ' ' || count(*) from agents where status <> 'terminated' group by adapter_type order by 1" </dev/null 2>/dev/null | tr -d '\r' || true
 }
 
-# run_backup: sets BACKUP to the directory scripts/backup.sh wrote.
+# run_backup: sets BACKUP to the directory scripts/backup.sh wrote. The app is stopped first, so the home volume and
+# the databases are archived at the same moment (nothing writes to either); if the backup fails the app is started
+# again before the update stops. The database keeps running, which the backup needs. Every later step of an update
+# (the checkout, .env, the build, `compose up`) starts the app itself and none needs it running before that.
 run_backup() {
   local log
   log="$(mktemp)"
-  say "==> backing up (scripts/backup.sh)"
+  say "==> backing up (scripts/backup.sh), with the app stopped so the backup is consistent"
+  docker compose stop app || { rm -f "$log"; die "could not stop the app for the backup; nothing was changed. Fix what the lines above report, then run ./update.sh again"; }
   if ! bash scripts/backup.sh | tee "$log"; then
     rm -f "$log"
-    die "the backup failed; nothing was changed. Fix what the lines above report (the stack must be running: docker compose up -d), then run ./update.sh again"
+    docker compose start app || warn "could not start the app again; start it with: docker compose start app"
+    die "the backup failed; nothing was changed and the app was started again. Fix what the lines above report (the db service must be running: docker compose up -d db), then run ./update.sh again"
   fi
   BACKUP="$(sed -n 's/^backup written to //p' "$log" | tail -1)"
   rm -f "$log"
-  [ -n "$BACKUP" ] || die "the backup did not say where it wrote; nothing was changed. Run bash scripts/backup.sh and check its output, then run ./update.sh again"
+  if [ -z "$BACKUP" ]; then
+    docker compose start app || warn "could not start the app again; start it with: docker compose start app"
+    die "the backup did not say where it wrote; nothing was changed and the app was started again. Run bash scripts/backup.sh and check its output, then run ./update.sh again"
+  fi
 }
 
 # save_state MODE FROM_LABEL TO_LABEL [REF]: the rollback point (REF, default the current commit); done=0 until the

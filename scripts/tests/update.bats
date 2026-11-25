@@ -46,6 +46,8 @@ EOF
   cat > "$SEED/scripts/backup.sh" <<'EOF'
 #!/bin/sh
 echo run >> "$MARKS/backups"
+echo "backup.sh ran" >> "$STUB_LOG"
+if [ -n "${STUB_FAIL_BACKUP:-}" ]; then echo "backup: the db is unreachable" >&2; exit 1; fi
 mkdir -p "$MARKS/backup-dir"
 echo dump > "$MARKS/backup-dir/kyoubeai.dump"
 (cd "$MARKS/backup-dir" && sha256sum kyoubeai.dump > SHA256SUMS)
@@ -1155,4 +1157,40 @@ stayed_put() {
   before="${output%%./update.sh --rollback*}"
   [[ "$before" == *"docker compose logs -f app"* ]]
   [[ "$before" == *"./update.sh again"* ]]
+}
+
+@test "update.sh stops the app before the backup, and the backup runs while it is stopped" {
+  run_update --yes
+  [ "$status" -eq 0 ]
+  stop="$(call_line "compose stop app")"
+  backup="$(call_line "backup.sh ran")"
+  start="$(call_line "compose up -d --no-build --wait --wait-timeout 600")"
+  [ -n "$stop" ] && [ -n "$backup" ] && [ -n "$start" ]
+  [ "$stop" -lt "$backup" ]
+  [ "$backup" -lt "$start" ]
+  [ "$(grep -cFx "compose stop app" "$STUB_LOG")" = 1 ]
+}
+
+@test "update.sh starts the app again when the backup fails, then stops with the backup's error" {
+  STUB_FAIL_BACKUP=1 run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the db is unreachable"* ]]
+  [[ "$output" == *"the backup failed"* ]]
+  stop="$(call_line "compose stop app")"
+  backup="$(call_line "backup.sh ran")"
+  start="$(call_line "compose start app")"
+  [ -n "$stop" ] && [ -n "$backup" ] && [ -n "$start" ]
+  [ "$stop" -lt "$backup" ]
+  [ "$backup" -lt "$start" ]
+  [ ! -e "$INST/.kyoube/update-state" ]
+  ! grep -F "compose up" "$STUB_LOG" || false
+}
+
+@test "an edge update stops the app before its backup too" {
+  git -C "$SEED" commit -q --allow-empty -m newer
+  printf 'KYOUBE_VERSION=dev\nKYOUBE_IMAGE=kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  STUB_APP_CID=app123 STUB_FAIL_BACKUP=1 run_update --edge --yes
+  [ "$status" -ne 0 ]
+  [ "$(call_line "compose stop app")" -lt "$(call_line "backup.sh ran")" ]
+  [ -n "$(call_line "compose start app")" ]
 }
