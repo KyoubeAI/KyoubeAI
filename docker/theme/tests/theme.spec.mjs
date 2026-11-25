@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SECTIONS } from "../anchors.mjs";
 import { TEXT_RULES } from "../rules.mjs";
-import { THEME_ASSET, ThemeError, overriddenTokens, runTheme, sectionRoutes } from "../theme.mjs";
-import { BUNDLE, CORE_CSS, INDEX_HTML } from "./fixtures/core-2026.1023.0.mjs";
+import { THEME_ASSET, ThemeError, overriddenTokens, pickSectionRoutes, runTheme, sectionRoutes } from "../theme.mjs";
+import { BUNDLE, CORE_CSS, INDEX_HTML } from "./fixtures/core-2026.1117.0.mjs";
 
 const THEME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const quiet = () => {};
@@ -15,19 +15,19 @@ let root;
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), "kyoube-theme-")); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-/** A core tree with the real 2026.1023.0 excerpts, optionally edited to simulate an upstream change. */
+/** A core tree with the real 2026.1117.0 excerpts, optionally edited to simulate an upstream change. */
 async function coreTree({ bundle = BUNDLE, css = CORE_CSS, html = INDEX_HTML } = {}) {
   const assets = path.join(root, "ui", "dist", "assets");
   await mkdir(assets, { recursive: true });
   await writeFile(path.join(root, "ui", "dist", "index.html"), html);
-  await writeFile(path.join(assets, "index-YJY9oyby.js"), bundle);
-  await writeFile(path.join(assets, "index-CUVXSWy6.css"), css);
+  await writeFile(path.join(assets, "index-Pg4ABd_i.js"), bundle);
+  await writeFile(path.join(assets, "index-BIzLrFpd.css"), css);
 }
 
 const read = (rel) => readFile(path.join(root, rel), "utf8");
 const count = (text, literal) => text.split(literal).length - 1;
 
-describe("runTheme on core 2026.1023.0", () => {
+describe("runTheme on core 2026.1117.0", () => {
   it("finds the core's toast viewport, which the phone toast cap relies on", async () => {
     await coreTree();
     const result = await runTheme({ root, themeDir: THEME_DIR, log: quiet });
@@ -42,13 +42,13 @@ describe("runTheme on core 2026.1023.0", () => {
     const result = await runTheme({ root, themeDir: THEME_DIR, report: true, log: (line) => lines.push(line) });
     expect(result.rules).toHaveLength(TEXT_RULES.length);
     for (const rule of TEXT_RULES) expect(result.rules).toContain(`${rule.id} ${rule.expect}/${rule.expect}`);
-    expect(lines.join("\n")).toMatch(/theme: anchors \d+\/\d+; sidebar sections top=7, work=10, org=4/);
+    expect(lines.join("\n")).toMatch(/theme: anchors \d+\/\d+; sidebar sections top=7, work=9, org=4/);
   });
 
   it("renames Dashboard to Home in both sidebars and the core's last Apps breadcrumbs to Connectors", async () => {
     await coreTree();
     await runTheme({ root, themeDir: THEME_DIR, log: quiet });
-    const bundle = await read("ui/dist/assets/index-YJY9oyby.js");
+    const bundle = await read("ui/dist/assets/index-Pg4ABd_i.js");
     // Both sidebars (streamlined and legacy) are renamed; the mobile bar's own "Home" link was already there.
     expect(count(bundle, 'to:"/dashboard",label:"Home"')).toBe(3);
     expect(bundle).not.toContain('to:"/dashboard",label:"Dashboard"');
@@ -63,7 +63,7 @@ describe("runTheme on core 2026.1023.0", () => {
     await runTheme({ root, themeDir: THEME_DIR, log: quiet });
     const html = await read("ui/dist/index.html");
     expect(html).toContain('const fallback = "dark";');
-    const core = html.indexOf('/assets/index-CUVXSWy6');
+    const core = html.indexOf('/assets/index-BIzLrFpd');
     const theme = html.indexOf(`/assets/${THEME_ASSET}`);
     expect(core).toBeGreaterThan(-1);
     expect(theme).toBeGreaterThan(core);
@@ -78,7 +78,7 @@ describe("runTheme on core 2026.1023.0", () => {
     await coreTree();
     await runTheme({ root, themeDir: THEME_DIR, dryRun: true, log: quiet });
     expect(await read("ui/dist/index.html")).toBe(INDEX_HTML);
-    expect(await read("ui/dist/assets/index-YJY9oyby.js")).toBe(BUNDLE);
+    expect(await read("ui/dist/assets/index-Pg4ABd_i.js")).toBe(BUNDLE);
   });
 
   it("refuses to run twice on the same tree", async () => {
@@ -123,7 +123,7 @@ describe("runTheme when the core changes", () => {
     await coreTree({ bundle: BUNDLE.replace('label:"Work",collapsible', 'label:"Work",collapsible:x,y:[{to:"/reports",label:"Reports"}],z') });
     const lines = [];
     await runTheme({ root, themeDir: THEME_DIR, report: true, log: (line) => lines.push(line) });
-    expect(lines.join("\n")).toContain("work=11 (new: /reports)");
+    expect(lines.join("\n")).toContain("work=10 (new: /reports)");
   });
 
   it("names a token the core stopped declaring", async () => {
@@ -141,6 +141,15 @@ describe("helpers", () => {
   it("lists the routes between two literals", () => {
     expect(sectionRoutes('a label:"X" {to:"/one"} {to:"/two"} END {to:"/three"}', 'label:"X"', "END")).toEqual(["/one", "/two"]);
     expect(sectionRoutes("nothing here", 'label:"X"', "END")).toBeNull();
+  });
+
+  it("picks the chunk whose sidebar matches the section, whatever order the chunks come in", () => {
+    const section = { start: 'label:"X"', end: "END", expected: ["/one", "/two"], mode: "contains" };
+    const older = 'label:"X" {to:"/one"} END';
+    const wanted = 'label:"X" {to:"/one"} {to:"/two"} END';
+    expect(pickSectionRoutes([older, wanted], section)).toEqual(["/one", "/two"]);
+    expect(pickSectionRoutes(["nothing", older], section)).toEqual(["/one"]);
+    expect(pickSectionRoutes(["nothing"], section)).toBeNull();
   });
 
   it("reads the sidebar sections the fixture was cut from", () => {

@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANCHORS, SECTIONS } from "../../anchors.mjs";
 import { TEXT_RULES } from "../../rules.mjs";
+import { pickSectionRoutes } from "../../theme.mjs";
 
 const THEME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const [dist, out] = process.argv.slice(2);
@@ -32,11 +33,15 @@ const regions = [];
 const keep = (start, end) => regions.push([Math.max(0, start), Math.min(js.length, end)]);
 const first = SECTIONS[0];
 const last = SECTIONS[SECTIONS.length - 1];
-// Search the chunk that holds the Sidebar, as theme.mjs searches each file on
-// its own: since 2026.1005 an earlier chunk also says "New Task".
+// Search the chunk that holds the sidebar the skin targets, as theme.mjs does
+// (pickSectionRoutes): since 2026.1005 an earlier chunk also says "New Task",
+// and since 2026.1117 more than one chunk holds a sidebar.
 let chunkStart = 0;
 for (const chunk of chunks) {
-  if (chunk.includes(SECTIONS[1].start)) break;
+  if (SECTIONS.every((section) => {
+    const routes = pickSectionRoutes([chunk], section);
+    return routes !== null && section.expected.every((route) => routes.includes(route));
+  })) break;
   chunkStart += chunk.length + 1;
 }
 const sidebarStart = js.indexOf(first.start, chunkStart);
