@@ -150,6 +150,26 @@ describe("RecordsService", () => {
     await expect(records.sqlSelect(scope, "select body from notes")).rejects.toThrow('unknown table "notes"');
   });
 
+  it("stores a json cell as the JSON value it was given: arrays and strings too, a numeric string stays a string", async () => {
+    await schema.createTable(scope, { name: "payloads", fields: [{ name: "label", kind: "text" }, { name: "data", kind: "json" }] }, { kind: "user", id: "u1" });
+    const values: unknown[] = [[1, 2, 3], "hello", "123", { nested: [1, "two"] }];
+    const inserted = await records.insert(scope, "payloads", values.map((data, index) => ({ label: `v${index}`, data })), by);
+    expect(inserted.map((row) => row.data)).toEqual(values);
+    for (const [index, row] of inserted.entries()) expect((await records.get(scope, "payloads", String(row.id)))!.data).toEqual(values[index]);
+    const id = String(inserted[0]!.id);
+    for (const value of values) {
+      expect((await records.update(scope, "payloads", { ids: [id] }, { data: value })).rows[0]!.data).toEqual(value);
+      expect((await records.get(scope, "payloads", id))!.data).toEqual(value);
+    }
+    // A bulk update (by filter) binds the same way.
+    const bulk = await records.update(scope, "payloads", { where: { field: "label", op: "in", value: ["v1", "v2"] } }, { data: ["a", "b"] });
+    expect(bulk.rows.map((row) => row.data)).toEqual([["a", "b"], ["a", "b"]]);
+    // So does the AI-column fill's batch write, which sends each value as text.
+    const [scanned] = await records.scanForAi(scope, "payloads", ["data"], null, 1);
+    expect((await records.setColumnValues(scope, "payloads", "data", [{ id: scanned!.id, value: "123", at: scanned!.updatedAt }])).affected).toBe(1);
+    expect((await records.get(scope, "payloads", scanned!.id))!.data).toBe("123");
+  });
+
   it("hands back the values an update replaced, only for the patched fields asked about", async () => {
     await schema.createTable(scope, { name: "tasks", fields: [{ name: "title", kind: "text" }, { name: "done", kind: "boolean" }, { name: "stage", kind: "select", options: { choices: ["a", "b"] } }] }, { kind: "user", id: "u1" });
     const [one, two] = await records.insert(scope, "tasks", [{ title: "one", done: false, stage: "a" }, { title: "two", done: true, stage: null }], by);

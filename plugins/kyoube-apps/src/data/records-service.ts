@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient, type WithCompanyOptions } from "../db/company-scope.js";
 import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError } from "./errors.js";
-import { coerceValue, columnType } from "./field-kinds.js";
+import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
 import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
 import { quoteIdent } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
@@ -32,6 +32,16 @@ function assertBindLimit(params: readonly unknown[]): void {
   if (params.length > MAX_BIND_PARAMS) {
     throw new DataError("limit", `this call needs ${params.length} bound values; at most ${MAX_BIND_PARAMS} bound values are allowed per call — send fewer rows (or narrower ones) at a time`);
   }
+}
+
+/**
+ * A cell as it is bound to its statement. node-pg turns a JS array into a Postgres array literal and
+ * sends a string as it is, so a json cell holding `[1,2,3]` or `"hello"` would reach jsonb as
+ * something it cannot parse, and `"123"` would come back as the number 123. A json cell is bound
+ * as its JSON text instead. `coerceValue` itself is left alone: its output is also decision state.
+ */
+function bindValue(field: FieldSpec, value: unknown): unknown {
+  return field.kind === "json" && value !== null && value !== undefined ? JSON.stringify(value) : value;
 }
 
 function normalizeRow(row: Row): Row {
@@ -79,7 +89,7 @@ export class RecordsService {
     const values: unknown[] = [];
     const tuples = rows.map((raw) => {
       const cells = this.coerceRow(info, raw, { requireAll: true });
-      const placeholders = columns.map((column) => { values.push(cells[column] ?? null); return `$${values.length}`; });
+      const placeholders = info.fields.map((field) => { values.push(bindValue(field, cells[field.name] ?? null)); return `$${values.length}`; });
       values.push(createdBy.kind, createdBy.id);
       placeholders.push(`$${values.length - 1}`, `$${values.length}`);
       return `(${placeholders.join(", ")})`;
@@ -137,7 +147,8 @@ export class RecordsService {
     const keys = Object.keys(cells);
     if (keys.length === 0) throw new DataError("invalid", "update needs at least one field");
     const params: unknown[] = [];
-    const sets = keys.map((key) => { params.push(cells[key]); return `${quoteIdent(key)} = $${params.length}`; });
+    const fields = new Map(info.fields.map((field) => [field.name, field]));
+    const sets = keys.map((key) => { params.push(bindValue(fields.get(key)!, cells[key])); return `${quoteIdent(key)} = $${params.length}`; });
     sets.push('"updated_at" = now()');
     const where = this.targetClause(info, target, params);
     assertBindLimit(params);
@@ -250,7 +261,7 @@ export class RecordsService {
     const spec = info.fields.find((candidate) => candidate.name === field);
     if (!spec) throw new DataError("not_found", `field "${field}" not found on "${info.name}"`);
     if (values.some((entry) => !UUID_RE.test(entry.id))) throw new DataError("invalid", "ids must be uuids");
-    const texts = values.map((entry) => { const coerced = coerceValue(spec, entry.value); return coerced === null ? null : String(coerced); });
+    const texts = values.map((entry) => { const bound = bindValue(spec, coerceValue(spec, entry.value)); return bound === null ? null : String(bound); });
     const sql = `UPDATE ${quoteIdent(info.name)} AS t SET ${quoteIdent(spec.name)} = v.value::${columnType(spec.kind)}, "updated_at" = now()
       FROM unnest($1::uuid[], $2::text[], $3::timestamptz[]) AS v(id, value, at) WHERE t."id" = v.id AND t."updated_at" = v.at
       RETURNING t."id"`;
