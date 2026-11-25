@@ -129,7 +129,7 @@ export const UNCOVERED_BY_DESIGN = [
   "decision_queue:read",
   // A company-wide gate; each item it triages is checked with issue:read or company_scope:read (canReadDecisionSource).
   "decision_triage:manage",
-  // A person's inbox entry for a task, on routes addressed by the task: the route gate and issue:read come first.
+  // The core asks it only with an agent as the actor (routes/issues.js resolveInboxArchiveTarget answers a person with their own user id first), and need-to-know judges people.
   "inbox:manage",
   // Company secrets, not a work object.
   "secrets:propose",
