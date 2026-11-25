@@ -323,11 +323,16 @@ CMD ["/usr/local/bin/node", "--import", "./server/node_modules/tsx/dist/loader.m
 # self-contained bundle, `node server/dist-runtime/index.mjs`, but every
 # server-side patch (docker/core-patches) and `kyoube doctor` target
 # server/dist, so a container started from the bundle would run unpatched
-# code. A RUN cannot read the CMD that precedes it, so this one bind-mounts
-# the Dockerfile being built and reads the real instruction lines: the build
-# fails if the ENTRYPOINT or the CMD ever names dist-runtime, or if the CMD no
-# longer names server/dist/index.js. The mount adds nothing to the image.
-RUN --mount=type=bind,source=docker/Dockerfile,target=/tmp/kyoube-Dockerfile \
-    test "$(grep -c '^CMD ' /tmp/kyoube-Dockerfile)" = 1 \
- && ! grep -E '^(ENTRYPOINT|CMD) ' /tmp/kyoube-Dockerfile | grep -q 'dist-runtime' \
- && grep '^CMD ' /tmp/kyoube-Dockerfile | grep -q 'server/dist/index\.js'
+# code. A RUN cannot read the CMD that precedes it, so this one bind-mounts the
+# Dockerfile being built, docker/entrypoint.sh and docker-compose.yml and runs
+# docker/check-start-path.sh on them: exactly one exec-form CMD naming
+# server/dist/index.js, and no dist-runtime in the ENTRYPOINT/CMD lines, the
+# entrypoint script or the compose file. The mounts add nothing to the image.
+# It does NOT prove what runs: it reads source text only, so a wrapper or an
+# override outside these files passes. The running container's command is
+# proved by `kyoube doctor`'s `server entry` line and by the smoke.
+RUN --mount=type=bind,source=docker/Dockerfile,target=/tmp/kyoube-check/Dockerfile \
+    --mount=type=bind,source=docker/entrypoint.sh,target=/tmp/kyoube-check/entrypoint.sh \
+    --mount=type=bind,source=docker/check-start-path.sh,target=/tmp/kyoube-check/check-start-path.sh \
+    --mount=type=bind,source=docker-compose.yml,target=/tmp/kyoube-check/docker-compose.yml \
+    cd /tmp/kyoube-check && sh check-start-path.sh Dockerfile entrypoint.sh docker-compose.yml
