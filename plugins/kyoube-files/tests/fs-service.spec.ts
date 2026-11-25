@@ -1,8 +1,10 @@
 import { promises as fsp, readdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FilesError } from "../src/errors.js";
+import { mapFsError } from "../src/fs-errors.js";
 import { WorkspaceFiles } from "../src/fs-service.js";
 
 let base: string;
@@ -397,12 +399,74 @@ describe("WorkspaceFiles writes racing other writers", () => {
   it("keeps the mode of the file it replaces, and makes a new file as a direct create does", async () => {
     const target = path.join(root, "script.sh");
     await writeFile(target, "#!/bin/sh\n", { mode: 0o750 });
-    const { chmod } = await import("node:fs/promises");
     await chmod(target, 0o750);
     await files.write("script.sh", "#!/bin/sh\necho hi\n");
     expect((await stat(target)).mode & 0o777).toBe(0o750);
     await writeFile(path.join(root, "direct.txt"), "x");
     await files.write("made.txt", "x");
     expect((await stat(path.join(root, "made.txt"))).mode & 0o777).toBe((await stat(path.join(root, "direct.txt"))).mode & 0o777);
+  });
+});
+
+describe("WorkspaceFiles errors from the file system", () => {
+  // Permission bits do not stop root, so these cases only mean something for another user.
+  const asRoot = process.getuid?.() === 0;
+
+  it.skipIf(asRoot)("answers a read-only file, an unreadable file and a read-only folder as forbidden, without the server path", async () => {
+    const target = path.join(root, "locked.txt");
+    await writeFile(target, "keep");
+    await chmod(target, 0o444);
+    const write = await codeOf(files.write("locked.txt", "changed"));
+    expect(write).toEqual({ code: "forbidden", message: "forbidden: locked.txt: permission denied on the server" });
+    expect(await readFile(target, "utf8")).toBe("keep");
+    expect(readdirSync(root)).toEqual(["locked.txt"]);
+    await chmod(target, 0o000);
+    expect(await codeOf(files.read("locked.txt"))).toEqual({ code: "forbidden", message: "forbidden: locked.txt: permission denied on the server" });
+    await mkdir(path.join(root, "shut"));
+    await chmod(path.join(root, "shut"), 0o555);
+    const create = await codeOf(files.write("shut/new.txt", "x"));
+    expect(create.code).toBe("forbidden");
+    expect(create.message).not.toContain(base);
+    await chmod(path.join(root, "shut"), 0o755);
+  });
+
+  it("refuses a new name of 100 CJK characters (300 bytes) before touching the disk", async () => {
+    const name = "漢".repeat(100);
+    const fresh = new WorkspaceFiles(path.join(base, "fresh"), { maxReadBytes: 1024, maxWriteBytes: 1024 });
+    for (const attempt of [() => fresh.mkdir(name, { checkNewName: true }), () => fresh.rename("a.txt", name)]) {
+      const failure = await codeOf(attempt());
+      expect(failure.code).toBe("invalid");
+      expect(failure.message).toContain("255 bytes");
+    }
+    // Neither got as far as creating the project folder, which any disk access for a write does first.
+    await expect(stat(path.join(base, "fresh"))).rejects.toThrow("ENOENT");
+  });
+
+  it("maps each errno to the code a caller can act on, and never repeats the system's message", () => {
+    const failed = (code: string) => Object.assign(new Error(`${code}: failed, open '/kyoubeai/instances/default/projects/c/p/_default/docs/a.md'`), { code, errno: -1, syscall: "open" });
+    const cases: Array<[string, string]> = [
+      ["EACCES", "forbidden"], ["EPERM", "forbidden"], ["ENOSPC", "limit"],
+      ["ENAMETOOLONG", "invalid"], ["EINVAL", "invalid"], ["ENOTEMPTY", "invalid"], ["EISDIR", "invalid"],
+      ["ENOENT", "not_found"], ["EEXIST", "exists"], ["ELOOP", "invalid"], ["EIO", "invalid"],
+    ];
+    for (const [errno, code] of cases) {
+      const mapped = mapFsError(failed(errno), "docs/a.md");
+      expect(mapped, errno).toBeInstanceOf(FilesError);
+      expect(mapped.code, errno).toBe(code);
+      expect(mapped.message, errno).toMatch(new RegExp(`^${code}: docs/a\\.md: `));
+      expect(mapped.message, errno).not.toContain("/kyoubeai");
+      expect(mapped.message, errno).not.toContain("failed, open");
+    }
+    // An errno it does not know answers with the bare code, as the service always has.
+    expect(mapFsError(failed("EIO"), "docs/a.md").message).toBe("invalid: docs/a.md: the server could not do this (EIO)");
+    expect(mapFsError(failed("EACCES"), "").message).toBe("forbidden: permission denied on the server");
+    const own = new FilesError("conflict", "x changed");
+    expect(mapFsError(own, "x")).toBe(own);
+  });
+
+  it("answers a name the file system refuses as invalid, without the server path", async () => {
+    const failure = await codeOf(files.write("漢".repeat(100), "x", { checkNewName: true }));
+    expect(failure.code).toBe("invalid");
+    expect(failure.message).not.toContain(base);
   });
 });

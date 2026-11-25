@@ -4,6 +4,7 @@ import { constants as fsConstants, promises as fs, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { FilesError } from "./errors.js";
+import { isFsError, mapFsError } from "./fs-errors.js";
 import { baseName, isWithin, joinRelative, looksLikeText, normalizeRelativePath, parentOf, validateEntryName } from "./paths.js";
 
 export type EntryKind = "file" | "dir" | "symlink" | "other";
@@ -88,6 +89,19 @@ function isErrno(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === code;
 }
 
+/**
+ * Runs one operation on `rel`, so that every filesystem call in it that fails answers as a
+ * `FilesError` (`mapFsError`), never with Node's message, which names the absolute server path.
+ * Anything that is not a failed system call (a bug) is left as it is, for the operator's log.
+ */
+async function guarded<T>(rel: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    throw isFsError(error) ? mapFsError(error, rel) : error;
+  }
+}
+
 /** The mode a new file is created with, before the umask: what `fs.writeFile` uses. */
 const NEW_FILE_MODE = 0o666;
 
@@ -149,34 +163,36 @@ export class WorkspaceFiles {
 
   async list(relative: unknown, options: ListOptions = {}): Promise<Listing & { cut: boolean }> {
     const rel = normalizeRelativePath(relative);
-    const depth = options.depth ?? 1;
-    const maxEntries = options.maxEntries ?? Number.POSITIVE_INFINITY;
-    if (!Number.isInteger(depth) || depth < 1 || depth > 3) throw new FilesError("invalid", "depth must be 1, 2 or 3");
-    if (options.maxEntries !== undefined && (!Number.isInteger(maxEntries) || maxEntries < 1)) throw new FilesError("invalid", "maxEntries must be a positive whole number");
-    const abs = await this.resolveExisting(rel, { allowMissingRoot: true });
-    if (abs === null) return { path: rel, exists: false, entries: [], cut: false };
-    if (rel !== "" && (await fs.lstat(abs)).isSymbolicLink()) throw new FilesError("invalid", `${rel} is a symbolic link; links are not followed`);
-    const entries: FileEntry[] = [];
-    let cut = false;
-    // Breadth first: every folder of one level is listed before any of the next.
-    let level: { abs: string; rel: string }[] = [{ abs, rel }];
-    for (let current = 1; current <= depth && level.length > 0 && !cut; current++) {
-      const next: { abs: string; rel: string }[] = [];
-      for (const folder of level) {
-        const children = await this.readFolder(folder.abs, folder.rel);
-        for (const child of children) {
-          if (entries.length >= maxEntries) {
-            cut = true;
-            break;
+    return guarded(rel, async () => {
+      const depth = options.depth ?? 1;
+      const maxEntries = options.maxEntries ?? Number.POSITIVE_INFINITY;
+      if (!Number.isInteger(depth) || depth < 1 || depth > 3) throw new FilesError("invalid", "depth must be 1, 2 or 3");
+      if (options.maxEntries !== undefined && (!Number.isInteger(maxEntries) || maxEntries < 1)) throw new FilesError("invalid", "maxEntries must be a positive whole number");
+      const abs = await this.resolveExisting(rel, { allowMissingRoot: true });
+      if (abs === null) return { path: rel, exists: false, entries: [], cut: false };
+      if (rel !== "" && (await fs.lstat(abs)).isSymbolicLink()) throw new FilesError("invalid", `${rel} is a symbolic link; links are not followed`);
+      const entries: FileEntry[] = [];
+      let cut = false;
+      // Breadth first: every folder of one level is listed before any of the next.
+      let level: { abs: string; rel: string }[] = [{ abs, rel }];
+      for (let current = 1; current <= depth && level.length > 0 && !cut; current++) {
+        const next: { abs: string; rel: string }[] = [];
+        for (const folder of level) {
+          const children = await this.readFolder(folder.abs, folder.rel);
+          for (const child of children) {
+            if (entries.length >= maxEntries) {
+              cut = true;
+              break;
+            }
+            entries.push(child);
+            if (child.kind === "dir") next.push({ abs: path.join(folder.abs, child.name), rel: child.path });
           }
-          entries.push(child);
-          if (child.kind === "dir") next.push({ abs: path.join(folder.abs, child.name), rel: child.path });
+          if (cut) break;
         }
-        if (cut) break;
+        level = next;
       }
-      level = next;
-    }
-    return { path: rel, exists: true, entries, cut };
+      return { path: rel, exists: true, entries, cut };
+    });
   }
 
   /** The sorted entries of one folder: folders first, then names case-insensitively. */
@@ -216,15 +232,17 @@ export class WorkspaceFiles {
 
   async stat(relative: unknown): Promise<FileEntry> {
     const rel = normalizeRelativePath(relative);
-    const abs = await this.resolveExisting(rel);
-    const stat = await fs.lstat(abs);
-    return {
-      name: baseName(rel),
-      path: rel,
-      kind: stat.isSymbolicLink() ? "symlink" : stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other",
-      size: stat.isFile() ? stat.size : 0,
-      mtimeMs: stat.mtimeMs,
-    };
+    return guarded(rel, async () => {
+      const abs = await this.resolveExisting(rel);
+      const stat = await fs.lstat(abs);
+      return {
+        name: baseName(rel),
+        path: rel,
+        kind: stat.isSymbolicLink() ? "symlink" : stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other",
+        size: stat.isFile() ? stat.size : 0,
+        mtimeMs: stat.mtimeMs,
+      };
+    });
   }
 
   /**
@@ -236,16 +254,18 @@ export class WorkspaceFiles {
    */
   async read(relative: unknown, options: { encoding?: "utf8" | "base64"; maxBytes?: number } = {}): Promise<ReadResult> {
     const rel = normalizeRelativePath(relative);
-    if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
-    const encoding = options.encoding ?? "utf8";
-    const maxBytes = Math.min(this.opts.maxReadBytes, options.maxBytes ?? this.opts.maxReadBytes);
-    const { abs } = await this.existingFile(rel);
-    const { stat, bytes } = await this.readNoFollow(abs, rel, maxBytes);
-    const base = { path: rel, name: baseName(rel), size: stat.size, mtimeMs: stat.mtimeMs };
-    if (bytes === null) return { ...base, encoding: "none", content: null, binary: false, tooLarge: true };
-    if (encoding === "base64") return { ...base, encoding: "base64", content: bytes.toString("base64"), binary: false, tooLarge: false };
-    if (!looksLikeText(bytes)) return { ...base, encoding: "none", content: null, binary: true, tooLarge: false };
-    return { ...base, encoding: "utf8", content: bytes.toString("utf8"), binary: false, tooLarge: false };
+    return guarded(rel, async () => {
+      if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
+      const encoding = options.encoding ?? "utf8";
+      const maxBytes = Math.min(this.opts.maxReadBytes, options.maxBytes ?? this.opts.maxReadBytes);
+      const { abs } = await this.existingFile(rel);
+      const { stat, bytes } = await this.readNoFollow(abs, rel, maxBytes);
+      const base = { path: rel, name: baseName(rel), size: stat.size, mtimeMs: stat.mtimeMs };
+      if (bytes === null) return { ...base, encoding: "none", content: null, binary: false, tooLarge: true };
+      if (encoding === "base64") return { ...base, encoding: "base64", content: bytes.toString("base64"), binary: false, tooLarge: false };
+      if (!looksLikeText(bytes)) return { ...base, encoding: "none", content: null, binary: true, tooLarge: false };
+      return { ...base, encoding: "utf8", content: bytes.toString("utf8"), binary: false, tooLarge: false };
+    });
   }
 
   /**
@@ -255,27 +275,29 @@ export class WorkspaceFiles {
    */
   async readLines(relative: unknown, options: { offset?: number; limit?: number; maxBytes: number }): Promise<LinesResult> {
     const rel = normalizeRelativePath(relative);
-    if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
-    const offset = options.offset ?? 1;
-    const limit = options.limit ?? 2000;
-    if (!Number.isInteger(offset) || offset < 1) throw new FilesError("invalid", "offset must be a whole number of 1 or more");
-    if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new FilesError("invalid", "limit must be a whole number from 1 to 2000");
-    const maxBytes = Math.min(this.opts.maxReadBytes, options.maxBytes);
-    const { abs } = await this.existingFile(rel);
-    const { stat, bytes } = await this.readNoFollow(abs, rel, maxBytes);
-    const base = { path: rel, size: stat.size, mtimeMs: stat.mtimeMs };
-    if (bytes === null) return { kind: "too_large", ...base };
-    if (!looksLikeText(bytes)) return { kind: "binary", ...base };
-    const text = bytes.toString("utf8");
-    const starts: number[] = [];
-    if (text.length > 0) starts.push(0);
-    for (let at = text.indexOf("\n"); at !== -1 && at + 1 < text.length; at = text.indexOf("\n", at + 1)) starts.push(at + 1);
-    const totalLines = starts.length;
-    if (offset > totalLines) return { kind: "text", ...base, content: "", startLine: offset, endLine: offset - 1, totalLines };
-    const endLine = Math.min(totalLines, offset + limit - 1);
-    const from = starts[offset - 1] as number;
-    const to = endLine < totalLines ? (starts[endLine] as number) : text.length;
-    return { kind: "text", ...base, content: text.slice(from, to), startLine: offset, endLine, totalLines };
+    return guarded(rel, async () => {
+      if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
+      const offset = options.offset ?? 1;
+      const limit = options.limit ?? 2000;
+      if (!Number.isInteger(offset) || offset < 1) throw new FilesError("invalid", "offset must be a whole number of 1 or more");
+      if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new FilesError("invalid", "limit must be a whole number from 1 to 2000");
+      const maxBytes = Math.min(this.opts.maxReadBytes, options.maxBytes);
+      const { abs } = await this.existingFile(rel);
+      const { stat, bytes } = await this.readNoFollow(abs, rel, maxBytes);
+      const base = { path: rel, size: stat.size, mtimeMs: stat.mtimeMs };
+      if (bytes === null) return { kind: "too_large", ...base };
+      if (!looksLikeText(bytes)) return { kind: "binary", ...base };
+      const text = bytes.toString("utf8");
+      const starts: number[] = [];
+      if (text.length > 0) starts.push(0);
+      for (let at = text.indexOf("\n"); at !== -1 && at + 1 < text.length; at = text.indexOf("\n", at + 1)) starts.push(at + 1);
+      const totalLines = starts.length;
+      if (offset > totalLines) return { kind: "text", ...base, content: "", startLine: offset, endLine: offset - 1, totalLines };
+      const endLine = Math.min(totalLines, offset + limit - 1);
+      const from = starts[offset - 1] as number;
+      const to = endLine < totalLines ? (starts[endLine] as number) : text.length;
+      return { kind: "text", ...base, content: text.slice(from, to), startLine: offset, endLine, totalLines };
+    });
   }
 
   /**
@@ -285,28 +307,30 @@ export class WorkspaceFiles {
    */
   async edit(relative: unknown, options: EditOptions): Promise<FileEntry & { replacements: number }> {
     const rel = normalizeRelativePath(relative);
-    if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
-    if (typeof options.oldText !== "string" || typeof options.newText !== "string") throw new FilesError("invalid", "oldText and newText must be strings");
-    if (options.oldText === "") throw new FilesError("invalid", "oldText must not be empty");
-    const { abs } = await this.existingFile(rel);
-    const { stat, bytes } = await this.readNoFollow(abs, rel, options.maxBytes);
-    if (bytes === null) throw new FilesError("limit", `${rel} is ${stat.size} bytes; the limit is ${options.maxBytes}`);
-    if (options.baseMtimeMs !== undefined && options.baseMtimeMs !== null && Math.floor(stat.mtimeMs) !== Math.floor(options.baseMtimeMs)) {
-      throw new FilesError("conflict", `${rel} changed on disk since it was read`);
-    }
-    if (!looksLikeText(bytes)) throw new FilesError("invalid", `${rel} is not a text file`);
-    const text = bytes.toString("utf8");
-    let count = 0;
-    for (let at = text.indexOf(options.oldText); at !== -1; at = text.indexOf(options.oldText, at + options.oldText.length)) count++;
-    if (count === 0) throw new FilesError("invalid", "the passage was not found");
-    if (count > 1 && !options.replaceAll) {
-      throw new FilesError("invalid", `the passage matches ${count} times: add surrounding text or set replaceAll`);
-    }
-    const next = text.split(options.oldText).join(options.newText);
-    const nextBytes = Buffer.byteLength(next, "utf8");
-    if (nextBytes > options.maxBytes) throw new FilesError("limit", `the result is ${nextBytes} bytes; the limit is ${options.maxBytes}`);
-    const written = await this.write(rel, next, { baseMtimeMs: stat.mtimeMs, mustExist: true });
-    return { ...written, replacements: count };
+    return guarded(rel, async () => {
+      if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
+      if (typeof options.oldText !== "string" || typeof options.newText !== "string") throw new FilesError("invalid", "oldText and newText must be strings");
+      if (options.oldText === "") throw new FilesError("invalid", "oldText must not be empty");
+      const { abs } = await this.existingFile(rel);
+      const { stat, bytes } = await this.readNoFollow(abs, rel, options.maxBytes);
+      if (bytes === null) throw new FilesError("limit", `${rel} is ${stat.size} bytes; the limit is ${options.maxBytes}`);
+      if (options.baseMtimeMs !== undefined && options.baseMtimeMs !== null && Math.floor(stat.mtimeMs) !== Math.floor(options.baseMtimeMs)) {
+        throw new FilesError("conflict", `${rel} changed on disk since it was read`);
+      }
+      if (!looksLikeText(bytes)) throw new FilesError("invalid", `${rel} is not a text file`);
+      const text = bytes.toString("utf8");
+      let count = 0;
+      for (let at = text.indexOf(options.oldText); at !== -1; at = text.indexOf(options.oldText, at + options.oldText.length)) count++;
+      if (count === 0) throw new FilesError("invalid", "the passage was not found");
+      if (count > 1 && !options.replaceAll) {
+        throw new FilesError("invalid", `the passage matches ${count} times: add surrounding text or set replaceAll`);
+      }
+      const next = text.split(options.oldText).join(options.newText);
+      const nextBytes = Buffer.byteLength(next, "utf8");
+      if (nextBytes > options.maxBytes) throw new FilesError("limit", `the result is ${nextBytes} bytes; the limit is ${options.maxBytes}`);
+      const written = await this.write(rel, next, { baseMtimeMs: stat.mtimeMs, mustExist: true });
+      return { ...written, replacements: count };
+    });
   }
 
   /** An existing regular file's absolute path and `lstat`; links, folders and the like are refused. */
@@ -341,28 +365,30 @@ export class WorkspaceFiles {
 
   async write(relative: unknown, content: string, options: WriteOptions = {}): Promise<FileEntry> {
     const rel = normalizeRelativePath(relative);
-    if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
-    if (typeof content !== "string") throw new FilesError("invalid", "content must be a string");
-    const bytes = options.encoding === "base64" ? decodeBase64(content) : Buffer.from(content, "utf8");
-    if (bytes.byteLength > this.opts.maxWriteBytes) {
-      throw new FilesError("limit", `content is ${bytes.byteLength} bytes; the limit is ${this.opts.maxWriteBytes}`);
-    }
-    const abs = await this.resolveForWrite(rel);
-    const existing = await lstatOrNull(abs);
-    let written: Stats;
-    if (existing) {
-      if (options.mustCreate) throw new FilesError("exists", `${rel} already exists`);
-      assertRegularFile(existing, rel);
-      if (changedSince(existing, options.baseMtimeMs)) throw new FilesError("conflict", `${rel} changed on disk since it was opened`);
-      written = await this.replaceFile(abs, rel, bytes, existing, options);
-    } else if (options.mustExist) {
-      throw new FilesError("not_found", `${rel} no longer exists`);
-    } else {
-      if (options.checkNewName) validateEntryName(baseName(rel));
-      written = await this.createFile(abs, rel, bytes, options.mustCreate === true);
-    }
-    // The file as this call wrote it: a writer that replaced it since must not lend this answer its mtime.
-    return { name: baseName(rel), path: rel, kind: "file", size: written.size, mtimeMs: written.mtimeMs };
+    return guarded(rel, async () => {
+      if (rel === "") throw new FilesError("invalid", "the project folder itself is not a file");
+      if (typeof content !== "string") throw new FilesError("invalid", "content must be a string");
+      const bytes = options.encoding === "base64" ? decodeBase64(content) : Buffer.from(content, "utf8");
+      if (bytes.byteLength > this.opts.maxWriteBytes) {
+        throw new FilesError("limit", `content is ${bytes.byteLength} bytes; the limit is ${this.opts.maxWriteBytes}`);
+      }
+      const abs = await this.resolveForWrite(rel);
+      const existing = await lstatOrNull(abs);
+      let written: Stats;
+      if (existing) {
+        if (options.mustCreate) throw new FilesError("exists", `${rel} already exists`);
+        assertRegularFile(existing, rel);
+        if (changedSince(existing, options.baseMtimeMs)) throw new FilesError("conflict", `${rel} changed on disk since it was opened`);
+        written = await this.replaceFile(abs, rel, bytes, existing, options);
+      } else if (options.mustExist) {
+        throw new FilesError("not_found", `${rel} no longer exists`);
+      } else {
+        if (options.checkNewName) validateEntryName(baseName(rel));
+        written = await this.createFile(abs, rel, bytes, options.mustCreate === true);
+      }
+      // The file as this call wrote it: a writer that replaced it since must not lend this answer its mtime.
+      return { name: baseName(rel), path: rel, kind: "file", size: written.size, mtimeMs: written.mtimeMs };
+    });
   }
 
   /**
@@ -416,13 +442,15 @@ export class WorkspaceFiles {
   /** Creates a folder; `checkNewName` holds its name to the rules for a new name (`validateEntryName`). */
   async mkdir(relative: unknown, options: { checkNewName?: boolean } = {}): Promise<FileEntry> {
     const rel = normalizeRelativePath(relative);
-    if (rel === "") throw new FilesError("invalid", "the project folder already exists");
-    if (options.checkNewName) validateEntryName(baseName(rel));
-    const abs = await this.resolveForWrite(rel);
-    if (await lstatOrNull(abs)) throw new FilesError("exists", `${rel} already exists`);
-    await fs.mkdir(abs);
-    const stat = await fs.lstat(abs);
-    return { name: baseName(rel), path: rel, kind: "dir", size: 0, mtimeMs: stat.mtimeMs };
+    return guarded(rel, async () => {
+      if (rel === "") throw new FilesError("invalid", "the project folder already exists");
+      if (options.checkNewName) validateEntryName(baseName(rel));
+      const abs = await this.resolveForWrite(rel);
+      if (await lstatOrNull(abs)) throw new FilesError("exists", `${rel} already exists`);
+      await fs.mkdir(abs);
+      const stat = await fs.lstat(abs);
+      return { name: baseName(rel), path: rel, kind: "dir", size: 0, mtimeMs: stat.mtimeMs };
+    });
   }
 
   /**
@@ -434,55 +462,59 @@ export class WorkspaceFiles {
   async rename(fromRelative: unknown, toRelative: unknown): Promise<FileEntry> {
     const from = normalizeRelativePath(fromRelative);
     const to = normalizeRelativePath(toRelative);
-    if (from === "" || to === "") throw new FilesError("invalid", "the project folder itself cannot be moved");
-    if (from === to) throw new FilesError("invalid", "the new name is the same as the old one");
-    if (isWithin(from, to)) throw new FilesError("invalid", "a folder cannot be moved into itself");
-    validateEntryName(baseName(to));
-    const fromAbs = await this.resolveExisting(from);
-    const toAbs = await this.resolveForWrite(to);
-    if (await lstatOrNull(toAbs)) throw new FilesError("exists", `${to} already exists`);
-    const folder = (await fs.lstat(fromAbs)).isDirectory();
-    try {
-      if (folder) await fs.mkdir(toAbs);
-      else await (await fs.open(toAbs, "wx", NEW_FILE_MODE)).close();
-    } catch (error) {
-      if (isErrno(error, "EEXIST")) throw new FilesError("exists", `${to} already exists`);
-      throw error;
-    }
-    try {
-      await fs.rename(fromAbs, toAbs);
-    } catch (error) {
-      // Give the name back; `rmdir` leaves a claimed folder that someone has put something in.
-      await (folder ? fs.rmdir(toAbs) : fs.unlink(toAbs)).catch(() => undefined);
-      throw error;
-    }
-    const stat = await fs.lstat(toAbs);
-    return {
-      name: baseName(to),
-      path: to,
-      kind: stat.isSymbolicLink() ? "symlink" : stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other",
-      size: stat.isFile() ? stat.size : 0,
-      mtimeMs: stat.mtimeMs,
-    };
+    return guarded(from, async () => {
+      if (from === "" || to === "") throw new FilesError("invalid", "the project folder itself cannot be moved");
+      if (from === to) throw new FilesError("invalid", "the new name is the same as the old one");
+      if (isWithin(from, to)) throw new FilesError("invalid", "a folder cannot be moved into itself");
+      validateEntryName(baseName(to));
+      const fromAbs = await this.resolveExisting(from);
+      const toAbs = await this.resolveForWrite(to);
+      if (await lstatOrNull(toAbs)) throw new FilesError("exists", `${to} already exists`);
+      const folder = (await fs.lstat(fromAbs)).isDirectory();
+      try {
+        if (folder) await fs.mkdir(toAbs);
+        else await (await fs.open(toAbs, "wx", NEW_FILE_MODE)).close();
+      } catch (error) {
+        if (isErrno(error, "EEXIST")) throw new FilesError("exists", `${to} already exists`);
+        throw mapFsError(error, to);
+      }
+      try {
+        await fs.rename(fromAbs, toAbs);
+      } catch (error) {
+        // Give the name back; `rmdir` leaves a claimed folder that someone has put something in.
+        await (folder ? fs.rmdir(toAbs) : fs.unlink(toAbs)).catch(() => undefined);
+        throw error;
+      }
+      const stat = await fs.lstat(toAbs);
+      return {
+        name: baseName(to),
+        path: to,
+        kind: stat.isSymbolicLink() ? "symlink" : stat.isDirectory() ? "dir" : stat.isFile() ? "file" : "other",
+        size: stat.isFile() ? stat.size : 0,
+        mtimeMs: stat.mtimeMs,
+      };
+    });
   }
 
   /** Deletes a file, a symlink (the link, never its target), or — only with `recursive` — a folder and everything in it. */
   async remove(relative: unknown, options: { recursive?: boolean } = {}): Promise<{ path: string; kind: EntryKind }> {
     const rel = normalizeRelativePath(relative);
-    if (rel === "") throw new FilesError("invalid", "the project folder itself cannot be deleted");
-    const abs = await this.resolveExisting(rel);
-    const stat = await fs.lstat(abs);
-    if (stat.isSymbolicLink()) {
+    return guarded(rel, async () => {
+      if (rel === "") throw new FilesError("invalid", "the project folder itself cannot be deleted");
+      const abs = await this.resolveExisting(rel);
+      const stat = await fs.lstat(abs);
+      if (stat.isSymbolicLink()) {
+        await fs.unlink(abs);
+        return { path: rel, kind: "symlink" };
+      }
+      if (stat.isDirectory()) {
+        if (!options.recursive) throw new FilesError("invalid", `${rel} is a folder; confirm deleting it and everything in it`);
+        await fs.rm(abs, { recursive: true, force: false });
+        return { path: rel, kind: "dir" };
+      }
       await fs.unlink(abs);
-      return { path: rel, kind: "symlink" };
-    }
-    if (stat.isDirectory()) {
-      if (!options.recursive) throw new FilesError("invalid", `${rel} is a folder; confirm deleting it and everything in it`);
-      await fs.rm(abs, { recursive: true, force: false });
-      return { path: rel, kind: "dir" };
-    }
-    await fs.unlink(abs);
-    return { path: rel, kind: stat.isFile() ? "file" : "other" };
+      return { path: rel, kind: stat.isFile() ? "file" : "other" };
+    });
   }
 
   // ---- containment -------------------------------------------------------

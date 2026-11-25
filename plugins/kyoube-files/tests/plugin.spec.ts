@@ -202,6 +202,16 @@ describe("files actions", () => {
     expect(await readFile(path.join(root, "shared.txt"), "utf8")).toBe("mine");
   });
 
+  it("refuses a name longer than the file system allows as invalid, and creates nothing", async () => {
+    const { act, harness } = await setup();
+    const name = "漢".repeat(100); // 100 characters, 300 bytes
+    await expect(act("files.create", { dir: "", name, kind: "file" })).rejects.toThrow("invalid: name must be at most 255 bytes");
+    await expect(act("files.create", { dir: "", name, kind: "dir" })).rejects.toThrow("invalid: name must be at most 255 bytes");
+    await expect(act("files.upload", { dir: "", name, contentBase64: "AA==" })).rejects.toThrow("invalid: name must be at most 255 bytes");
+    expect(await act("files.list", { path: "" })).toMatchObject({ entries: [] });
+    expect(harness.activity).toEqual([]);
+  });
+
   it("selects a workspace by id and refuses an unknown one", async () => {
     const { act } = await setup({}, { secondWorkspace: true });
     await writeFile(path.join(secondRoot, "only-here.txt"), "!");

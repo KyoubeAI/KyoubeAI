@@ -1,6 +1,7 @@
 import type { PluginApiRequestInput, PluginApiResponse } from "@paperclipai/plugin-sdk";
 import { z } from "zod";
 import { FilesError, type FilesErrorCode } from "../errors.js";
+import { isFsError, mapFsError } from "../fs-errors.js";
 import { buildFilesCatalogue, type FilesMcpContext } from "./catalogue.js";
 
 export { FILES_MCP_ROUTES } from "./routes.js";
@@ -89,6 +90,12 @@ async function call(
       : { status: 200, body: { outcome: "completed", data } };
   } catch (error) {
     if (error instanceof FilesError) return rejected(error);
+    // The service answers its own filesystem failures; one that reaches here still answers as what it
+    // is, without Node's message (it names the server path), and the operator log keeps the whole error.
+    if (isFsError(error)) {
+      log?.("mcp call failed on the file system", { tool: tool.entry.name, companyId: input.companyId, error: String(error) });
+      return rejected(mapFsError(error, ""));
+    }
     log?.("mcp call failed", { tool: tool.entry.name, companyId: input.companyId, error: String(error) });
     return INTERNAL_ERROR;
   }

@@ -26,10 +26,15 @@ export function normalizeRelativePath(value: unknown): string {
   return normalized;
 }
 
-/** A single new file or folder name: one segment, no separators, not `.`/`..`. */
+/** The longest name, in UTF-8 bytes, that the file systems a project folder lives on (ext4, overlayfs, xfs) accept. */
+export const MAX_NAME_BYTES = 255;
+
+/** A single new file or folder name: one segment, no separators, not `.`/`..`, at most `MAX_NAME_BYTES` bytes. */
 export function validateEntryName(value: unknown): string {
   if (typeof value !== "string" || value.length === 0) throw new FilesError("invalid", "name is required");
-  if (value.length > 255) throw new FilesError("invalid", "name must be at most 255 characters");
+  // Counted in bytes, as the file system counts: 100 CJK characters are 300 bytes.
+  const bytes = new TextEncoder().encode(value).byteLength;
+  if (bytes > MAX_NAME_BYTES) throw new FilesError("invalid", `name must be at most ${MAX_NAME_BYTES} bytes; this one is ${bytes}`);
   if (value.includes("/") || value.includes("\\") || value.includes("\0")) throw new FilesError("invalid", "name must not contain a path separator");
   if (value === "." || value === "..") throw new FilesError("invalid", "name must not be . or ..");
   if (value.trim() !== value) throw new FilesError("invalid", "name must not start or end with whitespace");

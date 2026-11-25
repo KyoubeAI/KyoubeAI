@@ -346,6 +346,14 @@ describe("kyoube.files MCP routes", () => {
     expect((response?.body as { message: string }).message).toContain("this project is outside what you can see");
   });
 
+  it("answers a file-system error that reaches the route as what it is, never with its message", async () => {
+    const raw = Object.assign(new Error(`EACCES: permission denied, scandir '${dir}/secret'`), { code: "EACCES", errno: -13, syscall: "scandir", path: `${dir}/secret` });
+    context.files = { list: async () => { throw raw; } } as unknown as WorkspaceFiles;
+    const response = await call("kyoubeai_files_list", {});
+    expect(response?.body).toMatchObject({ outcome: "rejected", status: 403, code: "forbidden", message: "forbidden: permission denied on the server" });
+    expect(JSON.stringify(response?.body)).not.toContain(dir);
+  });
+
   it("answers 500 and logs for an unexpected error", async () => {
     contextFor.mockRejectedValueOnce(new Error("disk on fire"));
     const response = await call("kyoubeai_files_list", {});

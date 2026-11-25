@@ -55,3 +55,11 @@ describe("looksLikeText", () => {
     expect(looksLikeText(new Uint8Array([0xff, 0xfe, 0x41]))).toBe(false);
   });
 });
+
+describe("validateEntryName length", () => {
+  it("counts UTF-8 bytes, as the file system does, not characters", () => {
+    expect(validateEntryName("漢".repeat(85))).toBe("漢".repeat(85));
+    expect(() => validateEntryName("漢".repeat(86))).toThrow("invalid: name must be at most 255 bytes");
+    expect(() => validateEntryName("漢".repeat(100))).toThrow("invalid");
+  });
+});
