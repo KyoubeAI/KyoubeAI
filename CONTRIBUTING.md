@@ -103,7 +103,7 @@ The workspace is the private root and these build-time or deployable members:
 | `docker/bootstrap/` | `@kyoube/bootstrap` | The `kyoube` CLI (`setup`, `ensure-plugins`, `agent-rules`, `license`, `users`, `doctor`, `harness`, `connect`). |
 | `docker/system/` | *(not a package)* | What the image adds for the Terminal: passwordless `sudo`, the apt hook that keeps installed system packages (`apt-record`, `apt-restore`), `/etc/profile.d` and npm's prefix. |
 | `docker/rebrand/` | `@kyoube/rebrand` | The build-time brand transform: names, logo and artwork (see `docs/branding.md`). |
-| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions and work-object visibility entries (see "Never patch the core"). |
+| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector and New task files entries (see "Never patch the core"). |
 | `docker/theme/` | `@kyoube/theme` | The build-time Studio theme: brand tokens, a gated skin and display-text renames (see `docs/theme.md`). |
 | `plugins/kyoube-terminal/` | `@kyoube/plugin-terminal` | The browser terminal plugin. |
 | `plugins/kyoube-apps/` | `@kyoube/plugin-apps` | The organisation database and Apps plugin (one worker, two modules). |
@@ -137,7 +137,8 @@ doesn't expose), the answer is never to vendor or patch upstream code — propos
 plugin. `docs/architecture.md`'s "Isolation from upstream" material and `docs/upgrading.md` explain why
 this matters: it is what makes a core version bump a one-line change instead of a rebase. There are
 two standing exceptions that change presentation only, one standing exception that changes behaviour
-(licensing, user groups, agent questions and work-object visibility, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
+(licensing, user groups, agent questions, work-object visibility, the MCP connector and the New task
+files, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
 pristine core on every build, and all four fail the build when upstream moves what they rely on.
 The two presentation exceptions:
 
@@ -151,7 +152,7 @@ The two presentation exceptions:
   the stock layout. It may not change behaviour: anything that needs data or logic goes in
   `plugins/kyoube-studio`, on the public SDK. `docs/theme.md` has the details.
 
-The standing behaviour exception has four parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
+The standing behaviour exception has six parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
 marked `standing` register a Better Auth `user.create.before` hook in `server/dist/auth/better-auth.js`.
 The hook only calls KyoubeAI code (`packages/license`, shipped as `/opt/kyoube/license/enforce.mjs`),
 which enforces the user limit in `LICENSE` (`docs/licensing.md`). When a core release moves the code
@@ -196,10 +197,24 @@ mode with the same rules, the eight entries, the module and the policy files go,
 upstream setting instead. Until then the same rule applies: when a core release moves an anchor, the
 build fails naming the entry, and the fix is to redo it for that core, never to delete it.
 
+The fifth is the assistant MCP connector (`docs/mcp.md`). Seventeen `standing` entries, the `mcp-*`
+ids, serve the core's assistant MCP endpoint at `/mcp/kyoubeai`: they name that path in the core's
+OAuth discovery documents, rename the core's tools `kyoubeai_*` and title them, drop its two generic
+API tools, rewrite its setup page, and hand the core's MCP calls to KyoubeAI code
+(`docker/core-patches/mcp-bridge.mjs`, shipped as `/opt/kyoube/core-patches/mcp-bridge.mjs`), which
+adds the `kyoube.apps` and `kyoube.files` tools. The same rule applies: when a core release moves an
+anchor, the build fails naming the entry, and the fix is to redo it for that core, never to delete it.
+
+The sixth is the New task files. One `standing` entry, `new-task-files-message`, in the served UI,
+posts the files added in the New task dialog as the task's first message, so they show in its
+conversation; core 2026.1117.0's Artifacts tab lists them too. It is KyoubeAI's chosen behaviour, not a
+wait for upstream, and the same rule applies to it.
+
 The one narrow, temporary way to change behaviour is `docker/core-patches/patches.mjs`, a list whose
-temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions and work-object visibility entries stay. The temporary
-entries are fixes in the served UI and in the compiled server (`server/dist`), for example the command
-the Claude subscription sign-in presents and the agent Test route on an unsaved harness switch. A
+temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector and New task files entries stay. The temporary
+entries are fixes in the served UI and in the core's sources and compiled server, for example the
+first-run wizard's **Skip for now** and the Claude subscription sign-in reading the token from Claude's
+drawn screen. A
 temporary entry is a fix to an upstream bug that had to ship here first, applied to the
 pristine core layer at image build time (`docker/core-patches/apply.mjs`, the Dockerfile step right
 before the rebrand) **while the same fix is on its way upstream** — every temporary entry names its upstream
