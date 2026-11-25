@@ -91,6 +91,65 @@ export function taskVisible(policy: CompanyPolicy, person: Person, chain: TaskFa
 /** The authorization actions need-to-know applies to. Every other action passes through. */
 export const COVERED_ACTIONS = ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign"] as const;
 
+/**
+ * The pinned core's other actions (its services/authorization.js), each left to the core's own rules
+ * on purpose, for the reason beside it. tests/decide.spec.ts fails on an action of the pinned core
+ * that is in none of COVERED_ACTIONS, this list and UNCLASSIFIED.
+ */
+export const UNCOVERED_BY_DESIGN = [
+  // An agent's name, role and status are visible to every member (SECURITY.md, "Residual: agents are visible").
+  "agent:read",
+  // Its resource is an agent, which need-to-know does not restrict; a retried run's task is checked with issue:comment.
+  "agent:wake",
+  // Agent configuration, under the core's own grants; agents are not restricted.
+  "agent_config:read",
+  // Agent configuration, under the core's own grants; agents are not restricted.
+  "agent_config:update",
+  // Agent configuration, under the core's own grants; agents are not restricted.
+  "agent_instructions:update",
+  // A grant key behind agent_config:update and agent_instructions:update, not a work object.
+  "agents:configure",
+  // Creating and testing agents is company-wide, under the core's own grant; not a work object.
+  "agents:create",
+  // A grant key behind agent configuration changes, not a work object.
+  "agents:suggest-changes",
+  // A company-wide gate; each queue item behind it is checked with issue:read or company_scope:read (canReadDecisionSource).
+  "decision_queue:manage",
+  // A company-wide gate; each queue item behind it is checked with issue:read or company_scope:read (canReadDecisionSource).
+  "decision_queue:read",
+  // A company-wide gate; each item it triages is checked with issue:read or company_scope:read (canReadDecisionSource).
+  "decision_triage:manage",
+  // A person's inbox entry for a task, on routes addressed by the task: the route gate and issue:read come first.
+  "inbox:manage",
+  // Company secrets, not a work object.
+  "secrets:propose",
+  // Company secrets, not a work object.
+  "secrets:read",
+  // Skill configuration, under the core's own grants; not a work object.
+  "skill_config:update",
+  // A grant key behind skill_config:update, not a work object.
+  "skills:create",
+  // A grant key behind skill_config:update, not a work object.
+  "skills:suggest-changes",
+  // A grant key that narrows tasks:assign (covered); the core never asks it as an action.
+  "tasks:assign_scope",
+  // The core asks it only with an agent as the actor (routes/issues.js), and need-to-know judges people.
+  "tasks:manage_active_checkouts",
+] as const;
+
+/**
+ * Actions of the pinned core not yet judged either way. The test reports each without failing, so
+ * the gap stays visible until it is moved to COVERED_ACTIONS or UNCOVERED_BY_DESIGN.
+ *
+ * - `runtime:manage` (resource: the company; viewers never have it) starts and stops a workspace's
+ *   runtime services and changes an execution workspace. Its routes under /issues/:id and
+ *   /projects/:id are behind the route gate, but /execution-workspaces/:id/… are not, and there a
+ *   person is checked only for it, company membership and the core's own private-task condition;
+ *   so an operator who has the execution workspace id of a hidden task can act on that workspace.
+ *   Whether to cover it, gate those routes or list a residual is the owner's call.
+ */
+export const UNCLASSIFIED = ["runtime:manage"] as const;
+
 export function isCoveredAction(action: string): boolean {
   return (COVERED_ACTIONS as readonly string[]).includes(action);
 }

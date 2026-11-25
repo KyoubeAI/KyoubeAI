@@ -1,11 +1,25 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { CLOSED, HIDDEN, involved, isCoveredAction, isRestricted, MAX_ANCESTORS, MESSAGES, projectVisible, restrictedPeople, taskVisible, type CompanyPolicy, type PolicyState, type TaskFacts } from "../src/index.js";
+import { CLOSED, COVERED_ACTIONS, HIDDEN, involved, isCoveredAction, isRestricted, MAX_ANCESTORS, MESSAGES, projectVisible, restrictedPeople, taskVisible, UNCLASSIFIED, UNCOVERED_BY_DESIGN, type CompanyPolicy, type PolicyState, type TaskFacts } from "../src/index.js";
 
 const policy: CompanyPolicy = { version: 1, companyId: "c", mode: "need_to_know", writtenAt: "x", seesAll: ["boss"], projects: { p1: ["ann"], p2: ["bob"] } };
 const open: PolicyState = { state: "open" };
 const ntk: PolicyState = { state: "need_to_know", policy };
 const closed: PolicyState = { state: "closed", reason: "index unreadable" };
 const task = (id: string, over: Partial<TaskFacts> = {}): TaskFacts => ({ id, projectId: null, parentId: null, createdByUserId: null, assigneeUserId: null, responsibleUserId: null, conversationUserId: null, ...over });
+
+/**
+ * The action names of the core the build pins (CORE_VERSION in docker/core-patches/patches.mjs,
+ * which scripts/check-pins.sh keeps equal to the Dockerfile's), from the fixture
+ * scripts/extract-core-actions.mjs writes. A missing fixture means the pin moved: that script's
+ * header has the commands that make the new one.
+ */
+async function pinnedCoreActions(): Promise<{ version: string; actions: string[] }> {
+  const patches = await readFile(new URL("../../../docker/core-patches/patches.mjs", import.meta.url), "utf8");
+  const version = /^export const CORE_VERSION = "([^"]+)";$/m.exec(patches)?.[1];
+  if (version === undefined) throw new Error("no CORE_VERSION in docker/core-patches/patches.mjs");
+  return { version, actions: JSON.parse(await readFile(new URL(`./fixtures/core-actions-${version}.json`, import.meta.url), "utf8")) };
+}
 
 describe("isRestricted", () => {
   it("restricts operators and viewers in need-to-know, never owners, admins or instance admins", () => {
@@ -109,6 +123,19 @@ describe("covered actions, messages and restrictedPeople", () => {
     for (const action of ["issue:read", "issue:comment", "issue:mutate", "project:read", "company_scope:read", "tasks:assign"]) expect(isCoveredAction(action)).toBe(true);
     for (const action of ["agent:read", "issue:delete", "secrets:propose", ""]) expect(isCoveredAction(action)).toBe(false);
   });
+  it("judges every action the pinned core names: covered, left to the core by design, or listed as unclassified", async () => {
+    const { version, actions } = await pinnedCoreActions();
+    const judged = new Set<string>([...COVERED_ACTIONS, ...UNCOVERED_BY_DESIGN, ...UNCLASSIFIED]);
+    expect(actions.filter((action) => !judged.has(action)), `actions of core ${version} that src/decide.ts does not judge`).toEqual([]);
+  });
+  it("lists each action once, and none the pinned core does not have", async () => {
+    const { actions } = await pinnedCoreActions();
+    for (const action of [...UNCOVERED_BY_DESIGN, ...UNCLASSIFIED]) expect(actions, action).toContain(action);
+    const listed = [...COVERED_ACTIONS, ...UNCOVERED_BY_DESIGN, ...UNCLASSIFIED];
+    expect(new Set(listed).size).toBe(listed.length);
+  });
+  // Reported, not failed: each is an action of the pinned core still to be judged.
+  for (const action of UNCLASSIFIED) it.todo(`judge ${action}: covered, or left to the core by design`);
   it("carries the two messages and denials", () => {
     expect(HIDDEN).toEqual({ reason: "deny_kyoube_visibility", explanation: MESSAGES.hidden });
     expect(CLOSED).toEqual({ reason: "deny_kyoube_visibility_unavailable", explanation: MESSAGES.closed });
