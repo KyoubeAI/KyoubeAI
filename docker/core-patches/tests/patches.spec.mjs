@@ -1545,10 +1545,11 @@ async function runPatchedSearch({ scope, route = "/companies/:companyId/search",
       },
     };
     const schema = { safeParse: (query) => ({ success: true, data: query }) };
-    // The core's answer (services/company-search.js): its counts, facets, hint and paging cover both tasks.
+    // The core's answer (services/company-search.js): its counts, facets, hint and paging cover the
+    // tasks, one of them ("typo") a fuzzy match in the 1000 band.
     const found = {
       query: "x", normalizedQuery: "x", scope: "all", sort: "relevance", limit: 20, offset: 0,
-      results: [{ id: "visible", type: "issue" }, { id: "hidden", type: "issue" }],
+      results: [{ id: "visible", type: "issue", score: 2010 }, { id: "hidden", type: "issue", score: 2010 }, { id: "typo", type: "issue", score: 1010 }],
       countsByType: { issue: 2 },
       filterOptionCounts: { status: { todo: 2 }, projectId: { "p-hidden": 1 } },
       zeroResults: { unfilteredTotal: 2, loosenSuggestions: [] },
@@ -1771,7 +1772,8 @@ describe("visibility patches", () => {
   it("the patched search route filters for a visibility denial and refuses every other denial as before", async () => {
     const open = await runPatchedSearch({ scope: { allowed: true, reason: "allow_company_member" } });
     expect(open.res.statusCode).toBe(200);
-    expect(open.res.body.results.map((item) => item.id)).toEqual(["visible", "hidden"]);
+    // An unrestricted person gets the core's answer whole, its fuzzy match included.
+    expect(open.res.body.results.map((item) => item.id)).toEqual(["visible", "hidden", "typo"]);
     expect(open.decisions.map((decision) => decision.action)).toEqual(["company_scope:read"]);
     // An unrestricted person gets the core's own search, once, and no candidate read.
     const conditions = { issueReadCondition: { issueReadFor: "u1" }, projectReadCondition: { projectReadFor: "u1" } };
@@ -1783,8 +1785,8 @@ describe("visibility patches", () => {
     const hidden = await runPatchedSearch({ scope: { allowed: false, reason: "deny_kyoube_visibility" } });
     expect(hidden.res.statusCode).toBe(200);
     // What the module answers goes out as it is (here the stand-in's recount, and the request it was handed).
-    expect(hidden.res.body).toEqual({ request: SEARCH_REQUEST, results: [{ id: "visible", type: "issue" }], countsByType: { issue: 1 } });
-    expect(hidden.decisions.slice(1).map(({ actor, action, resource }) => [actor, action, resource.issueId])).toEqual([[hidden.actor, "issue:read", "visible"], [hidden.actor, "issue:read", "hidden"]]);
+    expect(hidden.res.body).toEqual({ request: SEARCH_REQUEST, results: [{ id: "visible", type: "issue", score: 2010 }], countsByType: { issue: 1 } });
+    expect(hidden.decisions.slice(1).map(({ actor, action, resource }) => [actor, action, resource.issueId])).toEqual([[hidden.actor, "issue:read", "visible"], [hidden.actor, "issue:read", "hidden"], [hidden.actor, "issue:read", "typo"]]);
     // One search in all: the candidate read, the core's own search for the same request from its first
     // match at VISIBILITY_SEARCH_CANDIDATES, with the person's read conditions. The core's own search
     // for the page asked is not made.

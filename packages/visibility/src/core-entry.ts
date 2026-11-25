@@ -74,6 +74,30 @@ export function searchAnswer(echo: Record<string, unknown>, results: SearchResul
   return { ...echo, results, countsByType, filterOptionCounts, zeroResults: null, hasMore };
 }
 
+/**
+ * The lowest score of a task the core's search found as typed. In 2026.1023.0 a task row scores
+ * (services/task-search.js:54-73, taskSearchScore) a band of 8000 to 2000 when every word of the
+ * query is in it as typed (the lowest, `token_coverage = n`, :66), and 1000 when it is there only
+ * through the typo-tolerant fallback (`fuzzy_title`, :67), plus at most 10 for each of
+ * COMPANY_SEARCH_MAX_TOKENS (8) whole title words, 30 and 10 (:70-72): at most 1120. The core makes
+ * the same cut itself (services/company-search.js:367). Its fallback runs only when no task at all
+ * matches as typed, hidden ones and their comments and documents included (task-search.js:176-184),
+ * so a fuzzy row tells whether hidden content has the word; a restricted person's search leaves them
+ * out. tests/fixtures/core-search-scores-<core version>.json records the bands for the pinned core.
+ */
+export const LITERAL_TASK_SCORE_FLOOR = 2000;
+
+/**
+ * Whether a task row is in the core's answer only through its typo-tolerant fallback. Without search
+ * text the core scores every task 0 and has no fallback; a row whose score is not a number is
+ * counted as fuzzy, so it is left out.
+ */
+function fuzzyOnly(item: SearchResult["results"][number], searchText: boolean): boolean {
+  if (!searchText) return false;
+  const score = item.score;
+  return !(typeof score === "number" && Number.isFinite(score) && score >= LITERAL_TASK_SCORE_FLOOR);
+}
+
 function pageNumber(value: unknown, min: number): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= min ? value : null;
 }
@@ -295,7 +319,8 @@ export function liveEventFilter(input: { companyId: string; userId: string; look
  * of match to its own cap in that kind's own order and cuts nothing after merging them, so the set does
  * not depend on the page asked for. It is called once, and only for a request with a whole-number
  * offset and a positive limit. Every candidate goes through the core's own decision; the visible
- * ones, in the core's merged order, are the person's matches: the answer is matches
+ * ones, in the core's merged order, are the person's matches, leaving out tasks found only through the
+ * core's typo-tolerant fallback (LITERAL_TASK_SCORE_FLOOR): the answer is matches
  * [offset, offset + limit) of them, `hasMore` says whether more than offset + limit are visible, and
  * counts and facets are recounted from the answer's own results. Of the core's answer only the
  * normalized query is used; the rest of the request is echoed from `request`. A visible match beyond
@@ -312,6 +337,7 @@ export async function filterSearchResults(input: { companyId: string; request: S
     const candidates = await fetchCandidates();
     if (!Array.isArray(candidates?.results)) throw new Error("the core's search answered without results");
     if (candidates.hasMore !== false) throw new Error("the core's search cut its candidates after merging them");
+    const searchText = candidates.normalizedQuery !== "";
     const decisions = new Map<string, Promise<boolean>>();
     const allowed = (action: string, id: unknown, resource: (id: string) => Record<string, unknown>): Promise<boolean> => {
       if (!nonEmptyString(id)) return Promise.resolve(false);
@@ -328,7 +354,7 @@ export async function filterSearchResults(input: { companyId: string; request: S
       candidates.results.map((item) => {
         switch (item?.type) {
           case "issue":
-            return allowed("issue:read", item.id, issue);
+            return fuzzyOnly(item, searchText) ? false : allowed("issue:read", item.id, issue);
           case "project":
             return allowed("project:read", item.id, (projectId) => ({ type: "project", companyId, projectId }));
           case "artifact":

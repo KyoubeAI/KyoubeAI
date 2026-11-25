@@ -375,8 +375,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   - company search (`visibility-search-scope` and `visibility-search-filter`). For a restricted
     person the core's search runs once, from its first match, with a limit that has it read each kind
     of match to its own cap and cut nothing after merging them; every one of those candidates goes
-    through the decision, and the results, offset, counts, facets and whether there is more are
-    worked out from the visible ones alone (the cap is listed below);
+    through the decision, tasks the core found only through its typo-tolerant ("fuzzy") fallback are
+    left out, and the results, offset, counts, facets and whether there is more are worked out from
+    the visible ones alone (the caps and the fallback are listed below);
   - task creation by a person who names no assignee, which the core does not check
     (`visibility-create-check`, `visibility-create-child-check` and `visibility-create-plan-check`);
   - every route addressed by a task or project id, or by a task identifier such as `PAP-17`
@@ -450,12 +451,19 @@ What is not covered:
 - **Residual: a visible task names hidden work.** A task the person can see still shows the titles of
   its hidden ancestors, the name of its project when that project is hidden, and its blocked-by and
   blocks relations. Search keeps an artifact of a visible task with its `issueTitle` and `projectName`.
-- **Residual: search reads a fixed number of matches of each kind.** The core's search reads at most
-  251 tasks, 251 agents, 251 projects and 100 artifacts for a query, each kind in the core's own order
-  for that kind (tasks as the search ranks them, the others most recently changed first). A visible
-  match that is not among the first 251 matches of its kind in that order (100 for artifacts) is not
-  found by a restricted person's search, however well it matches. Hidden matches can therefore still
-  push a visible match out of reach, only at that bound. Lists and links still reach it.
+- **Residual: search reads a fixed number of matches of each kind, and finds no typos.** The core's
+  search reads at most 251 tasks, 251 agents, 251 projects and 100 artifacts for a query, each kind in
+  the core's own order for that kind (tasks as the search ranks them, the others most recently changed
+  first). A visible match that is not among the first 251 matches of its kind in that order (100 for
+  artifacts) is not found by a restricted person's search, however well it matches. When more than
+  101 work products match, hidden ones among them can also decide whether a visible work product's
+  file is listed a second time, as an attachment of its own, because the core drops that duplicate
+  only for the work products it reads. In core 2026.1023.0's search code these are the only ways
+  hidden matches change a restricted person's answer, and both need more matches of one kind than
+  its cap. A restricted person's search also returns no typo-tolerant ("fuzzy") task matches: the core
+  looks for those only when no task matches the query as typed, hidden tasks and their comments and
+  documents included, so returning them would tell the person whether hidden content has the words.
+  Lists and links still reach what search does not find.
 - **Residual: dashboard and sidebar counts are company-wide.** `GET /api/companies/:id/dashboard` and
   `/sidebar-badges` answer a restricted person with the company's aggregate counts: open and in-progress
   totals, agent, cost and chart data. They carry no titles.

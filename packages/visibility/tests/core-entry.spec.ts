@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "../src/index.js";
-import { decideBoard, filterSearchResults, liveEventFilter, _internals } from "../dist/decide.mjs";
+import { decideBoard, filterSearchResults, LITERAL_TASK_SCORE_FLOOR, liveEventFilter, _internals } from "../dist/decide.mjs";
 
 const C = "1111aaaa-1111-4111-8111-11111111aaaa"; // hex letters, so its upper case differs
 const board = (userId: string) => ({ type: "board", userId });
@@ -245,7 +245,11 @@ describe("filterSearchResults", () => {
   type Kind = "issue" | "artifact" | "agent" | "project";
   type Match = { id: string; type: Kind; score: number; updatedAt: string; title?: string; issue?: Record<string, unknown>; artifact?: { issueId?: string | null } | null };
   const at = (minute: number) => new Date(Date.UTC(2026, 0, 1) + minute * 60_000).toISOString();
-  const task = (id: string, score: number, minute: number, issue: Record<string, unknown> = {}): Match => ({ id, type: "issue", score, updatedAt: at(minute), title: id, issue: { id, status: "todo", priority: "medium", assigneeAgentId: null, assigneeUserId: null, projectId: null, ...issue } });
+  /** The lowest score band of a task the core found as typed (services/task-search.js:66 in 2026.1023.0). */
+  const LITERAL = 2000;
+  const taskScored = (id: string, score: number, minute: number, issue: Record<string, unknown> = {}): Match => ({ id, type: "issue", score, updatedAt: at(minute), title: id, issue: { id, status: "todo", priority: "medium", assigneeAgentId: null, assigneeUserId: null, projectId: null, ...issue } });
+  /** A task the core found as typed: `score` above the lowest literal band. */
+  const task = (id: string, score: number, minute: number, issue: Record<string, unknown> = {}): Match => taskScored(id, LITERAL + score, minute, issue);
   const artifact = (id: string, issueId: string, score: number, minute: number): Match => ({ id, type: "artifact", score, updatedAt: at(minute), artifact: { issueId } });
   const project = (id: string, score: number, minute: number): Match => ({ id, type: "project", score, updatedAt: at(minute) });
   const agent = (id: string, score: number, minute: number): Match => ({ id, type: "agent", score, updatedAt: at(minute) });
@@ -291,6 +295,45 @@ describe("filterSearchResults", () => {
     return { answer, reads: core.reads };
   };
   const ids = (answer: { results: Array<{ id: string }> }) => answer.results.map((r) => r.id);
+  /** A task as the core's text search sees it: its title and the text of its comments (hidden or not). */
+  type TextTask = { id: string; title: string; comments?: string[] };
+  const editDistance = (a: string, b: string): number => {
+    let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i += 1) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length]!;
+  };
+  /**
+   * The task rows of the core's search for `q` over every task that passes the core's own read
+   * condition, hidden ones included (services/task-search.js:155-190 in 2026.1023.0): a literal match
+   * has every word of the query in its title or comments (band 2000, 4000 when all are in the title);
+   * only when there is no literal match at all does the core look for fuzzy ones, tasks whose title has
+   * a word of four letters or more within one edit (five letters) or two (six or more) of every query
+   * word (band 1000). Each row scores 10 more for an open task.
+   */
+  function taskRows(tasks: TextTask[], q: string): Match[] {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const literal = tasks.filter((t) => words.every((w) => [t.title, ...(t.comments ?? [])].join(" ").toLowerCase().includes(w)));
+    if (literal.length > 0) return literal.map((t) => taskScored(t.id, (words.every((w) => t.title.toLowerCase().includes(w)) ? 4000 : 2000) + 10, 0));
+    const near = (word: string, titleWord: string) => {
+      const shorter = Math.min(word.length, titleWord.length);
+      const edits = shorter >= 6 ? 2 : shorter >= 5 ? 1 : 0;
+      return titleWord.length >= 4 && Math.abs(word.length - titleWord.length) <= edits && editDistance(word, titleWord) <= edits;
+    };
+    return tasks
+      .filter((t) => words.every((w) => t.title.toLowerCase().split(/[^a-z0-9]+/).some((titleWord) => near(w, titleWord))))
+      .map((t) => taskScored(t.id, 1000 + 10, 0));
+  }
+  /** The score bands recorded for the pinned core (tests/fixtures/core-search-scores-<CORE_VERSION>.json). */
+  async function pinnedScoreBands(): Promise<{ literalFloor: number; fuzzyBase: number; maxTokens: number; fuzzyCeiling: number }> {
+    const patches = await readFile(new URL("../../../docker/core-patches/patches.mjs", import.meta.url), "utf8");
+    const version = /^export const CORE_VERSION = "([^"]+)";$/m.exec(patches)?.[1];
+    if (version === undefined) throw new Error("no CORE_VERSION in docker/core-patches/patches.mjs");
+    return JSON.parse(await readFile(new URL(`./fixtures/core-search-scores-${version}.json`, import.meta.url), "utf8"));
+  }
   const NO_COUNTS = { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 };
   const NO_FACETS = { status: {}, priority: {}, assigneeAgentId: {}, assigneeUserId: {}, projectId: {}, labelId: {}, updatedWithin: {} };
 
@@ -357,6 +400,41 @@ describe("filterSearchResults", () => {
     expect(ids((await run(tasks(250), ["vt"])).answer)).toEqual(["vt"]);
     expect((await run(tasks(251), ["vt"])).answer).toMatchObject({ results: [], hasMore: false });
   });
+  it("leaves out tasks the core found only through its typo-tolerant fallback, which it tries only when no task at all matches as typed", async () => {
+    // The person's own task "Zephyx review" and a search for "zephyr": with no literal match anywhere
+    // the core answers it as a fuzzy match; with one in a comment on a hidden task it answers only that.
+    const own = { id: "vt", title: "Zephyx review" };
+    const worldA = taskRows([own, { id: "ht", title: "Quarterly plan" }], "zephyr");
+    const worldB = taskRows([own, { id: "ht", title: "Quarterly plan", comments: ["the zephyr numbers are in"] }], "zephyr");
+    expect(worldA.map((m) => [m.id, m.score])).toEqual([["vt", 1010]]);
+    expect(worldB.map((m) => [m.id, m.score])).toEqual([["ht", 2010]]);
+    const req = { ...request(), q: "zephyr" };
+    const [a, b] = await Promise.all([run(worldA, ["vt"], req), run(worldB, ["vt"], req)]);
+    expect(b.answer).toEqual(a.answer);
+    expect(a.answer).toMatchObject({ results: [], hasMore: false });
+  });
+  it("returns a visible task found as typed whether or not hidden content matches, since the core then has no fuzzy matches", async () => {
+    const tasks = (hiddenMatch: boolean) => taskRows([
+      { id: "vl", title: "Zephyr launch" }, { id: "vt", title: "Zephyx review" },
+      { id: "ht", title: "Quarterly plan", comments: hiddenMatch ? ["zephyr"] : [] },
+    ], "zephyr");
+    const req = { ...request(), q: "zephyr" };
+    const [without, withHidden] = await Promise.all([run(tasks(false), ["vl", "vt"], req), run(tasks(true), ["vl", "vt"], req)]);
+    expect(ids(without.answer)).toEqual(["vl"]);
+    expect(withHidden.answer).toEqual(without.answer);
+  });
+  it("tells a fuzzy-only task row from a literal one by the core's score bands, as recorded for the pinned core", async () => {
+    const bands = await pinnedScoreBands();
+    expect(LITERAL_TASK_SCORE_FLOOR).toBe(bands.literalFloor);
+    expect(bands.fuzzyCeiling).toBe(bands.fuzzyBase + 10 * bands.maxTokens + 30 + 10);
+    expect(bands.fuzzyCeiling).toBeLessThan(LITERAL_TASK_SCORE_FLOOR);
+    const rows = [["fuzzy-top", bands.fuzzyCeiling], ["just-below", LITERAL_TASK_SCORE_FLOOR - 1], ["floor", LITERAL_TASK_SCORE_FLOOR], ["above", LITERAL_TASK_SCORE_FLOOR + 1], ["no-score", undefined], ["text-score", "2500"]] as const;
+    const candidates = (normalizedQuery: string, score?: number) => async () => ({ query: "q", normalizedQuery, limit: CANDIDATES, offset: 0, results: rows.map(([id, rowScore]) => ({ id, type: "issue", score: score ?? rowScore })), hasMore: false });
+    const everyone = async () => ({ allowed: true });
+    expect(ids(await filterSearchResults({ companyId: C, request: request(), fetchCandidates: candidates("zephyr"), decide: everyone }))).toEqual(["floor", "above"]);
+    // Without search text the core scores every task 0 and has no fuzzy matches to leave out.
+    expect(ids(await filterSearchResults({ companyId: C, request: request(), fetchCandidates: candidates("", 0), decide: everyone }))).toEqual(rows.map(([id]) => id));
+  });
   it("counts the offset in matches the person may see, and says there is more only when more of those are left", async () => {
     // 10 visible tasks scattered among 150 hidden ones.
     const spots = [5, 20, 33, 50, 71, 90, 104, 120, 141, 159];
@@ -375,7 +453,7 @@ describe("filterSearchResults", () => {
     const calls: string[] = [];
     const decide = async (action: string, resource: Record<string, unknown>) => { const id = String(resource.issueId ?? resource.projectId); calls.push(`${action}:${id}`); return { allowed: allowed.has(`${action}:${id}`) }; };
     const results = [
-      { id: "r", type: "issue" }, { id: "h", type: "issue" }, { id: "p1", type: "project" }, { id: "p2", type: "project" },
+      { id: "r", type: "issue", score: 2000 }, { id: "h", type: "issue", score: 2000 }, { id: "p1", type: "project" }, { id: "p2", type: "project" },
       { id: "art1", type: "artifact", artifact: { issueId: "r" } }, { id: "art2", type: "artifact", artifact: { issueId: "h" } }, { id: "art3", type: "artifact", artifact: null },
       { id: "a1", type: "agent" }, { id: "x", type: "unknown" },
     ];

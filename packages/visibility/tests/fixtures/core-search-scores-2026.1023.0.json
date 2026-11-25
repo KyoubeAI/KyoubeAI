@@ -1,0 +1,7 @@
+{
+  "source": "ghcr.io/paperclipai/paperclip:2026.1023.0, server/dist/services/task-search.js taskSearchScore (lines 54-73) and packages/shared/dist/validators/search.js COMPANY_SEARCH_MAX_TOKENS (line 6)",
+  "literalFloor": 2000,
+  "fuzzyBase": 1000,
+  "maxTokens": 8,
+  "fuzzyCeiling": 1120
+}

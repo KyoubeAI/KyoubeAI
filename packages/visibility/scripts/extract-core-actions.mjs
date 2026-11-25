@@ -19,7 +19,10 @@
 //   node packages/visibility/scripts/extract-core-actions.mjs /tmp/authorization.js /tmp/constants.js \
 //     > packages/visibility/tests/fixtures/core-actions-<version>.json
 //
-// then delete the old fixture and judge every name the test reports.
+// then delete the old fixture and judge every name the test reports. Record the new core's task
+// search score bands too, by hand, in tests/fixtures/core-search-scores-<version>.json (from
+// taskSearchScore in server/dist/services/task-search.js and COMPANY_SEARCH_MAX_TOKENS in
+// packages/shared/dist/validators/search.js); the search filter's LITERAL_TASK_SCORE_FLOOR relies on them.
 
 import { readFile } from "node:fs/promises";
 
