@@ -2,12 +2,13 @@ import { ensureAdapters, resolveAdapterRoot } from "../adapters.js";
 import { readConfig, resolveConfigPath, type KyoubeConfig } from "../config.js";
 import { resolveBoardApiKey, resolveBoardKeyPath } from "../key-store.js";
 import {
+  CoreApiError,
   createCoreClient,
   type InstalledPlugin,
   type CoreClient,
   type CoreClientOptions,
 } from "../core-api.js";
-import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle } from "../plugins.js";
+import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle, type PluginPlan } from "../plugins.js";
 import { ensureKyoubeSkills } from "../skills.js";
 
 export interface EnsurePluginsDeps {
@@ -98,11 +99,22 @@ async function upgradeBundledPlugin(
   return record;
 }
 
+/**
+ * The core's answer to installing a key that already has a row, which is what a second
+ * `ensure-plugins` (the watcher against `kyoube setup`) meets when the first got there first:
+ * `HTTP 400 {"error":"Plugin already installed: <key>"}`. The registry throws a 409
+ * `conflict` (plugin-registry.js:98, :139 in core 2026.1023.0) but the install route catches
+ * every error into a 400 (routes/plugins.js:917), so the message is what identifies it.
+ */
+function isAlreadyInstalled(error: unknown, key: string): boolean {
+  return error instanceof CoreApiError && error.status === 400 && error.message === `Plugin already installed: ${key}`;
+}
+
 export async function ensurePlugins(deps: EnsurePluginsDeps): Promise<EnsurePluginsResult> {
   const local = await deps.scan();
   const installed = await deps.client.listPlugins();
   const result: EnsurePluginsResult = { installed: [], upgraded: [], skipped: [], deferred: [] };
-  for (const plan of planPluginInstalls(local, installed)) {
+  const apply = async (plan: PluginPlan, retried: boolean): Promise<void> => {
     const key = plan.bundle.pluginKey;
     if (plan.action === "skip") {
       deps.log(`kyoube: ${key} skip (${plan.reason})`);
@@ -111,7 +123,7 @@ export async function ensurePlugins(deps: EnsurePluginsDeps): Promise<EnsurePlug
       if (plan.installed?.status === "installed" && plan.installed.version !== plan.bundle.version) {
         result.deferred.push({ pluginKey: key, installedVersion: plan.installed.version, bundleVersion: plan.bundle.version });
       }
-      continue;
+      return;
     }
     deps.log(`kyoube: ${key} ${plan.action} from ${plan.bundle.dir} (${plan.reason})`);
     let record: InstalledPlugin;
@@ -120,14 +132,24 @@ export async function ensurePlugins(deps: EnsurePluginsDeps): Promise<EnsurePlug
       if (!pluginId) throw new Error(`${key} planned for upgrade without an installed record id`);
       record = await upgradeBundledPlugin(deps, key, pluginId, plan.bundle.dir);
     } else {
-      record = await deps.client.installLocalPlugin(plan.bundle.dir);
+      try {
+        record = await deps.client.installLocalPlugin(plan.bundle.dir);
+      } catch (error) {
+        if (retried || !isAlreadyInstalled(error, key)) throw error;
+        // Another run installed it between our list and our install: look again and plan from what is there.
+        const [again] = planPluginInstalls([plan.bundle], await deps.client.listPlugins());
+        if (!again || again.action === "install") throw error;
+        deps.log(`kyoube: ${key} was installed by another run; checking what it left`);
+        return apply(again, true);
+      }
     }
     if (record.status !== "ready" && record.status !== "installed") {
       throw new Error(`${key} installed with status ${record.status}`);
     }
     deps.log(`kyoube: ${key} now ${record.status} at version ${record.version}`);
     (plan.action === "install" ? result.installed : result.upgraded).push(key);
-  }
+  };
+  for (const plan of planPluginInstalls(local, installed)) await apply(plan, false);
   return result;
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { runEnsurePlugins } from "../src/commands/ensure-plugins.js";
 import { runSetup, type RunSetupDeps } from "../src/commands/setup.js";
 import type { KyoubeConfig } from "../src/config.js";
 import type { BoardKeyRecord } from "../src/key-store.js";
@@ -113,7 +114,7 @@ describe("runSetup", () => {
     expect(h.written[0]?.filePath).toBe("/kyoubeai/kyoube/board-key.json");
     expect(h.written[0]?.record).toMatchObject({ token: "pcp_board_token", userId: "user-1" });
     expect(typeof h.written[0]?.record.createdAt).toBe("string");
-    expect(h.ensureCalls).toEqual([{ "api-base": "http://127.0.0.1:3100" }]);
+    expect(h.ensureCalls).toEqual([{ "api-base": "http://127.0.0.1:3100", "api-key": "pcp_board_token" }]);
     expect(h.lines.join("\n")).toContain("stored board API key");
   });
 
@@ -194,6 +195,26 @@ describe("runSetup", () => {
   it("honours --api-base for both the client and the follow-up ensure-plugins run", async () => {
     const h = harness({ statuses: ["approved"] });
     expect(await runSetup({ "api-base": "http://app:3100" }, {}, h.deps)).toBe(0);
-    expect(h.ensureCalls).toEqual([{ "api-base": "http://app:3100" }]);
+    expect(h.ensureCalls).toEqual([{ "api-base": "http://app:3100", "api-key": "pcp_board_token" }]);
+  });
+
+  it("installs the plugins with the token it just got, not a stale KYOUBE_BOARD_API_KEY from the environment", async () => {
+    const h = harness({ statuses: ["approved"] });
+    const keys: Array<string | undefined> = [];
+    const staleEnv = { KYOUBE_BOARD_API_KEY: "pcp_stale_key" };
+    const ensureThroughTheRealCommand: RunSetupDeps["runEnsurePlugins"] = (flags, env) =>
+      runEnsurePlugins(flags, env, {
+        readConfig: async () => fakeConfig(),
+        sleep: async () => {},
+        log: () => {},
+        createClient: (opts) => {
+          keys.push(opts.apiKey);
+          return h.deps.createClient!(opts);
+        },
+      });
+    expect(await runSetup({}, staleEnv, { ...h.deps, runEnsurePlugins: ensureThroughTheRealCommand })).toBe(0);
+    const authed = keys.filter((key) => key !== undefined);
+    expect(authed.length).toBeGreaterThan(0);
+    expect(authed.every((key) => key === "pcp_board_token")).toBe(true);
   });
 });

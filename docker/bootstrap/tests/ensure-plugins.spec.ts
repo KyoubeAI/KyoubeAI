@@ -480,3 +480,46 @@ describe("runEnsurePlugins with a row still in status installed at another versi
     expect(sleeps.filter((ms) => ms === 10_000)).toHaveLength(0);
   });
 });
+
+describe("ensurePlugins when another run installs the same plugin at the same moment", () => {
+  const bundle = { dir: TERMINAL_DIR, name: "terminal", pluginKey: "kyoube.terminal", version: "0.2.0" };
+  /** The core's answer to an install of a key that has a row: HTTP 400 `Plugin already installed: <key>` (core 2026.1023.0: services/plugin-registry.js:98 and :139, caught into 400 at routes/plugins.js:917). */
+  const alreadyInstalled = () => new CoreApiError(400, { error: "Plugin already installed: kyoube.terminal" }, "Plugin already installed: kyoube.terminal");
+
+  function racingClient(afterConflict: InstalledPlugin[]) {
+    const calls: string[] = [];
+    let lists = 0;
+    const client = {
+      ...fakeRunClient(async () => ({ status: "ok" })),
+      listPlugins: async () => { calls.push("list"); return lists++ === 0 ? [] : afterConflict; },
+      installLocalPlugin: async (): Promise<InstalledPlugin> => { calls.push("install"); throw alreadyInstalled(); },
+      upgradePlugin: async (id: string): Promise<InstalledPlugin> => { calls.push(`upgrade ${id}`); return { id, pluginKey: "kyoube.terminal", version: "0.2.0", status: "ready", packagePath: TERMINAL_DIR }; },
+    } satisfies CoreClient;
+    return { client, calls };
+  }
+
+  it("lists again and counts it as installed when the row is at the bundle's version", async () => {
+    const { client, calls } = racingClient([{ id: "id-1", pluginKey: "kyoube.terminal", version: "0.2.0", status: "installed", packagePath: TERMINAL_DIR }]);
+    const result = await ensurePlugins({ client, log: () => {}, scan: async () => [bundle] });
+    expect(calls).toEqual(["list", "install", "list"]);
+    expect(result).toMatchObject({ installed: [], skipped: ["kyoube.terminal"], deferred: [] });
+  });
+
+  it("upgrades it when the other run's row is at another version and ready", async () => {
+    const { client, calls } = racingClient([{ id: "id-1", pluginKey: "kyoube.terminal", version: "0.1.0", status: "ready", packagePath: TERMINAL_DIR }]);
+    const result = await ensurePlugins({ client, log: () => {}, scan: async () => [bundle] });
+    expect(calls).toEqual(["list", "install", "list", "upgrade id-1"]);
+    expect(result.upgraded).toEqual(["kyoube.terminal"]);
+  });
+
+  it("still fails when the re-list shows no row (the conflict was something else)", async () => {
+    const { client } = racingClient([]);
+    await expect(ensurePlugins({ client, log: () => {}, scan: async () => [bundle] })).rejects.toThrow("Plugin already installed");
+  });
+
+  it("does not hide other install failures", async () => {
+    const client = { ...fakeRunClient(async () => ({ status: "ok" })), installLocalPlugin: async (): Promise<InstalledPlugin> => { throw new CoreApiError(400, { error: "Invalid localPath" }, "Invalid localPath"); } };
+    await expect(ensurePlugins({ client, log: () => {}, scan: async () => [bundle] })).rejects.toThrow("Invalid localPath");
+  });
+});
+

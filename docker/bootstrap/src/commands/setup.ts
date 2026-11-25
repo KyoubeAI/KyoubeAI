@@ -79,7 +79,8 @@ export async function runSetup(
       const keyPath = resolveBoardKeyPath(config);
       await writeKey(keyPath, { token: challenge.boardApiToken, userId, createdAt: new Date().toISOString() });
       log(`kyoube: stored board API key at ${keyPath}`);
-      const ensureCode = await ensure({ "api-base": apiBase }, env);
+      // The key just issued, not whatever KYOUBE_BOARD_API_KEY holds: a stale one in the environment would win and 401.
+      const ensureCode = await ensure({ "api-base": apiBase, "api-key": challenge.boardApiToken }, env);
       if (ensureCode !== 0) return ensureCode;
       return reportKyoubeSkills(createClient({ apiBase, apiKey: challenge.boardApiToken }), sleep, log);
     }
