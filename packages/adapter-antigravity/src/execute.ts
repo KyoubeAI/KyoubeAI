@@ -32,8 +32,12 @@ const REDACTED_VALUE = "***REDACTED***";
 // as the server's user, but it is not handed these).
 const SERVER_ONLY_ENV_KEY =
   /^(DATABASE_URL|KYOUBE_DATABASE_URL|KYOUBE_BOARD_API_KEY|BETTER_AUTH_.*|POSTGRES_.*)$/i;
-// scheme://user:password@host -> the password is replaced, scheme, user and host stay.
-const URL_PASSWORD = /([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s@/]+@/gi;
+// scheme://user:password@host -> the password is replaced; scheme, user (which may be empty,
+// as in redis://:secret@host) and host stay. The password runs up to the LAST `@` in the
+// run of text before whitespace, a quote, `?` or `#`, so a raw `@` or `/` inside it is covered.
+// Over-masking is accepted over leaking: `https://host:8080/a@b` reads as user `host`,
+// password `8080/a`, and is masked to `https://host:***REDACTED***@b`.
+const URL_PASSWORD = /([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*):[^\s?#"']*@/gi;
 
 export function redactUrlPasswords(text: string): string {
   return text.replace(URL_PASSWORD, `$1:${REDACTED_VALUE}@`);

@@ -111,8 +111,10 @@ bypass stays on, because its own sandbox cannot run in a container.
 
 An Antigravity agent's process is not given the server's `DATABASE_URL`, `KYOUBE_DATABASE_URL`,
 `BETTER_AUTH_*`, `KYOUBE_BOARD_API_KEY` or `POSTGRES_*` variables, and its run metadata records only
-the environment the adapter sets itself (with a password in any `scheme://user:password@host` value
-masked), not the server's inherited one. The agent still runs as the server's user and can read any
+the environment the adapter sets itself, not the server's inherited one. In that record (environment
+values, arguments, prompt and context) the password of any `scheme://user:password@host` is masked up
+to the last `@` before a space, quote, `?` or `#`, so a `@` or `/` inside it is covered; a
+`host:port/path@x` shape is masked too (over-masking is preferred to leaking). The agent still runs as the server's user and can read any
 file that user can read.
 
 **Trusted runtime host.** `KYOUBE_TRUSTED_RUNTIME_HOST` defaults to `auto`: the entrypoint

@@ -24,6 +24,7 @@ import {
   syncSkills,
   testEnvironment,
 } from "../src/index.js";
+import { redactUrlPasswords } from "../src/execute.js";
 import { createStdoutParser, parseStdoutLine } from "../src/ui-parser.js";
 
 describe("createServerAdapter", () => {
@@ -319,6 +320,47 @@ describe("skills reconciliation", () => {
     expect(after.entries[0]?.state).toBe("installed");
     const targetLink = path.join(tmp, ".gemini", "config", "skills", "kyoube-data");
     expect(await readlink(targetLink)).toBe(skillSource);
+  });
+});
+
+describe("redactUrlPasswords", () => {
+  const masked = (input: string, secret: string, kept: string[]) => {
+    const out = redactUrlPasswords(input);
+    expect(out).not.toContain(secret);
+    for (const k of kept) expect(out).toContain(k);
+  };
+
+  it("masks a password with a raw @, an empty user, a slash, or percent-encoding", () => {
+    masked("postgres://u:p@ss@h/db", "p@ss", ["postgres://u:", "@h/db"]);
+    expect(redactUrlPasswords("postgres://u:p@ss@h/db")).not.toContain("ss@");
+    masked("redis://:secret@h:6379", "secret", ["redis://:", "@h:6379"]);
+    masked("postgres://u:pa/ss@h/db", "pa/ss", ["postgres://u:", "@h/db"]);
+    masked("postgres://u:p%40ss%2Fx@h/db", "p%40ss", ["postgres://u:", "@h/db"]);
+  });
+
+  it("masks two URLs in one string and a URL inside a JSON string", () => {
+    const two = redactUrlPasswords("a https://u:one@h1/x and https://v:two@h2/y");
+    expect(two).not.toMatch(/one|two/);
+    expect(two).toContain("https://u:");
+    expect(two).toContain("https://v:");
+    expect(two).toContain("@h1/x");
+    expect(two).toContain("@h2/y");
+    const json = redactUrlPasswords(JSON.stringify({ repoUrl: "https://bot:tok-9@github.com/o/r.git" }));
+    expect(json).not.toContain("tok-9");
+    expect(JSON.parse(json).repoUrl).toBe("https://bot:***REDACTED***@github.com/o/r.git");
+  });
+
+  it("leaves text without a password alone", () => {
+    for (const text of [
+      "https://example.com/path",
+      "http://host:8080/x",
+      "user@example.com",
+      "git@github.com:org/repo.git",
+      "scheme://user@host/",
+      "https://example.com/a@b",
+    ]) {
+      expect(redactUrlPasswords(text)).toBe(text);
+    }
   });
 });
 
