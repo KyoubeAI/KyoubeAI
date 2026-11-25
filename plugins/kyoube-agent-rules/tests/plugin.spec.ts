@@ -3,6 +3,7 @@ import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import manifest, { API_ROUTES, PLUGIN_ID, PLUGIN_VERSION } from "../src/manifest.js";
 import { createAgentRulesPlugin, FORBIDDEN_MESSAGE, groupsPortFromContext, parseRecord, portFromContext } from "../src/plugin.js";
 import { EMPTY_RECORD, type GuardPort } from "../src/guard.js";
+import { isProtected } from "../src/policy.js";
 import { EMPTY_GROUPS_RECORD, parseGroupsRecord, type GroupsPort } from "../src/groups.js";
 import pkg from "../package.json" with { type: "json" };
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -309,6 +310,42 @@ describe("kyoube.agent-rules groups routes", () => {
     const plain = await started(guard);
     await plain.definition.onApiRequest!(request("guard.reconcile"));
     expect(writes).toEqual(["boss"]);
+  });
+});
+
+describe("kyoube.agent-rules: turning the manager rule off while a group restricts a manager", () => {
+  it("leaves the manager protected for the group, and unprotects it once the group is deleted", async () => {
+    const policies = new Map<string, unknown>();
+    let guardRecord = { ...EMPTY_RECORD };
+    let groupsRecord = structuredClone(EMPTY_GROUPS_RECORD);
+    const agents = [{ id: "boss", name: "BOSS", status: "idle", reportsTo: null }, { id: "a3", name: "A3", status: "idle", reportsTo: "boss" }];
+    const guard = quietPort({
+      listAgents: async () => agents,
+      getPolicy: async (_c, id) => structuredClone((policies.get(id) ?? null) as never),
+      setPolicy: async (_c, id, policy) => { policies.set(id, structuredClone(policy)); },
+      readRecord: async () => structuredClone(guardRecord),
+      writeRecord: async (_c, record) => { guardRecord = structuredClone(record); },
+    });
+    const groups = quietGroupsPort({
+      listAgents: async () => agents,
+      getPolicy: guard.getPolicy,
+      setPolicy: guard.setPolicy,
+      readGroupsRecord: async () => structuredClone(groupsRecord),
+      writeGroupsRecord: async (_c, record) => { groupsRecord = structuredClone(record); },
+    });
+    const plugin = await started(guard, groups);
+    const call = (routeKey: string, body: Record<string, unknown> = {}) => plugin.definition.onApiRequest!(request(routeKey, "user", COMPANY, body));
+    const isProtectedNow = () => isProtected((policies.get("boss") ?? null) as never);
+
+    await call("guard.reconcile");
+    expect(isProtectedNow()).toBe(true);
+    expect(guardRecord.protected).toEqual(["boss"]);
+    await call("groups.apply", { agents: [{ agentId: "boss", allowedUserIds: [] }] });
+    await call("guard.revert");
+    expect(guardRecord.protected).toEqual([]);
+    expect(isProtectedNow()).toBe(true); // the group still needs it
+    await call("groups.apply", { agents: [] });
+    expect(isProtectedNow()).toBe(false);
   });
 });
 

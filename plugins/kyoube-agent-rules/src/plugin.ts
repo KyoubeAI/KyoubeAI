@@ -1,5 +1,5 @@
 import { definePlugin, type PaperclipPlugin, type PluginContext } from "@paperclipai/plugin-sdk";
-import { applyGroups, parseAccess, parseGroupsRecord, type GroupsPort } from "./groups.js";
+import { applyGroups, handToGroups, parseAccess, parseGroupsRecord, type GroupsPort } from "./groups.js";
 import { EMPTY_RECORD, reconcileGuard, revertGuard, type GuardPort, type GuardRecord } from "./guard.js";
 import { PLUGIN_ID } from "./manifest.js";
 import { rulesTokenMatches, RULES_TOKEN_PATH } from "./rules-token.js";
@@ -203,7 +203,17 @@ export function createAgentRulesPlugin(deps: AgentRulesPluginDeps = {}): Papercl
         // Agents user groups restrict: the manager rule never unprotects them.
         const keep = async () => new Set((await groups.readGroupsRecord(input.companyId)).required);
         if (input.routeKey === "guard.reconcile") return { status: 200, body: await serialized(input.companyId, async () => reconcileGuard(guard, input.companyId, await keep())) };
-        if (input.routeKey === "guard.revert") return { status: 200, body: await serialized(input.companyId, async () => revertGuard(guard, input.companyId, await keep())) };
+        if (input.routeKey === "guard.revert") {
+          return {
+            status: 200,
+            body: await serialized(input.companyId, async () => {
+              const kept = await keep();
+              // What the rule protected and a group still needs stays protected, but is the group's from now on.
+              if (kept.size > 0) await handToGroups(groups, input.companyId, (await guard.readRecord(input.companyId)).protected.filter((id) => kept.has(id)));
+              return revertGuard(guard, input.companyId, kept);
+            }),
+          };
+        }
         if (input.routeKey === "groups.apply") {
           const access = parseAccess((input.body as { agents?: unknown } | undefined)?.agents);
           if (!access) return { status: 400, body: { error: "agents must be a list of { agentId, allowedUserIds }", code: "invalid" } };

@@ -22,6 +22,11 @@ export interface GroupsRecord {
   protected: string[];
   /** Agents groups currently restrict. The manager rule never unprotects these. */
   required: string[];
+  /**
+   * Agents in `protected` that the manager rule handed over when it was turned off while a group
+   * restricted them: they may be unprotected even though they still manage someone. Absent when none.
+   */
+  released?: string[];
   people: Record<string, PersonEntry>;
 }
 export const EMPTY_GROUPS_RECORD: GroupsRecord = { protected: [], required: [], people: {} };
@@ -70,6 +75,25 @@ export function planPerson(input: { role: string | null; original: Grant | null;
   return scopedTo(input.liveAgentIds.filter((id) => !forbidden.has(id)));
 }
 
+/** The record without this agent in `protected` and `released`; `released` is left out once empty. */
+function withoutAgent(record: GroupsRecord, id: string): GroupsRecord {
+  const { released, ...rest } = record;
+  const kept = (released ?? []).filter((item) => item !== id);
+  return { ...rest, protected: record.protected.filter((item) => item !== id), ...(kept.length > 0 ? { released: kept } : {}) };
+}
+
+/**
+ * The manager rule was turned off while a group still restricts these agents, so they stay protected
+ * for the group. Hands them to this record: deleting the group then unprotects them, as the rule that
+ * protected them no longer will.
+ */
+export async function handToGroups(port: GroupsPort, companyId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const record = await port.readGroupsRecord(companyId);
+  const next: GroupsRecord = { ...record, protected: sorted([...record.protected, ...ids]), released: sorted([...(record.released ?? []), ...ids]) };
+  if (JSON.stringify(next) !== JSON.stringify(record)) await port.writeGroupsRecord(companyId, next);
+}
+
 export async function applyGroups(port: GroupsPort, companyId: string, access: AgentAccess[]): Promise<GroupsReport> {
   const report: GroupsReport = { protected: [], unprotected: [], people: [], skipped: [], failures: [] };
   let record = await port.readGroupsRecord(companyId);
@@ -104,13 +128,13 @@ export async function applyGroups(port: GroupsPort, companyId: string, access: A
   }
 
   for (const id of record.protected) {
-    if (required.includes(id) || managers.has(id)) continue;
+    if (required.includes(id) || (managers.has(id) && !(record.released ?? []).includes(id))) continue;
     try {
       if (liveIds.includes(id)) {
         const policy = await port.getPolicy(companyId, id);
         if (isProtected(policy)) { await port.setPolicy(companyId, id, withoutProtection(policy)); report.unprotected.push(id); }
       }
-      await remember(id, { ...record, protected: record.protected.filter((item) => item !== id) });
+      await remember(id, withoutAgent(record, id));
     } catch (error) { report.failures.push({ id, step: "policy", error: message(error) }); }
   }
 
@@ -198,7 +222,8 @@ export function parseGroupsRecord(value: unknown): GroupsRecord {
       if (e.pending !== undefined) people[id].pending = e.pending as Grant | null;
     }
   }
-  return { protected: list(raw.protected), required: list(raw.required), people };
+  const released = list(raw.released);
+  return { protected: list(raw.protected), required: list(raw.required), ...(released.length > 0 ? { released } : {}), people };
 }
 
 /** The route body's agent list; null when it is not one, so the caller can refuse it. */
