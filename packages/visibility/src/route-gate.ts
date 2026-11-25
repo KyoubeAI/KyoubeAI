@@ -40,7 +40,29 @@ export { toCanonicalUuid };
  * core's SQL only, with their titles, chosen options and origin tasks). Core 2026.1117.0 has no
  * pipeline routes, so the pipeline case and pipeline kinds of 1.18.3 are gone.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company";
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | RowCompanyKind;
+
+/**
+ * The kinds that refuse a restricted person every request under a path that names one row, by the
+ * row's company: one generic lookup (`rowCompanies`) reads the company of the row the path's id
+ * names, in the table ROW_COMPANY gives for the kind, and the gate asks company scope there. Each is
+ * judged on every method and answered 403 with its GATE_REFUSED answer.
+ */
+export type RowCompanyKind = "approval";
+
+/**
+ * Where `rowCompanies` reads each row kind's company: the core's table (its key in the
+ * @paperclipai/db exports the patch hands over), the column the path's id is compared with (the
+ * table's primary key, so one indexed read) and the company column. Each checked in core 2026.1117.0's
+ * packages/db/src/schema:
+ * - `approval`: approvals.id (uuid, primary key) and approvals.company_id (approvals.ts:9-10), as the
+ *   core reads one (routes/approvals.js requireApprovalAccess: svc.getById).
+ */
+export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: string; companyColumn: string }> = {
+  approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
+};
+
+const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY));
 
 /**
  * `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks.
@@ -113,6 +135,8 @@ export interface RouteGateDeps {
   findDecision?(decisionId: string): Promise<GateDecisionRow | null>;
   /** The feedback trace a canonical id names, if any (feedback_exports by id). Without it the lookup fails. */
   findFeedbackTrace?(traceId: string): Promise<GateFeedbackTrace | null>;
+  /** The company of the row a canonical id names in the kind's table (ROW_COMPANY), if any. Without it the lookup fails. */
+  rowCompanies?(kind: RowCompanyKind, id: string): Promise<string[]>;
   /**
    * Asked only after a failed lookup or decision: false when need-to-know is off for the company
    * (null: for every company on the instance), so the request may go on. Without it, or when it
@@ -168,6 +192,8 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   chat_endpoint: { error: "Chat endpoint is outside this actor's authorization boundary" },
   company_write: { error: "Company-wide settings are outside this actor's authorization boundary" },
   issue_company: { error: "Company scope is outside this actor's authorization boundary" },
+  // The core's own answer for approvals outside company scope (routes/approvals.js:146).
+  approval: { error: "Approvals are outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -341,6 +367,12 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       return [...companies].map(companyScope);
     }
     default:
+      if (ROW_COMPANY_KINDS.has(kind)) {
+        // The row's company, asked company scope; an id that is no UUID names no row the core can
+        // read, and an unknown one goes on to the core's own 404.
+        const id = toCanonicalUuid(ref);
+        return id === null ? [] : (await required(deps.rowCompanies, "row lookup")(kind as RowCompanyKind, id)).map(companyScope);
+      }
       throw new Error(`the route gate has no kind ${String(kind)}`);
   }
 }
@@ -465,7 +497,7 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
 export interface CoreLookupInput {
   db: any;
   /** Without a table (or `and`) a lookup that needs it fails, so the gate answers 503 where need-to-know may be on. */
-  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any; decisions?: any; decisionTargetIssues?: any; feedbackExports?: any };
+  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any; decisions?: any; decisionTargetIssues?: any; feedbackExports?: any; [rowTable: string]: any };
   ops: { eq: any; and?: any; inArray?: any };
   /** projectService(db).resolveByReference; without it a project shortname finds nothing. */
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
@@ -480,12 +512,13 @@ export interface CoreLookupInput {
  */
 export function coreLookups({
   db,
-  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions, decisionTargetIssues, feedbackExports },
+  tables,
   ops: { eq, and, inArray },
   resolveProjectReference,
-}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies" | "findDecision" | "findFeedbackTrace">> & {
+}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies" | "findDecision" | "findFeedbackTrace" | "rowCompanies">> & {
   decisionTargets(decisionIds: string[]): Promise<Array<{ decisionId: string; issueId: string; companyId: string }>>;
 } {
+  const { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions, decisionTargetIssues, feedbackExports } = tables;
   return {
     async findIssues(ref) {
       const select = (where: unknown): Promise<GateIssue[]> =>
@@ -571,6 +604,17 @@ export function coreLookups({
       if (id === null) return null;
       const [row]: Array<{ companyId: string; issueId: string | null }> = await db.select({ companyId: table.companyId, issueId: table.issueId }).from(table).where(eq(table.id, id));
       return row === undefined ? null : { companyId: row.companyId, issueId: row.issueId ?? null };
+    },
+    async rowCompanies(kind, id) {
+      // One read by the table's primary key (ROW_COMPANY), which Postgres reads in any spelling of the
+      // UUID; only the canonical id of a known kind is ever compared with the uuid column.
+      const spec = Object.hasOwn(ROW_COMPANY, kind) ? ROW_COMPANY[kind] : undefined;
+      if (spec === undefined) throw new Error(`the route gate has no row kind ${String(kind)}`);
+      const table = required(Object.hasOwn(tables, spec.table) ? tables[spec.table] : undefined, `${spec.table} table`);
+      const canonical = toCanonicalUuid(id);
+      if (canonical === null) return [];
+      const rows: Array<{ companyId: string }> = await db.select({ companyId: table[spec.companyColumn] }).from(table).where(eq(table[spec.idColumn], canonical));
+      return [...new Set(rows.map((row) => row.companyId))];
     },
     async decisionTargets(decisionIds) {
       // The tasks each decision's options act on, as the core records them when it creates the

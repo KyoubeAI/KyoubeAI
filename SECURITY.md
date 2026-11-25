@@ -680,9 +680,12 @@ What is not covered:
   cause), the agent and task counts of each of the person's companies (`GET /companies/stats`), and a
   tool connection's daily call counts, its review counts and the apps needing attention
   (`/tool-connections/:connectionId/usage` and `/review-counts`, `/companies/:companyId/tools/apps/attention`).
-- **Residual: approvals are invisible to restricted people, including on their own tasks.** They sit
-  entirely behind the company-scope guard, so a restricted person cannot see or decide any approval,
-  including one on their own task. The Inbox leaves them out too.
+- **Residual: approvals are invisible to restricted people, including on their own tasks.** The core
+  refuses them the approval list and one approval as company scope. Deciding one by its id (approve,
+  reject, request a revision, resubmit) and its comments check only membership in the core, so the
+  route gate refuses a restricted person every request under `/approvals/:id` with the core's own
+  403 ("Approvals are outside this actor's authorization boundary"). A restricted person cannot see,
+  decide or comment on any approval, including one on their own task. The Inbox leaves them out too.
 - **Residual: a restricted person's Inbox is built only from the items whose tasks they may see.**
   They do not get an agent's proposal to archive aging Inbox items (opening it answers `Decision not
   found` too), even one made from a task of theirs about items of their own, because the items it

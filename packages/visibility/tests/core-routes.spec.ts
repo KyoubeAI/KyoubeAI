@@ -70,13 +70,6 @@ const OPEN_FINDINGS = [
   "POST /agents/:id/runtime-state/reset-session",
   "GET /agents/:id/task-sessions",
   "POST /heartbeat-runs/:runId/runtime-requests/:requestId/resolve",
-  // approvals.js: acting on an approval by id
-  "POST /approvals/:id/approve",
-  "GET /approvals/:id/comments",
-  "POST /approvals/:id/comments",
-  "POST /approvals/:id/reject",
-  "POST /approvals/:id/request-revision",
-  "POST /approvals/:id/resubmit",
   // costs.js: accounting
   "GET /companies/:companyId/accounting/events/:eventId/adjustments",
   "POST /companies/:companyId/accounting/events/:eventId/adjustments",

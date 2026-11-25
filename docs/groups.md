@@ -220,8 +220,9 @@ not found", to opening, deciding, dismissing or cancelling it alike, when it com
 task hidden from the person. One feedback trace answers "Feedback trace not found" when its task is
 hidden from the person.
 
-Approvals are refused the same way: a restricted person sees none and cannot decide one, including
-one on their own task. Anyone who needs these should be in a group that sees everything.
+Approvals are refused the same way: a restricted person sees none and cannot decide or comment on
+one, even by its id, including one on their own task. Anyone who needs these should be in a group
+that sees everything.
 
 Decision queues do not refuse: they show only the items whose task the person may see, and agents'
 error alerts, which the Inbox leaves out. For an agent's decision the core looks only at the task it
