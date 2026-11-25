@@ -194,7 +194,8 @@ a path that leaves it is refused as invalid. No server path is shown.
   `replaceAll` is set, so the assistant reads the file first.
 - **Not overwriting someone's change.** Listings and reads give each file's `modifiedAt`. Send it back
   as `expectedModifiedAt` on a write or edit and the call is refused if the file was changed, moved or
-  deleted since.
+  deleted since. It is optional: a write without it replaces the file even if someone saved it a
+  moment ago. Pass it to be told of a conflict instead.
 - **Moving and deleting.** `kyoubeai_files_create_folder` needs the parent to exist. `kyoubeai_files_move`
   overwrites nothing. `kyoubeai_files_delete` removes a folder and its contents only with `recursive`,
   and cannot be undone.
