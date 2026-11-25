@@ -62,3 +62,8 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   [ -n "$umask_line" ] && [ -n "$mkdir_line" ]
   [ "$umask_line" -lt "$mkdir_line" ]
 }
+
+@test "dev-db.sh publishes its throwaway Postgres on the loopback interface only" {
+  grep -q -- '-p 127.0.0.1:5433:5432' "$BATS_TEST_DIRNAME/../dev-db.sh"
+  ! grep -Eq -- '-p 5433:5432|-p 0\.0\.0\.0' "$BATS_TEST_DIRNAME/../dev-db.sh"
+}
