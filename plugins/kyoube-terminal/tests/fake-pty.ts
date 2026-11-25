@@ -6,6 +6,9 @@ export class FakePty implements PtyLike {
   readonly written: string[] = [];
   readonly resizes: Array<[number, number]> = [];
   killed: string | null = null;
+  /** Every signal sent, in order (`killed` keeps only the first). */
+  readonly signals: string[] = [];
+  destroyed = false;
   private dataListeners: Array<(data: string) => void> = [];
   private exitListeners: Array<(event: { exitCode: number }) => void> = [];
 
@@ -17,9 +20,11 @@ export class FakePty implements PtyLike {
   write(data: string) { this.written.push(data); }
   resize(cols: number, rows: number) { this.resizes.push([cols, rows]); }
   kill(signal?: string) {
-    this.killed = signal ?? "SIGHUP";
+    this.killed = this.killed ?? signal ?? "SIGHUP";
+    this.signals.push(signal ?? "SIGHUP");
     if (this.exitOnKill) this.emitExit(129);
   }
+  destroy() { this.destroyed = true; }
   onData(listener: (data: string) => void) { this.dataListeners.push(listener); }
   onExit(listener: (event: { exitCode: number }) => void) { this.exitListeners.push(listener); }
   /** Test helper: simulate the child writing to the terminal. */

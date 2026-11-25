@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_EVENT_BYTES, OUTPUT_FLUSH_MS, SessionManager, type TerminalStreamEvent } from "../src/sessions.js";
 import { fakeSpawner } from "./fake-pty.js";
 
@@ -129,6 +129,9 @@ describe("SessionManager", () => {
       { seq: 1, type: "output", data: "bye" },
       { seq: 2, type: "exit", exitCode: -1 },
     ]);
+    // No flush timer is left; the one pending is the SIGKILL escalation, disarmed when the process exits.
+    expect(pendingTimers()).toBe(1);
+    spawner.ptys[0]!.emitExit(129);
     expect(pendingTimers()).toBe(0);
   });
 
@@ -495,5 +498,40 @@ describe("SessionManager.wait", () => {
     manager.shutdown();
     expect((await waiting).events).toEqual([{ seq: 1, type: "exit", exitCode: 129 }]);
     expect(pendingTimers()).toBe(0);
+  });
+});
+
+describe("SessionManager kill escalation", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function manager() {
+    vi.useFakeTimers();
+    const spawner = fakeSpawner({ exitOnKill: false });
+    const m = new SessionManager({ spawn: spawner.spawn, randomId: () => "id1" });
+    m.open({ ownerUserId: "u1", companyId: "c1", cols: 80, rows: 24, shell: "/bin/bash", idleTimeoutMs: 60_000, maxSessionsPerUser: 2 });
+    return { m, pty: spawner.ptys[0]! };
+  }
+
+  it("sends SIGKILL 2 s after a first signal the process ignored, and destroys the pty", () => {
+    const { m, pty } = manager();
+    m.close("term-id1", "u1", "c1");
+    expect(pty.signals).toEqual(["SIGHUP"]);
+    vi.advanceTimersByTime(1_999);
+    expect(pty.signals).toEqual(["SIGHUP"]);
+    vi.advanceTimersByTime(1);
+    expect(pty.signals).toEqual(["SIGHUP", "SIGKILL"]);
+    expect(pty.destroyed).toBe(true);
+  });
+
+  it("sends nothing more when the process exited in time, and leaves no timer behind", () => {
+    const { m, pty } = manager();
+    m.close("term-id1", "u1", "c1");
+    pty.emitExit(129);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5_000);
+    expect(pty.signals).toEqual(["SIGHUP"]);
+    expect(pty.destroyed).toBe(false);
   });
 });

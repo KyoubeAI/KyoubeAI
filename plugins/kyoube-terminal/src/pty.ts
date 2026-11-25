@@ -19,6 +19,8 @@ export function createNodePtySpawner(opts: { cwd: string; env: Record<string, st
       write: (data) => proc.write(data),
       resize: (c, r) => proc.resize(c, r),
       kill: (signal) => proc.kill(signal),
+      // `destroy()` exists on the unix pty at run time but is missing from the package's typings.
+      destroy: () => (proc as unknown as { destroy?: () => void }).destroy?.(),
       onData: (listener) => { proc.onData(listener); },
       onExit: (listener) => { proc.onExit(({ exitCode }) => listener({ exitCode })); },
     };

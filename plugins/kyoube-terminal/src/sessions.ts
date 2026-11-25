@@ -6,6 +6,8 @@ export interface PtyLike {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
+  /** Releases the pty's file descriptors; used when a process ignored the signals sent to it. */
+  destroy(): void;
   onData(listener: (data: string) => void): void;
   onExit(listener: (event: { exitCode: number }) => void): void;
 }
@@ -68,6 +70,8 @@ const DEFAULT_DEAD_RETENTION_MS = 10 * 60_000;
  * cannot turn every read() into its own event for the page to apply.
  */
 export const OUTPUT_FLUSH_MS = 16;
+/** How long a process gets to exit after the first signal before it is sent SIGKILL. */
+export const KILL_ESCALATION_MS = 2_000;
 
 /** Opaque handle returned by the injected timer (a `NodeJS.Timeout` for the real one). */
 export type TimerHandle = unknown;
@@ -98,6 +102,10 @@ interface SessionState {
   flushHandle: TimerHandle | null;
   /** `wait()` calls parked until this session's next event. */
   waiters: Waiter[];
+  /** Armed by `terminate()`: SIGKILL if the process has not exited by then; null when not armed. */
+  killTimer: TimerHandle | null;
+  /** True once the pty reported that its process exited. */
+  exited: boolean;
 }
 
 function defaultRandomId(): string {
@@ -198,6 +206,8 @@ export class SessionManager {
       pendingOutput: [],
       flushHandle: null,
       waiters: [],
+      killTimer: null,
+      exited: false,
     };
     this.sessions.set(id, state);
     pty.onData((data) => {
@@ -209,6 +219,8 @@ export class SessionManager {
       this.scheduleFlush(state);
     });
     pty.onExit(({ exitCode }) => {
+      // The process really is gone, whether or not terminate() already marked the session dead.
+      this.disarmKillTimer(state);
       if (!state.summary.alive) return;
       // Everything the shell wrote before it died belongs *before* the exit event.
       this.flushOutput(state);
@@ -370,6 +382,19 @@ export class SessionManager {
   private terminate(state: SessionState): void {
     if (!state.summary.alive) return;
     state.pty.kill("SIGHUP");
+    // A shell that traps SIGHUP would otherwise outlive its "closed" session. The pty's exit
+    // event (which may already have fired inside `kill`) disarms this.
+    if (state.killTimer === null && !state.exited) {
+      state.killTimer = this.setTimer(() => {
+        state.killTimer = null;
+        try {
+          state.pty.kill("SIGKILL");
+          state.pty.destroy();
+        } catch {
+          // Already gone; nothing left to escalate.
+        }
+      }, KILL_ESCALATION_MS);
+    }
     if (state.summary.alive) {
       // The pty did not report exit synchronously; mark it ourselves so limits free up immediately.
       this.flushOutput(state); // buffered output belongs before the exit event
@@ -377,6 +402,14 @@ export class SessionManager {
       state.summary.exitCode = state.summary.exitCode ?? -1;
       state.diedAtMs = this.now();
       this.push(state, { seq: state.nextSeq++, type: "exit", exitCode: state.summary.exitCode });
+    }
+  }
+
+  private disarmKillTimer(state: SessionState): void {
+    state.exited = true;
+    if (state.killTimer !== null) {
+      this.clearTimer(state.killTimer);
+      state.killTimer = null;
     }
   }
 
