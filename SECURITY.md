@@ -611,8 +611,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
 
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
     `/decisions/:decisionId`, `/feedback-traces/:traceId`, one skill test run, the decision-queue
-    routes and the features refused whole above (a secret's usage, a read, aside), where it judges
-    every method, and only writes under a run's runtime
+    routes (a queue's list of items aside, which names no item) and the features refused whole above
+    (a secret's usage, a read, aside), where it judges every method, and only writes under a run's runtime
     requests, on the email send, the skills browse and scan and the catalogue team preview and install
     above, and on four more. The first is
     changes to the company's observability export (`PUT` and
