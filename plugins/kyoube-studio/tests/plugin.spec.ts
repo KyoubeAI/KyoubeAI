@@ -212,7 +212,33 @@ describe("an agent's ask level", () => {
     harness.seed({ agents: [agent("t1", COMPANY, "Retired", "terminated")] });
     await harness.ctx.state.set({ scopeKind: "company", scopeId: COMPANY, stateKey: "ask-levels" }, { a1: "none", gone: "any", t1: "any" });
     expect(await plugin.definition.onApiRequest!(request({ rulesToken: TOKEN }))).toEqual({ status: 200, body: { levels: { a1: "none" } } });
-    expect(stored(harness)).toEqual({ a1: "none" });
+  });
+
+  it("only reads on the loop's route: it never writes the state, even to drop entries of agents that are gone", async () => {
+    const { harness, plugin } = await setup(TOKEN_PATH);
+    await harness.ctx.state.set({ scopeKind: "company", scopeId: COMPANY, stateKey: "ask-levels" }, { a1: "none", gone: "any" });
+    const set = harness.ctx.state.set;
+    const writes: unknown[] = [];
+    harness.ctx.state.set = (async (...args: Parameters<typeof set>) => { writes.push(args); return set(...args); }) as typeof set;
+    expect(await plugin.definition.onApiRequest!(request({ rulesToken: TOKEN }))).toEqual({ status: 200, body: { levels: { a1: "none" } } });
+    expect(writes).toEqual([]);
+  });
+
+  it("keeps both changes when two agents' levels are changed at the same time in one company", async () => {
+    const { harness } = await setup();
+    await Promise.all([
+      harness.performAction("agent.change-ask-level", { agentId: "a1", level: "none" }, asUser("owner-1")),
+      harness.performAction("agent.change-ask-level", { agentId: "a2", level: "any" }, asUser("owner-1")),
+    ]);
+    expect(stored(harness)).toEqual({ a1: "none", a2: "any" });
+  });
+
+  it("drops entries for agents that are gone or terminated when a level is next changed", async () => {
+    const { harness } = await setup();
+    harness.seed({ agents: [agent("t1", COMPANY, "Retired", "terminated")] });
+    await harness.ctx.state.set({ scopeKind: "company", scopeId: COMPANY, stateKey: "ask-levels" }, { a1: "none", gone: "any", t1: "any" });
+    await harness.performAction("agent.change-ask-level", { agentId: "a2", level: "any" }, asUser("owner-1"));
+    expect(stored(harness)).toEqual({ a1: "none", a2: "any" });
   });
 
   it("answers 404 for a route it does not own", async () => {

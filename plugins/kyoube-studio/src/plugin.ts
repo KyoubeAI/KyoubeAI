@@ -88,6 +88,14 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
   const tokenPath = deps.rulesTokenPath ?? RULES_TOKEN_PATH;
   // `onApiRequest` runs outside `setup`, so its host adapter lives in this instance's closure.
   let askLevelsRoute: AskLevelsRoute | null = null;
+  // Serialized per company: the ask levels are one stored map, changed by reading and writing it whole.
+  const lastCall = new Map<string, Promise<unknown>>();
+  const serialized = <T>(companyId: string, run: () => Promise<T>): Promise<T> => {
+    const result = (lastCall.get(companyId) ?? Promise.resolve()).then(run);
+    // A failed call must not break the chain for the next one; its own caller still sees the error.
+    lastCall.set(companyId, result.catch(() => undefined));
+    return result;
+  };
 
   return definePlugin({
     async setup(ctx: PluginContext) {
@@ -103,11 +111,9 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
           return isCompanyAdmin((await ctx.access.members.list({ companyId })) as MemberLike[], userId);
         },
         async list(companyId) {
+          // A read: entries of agents that are gone are left out of the answer, and dropped from the state when a level is next changed.
           const [levels, agents] = await Promise.all([readLevels(companyId), ctx.agents.list({ companyId })]);
-          const live = new Set(agents.filter((row) => row.status !== "terminated").map((row) => row.id));
-          const kept = pruneAskLevels(levels, live);
-          if (Object.keys(kept).length !== Object.keys(levels).length) await writeLevels(companyId, kept);
-          return kept;
+          return pruneAskLevels(levels, new Set(agents.filter((row) => row.status !== "terminated").map((row) => row.id)));
         },
       };
 
@@ -180,7 +186,11 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
         if (!agent || agent.status === "terminated") throw new Error("Agent not found");
         if (agent.status === "pending_approval") throw new Error("Available once the agent is approved");
         if (isBuiltInAgent(agent.metadata)) throw new Error("Built-in agents keep the default");
-        await writeLevels(companyId, withAskLevel(await readLevels(companyId), agentId, level));
+        // Read, change and write as one step per company, so two changes at once both persist.
+        await serialized(companyId, async () => {
+          const live = new Set((await ctx.agents.list({ companyId })).filter((row) => row.status !== "terminated").map((row) => row.id));
+          await writeLevels(companyId, withAskLevel(pruneAskLevels(await readLevels(companyId), live), agentId, level));
+        });
         return { askLevel: level };
       });
 
