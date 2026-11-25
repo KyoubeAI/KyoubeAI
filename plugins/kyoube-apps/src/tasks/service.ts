@@ -311,13 +311,37 @@ export class TaskService {
     }
   }
 
+  /**
+   * Whether `viewer` may read this row's task, as `get` decides it; anything that cannot be decided
+   * is no. Never rejects.
+   */
+  private async readableBy(companyId: string, viewer: DataActor, row: AppTaskRow): Promise<boolean> {
+    const audience = await this.visibility.audience(companyId, viewer);
+    if (audience.sees === "all") return true;
+    if (audience.sees !== "involved") return false;
+    return typeof (await this.decide(row, audience)) === "object";
+  }
+
   async cancel(companyId: string, actor: DataActor, app: { id: string; slug: string; version: number }, issueId: string): Promise<AppTask & { runMayContinue: boolean }> {
     if (actor.kind !== "user" || !actor.id) throw forbidden("only a person using an app can cancel a task");
     const actorId = actor.id;
     const row = await this.deps.store.get(companyId, app.id, issueId);
     if (!row) throw noTask();
-    if (actorId !== row.startedBy && !isManagerRole(await this.deps.resolveUserRole(companyId, actorId, true))) {
-      throw forbidden("only the person who started this task or a company admin can cancel it");
+    if (actorId !== row.startedBy) {
+      // Someone else's task: refused for what it is only when they may read it, so that a task
+      // need-to-know hides from them answers as an id no task has, as `get` does. That holds when
+      // the role lookup fails too; where they may read the task, that failure is answered as before.
+      let manager: boolean;
+      try {
+        manager = isManagerRole(await this.deps.resolveUserRole(companyId, actorId, true));
+      } catch (error) {
+        if (await this.readableBy(companyId, actor, row)) throw error;
+        throw noTask();
+      }
+      if (!manager) {
+        if (await this.readableBy(companyId, actor, row)) throw forbidden("only the person who started this task or a company admin can cancel it");
+        throw noTask();
+      }
     }
     const issue = await this.deps.issues.get(row.issueId, row.companyId);
     if (!issue) throw noTask();

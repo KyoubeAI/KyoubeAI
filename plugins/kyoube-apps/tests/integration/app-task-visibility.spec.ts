@@ -168,6 +168,26 @@ describe("app tasks under need-to-know, through all four handlers", () => {
     expect((await mcpGet("member-1", mine[0]!)).body).toMatchObject({ outcome: "completed", data: { id: mine[0], result: "MINE-REPLY-1" } });
   });
 
+  it("cancel of another person's task answers exactly as for an id no task has, unless they may read it", async () => {
+    const cancelAction = (userId: string, id: string) => harness.performAction("apps.task_cancel", { slug: SLUG, id }, asUser(userId)).then(
+      () => "answered", (error: unknown) => (error instanceof Error ? error.message : String(error)));
+    const cancelMcp = async (userId: string, taskId: string) => (await mcp(userId, "kyoubeai_apps_task_cancel", { app: SLUG, taskId })).body;
+    const missing = await cancelAction("member-1", MISSING);
+    expect(missing).toContain("no task from this app has that id");
+    const missingMcp = await cancelMcp("member-1", MISSING);
+    expect(missingMcp).toMatchObject({ outcome: "rejected", code: "not_found" });
+    for (const id of theirs) {
+      expect(await cancelAction("member-1", id)).toBe(missing);
+      expect(await cancelMcp("member-1", id)).toEqual(missingMcp);
+    }
+    // Given to them: they may read it, so it is refused for what it is.
+    expect(await cancelAction("member-1", given)).toContain("only the person who started this task or a company admin can cancel it");
+    expect(await cancelMcp("member-1", given)).toMatchObject({ outcome: "rejected", code: "forbidden" });
+    // Nothing was cancelled.
+    expect(await actionGet("owner-1", theirs[1]!)).toMatchObject({ status: "needs_review" });
+    expect(await actionGet("member-1", given)).toMatchObject({ status: "waiting" });
+  });
+
   it("more hidden tasks change nothing in a restricted person's answers", async () => {
     const before = { action: await actionList("member-1"), mcp: await mcpList("member-1") };
     for (let i = 0; i < 55; i += 1) await seedTask(C, "member-2", { status: "done", reply: `MORE-HIDDEN-${i}` });

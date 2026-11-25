@@ -780,6 +780,62 @@ describe("TaskService under need-to-know (SECURITY.md, Visibility, an app's task
     expect(b.issues.listComments).not.toHaveBeenCalled();
   });
 
+  it("cancel of a task they may not read is the same not_found as an id no task has, and touches nothing", async () => {
+    const CANCEL = { id: APP.id, slug: APP.slug, version: 3 };
+    const b = world(true);
+    const missing = await refusal(b.service.cancel(C, RESTRICTED, CANCEL, "issue-never-from-an-app"));
+    expect(missing).toMatchObject({ code: "not_found", message: "not_found: no task from this app has that id" });
+    // Done, in review under a hidden parent, in an unlisted project, and one the core no longer returns.
+    expect(b.hiddenIds).toContain("theirs-113");
+    for (const id of b.hiddenIds) expect(await refusal(b.service.cancel(C, RESTRICTED, CANCEL, id)), id).toEqual(missing);
+    // A host that fails while deciding one task answers the same.
+    const realGet = b.issues.get.getMockImplementation()!;
+    b.issues.get.mockImplementation(async (issueId: string, companyId: string) => {
+      if (issueId === "theirs-1") throw new Error("host down");
+      return realGet(issueId, companyId);
+    });
+    expect(await refusal(b.service.cancel(C, RESTRICTED, CANCEL, "theirs-1"))).toEqual(missing);
+    expect(b.issues.update).not.toHaveBeenCalled();
+    expect(b.audits).toEqual([]);
+    expect(b.issues.listComments).not.toHaveBeenCalled();
+  });
+
+  it("cancel of a task they may read but did not start stays forbidden; the starter and a manager still cancel", async () => {
+    const CANCEL = { id: APP.id, slug: APP.slug, version: 3 };
+    const t = world(true);
+    // Given to them, in a listed project, under a parent they made: readable, not theirs to cancel.
+    for (const id of ["mine-106", "mine-108", "mine-102"]) {
+      expect(await refusal(t.service.cancel(C, RESTRICTED, CANCEL, id)), id).toMatchObject({ code: "forbidden", message: "forbidden: only the person who started this task or a company admin can cancel it" });
+    }
+    seed(t, { id: "mine-open", slot: 200, startedBy: "viewer" });
+    await expect(t.service.cancel(C, RESTRICTED, CANCEL, "mine-open")).resolves.toMatchObject({ id: "mine-open", status: "cancelled" });
+    await expect(t.service.cancel(C, as("admin"), CANCEL, "theirs-1")).resolves.toMatchObject({ id: "theirs-1", status: "cancelled" });
+    expect(t.issues.update.mock.calls.map(([id]) => id)).toEqual(["mine-open", "theirs-1"]);
+  });
+
+  it("cancel answers as before where need-to-know holds nobody back, and a failed role lookup does not tell a hidden id from an unknown one", async () => {
+    const CANCEL = { id: APP.id, slug: APP.slug, version: 3 };
+    for (const policy of [undefined, OPEN]) {
+      const t = setup({ policy, roles: ROLES });
+      seed(t, { id: "theirs", slot: 1 });
+      seed(t, { id: "gone", slot: 2, gone: true });
+      for (const id of ["theirs", "gone"]) expect((await refusal(t.service.cancel(C, RESTRICTED, CANCEL, id))).code).toBe("forbidden");
+      // A role lookup that fails is the lookup's own error, as it was.
+      t.deps.resolveUserRole.mockRejectedValue(new Error("members api down"));
+      await expect(t.service.cancel(C, RESTRICTED, CANCEL, "theirs")).rejects.toThrow("members api down");
+    }
+    const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+    seed(t, { id: "theirs", slot: 1 });
+    seed(t, { id: "given", slot: 2, facts: { assigneeUserId: "viewer" } });
+    // Only the fresh lookup cancel makes fails; the cached one need-to-know reads still answers.
+    t.deps.resolveUserRole.mockImplementation(async (_companyId: string, userId: string, ...rest: unknown[]) => {
+      if (rest[0] === true) throw new Error("members api down");
+      return (ROLES as Record<string, string>)[userId] ?? "member";
+    });
+    expect(await refusal(t.service.cancel(C, RESTRICTED, CANCEL, "theirs"))).toEqual(await refusal(t.service.cancel(C, RESTRICTED, CANCEL, "never")));
+    await expect(t.service.cancel(C, RESTRICTED, CANCEL, "given")).rejects.toThrow("members api down");
+  });
+
   it("get of a task they may read answers exactly what anyone who sees everything gets", async () => {
     const t = world(true);
     for (const id of ["mine-108", "mine-106", "mine-104", "mine-102"]) {
