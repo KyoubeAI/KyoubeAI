@@ -28,6 +28,8 @@ export interface StateLike {
 }
 
 export const MAX_DEVICES = 10;
+/** Lock key for every step on the device records and their ownership entries, which cross people. */
+const DEVICES = "devices";
 
 /** A short, stable id for a device, derived from its endpoint, so the UI never has to send the endpoint back. */
 export function deviceIdOf(endpoint: string): string {
@@ -41,7 +43,8 @@ export function deviceIdOf(endpoint: string): string {
  * `prefs:<userId>`. Everything lives in the `notify` namespace.
  */
 export class NotifyStore {
-  private queue: Promise<unknown> = Promise.resolve();
+  /** One queue per lock key: steps on the same key run one at a time, different keys never wait for each other. */
+  private readonly queues = new Map<string, Promise<unknown>>();
 
   constructor(private readonly state: StateLike, private readonly now: () => number = Date.now) {}
 
@@ -53,15 +56,24 @@ export class NotifyStore {
     return new Date(this.now()).toISOString();
   }
 
-  /** Runs read-modify-write steps one at a time: the worker handles events concurrently. */
-  private exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(work, work);
-    this.queue = run.catch(() => undefined);
+  /**
+   * Runs read-modify-write steps on one lock key one at a time: the worker handles events
+   * concurrently. Keys are the state keys a step touches (`DEVICES` covers the device records
+   * and their ownership entries together, which cross people), so a slow call on one key never
+   * delays another.
+   */
+  private exclusive<T>(lockKey: string, work: () => Promise<T>): Promise<T> {
+    const tail = this.queues.get(lockKey) ?? Promise.resolve();
+    const run = tail.then(work, work);
+    const settled = run.then(() => undefined, () => undefined);
+    this.queues.set(lockKey, settled);
+    // Forget the key once nothing is queued behind it, so the map never outgrows what is in flight.
+    void settled.then(() => { if (this.queues.get(lockKey) === settled) this.queues.delete(lockKey); });
     return run;
   }
 
   async vapid(): Promise<VapidKeys> {
-    return this.exclusive(async () => {
+    return this.exclusive("vapid", async () => {
       const stored = (await this.state.get(this.key("vapid"))) as Partial<VapidKeys> | null;
       if (stored && typeof stored.publicKey === "string" && typeof stored.privateKey === "string") return { publicKey: stored.publicKey, privateKey: stored.privateKey };
       const keys = generateVapidKeys();
@@ -85,7 +97,7 @@ export class NotifyStore {
   }
 
   async addDevice(userId: string, target: PushTarget, label: string): Promise<DeviceRecord> {
-    return this.exclusive(async () => {
+    return this.exclusive(DEVICES, async () => {
       const id = deviceIdOf(target.endpoint);
       const record: DeviceRecord = {
         id,
@@ -121,7 +133,7 @@ export class NotifyStore {
   }
 
   async removeDevice(userId: string, deviceId: string): Promise<boolean> {
-    return this.exclusive(async () => {
+    return this.exclusive(DEVICES, async () => {
       const devices = await this._devices(userId);
       const kept = devices.filter((device) => device.id !== deviceId);
       if (kept.length === devices.length) return false;
@@ -133,7 +145,7 @@ export class NotifyStore {
 
   /** Applies one send's outcomes for one person in a single write: gone devices are removed, the rest get their last result. */
   async applyOutcomes(userId: string, outcomes: Map<string, SendOutcome>): Promise<void> {
-    return this.exclusive(async () => {
+    return this.exclusive(DEVICES, async () => {
       const at = this.iso();
       const next = (await this._devices(userId)).flatMap((device): DeviceRecord[] => {
         const outcome = outcomes.get(device.id);
@@ -157,7 +169,7 @@ export class NotifyStore {
   }
 
   async setPrefs(userId: string, patch: Partial<Prefs>): Promise<Prefs> {
-    return this.exclusive(async () => {
+    return this.exclusive(`prefs:${userId}`, async () => {
       const current = await this._prefs(userId);
       const next: Prefs = {
         failures: typeof patch.failures === "boolean" ? patch.failures : current.failures,
@@ -168,30 +180,50 @@ export class NotifyStore {
     });
   }
 
-  /** Stores the task's status and returns the one stored before (null if none), atomically. */
+  /**
+   * Stores the task's status and returns the one stored before (null if none), atomically. Only
+   * `done` and `blocked` are kept: they are the two statuses that notify, so a task that moves on
+   * to anything else has its entry deleted and the store holds one key per task *in* those two.
+   */
   async swapStatus(issueId: string, status: string): Promise<string | null> {
-    return this.exclusive(async () => {
-      const key = this.key(`issue-status:${issueId}`);
+    const key = this.key(`issue-status:${issueId}`);
+    return this.exclusive(key.stateKey, async () => {
       const value = await this.state.get(key);
-      if (value !== status) await this.state.set(key, status);
+      if (status === "done" || status === "blocked") {
+        if (value !== status) await this.state.set(key, status);
+      } else if (value !== undefined && value !== null) {
+        await this.state.delete(key);
+      }
       return typeof value === "string" ? value : null;
     });
   }
 
-  /** True the first time it is called for a question; false after. */
-  async claimInteraction(interactionId: string): Promise<boolean> {
-    return this.exclusive(async () => {
-      const key = this.key(`seen-interaction:${interactionId}`);
-      if (await this.state.get(key)) return false;
-      await this.state.set(key, this.iso());
-      return true;
+  /**
+   * Of the task's `openIds` (every question still open on it), returns those not seen before, in
+   * order, and remembers them. The ids live under one `seen-questions:<issueId>` key and are pruned
+   * to the open ones on every call, so answered questions do not pile up; an empty list removes the key.
+   */
+  async claimQuestions(issueId: string, openIds: string[]): Promise<string[]> {
+    const key = this.key(`seen-questions:${issueId}`);
+    return this.exclusive(key.stateKey, async () => {
+      const stored = await this.state.get(key);
+      const seen = new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : []);
+      const fresh = openIds.filter((id) => !seen.has(id));
+      const kept = openIds.filter((id) => seen.has(id) || fresh.includes(id));
+      const unchanged = Array.isArray(stored) && stored.length === kept.length && stored.every((id, i) => id === kept[i]);
+      if (kept.length === 0) {
+        if (stored !== undefined && stored !== null) await this.state.delete(key);
+      } else if (!unchanged) {
+        await this.state.set(key, kept);
+      }
+      return fresh;
     });
   }
 
   /** True when no failure push went out for this agent within `windowMs`; records now when it returns true. */
   async claimFailure(agentId: string, windowMs: number): Promise<boolean> {
-    return this.exclusive(async () => {
-      const key = this.key(`throttle:${agentId}`);
+    const key = this.key(`throttle:${agentId}`);
+    return this.exclusive(key.stateKey, async () => {
       const now = this.now();
       const last = await this.state.get(key);
       if (typeof last === "number" && last <= now && now - last < windowMs) return false;

@@ -67,8 +67,8 @@ describe("NotifyStore", () => {
 
   it("claims a question once and a failure once per window", async () => {
     const { store, advance } = setup();
-    expect(await store.claimInteraction("i1")).toBe(true);
-    expect(await store.claimInteraction("i1")).toBe(false);
+    expect(await store.claimQuestions("t1", ["i1"])).toEqual(["i1"]);
+    expect(await store.claimQuestions("t1", ["i1"])).toEqual([]);
     expect(await store.claimFailure("agent-1", 30 * 60_000)).toBe(true);
     advance(29 * 60_000);
     expect(await store.claimFailure("agent-1", 30 * 60_000)).toBe(false);
@@ -84,10 +84,60 @@ describe("NotifyStore", () => {
     expect(await store.swapStatus("i", "blocked")).toBe("done");
   });
 
-  it("ensures exactly one concurrent claimInteraction returns true", async () => {
+  it("ensures a question is claimed exactly once across concurrent checks", async () => {
     const { store } = setup();
-    const results = await Promise.all([store.claimInteraction("i1"), store.claimInteraction("i1")]);
-    expect(results.filter((r) => r === true)).toHaveLength(1);
+    const results = await Promise.all([store.claimQuestions("t1", ["q1"]), store.claimQuestions("t1", ["q1"])]);
+    expect(results.flat()).toEqual(["q1"]);
+  });
+
+  it("forgets a task's status once it leaves done and blocked, but still reports the one stored before", async () => {
+    const { store, harness } = setup();
+    const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "issue-status:t1" };
+    expect(await store.swapStatus("t1", "done")).toBeNull();
+    expect(harness.getState(key)).toBe("done");
+    expect(await store.swapStatus("t1", "in_progress")).toBe("done");
+    expect(harness.getState(key)).toBeUndefined();
+    // A status that was never terminal is never stored.
+    expect(await store.swapStatus("t1", "todo")).toBeNull();
+    expect(harness.getState(key)).toBeUndefined();
+    expect(await store.swapStatus("t1", "blocked")).toBeNull();
+    expect(harness.getState(key)).toBe("blocked");
+  });
+
+  it("keeps a task's seen questions under one key and prunes the ones no longer open on each check", async () => {
+    const { store, harness } = setup();
+    const key = { scopeKind: "instance" as const, namespace: "notify", stateKey: "seen-questions:t1" };
+    expect(await store.claimQuestions("t1", ["q1", "q2"])).toEqual(["q1", "q2"]);
+    expect(harness.getState(key)).toEqual(["q1", "q2"]);
+    expect(await store.claimQuestions("t1", ["q2", "q3"])).toEqual(["q3"]);
+    expect(harness.getState(key)).toEqual(["q2", "q3"]);
+    expect(await store.claimQuestions("t1", [])).toEqual([]);
+    expect(harness.getState(key)).toBeUndefined();
+    expect(await store.claimQuestions("t2", ["q9"])).toEqual(["q9"]);
+  });
+
+  it("does not let a slow state call for one key delay another key", async () => {
+    const harness = createTestHarness({ manifest });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const state = {
+      get: async (key: Parameters<typeof harness.ctx.state.get>[0]) => {
+        if (key.stateKey === "issue-status:slow") await gate;
+        return harness.ctx.state.get(key);
+      },
+      set: harness.ctx.state.set.bind(harness.ctx.state),
+      delete: harness.ctx.state.delete.bind(harness.ctx.state),
+    };
+    const store = new NotifyStore(state);
+    const slow = store.swapStatus("slow", "done");
+    const quick = await Promise.race([
+      store.swapStatus("quick", "done").then(() => "answered"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("delayed"), 50)),
+    ]);
+    expect(quick).toBe("answered");
+    // The same key still queues behind itself.
+    release();
+    expect(await slow).toBeNull();
   });
 
   it("returns equal keys from concurrent vapid calls", async () => {

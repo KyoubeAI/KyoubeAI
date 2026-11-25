@@ -234,12 +234,17 @@ export class Notifier {
     const issue = await this.deps.issues.get(issueId, companyId);
     if (!issue) return;
     const open = (await this.deps.issues.listInteractions(issue.id, companyId)).filter(isOpenAgentQuestion);
-    if (open.length === 0) return;
+    if (open.length === 0) {
+      // Nothing is open: forget the questions seen before, so the key goes away once all are answered.
+      await this.deps.store.claimQuestions(issue.id, []);
+      return;
+    }
     const members = await this.members(companyId);
     const prefix = await this.prefix(companyId);
     if (!prefix) return;
+    const fresh = new Set(await this.deps.store.claimQuestions(issue.id, open.map((interaction) => interaction.id)));
     for (const interaction of open) {
-      if (!(await this.deps.store.claimInteraction(interaction.id))) continue;
+      if (!fresh.has(interaction.id)) continue;
       const userIds = await this.readers(companyId, issue.id, askRecipients(interaction, issue, members), members);
       if (userIds.length === 0) continue;
       const agentName = await this.agentName(interaction.createdByAgentId!, companyId);
