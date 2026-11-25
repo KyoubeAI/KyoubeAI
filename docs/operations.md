@@ -411,6 +411,46 @@ changes someone and nothing otherwise.
 - **No audit entry.** The change is written straight to the core's database, not through its API, so
   it does not appear on the Audit page.
 
+## Core settings you can change
+
+The compose file passes a fixed list of settings to the core, so a core setting that is not in it
+cannot be set from `.env`. The ones below are, each left empty by default (which means the core's
+own default); uncomment the line in `.env` and run `docker compose up -d` to change one. The table
+at the end of this section lists them all.
+
+### Cleaning up finished tasks' workspaces
+
+A task that works on a code repository gets its own Git worktree, by default in the repository's
+`.paperclip/worktrees/<branch>` folder inside the project's folder. Core 2026.1117.0 (KyoubeAI 1.19)
+tidies those up sooner than before:
+
+| When after the task tree is finished | What happens | Setting |
+|---|---|---|
+| 1 hour | Folders that Git ignores and that hold no tracked file (`node_modules`, `dist`, `build`, `target`, `coverage`, `.cache`, `.next`, `.turbo` and similar) are removed from the worktree. The branch, the source and everything else stay, and the folders are made again when the task resumes. | `PAPERCLIP_WORKSPACE_COMPACTION_DELAY_HOURS` (default `1`; `0` is the next sweep), `PAPERCLIP_WORKSPACE_COMPACTION_ENABLED` (`false` turns it off) |
+| 1 day (7 before 2026.1117.0) | The worktree is removed (a plain `git worktree remove`), but only when the task's work is delivered (merged) and the worktree has no uncommitted or untracked files. Anything else is kept. | `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS` (default `1`; `0` archives on the next sweep) |
+
+**This never touches a project's own folder.** What the core's code does, checked against the
+2026.1117.0 image:
+
+- Compaction only looks at a *linked Git worktree* (its `.git` is a file that points at the main
+  repository) of an isolated task workspace. A project's managed folder
+  (`instances/default/projects/<companyId>/<projectId>/_default`) is a plain folder, and a cloned
+  repository beside it is a main checkout whose `.git` is a folder, so both are skipped. A task that
+  works in the project's shared folder is skipped by mode, and so is any worktree whose path is the
+  project workspace's own.
+- The archive step removes a worktree with `git worktree remove` without `--force`, which refuses a
+  main checkout, and removes a plain directory only when the core made it for that task and it does
+  not contain, or equal, the project workspace.
+
+So files that people and agents keep in a project, and what the project's Files tab shows, stay.
+What does go: a finished task's worktree (after a day, when it is clean and merged), and its
+installed dependencies and build output (after an hour). A person who wants a finished task's
+worktree to stay a week, as before, sets `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=7`; one who does
+not want dependency folders cleared sets `PAPERCLIP_WORKSPACE_COMPACTION_ENABLED=false`. Core
+2026.1117.0 also has opt-in sweeps that remove more (`PAPERCLIP_TASK_DIRECTORY_RETENTION_ENABLED`,
+`PAPERCLIP_GIT_CACHE_EXPIRATION_ENABLED` and the like); they are off by default and not passed
+through here.
+
 ## Licence commands
 
 Run these in the container or from the Terminal page; `docs/licensing.md` has the whole picture.
