@@ -72,7 +72,7 @@ export function TeamOrg() {
             {ctx.reports.map((report) => <button key={report.id} type="button" className="ks-btn" onClick={() => ctx.select(report.id)}>{report.name}</button>)}
           </div>
         ) : null}
-        {row ? <DutySwitch agent={row} onChanged={source.refresh} /> : null}
+        {row ? <DutySwitch key={row.id} agent={row} onChanged={source.refresh} /> : null}
         <button type="button" className="ks-btn ks-btn-lg" aria-expanded={open} onClick={() => setAssigning(open ? null : agent.id)}>Assign task</button>
         {open && row ? <AssignForm agent={row} idPrefix="ko-assign" onDone={() => { setAssigning(null); source.refresh(); }} /> : null}
         {agent.href ? <a {...navigation.linkProps(agent.href)} className="ks-btn ks-btn-lg">Open profile</a> : null}

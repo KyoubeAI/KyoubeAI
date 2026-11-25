@@ -315,7 +315,9 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
     { label: "Settings", to: profile.links.settings, current: false },
   ];
   // After a change, read the agent and its tasks again (the tasks fresh, past the short cache).
-  const refresh = () => { setAssigning(false); result.refresh(); source.refresh(); };
+  const reload = () => { result.refresh(); source.refresh(); };
+  // A new task (or cancelling) closes the Assign form; a change on the duty switch or the permissions leaves it as it is.
+  const refresh = () => { setAssigning(false); reload(); };
 
   return (
     <div className="ks-profile" data-kyoube-page="team" data-agent={agent.urlKey}>
@@ -330,7 +332,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
           </div>
         </div>
         <div className="ks-prof-actions">
-          <DutySwitch agent={profile.agent} onChanged={refresh} />
+          <DutySwitch key={agent.id} agent={profile.agent} onChanged={reload} />
           {chatTask ? <a {...navigation.linkProps(chatTask.href)} className="ks-btn ks-btn-lg" title={`Open ${chatTask.identifier} to talk to ${agent.name}`}><Icon name="chat" size={15} />Chat</a> : null}
           <button type="button" className="ks-btn ks-btn-lg" data-tone="primary" onClick={() => setAssigning((open) => !open)} aria-expanded={assigning}><Icon name="plus" size={15} />Assign task</button>
         </div>
@@ -384,7 +386,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
               <div className="ks-panel-head"><b>Skills</b><a {...navigation.linkProps(profile.links.skills)}>Manage</a></div>
               {profile.skills.length === 0 ? <div className="ks-none">No extra skills yet.</div> : <div className="ks-chips">{profile.skills.map((skill) => <span key={skill}>{skill}</span>)}</div>}
             </section>
-            {profile.access ? <ChangeAccess profile={profile} access={profile.access} onChanged={refresh} /> : null}
+            {profile.access ? <ChangeAccess profile={profile} access={profile.access} onChanged={reload} /> : null}
             <section className="ks-panel" aria-label="Works with">
               <div className="ks-panel-head"><b>Works with</b></div>
               {profile.worksWith.length === 0 ? <div className="ks-none">It works on its own so far.</div> : profile.worksWith.map((other) => (
