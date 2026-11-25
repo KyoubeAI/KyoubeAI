@@ -192,7 +192,17 @@ export function createTerminalPlugin(deps: TerminalPluginDeps): PaperclipPlugin 
           maxSessionsPerUser: settings.maxSessionsPerUser,
           scrollbackBytes: settings.scrollbackKb * 1024,
         });
-        await ctx.activity.log({ companyId, message: `Terminal session opened by user ${userId}`, entityType: "terminal_session", entityId: opened.session.id, metadata: { userId, cols, rows } });
+        try {
+          await ctx.activity.log({ companyId, message: `Terminal session opened by user ${userId}`, entityType: "terminal_session", entityId: opened.session.id, metadata: { userId, cols, rows } });
+        } catch (error) {
+          // Fail closed: a shell with full instance access must never exist without its audit line.
+          try {
+            sessions.close(opened.session.id, userId, companyId);
+          } catch (closeError) {
+            ctx.logger.error("could not close a terminal session whose audit line failed", { sessionId: opened.session.id, error: messageOf(closeError) });
+          }
+          throw error;
+        }
         return { sessionId: opened.session.id, session: opened.session };
       });
 

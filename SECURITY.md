@@ -133,7 +133,8 @@ host id itself, and a `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` set directly in a com
 
 Every session open and close, and every access denial, is recorded in the company's activity
 log — **keystrokes and terminal output are never logged**, only that a session existed and who opened
-it. Every terminal action (`open`, `attach`, `wait`, `input`, `resize`, `close`, `list`, `kill`) re-derives the
+it. If the line for an open cannot be written, the new shell is closed and the open fails, so no shell exists
+without its audit entry. Every terminal action (`open`, `attach`, `wait`, `input`, `resize`, `close`, `list`, `kill`) re-derives the
 caller's identity from the actor the core supplies and re-checks their company role against
 `allowedRoles` on every call, bound to that session's own company.
 

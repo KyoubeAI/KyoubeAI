@@ -244,6 +244,18 @@ describe("kyoube.terminal actions", () => {
     expect(JSON.stringify(harness.activity)).not.toContain("secret");
   });
 
+  it("closes the session it just created and rejects when the audit line cannot be written", async () => {
+    const { act, harness, spawner } = await setup();
+    (harness.ctx.activity as { log: unknown }).log = async () => { throw new Error("activity log down"); };
+    await expect(act("terminal.open", {})).rejects.toThrow("activity log down");
+    // No un-audited shell survives: the pty that was spawned was killed.
+    expect(spawner.ptys).toHaveLength(1);
+    expect(spawner.ptys[0]!.killed).not.toBeNull();
+    // `sessions.count` is unchanged: nothing is left alive, so the per-user limit is not consumed.
+    const listed = await act<{ sessions: Array<{ alive: boolean }> }>("terminal.list", {});
+    expect(listed.sessions.filter((s) => s.alive)).toHaveLength(0);
+  });
+
   it("answers can_open for the sidebar", async () => {
     const { harness } = await setup();
     expect(await harness.getData("terminal.can_open", { companyId: COMPANY, userId: "admin-1" })).toEqual({ allowed: true, role: "admin" });
