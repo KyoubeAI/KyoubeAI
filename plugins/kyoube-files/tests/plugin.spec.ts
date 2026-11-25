@@ -424,6 +424,51 @@ describe("workspace folders the plugin will not open", () => {
     expect(await readFile(path.join(home, ".claude", ".credentials.json"), "utf8")).toContain("secret-token");
   });
 
+  it("refuses the core's instance folder and another company's folders, and opens this company's own managed folder", async () => {
+    const other = "99999999-9999-4999-8999-999999999999";
+    const instance = path.join(home, "instances", "default");
+    const own = path.join(instance, "projects", COMPANY, PROJECT, "_default");
+    const theirs = path.join(instance, "projects", other, "p9", "_default");
+    await mkdir(path.join(instance, "secrets"), { recursive: true });
+    await mkdir(path.join(instance, "db"), { recursive: true });
+    await mkdir(own, { recursive: true });
+    await mkdir(theirs, { recursive: true });
+    await writeFile(path.join(instance, "secrets", "master.key"), "the key to every secret");
+    await writeFile(path.join(theirs, "plan.md"), "their plan");
+    await writeFile(path.join(own, "notes.md"), "ours");
+    // A link in this company's own folders that leads to the key.
+    await symlink(path.join(instance, "secrets"), path.join(instance, "projects", COMPANY, "p2"));
+
+    const refused = [
+      path.join(home, "instances"),
+      instance,
+      path.join(instance, "secrets"),
+      path.join(instance, "db"),
+      path.join(instance, "projects"),
+      path.join(instance, "projects", other),
+      theirs,
+      path.join(instance, "projects", COMPANY, "p2"),
+    ];
+    for (const folder of refused) {
+      const { act } = await withFolder(folder);
+      await expect(act("files.list", { path: "" }), folder).rejects.toThrow("forbidden: this project's folder is the core's own folder, outside this company's project folders");
+      await expect(act("files.read", { path: "master.key" }), folder).rejects.toThrow("forbidden: ");
+      await expect(act("files.write", { path: "planted.txt", content: "x" }), folder).rejects.toThrow("forbidden: ");
+    }
+    expect(await readFile(path.join(instance, "secrets", "master.key"), "utf8")).toBe("the key to every secret");
+
+    // (Company ids in another case are in the shared case table; this company's id has no letters.)
+    const { act } = await withFolder(own);
+    expect(await act("files.read", { path: "notes.md" })).toMatchObject({ content: "ours" });
+  });
+
+  it("refuses the server's system folders", async () => {
+    for (const folder of ["/proc/1", "/proc/self", "/etc", "/run/secrets", "/sys", "/dev"]) {
+      const { act } = await withFolder(folder);
+      await expect(act("files.list", { path: "" }), folder).rejects.toThrow("forbidden: this project's folder is a system folder of the server");
+    }
+  });
+
   it("opens an ordinary folder inside the home", async () => {
     const { act } = await withFolder(path.join(home, "work"));
     expect(await act("files.list", { path: "" })).toMatchObject({ exists: true, entries: [] });

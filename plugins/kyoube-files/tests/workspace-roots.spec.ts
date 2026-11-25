@@ -1,37 +1,34 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_KYOUBE_HOME, readKyoubeHome, refusedRootReason } from "../src/workspace-roots.js";
 
+/** The cases the Files plugin and `kyoube doctor` (docker/bootstrap/src/commands/doctor.ts) must agree on. */
+interface RootCase { path: string; companyId: string; home: string; refused: boolean; why: string }
+const cases = JSON.parse(readFileSync(new URL("./fixtures/workspace-root-cases.json", import.meta.url), "utf8")) as RootCase[];
+
 describe("refusedRootReason", () => {
-  const home = "/kyoubeai";
-
-  it("refuses the root, the home and every folder above it", () => {
-    expect(refusedRootReason("/", home)).toBe("the server's root folder");
-    expect(refusedRootReason("/kyoubeai", home)).toBe("the KyoubeAI home or a folder above it");
-    expect(refusedRootReason("/kyoubeai/", home)).toBe("the KyoubeAI home or a folder above it");
-    expect(refusedRootReason("/srv/../kyoubeai", home)).toBe("the KyoubeAI home or a folder above it");
-    expect(refusedRootReason("/srv/data", "/srv/data/kyoube-home")).toBe("the KyoubeAI home or a folder above it");
+  it.each(cases)("$path for company '$companyId' in $home: refused=$refused ($why)", (rootCase) => {
+    const reason = refusedRootReason(rootCase.path, rootCase.home, rootCase.companyId);
+    if (rootCase.refused) expect(reason).toEqual(expect.any(String));
+    else expect(reason).toBeNull();
   });
 
-  it("refuses <home>/kyoube and the hidden folders directly under the home, with everything inside them", () => {
-    expect(refusedRootReason("/kyoubeai/kyoube", home)).toBe("KyoubeAI's own settings folder");
-    expect(refusedRootReason("/kyoubeai/kyoube/visibility", home)).toBe("KyoubeAI's own settings folder");
-    for (const hidden of [".claude", ".codex", ".hermes", ".ssh", ".config", ".local", ".x"]) {
-      expect(refusedRootReason(`/kyoubeai/${hidden}`, home)).toBe("a hidden folder of the KyoubeAI home");
-      expect(refusedRootReason(`/kyoubeai/${hidden}/projects`, home)).toBe("a hidden folder of the KyoubeAI home");
+  it("says which kind of folder it refused, never which folder", () => {
+    const company = "6f1c0a2e-5b7d-4c3e-9a1f-2b3c4d5e6f70";
+    const other = "0d9e8f7a-1b2c-4d3e-8f4a-5b6c7d8e9f01";
+    expect(refusedRootReason("/", "/kyoubeai", company)).toBe("the server's root folder");
+    expect(refusedRootReason("/kyoubeai", "/kyoubeai", company)).toBe("the KyoubeAI home or a folder above it");
+    expect(refusedRootReason("/kyoubeai/kyoube/keys", "/kyoubeai", company)).toBe("KyoubeAI's own settings folder");
+    expect(refusedRootReason("/kyoubeai/.claude", "/kyoubeai", company)).toBe("a hidden folder of the KyoubeAI home");
+    expect(refusedRootReason("/kyoubeai/instances/default/secrets", "/kyoubeai", company)).toBe("the core's own folder, outside this company's project folders");
+    expect(refusedRootReason(`/kyoubeai/instances/default/projects/${other}/p1`, "/kyoubeai", company)).toBe("the core's own folder, outside this company's project folders");
+    expect(refusedRootReason("/proc/1", "/kyoubeai", company)).toBe("a system folder of the server");
+    for (const text of cases.map((rootCase) => refusedRootReason(rootCase.path, rootCase.home, rootCase.companyId)).filter((reason) => reason !== null)) {
+      expect(text).not.toMatch(/\/|[0-9a-f]{8}-/);
     }
-  });
-
-  it("opens every other folder, including ones whose names only start like a refused one", () => {
-    expect(refusedRootReason("/kyoubeai/instances/default/projects/c1/p1/_default", home)).toBeNull();
-    expect(refusedRootReason("/kyoubeai/work", home)).toBeNull();
-    expect(refusedRootReason("/kyoubeai/work/.git", home)).toBeNull();
-    expect(refusedRootReason("/kyoubeai/kyoubex", home)).toBeNull();
-    expect(refusedRootReason("/kyoubeai/..data", home)).toBe("a hidden folder of the KyoubeAI home");
-    expect(refusedRootReason("/kyoubeai-other", home)).toBeNull();
-    expect(refusedRootReason("/srv/projects/acme", home)).toBeNull();
   });
 });
 

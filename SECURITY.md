@@ -665,17 +665,33 @@ the folder, and `.git` internals are all visible and editable to anyone the role
 same as they are to every agent that runs there. Keep secrets an agent needs in the core's Secrets, not
 in the project folder, and keep `readRoles` no wider than the people who should see the project's work.
 
-**Which folders it will not open.** The core lets any company member but a viewer, and any of the
-company's agents, set a project workspace's local folder, so the folder itself is not trusted. The
-plugin refuses, before touching the disk, a folder that is `/`; the KyoubeAI home (`/kyoubeai`, read from
-`kyoube/config.json`) or any folder above it; `<home>/kyoube` (the config with the database URL, and the
-keys); or a hidden folder directly under the home (`.claude`, `.codex`, `.hermes`, `.ssh`, `.config`…,
-where the harnesses keep their credentials and transcripts), each with everything inside it. The check
-also follows links, so a link to the home is refused too. Any of those folders would show the
-server's own secrets to everyone who can browse the project. The Files tab and the assistant
+**Which folders it will not open.** The core lets anyone who may edit a project (any company member
+but a viewer, and any of the company's agents) set its workspace's local folder to any absolute path,
+so the plugin does not trust the folder. On every action, before touching the disk, it refuses a folder
+that is `/`, or that is one of these or inside one:
+
+- `/proc`, `/sys`, `/dev`, `/etc` and `/run`: process memory and environment, devices, the system's
+  configuration and mounted secrets;
+- the KyoubeAI home (`/kyoubeai`, read from `kyoube/config.json`), or any folder above it;
+- `<home>/kyoube`: the config with the database URL, and the keys;
+- a hidden folder directly under the home (`.claude`, `.codex`, `.hermes`, `.ssh`, `.config`…): where
+  the harnesses keep their credentials and transcripts;
+- `<home>/instances`, the core's own folder. `instances/<id>/secrets/master.key` decrypts every secret
+  the core stores, and the folder also holds the database, stored attachments, agents' workspaces and
+  every company's project folders. The one exception is the company's own project folders,
+  `<home>/instances/<id>/projects/<companyId>/…`, where the core puts a project's managed folder.
+  Another company's are refused (ids compared without regard to case).
+
+The check follows links, so a link to any of these is refused too. The Files tab and the assistant
 connections' files tools answer `forbidden` without naming the folder, and `kyoube doctor` warns for each
-project configured that way. Agents that run in such a folder still see it: the check protects people
-browsing, not the agent runtime (see [Trust zones](#trust-zones)).
+project configured that way.
+
+What this does not cover: any other folder the server's user can read is still opened if someone who
+may edit the project sets its folder there (for example, another application's data mounted into the
+container). So who may edit projects matters, and `readRoles` should be no wider than the people
+trusted with whatever a project's folder can reach. Agents that run in a project's folder are not
+confined by this rule at all: it protects people browsing, not the agent runtime (see
+[Trust zones](#trust-zones)).
 
 **Limits.** The editor opens files up to `maxEditableKb` (1 MiB by default; larger files are download-
 only, never truncated — a truncated file that was then saved would be a destroyed file), a single upload
