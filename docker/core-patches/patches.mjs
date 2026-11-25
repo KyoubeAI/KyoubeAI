@@ -9,7 +9,7 @@
  * that no longer has the bug — or that changed the code's shape — fails the
  * build with the patch's id, which is the cue to remove (or redo) it.
  *
- * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility and the MCP connector)
+ * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector and the New task dialog's files message)
  * carries `standing: "<what it is for>"` in place of `upstream` and is never
  * deleted. When a core release moves the code it anchors on, the build fails
  * the same way, and the fix is to redo the entry for that core.
@@ -441,6 +441,52 @@ export const PATCHES = [
       '$1&&(0,$2.jsx)("div",{className:"mt-3",children:(0,$2.jsx)("p",{className:"text-xs text-destructive",children:$1})}),' +
       `$5===4&&$1&&(0,$2.jsx)("div",{className:"mt-2",children:(0,$2.jsx)("button",{type:"button",className:"text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors",disabled:$7,onClick:()=>$8(!0),children:${JSON.stringify(SKIP_HARNESS_LABEL)}})}),` +
       "$3",
+    expect: 1,
+  },
+  // ── Task files: the New task dialog's files are the first message (standing: never deleted) ──
+  // The New task dialog (sidebar New Task, an agent's Assign Task) creates the
+  // task, then its helper `addStagedFilesToIssue` uploads each staged file:
+  // `.md`, `.markdown` and `.txt` files become task documents, everything else
+  // a task attachment bound to no message. This entry then posts those
+  // attachments as the task's first message, bound to them by id, the way a
+  // message with files is sent: they show as file chips in the conversation
+  // people open, and the assignee's run gets them with that message. Studio's
+  // Assign task form (plugins/kyoube-studio, attachTaskFiles) posts its files
+  // the same way, so both ways of creating a task behave alike. Core
+  // 2026.1117.0 lists a person's uploads in the task's Artifacts tab as well
+  // (selectArtifactAttachments), message-bound or not, so the files show there
+  // too. On 2026-11-24 the owner chose the first message over the Artifacts tab
+  // alone (KyoubeAI 1.18.2), so this is KyoubeAI's own behaviour, not a fix
+  // waiting for upstream: when a core release moves the helper, redo the entry.
+  //
+  // The message is sent after every upload and only when at least one
+  // attachment uploaded. A failed upload is left out of it and reported as the
+  // core reports it; when the message itself fails, its files are reported the
+  // same way. Like every other write in the helper, it is preceded by the
+  // dialog's owner check (`assertCurrentOwner`), so a changed owner sends
+  // nothing. A create retried with the same idempotency key skips the files
+  // the core's upload receipts say are already uploaded, so it never posts the
+  // message twice; files an aborted attempt had uploaded are therefore not in
+  // the retry's message (they are in the Artifacts tab).
+  //
+  // The pattern anchors on the helper's option names (`companyId`, `issueId`,
+  // `stagedFiles`), its document branch (`kind==="document"`,
+  // `.upsertDocument(`, `format:"markdown"`), the attachment upload, the catch
+  // that records a failed file and the final `return` of the failures; every
+  // minified name is a capture. The loop's head (the upload receipts) is
+  // crossed by a brace-balanced span, so the match never leaves the loop. The
+  // helper is in the main bundle (ui/dist/assets/index-*.js) once, called only
+  // by the dialog's create mutation: `expect: 1`. The tests run on a verbatim
+  // slice of that bundle (tests/task-files.spec.mjs), which cannot show the
+  // match is unique in the whole bundle: `expect` proves that at image build,
+  // and the probe against the pristine core before a bump is merged.
+  {
+    id: "new-task-files-message",
+    title: "New task: files added in the dialog are posted as the task's first message",
+    standing: "KyoubeAI task files: files added in the New task dialog are the task's first message",
+    files: ["ui/dist/assets/*.js"],
+    pattern: /(async function [\w$]+\(([\w$]+)\)\{const\{companyId:([\w$]+),issueId:([\w$]+),stagedFiles:([\w$]+)(?:,[\w$]+:[\w$]+)*\}=\2,(?:[^;{}]*,)?([\w$]+)=\[\])(;for\(const ([\w$]+) of \5\)\{(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?try\{if\(\8\.kind==="document"\)\{[^{}]*\.upsertDocument\(\4,[^{}]*\{[^{}]*format:"markdown"[^{}]*\}\)\}else )await ([\w$]+)\.uploadAttachment\(\3,\4,\8\.file\)(;[^{}]*\}catch\{\2\.assertCurrentOwner\?\.\(\),\6\.push\(\8\.file\.name\)\}\})return \6\}/g,
+    replacement: String.raw`$1,kyoubeTaskFiles=[]$7kyoubeTaskFiles.push({name:$8.file.name,attachment:await $9.uploadAttachment($3,$4,$8.file)})$10/* kyoube-task-files */if(kyoubeTaskFiles.length>0)try{$2.assertCurrentOwner?.(),await $9.addComment($4,kyoubeTaskFiles.map(kyoubeFile=>"["+kyoubeFile.name.replace(/[[\]]/g,"\\$&")+"]("+kyoubeFile.attachment.contentPath+")").join("\n"),void 0,void 0,kyoubeTaskFiles.map(kyoubeFile=>kyoubeFile.attachment.id))}catch{$2.assertCurrentOwner?.();for(const kyoubeFile of kyoubeTaskFiles)$6.push(kyoubeFile.name)}return $6}`,
     expect: 1,
   },
   // ── Licensing: KyoubeAI's user limit (standing: never deleted) ───────────

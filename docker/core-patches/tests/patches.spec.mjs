@@ -796,6 +796,9 @@ async function writeFullCore(root) {
   await cp(path.join(HERE, "fixtures", "mcp-2026.1023.0"), root, { recursive: true });
   // Its app.js excerpt (the MCP dispatch) joins the visibility excerpt rather than replacing it.
   await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1117_0 + await readFile(path.join(HERE, "fixtures", "mcp-2026.1023.0", "server/dist/app.js"), "utf8"));
+  // The New task dialog's upload helper (new-task-files-message), a byte-exact slice of the 2026.1117.0
+  // main bundle (provenance in tests/task-files.spec.mjs), under that bundle's name.
+  await writeFile(path.join(root, "ui/dist/assets/index-Pg4ABd_i.js"), await readFile(path.join(HERE, "fixtures", "new-task-dialog-2026.1117.0.js"), "utf8"));
 }
 
 const licenseImportPatch = patch("license-seat-limit-import");
