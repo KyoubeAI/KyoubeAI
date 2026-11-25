@@ -36,7 +36,7 @@
  * it with the core a build actually uses, so a patch that fails on a different
  * core says that first.
  */
-export const CORE_VERSION = "2026.1023.0";
+export const CORE_VERSION = "2026.1117.0";
 
 /**
  * The label of the control the `onboarding-skip-harness-*` patches add under
