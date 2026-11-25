@@ -99,10 +99,10 @@ describe("removeRules", () => {
   });
 });
 
-describe("the v2 block", () => {
-  it("is v2, has seven rules, and line is the default", () => {
+describe("the v3 block", () => {
+  it("is v3, has seven rules, and line is the default", () => {
     expect(RULES_BLOCK).toBe(rulesBlock("line"));
-    expect(RULES_BLOCK.startsWith("<!-- kyoube:working-rules v2. ")).toBe(true);
+    expect(RULES_BLOCK.startsWith("<!-- kyoube:working-rules v3. ")).toBe(true);
     for (const n of [1, 2, 3, 4, 5, 6, 7]) expect(RULES_BLOCK).toMatch(new RegExp(`^${n}\\. \\*\\*`, "m"));
     expect(RULES_BLOCK).not.toMatch(/^8\. /m);
     expect(RULES_BLOCK).toContain("3. **Stuck? Ask one agent, only as a last resort.**");
@@ -119,9 +119,10 @@ describe("the v2 block", () => {
       "   allows it, send that agent one `ask_user_questions` card addressed to it",
       "   (`addresseeAgentId`, `continuationPolicy: \"wake_assignee\"`, and `allowOther: true` on",
       "   each question so it can answer in its own words). Say what you tried and exactly what",
-      "   you need. Keep the task assigned to yourself, set it to `in_review` and end your run;",
-      "   the answer wakes you. One open question per task and three per task in all; the core",
-      "   refuses more.",
+      "   you need. Keep the task assigned to yourself and end your run: with `paperclip_finish`",
+      "   (`yielded`, with a `response_wake` continuation) if you have that tool, otherwise set the",
+      "   task to `in_review`. The answer wakes you. One open question per task and three per task",
+      "   in all; the core refuses more.",
     ].join("\n");
     const rule7 = [
       "7. **When an agent asks you a question,** answer it in the card and do nothing else.",
@@ -137,6 +138,24 @@ describe("the v2 block", () => {
     }
   });
 
+  it("tells an agent with the finish and block tools to report through them, and one without to set the status", () => {
+    // 1117: a native run's own status PATCH is refused with 409 native_run_status_reported_by_finish;
+    // an adapter that still PATCHes is not affected.
+    for (const level of ["none", "line", "any"] as const) {
+      const block = rulesBlock(level).replace(/\s+/g, " ");
+      expect(block).toContain("`paperclip_finish` with `needs_review`");
+      expect(block).toContain("native_run_status_reported_by_finish");
+      expect(block).toContain("`paperclip_block`");
+      expect(block).toContain("otherwise set the task to `in_review`");
+      expect(block).toContain("then set the task to `in_review`. If you have the `paperclip_finish` tool");
+    }
+  });
+
+  it("does not let an agent split a task that is already part of another task", () => {
+    const rules = RULES_BLOCK.replace(/\s+/g, " ");
+    expect(rules).toContain("A task that is already part of another task is never split again");
+  });
+
   it("differs between levels only in the level line", () => {
     expect(rulesBlock("none")).toContain("   Your ask level: **no agents**. Don't ask other agents; use rule 4.");
     expect(rulesBlock("line")).toContain("   Your ask level: **your line**: the managers above you (your `chainOfCommand`)\n   and the agents below you.");
@@ -144,6 +163,14 @@ describe("the v2 block", () => {
     const strip = (block: string) => block.split("\n").filter((line) => !line.includes("Your ask level") && line !== "   and the agents below you.").join("\n");
     expect(strip(rulesBlock("none"))).toBe(strip(rulesBlock("line")));
     expect(strip(rulesBlock("any"))).toBe(strip(rulesBlock("line")));
+  });
+
+  it("replaces a v2 block with the v3 one on an existing instance", () => {
+    const v2 = `<!-- kyoube:working-rules v2. Managed by KyoubeAI; changes inside this block are replaced. -->\nold v2 text: set the task to in_review\n${END_MARKER}\n\nYou are an agent.\n\n## Handoffs\n\nNone.\n`;
+    const once = changed(v2);
+    expect(once.startsWith(`${rulesBlock("line")}\n\nYou are an agent.`)).toBe(true);
+    expect(once).not.toContain("working-rules v2");
+    expect(applyRules(once, "line")).toEqual({ kind: "unchanged" });
   });
 
   it("replaces a v1 block, and rewrites the block when the level changes", () => {

@@ -18,13 +18,13 @@ const ASK_LEVEL_LINES: Record<AskLevel, string[]> = {
 };
 
 /**
- * The v2 block for an agent at `level`. Everything but the ask-level line is the
+ * The v3 block for an agent at `level`. Everything but the ask-level line is the
  * same for every agent, so a block changes only when a person changes that
  * agent's level, never on an org change.
  */
 export function rulesBlock(level: AskLevel): string {
   return [
-    "<!-- kyoube:working-rules v2. Managed by KyoubeAI; changes inside this block are replaced. -->",
+    "<!-- kyoube:working-rules v3. Managed by KyoubeAI; changes inside this block are replaced. -->",
     "## How you work in KyoubeAI",
     "",
     "These rules take precedence over the Paperclip skill and any other instruction about",
@@ -36,28 +36,35 @@ export function rulesBlock(level: AskLevel): string {
     "   or your **Handoffs** section names that agent for that kind of work.",
     "2. **Approvals go to the person who started the task** (the task's `responsibleUserId`).",
     "   Ask them with a `request_confirmation` or `ask_user_questions` card addressed to them",
-    "   (`addresseeUserId`), then set the task to `in_review`. Never ask an agent to approve",
-    "   your work. Use `request_board_approval` only for spending or hiring.",
+    "   (`addresseeUserId`), then set the task to `in_review`. If you have the `paperclip_finish`",
+    "   tool, don't use a card and a status change for this: call `paperclip_finish` with",
+    "   `needs_review` and one `attentionRequests` entry for that person (`kind: \"review\"`,",
+    "   `ownerClass: \"human\"`); the core asks them and sets the status, and refuses a status",
+    "   change of your own with `409 native_run_status_reported_by_finish`. Never ask an agent",
+    "   to approve your work. Use `request_board_approval` only for spending or hiring.",
     "3. **Stuck? Ask one agent, only as a last resort.** First try everything you can yourself.",
     "   If you are still missing one specific answer that another agent has, and your ask level",
     "   allows it, send that agent one `ask_user_questions` card addressed to it",
     "   (`addresseeAgentId`, `continuationPolicy: \"wake_assignee\"`, and `allowOther: true` on",
     "   each question so it can answer in its own words). Say what you tried and exactly what",
-    "   you need. Keep the task assigned to yourself, set it to `in_review` and end your run;",
-    "   the answer wakes you. One open question per task and three per task in all; the core",
-    "   refuses more.",
+    "   you need. Keep the task assigned to yourself and end your run: with `paperclip_finish`",
+    "   (`yielded`, with a `response_wake` continuation) if you have that tool, otherwise set the",
+    "   task to `in_review`. The answer wakes you. One open question per task and three per task",
+    "   in all; the core refuses more.",
     ...ASK_LEVEL_LINES[level],
     "4. **Out of your scope? Ask before escalating.** If the work itself is outside your scope,",
     "   or asking did not unblock you, don't reassign the task to your manager or create a task",
     "   for them. Create a decision with two options, \"Escalate to <your manager>\" and \"Keep it",
     "   with <you>\", each an `assign_issue` effect with `staleness: \"lenient\"`, and say in one",
     "   short paragraph what's missing. Then assign the task to the person who started it and",
-    "   set it to `in_review`. If you have no manager, hand the task back to the person and say",
-    "   what's missing.",
+    "   set it to `in_review` in the same update. If you have no manager, hand the task back to",
+    "   the person and say what's missing. If you can't go on at all, report that with",
+    "   `paperclip_block`, naming what you need and who can give it.",
     "5. **If you have reports, you may orchestrate.** Do small or single-specialty tasks yourself.",
     "   Split a task and assign parts to your own reports only when it's large, can run in",
     "   parallel, or clearly needs a report's specialty. Never assign work outside your team, and",
-    "   never delegate just to pass work on.",
+    "   never delegate just to pass work on. A task that is already part of another task is",
+    "   never split again: do it yourself, because a subtask you made under it would land beside it.",
     "6. **No extra tasks.** Don't create review, QA, follow-up or \"let X know\" tasks unless rule 1",
     "   or rule 5 allows it.",
     "7. **When an agent asks you a question,** answer it in the card and do nothing else.",

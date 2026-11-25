@@ -15,11 +15,18 @@ KyoubeAI keeps agents working the way a small team expects:
    task hands it back to the person with a decision card: `"Escalate to <manager>"` or `"Keep it with
    <agent>"`.
 5. **An agent with reports may orchestrate.** It does small tasks itself and splits big ones across
-   its own team only.
+   its own team only. A task that is already part of another task is never split again: the core
+   would create the new subtask beside it, not under it.
 6. **No extra tasks.** An agent does not create review, QA, follow-up or "let X know" tasks unless
    rule 1 or rule 5 allows it.
 7. **An agent that is asked answers in the card,** in the run that woke it. It does not check out,
    take, reassign, split or work on the asker's task, and does not pass the question on.
+
+How an agent puts a task in review or reports it blocked depends on how it runs. A native agent (the
+core's Paperclip Runner) reports through `paperclip_finish` (`needs_review`, with an entry naming the
+person) and `paperclip_block`, and the core sets the status; a status change of its own is refused with
+`409 native_run_status_reported_by_finish`. An agent run by a local adapter (Claude, Codex, pi,
+Antigravity and so on) still sets the status itself. The rules block names both.
 
 The core (Paperclip) teaches the opposite by default: its bundled skill tells agents never to ask a
 human what an agent could do, and its default instructions say "ask QA, ask your boss". The rules
@@ -93,7 +100,7 @@ agent's `## Handoffs` section, on its Instructions tab:
 
     QA Agent tests every code change before it is marked done.
 
-KyoubeAI never edits that section. Everything between `<!-- kyoube:working-rules v2 … -->` and
+KyoubeAI never edits that section. Everything between `<!-- kyoube:working-rules v3 … -->` and
 `<!-- /kyoube:working-rules -->` is replaced on the next pass, so put your own instructions outside it.
 
 A handoff up to a manager always goes through the person, even when a Handoffs line names the
@@ -103,7 +110,9 @@ manager: the manager is protected.
 
 An agent that is stuck on one missing answer may ask another agent instead of stopping for a person.
 It sends an `ask_user_questions` card addressed to that agent (`addresseeAgentId`), keeps the task
-assigned to itself, sets it to `in_review` and ends its run. The core then wakes the agent it asked.
+assigned to itself and ends its run (an agent that reports through the core's `paperclip_finish` tool
+yields with a `response_wake` continuation; any other agent sets the task to `in_review`). The core then
+wakes the agent it asked.
 Only that agent or a person can answer, and the answer wakes the asker. The task never changes hands.
 
 **Ask levels.** Set on the agent's profile (Team → the agent → Permissions → **Can ask other
