@@ -170,6 +170,26 @@ describe("RecordsService", () => {
     expect((await records.get(scope, "payloads", scanned!.id))!.data).toBe("123");
   });
 
+  it("never hands back a soft-removed field's trashed column", async () => {
+    await schema.createTable(scope, { name: "leads", fields: [{ name: "name", kind: "text" }, { name: "private_note", kind: "text" }] }, { kind: "user", id: "u1" });
+    const [lead] = await records.insert(scope, "leads", [{ name: "Ada", private_note: "removed soon" }], by);
+    const id = String(lead!.id);
+    await schema.removeField(scope, "leads", "private_note", false);
+    const trashed = (keys: string[]) => keys.filter((key) => key.startsWith("_trash_"));
+    const [inserted] = await records.insert(scope, "leads", [{ name: "Grace" }], by);
+    const got = await records.get(scope, "leads", id);
+    const queried = await records.query(scope, "leads", {});
+    const updated = await records.update(scope, "leads", { ids: [id] }, { name: "Ada L" });
+    const withPrevious = await records.update(scope, "leads", { ids: [id] }, { name: "Ada Lovelace" }, undefined, { previousOf: () => true });
+    const selected = await records.sqlSelect(scope, "select * from leads");
+    for (const row of [inserted!, got!, ...queried.rows, ...updated.rows, ...withPrevious.rows, ...selected.rows]) expect(trashed(Object.keys(row))).toEqual([]);
+    expect(trashed(selected.columns)).toEqual([]);
+    // The table's own fields and system columns still come back.
+    expect(got).toMatchObject({ id, name: "Ada", created_by_kind: "agent" });
+    expect(Object.keys(got!).sort()).toEqual(["created_at", "created_by_id", "created_by_kind", "id", "name", "updated_at"]);
+    expect(selected.columns).toEqual(["id", "created_at", "updated_at", "created_by_kind", "created_by_id", "name"]);
+  });
+
   it("hands back the values an update replaced, only for the patched fields asked about", async () => {
     await schema.createTable(scope, { name: "tasks", fields: [{ name: "title", kind: "text" }, { name: "done", kind: "boolean" }, { name: "stage", kind: "select", options: { choices: ["a", "b"] } }] }, { kind: "user", id: "u1" });
     const [one, two] = await records.insert(scope, "tasks", [{ title: "one", done: false, stage: "a" }, { title: "two", done: true, stage: null }], by);

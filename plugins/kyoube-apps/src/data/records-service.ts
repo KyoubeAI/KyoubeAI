@@ -4,7 +4,7 @@ import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError } from "./errors.js";
 import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
 import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
-import { quoteIdent } from "./identifiers.js";
+import { quoteIdent, SYSTEM_COLUMNS } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
 import { assertReadOnlySelect } from "./sql-select.js";
 
@@ -44,9 +44,28 @@ function bindValue(field: FieldSpec, value: unknown): unknown {
   return field.kind === "json" && value !== null && value !== undefined ? JSON.stringify(value) : value;
 }
 
+/**
+ * A soft-removed field's column is renamed `_trash_<name>_<stamp>` and kept for 30 days
+ * (schema-service.ts); identifiers.ts reserves the prefix, so no live field or system column has it.
+ */
+const TRASH_PREFIX = "_trash_";
+
+/** The columns a row is read with: the system columns and the table's live fields, never `*`, which would include trashed ones. */
+function rowColumns(info: TableInfo): string[] {
+  return [...SYSTEM_COLUMNS, ...info.fields.map((field) => field.name)];
+}
+
+function selectList(info: TableInfo, alias?: string): string {
+  return rowColumns(info).map((column) => `${alias ? `${alias}.` : ""}${quoteIdent(column)}`).join(", ");
+}
+
+/** `sql_select` names its own columns, so a `select *` there can still reach a trashed column: it is dropped here. */
 function normalizeRow(row: Row): Row {
   const out: Row = {};
-  for (const [key, value] of Object.entries(row)) out[key] = value instanceof Date ? value.toISOString() : value;
+  for (const [key, value] of Object.entries(row)) {
+    if (key.startsWith(TRASH_PREFIX)) continue;
+    out[key] = value instanceof Date ? value.toISOString() : value;
+  }
   return out;
 }
 
@@ -96,7 +115,7 @@ export class RecordsService {
     });
     assertBindLimit(values);
     const columnList = [...columns, "created_by_kind", "created_by_id"].map(quoteIdent).join(", ");
-    const sql = `INSERT INTO ${quoteIdent(info.name)} (${columnList}) VALUES ${tuples.join(", ")} RETURNING *`;
+    const sql = `INSERT INTO ${quoteIdent(info.name)} (${columnList}) VALUES ${tuples.join(", ")} RETURNING ${selectList(info)}`;
     return this.run(scope, async ({ client }) => (await client.query(sql, values)).rows.map(normalizeRow), { audit });
   }
 
@@ -104,14 +123,15 @@ export class RecordsService {
     const info = await this.schema.getTable(scope, table);
     if (!UUID_RE.test(id)) throw new DataError("invalid", "id must be a uuid");
     return this.run(scope, async ({ client }) => {
-      const result = await client.query(`SELECT * FROM ${quoteIdent(info.name)} WHERE "id" = $1`, [id]);
+      const result = await client.query(`SELECT ${selectList(info)} FROM ${quoteIdent(info.name)} WHERE "id" = $1`, [id]);
       return result.rows[0] ? normalizeRow(result.rows[0]) : null;
     }, { readOnly: true });
   }
 
   async query(scope: CompanyScope, table: string, spec: QuerySpec): Promise<{ rows: Row[]; limit: number; offset: number }> {
     const info = await this.schema.getTable(scope, table);
-    const compiled = compileQuery(info.name, this.schema.fieldTypeMap(info), spec);
+    // Without a field list compileQuery would select `*`; the row's own columns are named instead.
+    const compiled = compileQuery(info.name, this.schema.fieldTypeMap(info), spec.fields && spec.fields.length > 0 ? spec : { ...spec, fields: rowColumns(info) });
     assertBindLimit(compiled.params);
     const rows = await this.run(scope, async ({ client }) => (await client.query(compiled.sql, compiled.params)).rows, { readOnly: true });
     return { rows: rows.map(normalizeRow), limit: compiled.limit, offset: compiled.offset };
@@ -159,11 +179,11 @@ export class RecordsService {
     // name (identifiers start with a letter) and never too long, whatever the field is called.
     const before = (index: number) => quoteIdent(`${BEFORE}${index}`);
     const sql = kept.length === 0
-      ? `UPDATE ${name} SET ${sets.join(", ")} WHERE "id" IN (${targets}) RETURNING *`
+      ? `UPDATE ${name} SET ${sets.join(", ")} WHERE "id" IN (${targets}) RETURNING ${selectList(info)}`
       : `WITH ${quoteIdent(BEFORE_CTE)} AS MATERIALIZED (
           SELECT "id"${kept.map((field, index) => `, ${quoteIdent(field)} AS ${before(index)}`).join("")} FROM ${name} WHERE "id" IN (${targets}) FOR NO KEY UPDATE)
         UPDATE ${name} AS t SET ${sets.join(", ")} FROM ${quoteIdent(BEFORE_CTE)} AS b WHERE t."id" = b."id"
-        RETURNING t.*${kept.map((_, index) => `, b.${before(index)}`).join("")}`;
+        RETURNING ${selectList(info, "t")}${kept.map((_, index) => `, b.${before(index)}`).join("")}`;
     return this.run(scope, async ({ client }) => {
       const result = await client.query(sql, params);
       if (result.rowCount !== null && result.rowCount > MAX_AFFECTED) throw new DataError("limit", `update would affect more than ${MAX_AFFECTED} rows; narrow the filter`);
@@ -207,7 +227,8 @@ export class RecordsService {
     return this.run(scope, async ({ client }) => {
       const result = await client.query(wrapped, params);
       const truncated = result.rows.length > SQL_LIMIT;
-      return { columns: result.fields.map((field) => field.name), rows: result.rows.slice(0, SQL_LIMIT).map(normalizeRow), truncated };
+      const columns = result.fields.map((field) => field.name).filter((column) => !column.startsWith(TRASH_PREFIX));
+      return { columns, rows: result.rows.slice(0, SQL_LIMIT).map(normalizeRow), truncated };
     }, { readOnly: true, statementTimeoutMs: 5000 });
   }
 
