@@ -322,7 +322,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         decisions: decisionService,
         issues: {
           get: (issueId, companyId) => ctx.issues.get(issueId, companyId),
-          requestConfirmation: (issueId, interaction, companyId) => ctx.issues.requestConfirmation(issueId, interaction as never, companyId),
+          requestConfirmation: (issueId, interaction, companyId) => ctx.issues.requestConfirmation(issueId, interaction, companyId),
           listInteractions: (issueId, companyId) => ctx.issues.listInteractions(issueId, companyId),
         },
         agentName: async (agentId, companyId) => (await ctx.agents.get(agentId, companyId))?.name ?? null,
