@@ -1477,7 +1477,7 @@ compose exec -T -u node app rm -f "$PROBE_BIN"
 compose exec -T app kyoube agent-rules --once | tee "$TMP/rules-once.log"
 grep -q 'self-test pass' "$TMP/rules-once.log" || { echo "the guard self-test did not pass on this core:" >&2; cat "$TMP/rules-once.log" >&2; exit 1; }
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$M_ID/instructions-bundle/file?path=AGENTS.md" | jq -r '.content' >"$TMP/agents-md.txt"
-head -1 "$TMP/agents-md.txt" | grep -q '^<!-- kyoube:working-rules v2' || { echo "the manager's AGENTS.md does not start with the rules block:" >&2; head -5 "$TMP/agents-md.txt" >&2; exit 1; }
+head -1 "$TMP/agents-md.txt" | grep -q '^<!-- kyoube:working-rules v3' || { echo "the manager's AGENTS.md does not start with the rules block:" >&2; head -5 "$TMP/agents-md.txt" >&2; exit 1; }
 grep -q 'Your ask level: \*\*your line\*\*' "$TMP/agents-md.txt" || { echo "the manager's rules block has no ask-level line for its line" >&2; exit 1; }
 [[ "$(grep -c '^## Handoffs' "$TMP/agents-md.txt")" == 1 ]] || { echo "expected exactly one Handoffs section" >&2; exit 1; }
 if grep -q 'If you need QA to review it, ask them' "$TMP/agents-md.txt"; then echo "the core's handoff sentences are still there" >&2; exit 1; fi
