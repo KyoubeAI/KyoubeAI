@@ -489,6 +489,19 @@ describe("routeGate on the company-wide reads", () => {
       }
     }
   });
+
+  it("is answered the same way by the patch while this module cannot be loaded: its copy of every kind's answer matches the gate's", async () => {
+    // visibility-route-gate carries its own copy (ROUTE_GATE_FALLBACK in docker/core-patches/patches.mjs).
+    const { ROUTE_GATE_FALLBACK, ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const gateAnswers: Record<string, { status: number; error: string }> = Object.fromEntries([
+      ...Object.entries(GATE_NOT_FOUND).map(([kind, body]) => [kind, { status: 404, error: body.error }]),
+      ...Object.entries(GATE_REFUSED).map(([kind, body]) => [kind, { status: 403, error: body.error }]),
+    ]);
+    expect(ROUTE_GATE_FALLBACK).toEqual(gateAnswers);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))].sort()).toEqual(Object.keys(gateAnswers).sort());
+    for (const spec of KINDS) expect(GATE_REFUSED[spec.kind as keyof typeof GATE_REFUSED], spec.kind).toEqual({ error: spec.refused });
+    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" } });
+  });
 });
 
 describe("routeGate on a run's tool decisions", () => {

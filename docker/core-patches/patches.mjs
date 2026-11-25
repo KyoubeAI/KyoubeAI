@@ -68,13 +68,16 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * Where `visibility-route-gate` mounts the gate, each a prefix of the core's routes (2026.1012.0)
  * addressed by one task or project: `/issues/:id/…` and `/projects/:id/…` in every route file, the
  * attachment upload under a company, the email thread of a task (which checks only agents), and the
- * project membership a person sets for themselves. Then four company-wide reads (2026.1023.0) that
- * check only membership and show hidden tasks' content, which the gate refuses a restricted person:
- * GET /companies/:id/artifacts (routes/companies.js:330), GET /companies/:id/tools/action-requests
- * (routes/tool-access.js:1329), GET /tool-connections/:id/activity (:2054) and GET
- * /cases/:id/issue-links (routes/pipelines.js:1665). The gate judges only reads under those four, so
- * the core's writes there (POST …/action-requests/:id/trust-rule, POST and DELETE
- * /cases/:id/issue-links) keep its own checks. Exported for the tests.
+ * project membership a person sets for themselves. Then the reads (2026.1023.0) that check only
+ * membership and show hidden tasks' content, whose reads the gate judges, so the core's writes under
+ * them keep its own checks: GET /companies/:id/artifacts (routes/companies.js:330) and GET
+ * /companies/:id/tools/action-requests (routes/tool-access.js:1329), refused to a restricted person;
+ * GET /tool-connections/:id/activity (:2054), refused in the connection's company; GET
+ * /companies/:id/tools/runs/:runId/decisions (:2303), refused when a task the run worked for is
+ * hidden from the person; every GET under /cases/:id, of a case (routes/cases.js) or of a pipeline
+ * case (routes/pipelines.js: the case, its outputs, context pack, children, issue links, events and
+ * the rest), refused in the case's company; and GET /pipelines/:id/cases (routes/pipelines.js:1143),
+ * refused in the pipeline's company. Exported for the tests.
  */
 export const ROUTE_GATE_PATHS = [
   ["issue", "/issues/:kyoubeRef"],
@@ -85,23 +88,29 @@ export const ROUTE_GATE_PATHS = [
   ["company", "/companies/:kyoubeCompanyId/artifacts"],
   ["company", "/companies/:kyoubeCompanyId/tools/action-requests"],
   ["tool_connection", "/tool-connections/:kyoubeRef/activity"],
-  // Pipelines are gone from core 2026.1117.0; this entry goes with them.
-  ["case", "/cases/:kyoubeRef/issue-links"],
+  ["tool_run", "/companies/:kyoubeCompanyId/tools/runs/:kyoubeRef/decisions"],
+  ["case", "/cases/:kyoubeRef"],
+  // Pipelines are gone from core 2026.1117.0; these two entries go with them.
+  ["pipeline_case", "/cases/:kyoubeRef"],
+  ["pipeline", "/pipelines/:kyoubeRef/cases"],
 ];
 
 /**
  * What `visibility-route-gate` answers a person on a gated path while the visibility module cannot
  * be loaded, by kind: the gate's own answers (packages/visibility/src/route-gate.ts), 404 with
- * GATE_NOT_FOUND for a task or project and 403 with GATE_REFUSED for a company-wide read. Exported
- * for the tests.
+ * GATE_NOT_FOUND for a task, a project or a run and 403 with GATE_REFUSED for a company-wide read.
+ * Exported for the tests.
  */
-export const ROUTE_GATE_FALLBACK_ERRORS = {
-  issue: "Issue not found",
-  project: "Project not found",
-  company: "Company scope is outside this actor's authorization boundary",
-  tool_connection: "Tool connection activity is outside this actor's authorization boundary",
-  // Pipelines are gone from core 2026.1117.0; this entry goes with them.
-  case: "Pipeline case issue links are outside this actor's authorization boundary",
+export const ROUTE_GATE_FALLBACK = {
+  issue: { status: 404, error: "Issue not found" },
+  project: { status: 404, error: "Project not found" },
+  company: { status: 403, error: "Company scope is outside this actor's authorization boundary" },
+  tool_connection: { status: 403, error: "Tool connection activity is outside this actor's authorization boundary" },
+  tool_run: { status: 404, error: "Run not found" },
+  case: { status: 403, error: "Case is outside this actor's authorization boundary" },
+  // Pipelines are gone from core 2026.1117.0; these two entries go with them.
+  pipeline_case: { status: 403, error: "Pipeline case is outside this actor's authorization boundary" },
+  pipeline: { status: 403, error: "Pipeline cases are outside this actor's authorization boundary" },
 };
 
 /**
@@ -739,26 +748,28 @@ export const PATCHES = [
     // `api.use(boardMutationGuard());` occurs once in app.js (2026.1012.0): in createApp, after the API
     // router is made and before any of its routes is mounted, so a middleware mounted right after it
     // runs before every task and project route (by id or, for a task, by identifier such as PAP-17;
-    // many of them check only company membership) and the company-wide reads in ROUTE_GATE_PATHS.
-    // `db` is createApp's parameter and `api` the router; app.js imports none of the authorization
-    // service, the project service, the tables or `eq`, so the replacement imports them itself,
-    // relative to app.js (@paperclipai/db exports issues, projects, toolConnections and pipelineCases).
-    // Only a board actor is gated; agents keep the core's own checks (SECURITY.md, Groups,
-    // "Visibility", says what that leaves). The gate (packages/visibility, route-gate.ts) answers a
-    // visibility denial with 404 for a task or project and 403 for a company-wide read, and 503 when
+    // many of them check only company membership), the company-wide reads and a run's tool decisions
+    // in ROUTE_GATE_PATHS. `db` is createApp's parameter and `api` the router; app.js imports none of
+    // the authorization service, the project service, the tables, `eq` or `and`, so the replacement
+    // imports them itself, relative to app.js (@paperclipai/db exports issues, projects,
+    // toolConnections, heartbeatRuns, toolInvocations, cases, pipelineCases and pipelines). Only a
+    // board actor is gated; agents keep the core's own checks (SECURITY.md, Groups, "Visibility",
+    // says what that leaves). The gate (packages/visibility, route-gate.ts) answers a visibility
+    // denial with 404 for a task, a project or a run and 403 for a company-wide read, and 503 when
     // its lookup or the decision throws where need-to-know may be on, and passes every other case on;
-    // if the module cannot be loaded, every person gets those 404s and 403s on these paths
-    // (ROUTE_GATE_FALLBACK_ERRORS) and the failure is logged at most once a minute. Once patched, the
-    // marker follows the anchor, so a second apply matches nothing.
+    // if the module cannot be loaded, every person gets those 404s and 403s on these paths, whatever
+    // the method (ROUTE_GATE_FALLBACK), and the failure is logged at most once a minute. Once patched,
+    // the marker follows the anchor, so a second apply matches nothing.
     pattern: /(\n( *)api\.use\(boardMutationGuard\(\)\);\n)(?! *\/\* kyoube-visibility)/g,
     replacement:
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
+      `const kyoubeFallback = ${JSON.stringify(ROUTE_GATE_FALLBACK).replaceAll(",", ", ")}; ` +
       'const kyoubeLoadGate = () => (kyoubeGate ??= Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("./services/authorization.js"), import("./services/projects.js"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, pipelineCases: kyoubeSchema.pipelineCases }, ops: { eq: kyoubeOrm.eq }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
+      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, pipelineCases: kyoubeSchema.pipelineCases, pipelines: kyoubeSchema.pipelines }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
       '(error) => { kyoubeGate = null; const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityGateLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityGateLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } return null; })); ' +
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +
-      `void res.status(kyoubeKind === "issue" || kyoubeKind === "project" ? 404 : 403).json({ error: ${JSON.stringify(ROUTE_GATE_FALLBACK_ERRORS).replaceAll(",", ", ")}[kyoubeKind] }))); }\n`,
+      "void res.status(kyoubeFallback[kyoubeKind].status).json({ error: kyoubeFallback[kyoubeKind].error }))); }\n",
     expect: 1,
   },
   // ── MCP connector (standing: never deleted) ──
