@@ -2263,7 +2263,7 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company"]);
   });
 
   // The paths after the five task and project prefixes, each with the params its gate reads.
@@ -2274,6 +2274,7 @@ describe("visibility route gate patch", () => {
     ["tool_run", "/companies/:kyoubeCompanyId/tools/runs/:kyoubeRef/decisions", { kyoubeCompanyId: "c1", kyoubeRef: T }],
     ["case", "/cases/:kyoubeRef", { kyoubeRef: T }],
     ["chat_endpoint", "/chat-endpoints/:kyoubeRef", { kyoubeRef: T }],
+    ["company", "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding", { kyoubeCompanyId: "c1", kyoubeAgentRef: T }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
@@ -2289,7 +2290,7 @@ describe("visibility route gate patch", () => {
     for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint"]);
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });

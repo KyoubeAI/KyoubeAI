@@ -80,7 +80,11 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * its GitHub configuration, reviews, personal connections and repositories, test status, resources,
  * principals, conversations, activity and publication status), which checks only connections:read,
  * a grant every member holds, and whose conversations, activity and GitHub reviews carry tasks'
- * identifiers, titles and the agent's review records, refused in the endpoint's company. Core
+ * identifiers, titles and the agent's review records, refused in the endpoint's company; and GET
+ * /companies/:id/agents/:agentId/grok-binding (routes/grok-bot.js:52, new in 2026.1117.0), which checks
+ * only membership and shows the Grok agent's current task's identifier and title, refused to a
+ * restricted person (its writes, pairing, the routine, verify, retry, stop, recover and removal, keep
+ * the core's own checks). Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
  * /pipelines/:id/cases) are served by nothing and their entries are gone. Exported for the tests.
@@ -97,6 +101,7 @@ export const ROUTE_GATE_PATHS = [
   ["tool_run", "/companies/:kyoubeCompanyId/tools/runs/:kyoubeRef/decisions"],
   ["case", "/cases/:kyoubeRef"],
   ["chat_endpoint", "/chat-endpoints/:kyoubeRef"],
+  ["company", "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding"],
 ];
 
 /**

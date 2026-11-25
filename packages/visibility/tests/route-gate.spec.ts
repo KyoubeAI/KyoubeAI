@@ -429,12 +429,24 @@ describe("routeGate on the company-wide reads", () => {
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "company").map(([, at]) => at)).toEqual([
       "/companies/:kyoubeCompanyId/artifacts",
       "/companies/:kyoubeCompanyId/tools/action-requests",
+      // New in 2026.1117.0 (routes/grok-bot.js:52): any member gets the Grok agent's current task's identifier and title.
+      "/companies/:kyoubeCompanyId/agents/:kyoubeAgentRef/grok-binding",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
     expect(await refused.send(T_UUID)).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
     const open = wideGate(spec, { answer: allowed });
     expect(await open.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
+    // The Grok binding page, mounted with its agent in the path: the company decides; reads only, so
+    // pairing (POST), the routine (PUT /routine) and removal (DELETE) keep the core's own checks.
+    const grok = { params: { kyoubeCompanyId: T_UUID, kyoubeAgentRef: "8888aaaa-8888-4888-8888-88888888aaaa" } };
+    expect(await wideGate(spec, { answer: restrictedIn(T_UUID) }).send(undefined, { ...grok, method: "GET" })).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+    expect(await wideGate(spec, { answer: allowed }).send(undefined, { ...grok, method: "GET" })).toEqual({ sent: [], nexts: 1 });
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      const made = wideGate(spec, { answer: restrictedIn(T_UUID) });
+      expect(await made.send(undefined, { ...grok, method }), method).toEqual({ sent: [], nexts: 1 });
+      expect(made.asked).toEqual([]);
+    }
   });
 
   // visibility-route-gate mounts the case gate with api.use at /cases/:kyoubeRef, which Express matches
