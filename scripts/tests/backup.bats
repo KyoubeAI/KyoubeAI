@@ -67,3 +67,24 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   grep -q -- '-p 127.0.0.1:5433:5432' "$BATS_TEST_DIRNAME/../dev-db.sh"
   ! grep -Eq -- '-p 5433:5432|-p 0\.0\.0\.0' "$BATS_TEST_DIRNAME/../dev-db.sh"
 }
+
+@test "backup.sh writes a MANIFEST with the image's KyoubeAI version, the core version and a UTC time, and lists it in SHA256SUMS" {
+  run_backup
+  [ "$status" -eq 0 ]
+  out="$(sed -n 's/^backup written to //p' <<<"$output")"
+  [ "$(wc -l < "$out/MANIFEST" | tr -d ' ')" = 3 ]
+  [ "$(sed -n 1p "$out/MANIFEST")" = "kyoubeai_version=1.18.2" ]
+  [ "$(sed -n 2p "$out/MANIFEST")" = "core_version=2026.1023.0" ]
+  [[ "$(sed -n 3p "$out/MANIFEST")" =~ ^created_utc=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+  grep -E '^[0-9a-f]{64}  MANIFEST$' "$out/SHA256SUMS"
+  [ "$(mode "$out/MANIFEST")" = 600 ]
+  (cd "$out" && sha256sum -c SHA256SUMS)
+}
+
+@test "backup.sh writes unknown for a version the image does not carry" {
+  STUB_NO_VERSION=1 run_backup
+  [ "$status" -eq 0 ]
+  out="$(sed -n 's/^backup written to //p' <<<"$output")"
+  grep -Fx "kyoubeai_version=unknown" "$out/MANIFEST"
+  grep -Fx "core_version=unknown" "$out/MANIFEST"
+}

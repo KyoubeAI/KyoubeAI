@@ -118,7 +118,8 @@ Writes `backups/<UTC timestamp>/` (override the parent with `BACKUP_DIR=/mnt/bac
 | `kyoube.dump` | `pg_dump -Fc` of the `kyoube` database |
 | `roles.sql` | The `kyoube` login role and every `kyoube_c_<hex>` company role |
 | `kyoubeai-home.tgz` | The `/kyoubeai` volume, ownership and modes preserved, without the download caches (`.cache`, `.npm`) |
-| `SHA256SUMS` | Checksums of the four files above, by relative name |
+| `MANIFEST` | Three `key=value` lines: `kyoubeai_version`, `core_version` (read from the app container's image) and `created_utc` |
+| `SHA256SUMS` | Checksums of the five files above, by relative name |
 
 `roles.sql` is `pg_dumpall --roles-only --no-role-passwords` filtered down to the statements that
 mention only Kyoube roles — the `CREATE ROLE` / `ALTER ROLE` lines for `kyoube` and each
@@ -191,7 +192,11 @@ about to overwrite before it touches anything.
 It runs in this order, and the order matters:
 
 1. `sha256sum -c SHA256SUMS` (`shasum -a 256 -c` where there is no `sha256sum`, as on macOS), then
-   `docker compose stop app`.
+   the version check, then `docker compose stop app`. A backup whose `kyoubeai_version` is newer than
+   the image that would be started is refused (its databases were migrated by the newer release),
+   naming both versions, unless you pass `--force-version`. A backup with no `MANIFEST` (made before
+   1.18.3), or a version that is not plain dotted numbers (a source build says `dev`), is restored
+   with a warning.
 2. **Roles first.** `roles.sql` is applied with `ON_ERROR_STOP=0`, because a role that already
    exists is expected — `kyoube` is recreated by `docker/postgres-init/01-kyoube.sh` on any fresh
    volume, and on a same-cluster restore every company role is still there. Then

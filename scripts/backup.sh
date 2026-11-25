@@ -5,7 +5,8 @@
 #   kyoube.dump        pg_dump -Fc of the Kyoube organisation database
 #   roles.sql          the cluster-level `kyoube` and `kyoube_c_*` roles
 #   kyoubeai-home.tgz  the /kyoubeai home volume (board key, harnesses and their logins; download caches are left out)
-#   SHA256SUMS         checksums of the four files, by relative name
+#   MANIFEST           three key=value lines: kyoubeai_version, core_version, created_utc (what restore.sh checks)
+#   SHA256SUMS         checksums of the five files, by relative name
 #
 # Every docker command here is a plain `docker compose`, so COMPOSE_PROJECT_NAME
 # and COMPOSE_ENV_FILES from the environment select which stack is backed up
@@ -114,10 +115,21 @@ for file in kyoubeai.dump kyoube.dump roles.sql kyoubeai-home.tgz; do
   fi
 done
 
+# MANIFEST: what produced this backup, so restore.sh can refuse to put data a newer release migrated under an older
+# image. Both versions are read from the app container's environment (the image's own ENV: KYOUBE_VERSION, and the
+# core's PAPERCLIP_BUILD_VERSION, e.g. v2026.1023.0-0-g1b4c80381), which works while the app is stopped.
+KYOUBE_VER="$(container_env "$APP_CID" KYOUBE_VERSION)"
+CORE_VER="$(container_env "$APP_CID" PAPERCLIP_BUILD_VERSION)"; CORE_VER="${CORE_VER#v}"; CORE_VER="${CORE_VER%%-*}"
+{
+  printf 'kyoubeai_version=%s\n' "${KYOUBE_VER:-unknown}"
+  printf 'core_version=%s\n' "${CORE_VER:-unknown}"
+  printf 'created_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} > "$OUT/MANIFEST"
+
 # Relative names so `sha256sum -c` (or `shasum -a 256 -c`) still works after the directory is copied
-# off-site. The four payload files are named explicitly rather than globbed, so
+# off-site. The five payload files are named explicitly rather than globbed, so
 # the manifest can never silently gain or lose an entry. SHA256SUMS itself is
 # not one of them: a manifest cannot vouch for its own contents.
-(cd "$OUT" && sha256_sums kyoubeai.dump kyoube.dump roles.sql kyoubeai-home.tgz > SHA256SUMS)
+(cd "$OUT" && sha256_sums kyoubeai.dump kyoube.dump roles.sql kyoubeai-home.tgz MANIFEST > SHA256SUMS)
 
 echo "backup written to $OUT"

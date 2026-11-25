@@ -239,3 +239,31 @@ fake_docker() {
     [[ "$output" == *"KYOUBE_START_TIMEOUT"* ]]
   done
 }
+
+@test "version_newer compares dotted versions field by field, as numbers" {
+  version_newer 1.18.10 1.18.3
+  version_newer 2.0.0 1.99.99
+  version_newer 1.2.1 1.2
+  ! version_newer 1.18.3 1.18.10 || false
+  ! version_newer 1.2.0 1.2.0 || false
+  ! version_newer 1.2 1.2.0 || false
+}
+
+@test "version_newer returns 2 when either version is missing or is not dotted numbers" {
+  for pair in "1.2.3 dev" "dev 1.2.3" "1.2.3 " " 1.2.3" "1.2.x 1.2.3" "1.2.3-rc1 1.2.3" "unknown unknown" "1..3 1.2.3"; do
+    set +e
+    # shellcheck disable=SC2086
+    version_newer ${pair% *} "${pair#* }"
+    rc=$?
+    set -e
+    [ "$rc" = 2 ] || { echo "'$pair' gave $rc"; return 1; }
+  done
+}
+
+@test "container_env reads one variable of a container's environment, and nothing when it is not set" {
+  docker() { printf 'PATH=/usr/bin\nKYOUBE_VERSION=1.18.2\nPAPERCLIP_BUILD_VERSION=v2026.1023.0-0-gabc\nEMPTY=\n'; }
+  [ "$(container_env cid KYOUBE_VERSION)" = "1.18.2" ]
+  [ "$(container_env cid PAPERCLIP_BUILD_VERSION)" = "v2026.1023.0-0-gabc" ]
+  [ -z "$(container_env cid KYOUBE_VER)" ]
+  [ -z "$(container_env cid MISSING)" ]
+}

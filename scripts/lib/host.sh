@@ -54,6 +54,23 @@ version_ge() {
   return 0
 }
 
+# version_newer A B: status 0 when dotted version A is newer than B (numeric field by field: 1.18.10 is newer than
+# 1.18.3), 1 when it is the same or older, 2 when either is empty or is not dotted numbers (dev, 1.2.3-rc1, unknown),
+# which cannot be compared. Callers under `set -e` use `version_newer A B || rc=$?`.
+version_newer() {
+  local re='^[0-9]+(\.[0-9]+)*$'
+  [[ "$1" =~ $re && "$2" =~ $re ]] || return 2
+  if version_ge "$2" "$1"; then return 1; fi
+  return 0
+}
+
+# container_env CONTAINER KEY: the value of KEY in the environment the container was created with (the image's ENV
+# lines and compose's `environment:`), running or stopped; empty when it is not set.
+container_env() {
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null </dev/null | tr -d '\r' \
+    | sed -n "s/^$2=//p" | head -1
+}
+
 # is_release_version X: three dot-separated numbers, nothing else.
 is_release_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
