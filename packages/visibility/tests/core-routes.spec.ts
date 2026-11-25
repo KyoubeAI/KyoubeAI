@@ -65,10 +65,7 @@ function gateEntriesFor(route: CoreRoute): string[] {
  * only shrink: a new finding fails the test, and each one closed comes off it, until it is empty.
  */
 const OPEN_FINDINGS = [
-  // agents.js: task sessions and runtime state of any agent, and runtime requests of any run
-  "GET /agents/:id/runtime-state",
-  "POST /agents/:id/runtime-state/reset-session",
-  "GET /agents/:id/task-sessions",
+  // agents.js: runtime requests of any run
   "POST /heartbeat-runs/:runId/runtime-requests/:requestId/resolve",
   // costs.js: accounting
   "GET /companies/:companyId/accounting/events/:eventId/adjustments",

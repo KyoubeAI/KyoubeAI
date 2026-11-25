@@ -148,7 +148,11 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * actor's authorization boundary". The core's status cards are experimental, off by default. Under
  * /companies/:companyId/summary-slots (`company`, `company_write`, routes/summary-slots.js:57-132): a
  * project's or a workspace's generated summary and its revisions, by scope id with membership alone,
- * and writing or generating one (experimental, off by default).
+ * and writing or generating one (experimental, off by default). An agent's task sessions and runtime
+ * state, and resetting its session (`agent_runtime` at /agents/:id/task-sessions and
+ * /agents/:id/runtime-state, routes/agents.js:3611-3634: every task's session key of the agent, and its
+ * runtime state, refused "Agent runtime state is outside this actor's authorization boundary"); the
+ * rest of /agents/:id is not gated.
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -192,6 +196,8 @@ export const ROUTE_GATE_PATHS = [
   ["status_card", "/status-cards/:kyoubeRef"],
   ["company", "/companies/:kyoubeCompanyId/summary-slots"],
   ["company_write", "/companies/:kyoubeCompanyId/summary-slots"],
+  ["agent_runtime", "/agents/:kyoubeRef/task-sessions"],
+  ["agent_runtime", "/agents/:kyoubeRef/runtime-state"],
 ];
 
 /**
@@ -218,6 +224,7 @@ export const ROUTE_GATE_FALLBACK = {
   routine: { status: 403, error: "Routines are outside this actor's authorization boundary" },
   routine_trigger: { status: 403, error: "Routines are outside this actor's authorization boundary" },
   status_card: { status: 403, error: "Status cards are outside this actor's authorization boundary" },
+  agent_runtime: { status: 403, error: "Agent runtime state is outside this actor's authorization boundary" },
 };
 
 /**
@@ -895,8 +902,8 @@ export const PATCHES = [
     // decisionTargetIssues and feedbackExports: packages/db/src/schema/issues.ts, projects.ts,
     // tool_access.ts, heartbeat_runs.ts, cases.ts, chat_channels.ts, decisions.ts and
     // feedback_exports.ts in 2026.1117.0; and the row kinds' tables, ROW_COMPANY in
-    // packages/visibility: approvals, routines, routineTriggers and statusCards, approvals.ts,
-    // routines.ts and status_cards.ts). Only a
+    // packages/visibility: approvals, routines, routineTriggers, statusCards and agents, approvals.ts,
+    // routines.ts, status_cards.ts and agents.ts). Only a
     // board actor is gated; agents keep the core's own checks (SECURITY.md, Groups, "Visibility",
     // says what that leaves). The gate (packages/visibility, route-gate.ts) answers a visibility
     // denial with 404 for a task, a project or a run and 403 for a company-wide read, and 503 when
@@ -909,7 +916,7 @@ export const PATCHES = [
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
       `const kyoubeFallback = ${JSON.stringify(ROUTE_GATE_FALLBACK).replaceAll(",", ", ")}; ` +
       'const kyoubeLoadGate = () => (kyoubeGate ??= Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("./services/authorization.js"), import("./services/projects.js"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
+      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
       '(error) => { kyoubeGate = null; const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityGateLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityGateLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } return null; })); ' +
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +

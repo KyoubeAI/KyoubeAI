@@ -548,9 +548,18 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       generating one (`/companies/:companyId/summary-slots/:scopeKind/:slotKey`,
       `routes/summary-slots.js`), which the core reads by the scope's id with membership alone, a
       hidden project's included (the 403 for a company-wide page). The core's summaries are
-      experimental, off by default.
+      experimental, off by default;
+    - an agent's task sessions and runtime state, and resetting its session
+      (`GET /agents/:agentId/task-sessions`, `GET /agents/:agentId/runtime-state` and
+      `POST /agents/:agentId/runtime-state/reset-session`, `routes/agents.js`): the agent's session
+      for each task it has worked on, hidden ones included, and its runtime state, which the core
+      allows to anyone who may create agents (operators by default). The gate reads the agent ref as
+      the core does: an id, or a shortname in the company the `companyId` query names ("Agent runtime
+      state is outside this actor's authorization boundary"). The rest of an agent's routes is not
+      gated: agents are visible to every member (below).
 
-    Where such a path names one row (an approval, a routine, a trigger, a status card), the gate reads that row's
+    Where such a path names one row (an approval, a routine, a trigger, a status card, an agent), the
+    gate reads that row's
     company with one read by the row's id (`ROW_COMPANY` in `packages/visibility`) and asks the decision
     for company scope there. An id that is no UUID, or that names no row, goes on to the core.
 
@@ -606,8 +615,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   core allows them before it asks.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
   run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks, a feedback
-  trace, or the company of an approval, a routine, a routine trigger or a status card, then asks the
-  decision about it. When either throws (a database error, say), the gate cannot tell whether the
+  trace, or the company of an approval, a routine, a routine trigger, a status card or an agent, then
+  asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
   for a read, on the observability export, the company export and the import into the path's company
@@ -773,7 +782,10 @@ What is not covered:
   - status cards (experimental, off by default): the company's cards and every card, whose summaries
     can name hidden tasks, and with them creating, changing, refreshing or deleting a card;
   - summaries (experimental, off by default): every project's and workspace's generated summary, a
-    hidden project's included, with writing or generating one.
+    hidden project's included, with writing or generating one;
+  - an agent's runtime state and task sessions on its page, the assigned agent's provider rate limits
+    on a task's page, and resetting an agent's session, for their own tasks too (operators held
+    these; viewers never did).
 
   It also answers 403 to an operator's changes to the company's observability export (saving,
   removing or testing it), which send every agent run's telemetry elsewhere. The settings page still

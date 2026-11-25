@@ -341,6 +341,17 @@ describe("routeGate on the company-wide reads", () => {
       method: "GET",
       every: true,
     },
+    {
+      // GET /agents/:id/task-sessions, GET /agents/:id/runtime-state and POST …/reset-session
+      // (routes/agents.js:3611-3634), by the agent's company.
+      kind: "agent_runtime",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("agent_runtime"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Agent runtime state is outside this actor's authorization boundary",
+      method: "GET",
+      every: true,
+    },
   ];
   /** Kinds whose path names the company itself, so they need no lookup. */
   const LOOKED_UP = KINDS.filter(({ kind }) => kind !== "company" && kind !== "company_write");
@@ -591,9 +602,9 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "status_card", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "status_card", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "status_card", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "issue_company", "routine", "routine_trigger", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets serves the Inbox filter (attention.ts), not the gate.
     expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "runTasks", "toolConnectionCompanies"]);
@@ -770,6 +781,54 @@ describe("routeGate on the company-wide reads", () => {
     }
   });
 
+  it("agent_runtime: refuses a restricted person an agent's task sessions, runtime state and session reset, and nothing else under /agents/<id>", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    // Exactly these two sub-paths: the agent's page, its other routes and the agents list stay as the core has them.
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => at.startsWith("/agents"))).toEqual([
+      ["agent_runtime", "/agents/:kyoubeRef/task-sessions"],
+      ["agent_runtime", "/agents/:kyoubeRef/runtime-state"],
+    ]);
+    const spec = KINDS.find(({ kind }) => kind === "agent_runtime")!;
+    const { ref, rows } = spec.named(C);
+    for (const [method, rest] of [["GET", "/"], ["POST", "/reset-session"]] as Array<[string, string]>) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(ref, { method, path: rest }), `${method} ${rest}`).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+      expect(await wideGate(spec, { rows, answer: allowed }).send(ref, { method, path: rest })).toEqual({ sent: [], nexts: 1 });
+    }
+  });
+
+  it("agent_runtime: reads the agent ref as the core does: an id when it passes the core's UUID test once trimmed, a shortname in the companyId query's company otherwise", async () => {
+    const spec = KINDS.find(({ kind }) => kind === "agent_runtime")!;
+    const rows = { [ROW]: [C] };
+    // An id in either case, with spaces the core trims: looked up, in the canonical spelling.
+    for (const spelling of [ROW, ROW.toUpperCase(), ` ${ROW} `]) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(spelling), spelling).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.calls).toEqual([["agent_runtime", ROW]]);
+    }
+    // A shortname (or an id the core does not read as one) is resolved by the core only in the company
+    // the companyId query names, trimmed (resolveCompanyIdForAgentReference): asked company scope there,
+    // without a lookup.
+    for (const shortname of ["ceo", `{${ROW}}`, ROW.replaceAll("-", "")]) {
+      const made = wideGate(spec, { rows, answer: restrictedIn(C) });
+      expect(await made.send(shortname, { query: { companyId: ` ${C.toUpperCase()} ` } }), shortname).toEqual({ sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 });
+      expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+      expect(made.calls).toEqual([]);
+      expect(await wideGate(spec, { rows, answer: restrictedIn(D) }).send(shortname, { query: { companyId: C } })).toEqual({ sent: [], nexts: 1 });
+      // Without the query (or with one the core does not read: repeated, empty, not a UUID) the core
+      // answers 422 or refuses the company itself.
+      for (const query of [{}, { companyId: [C, D] }, { companyId: " " }, { companyId: "acme" }]) {
+        const without = wideGate(spec, { rows, answer: restrictedIn(C) });
+        expect(await without.send(shortname, { query }), `${shortname} ${JSON.stringify(query)}`).toEqual({ sent: [], nexts: 1 });
+        expect(without.asked).toEqual([]);
+      }
+    }
+    // An agent of a company where the person is not restricted, or no agent: on to the core.
+    expect(await wideGate(spec, { rows, answer: restrictedIn(D) }).send(ROW)).toEqual({ sent: [], nexts: 1 });
+    expect(await wideGate(spec, { rows: {}, answer: restrictedIn(C) }).send(ROW)).toEqual({ sent: [], nexts: 1 });
+  });
+
   it("tool_connection: refuses when any connection a uid names is in a company where the person is restricted, as a uid is unique only within a company", async () => {
     const spec = KINDS.find(({ kind }) => kind === "tool_connection")!;
     const uid = "github/main-5555eeee";
@@ -789,6 +848,7 @@ describe("routeGate on the company-wide reads", () => {
       routines: { id: "routines.id", companyId: "routines.company_id" },
       routineTriggers: { id: "routine_triggers.id", companyId: "routine_triggers.company_id" },
       statusCards: { id: "status_cards.id", companyId: "status_cards.company_id" },
+      agents: { id: "agents.id", companyId: "agents.company_id" },
     };
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
@@ -800,8 +860,10 @@ describe("routeGate on the company-wide reads", () => {
         await gate(spec.kind as never, { actor: person, method: "GET", params: spec.params(spelling), query: {} } as never, res, next);
         // The core reads a tool connection ref by id only when it passes its own UUID test, hyphenated in
         // either case (services/tool-access.js getConnectionRow), and as a uid otherwise, which finds
-        // nothing here; every other kind's row is read in any spelling Postgres reads.
-        const readById = spec.kind !== "tool_connection" || /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(spelling);
+        // nothing here; an agent ref likewise (routes/agents.js normalizeAgentReference), as a shortname
+        // otherwise, which needs a companyId query this request has not. Every other kind's row is read
+        // in any spelling Postgres reads.
+        const readById = (spec.kind !== "tool_connection" && spec.kind !== "agent_runtime") || /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(spelling);
         expect(sent, `${spec.kind} ${spelling}`).toEqual(readById ? [{ status: 403, body: { error: spec.refused } }] : []);
         expect(next.mock.calls.length, `${spec.kind} ${spelling}`).toBe(readById ? 0 : 1);
       }
@@ -1403,6 +1465,7 @@ describe("coreLookups", () => {
       routine: { table: "routines", idColumn: "id", companyColumn: "companyId" },
       routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
       status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
+      agent_runtime: { table: "agents", idColumn: "id", companyColumn: "companyId" },
     });
   });
 

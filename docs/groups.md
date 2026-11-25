@@ -205,7 +205,11 @@ Some lists that any member, viewers included, could read before are refused too:
 - status cards (an experimental feature of the core, off by default): every card, whose summary can
   name hidden tasks, with creating, changing, refreshing or deleting one;
 - summaries (experimental, off by default): every project's and workspace's generated summary, with
-  writing or generating one.
+  writing or generating one;
+- an agent's runtime state and task sessions on its page (its session for each task, hidden ones
+  included), the assigned agent's provider rate limits on a task's page, and resetting an agent's
+  session, for their own tasks too. Operators held these; viewers never did. The rest of an agent's
+  page stays.
 
 An operator cannot change the company's observability export (save, remove or test it), which sends
 every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is

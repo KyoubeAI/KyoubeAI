@@ -48,7 +48,7 @@ export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_end
  * names, in the table ROW_COMPANY gives for the kind, and the gate asks company scope there. Each is
  * judged on every method and answered 403 with its GATE_REFUSED answer.
  */
-export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card";
+export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card" | "agent_runtime";
 
 /**
  * Where `rowCompanies` reads each row kind's company: the core's table (its key in the
@@ -63,12 +63,16 @@ export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "statu
  *   (routines.ts:109-110), as the core reads one (services/routines.js getTriggerById, :596).
  * - `status_card`: status_cards.id (uuid, primary key) and status_cards.company_id
  *   (status_cards.ts:30-31), as the core reads one (services/status-cards.js getById, :200).
+ * - `agent_runtime`: agents.id (uuid, primary key) and agents.company_id (agents.ts:20-21), as the core
+ *   reads one (services/agents.js getById). Only for an agent's task sessions and runtime state; the
+ *   ref is read as the core reads an agent ref (asksFor).
  */
 export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: string; companyColumn: string }> = {
   approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
   routine: { table: "routines", idColumn: "id", companyColumn: "companyId" },
   routine_trigger: { table: "routineTriggers", idColumn: "id", companyColumn: "companyId" },
   status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
+  agent_runtime: { table: "agents", idColumn: "id", companyColumn: "companyId" },
 };
 
 const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY));
@@ -207,6 +211,7 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   routine: { error: "Routines are outside this actor's authorization boundary" },
   routine_trigger: { error: "Routines are outside this actor's authorization boundary" },
   status_card: { error: "Status cards are outside this actor's authorization boundary" },
+  agent_runtime: { error: "Agent runtime state is outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -378,6 +383,15 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       // The company of every task the ref names, each asked company scope; an unknown ref passes on.
       const companies = new Set((await deps.findIssues(ref)).map((task) => String(task.companyId).toLowerCase()));
       return [...companies].map(companyScope);
+    }
+    case "agent_runtime": {
+      // The ref as routes/agents.js normalizeAgentReference reads it (:1626): trimmed, an id when it
+      // passes the core's isUuidLike; otherwise a shortname, which the core resolves only in the
+      // company the `companyId` query names, trimmed (resolveCompanyIdForAgentReference, :1612), so
+      // company scope is asked there. Without that query the core answers a person 422.
+      if (CORE_UUID_RE.test(ref)) return (await required(deps.rowCompanies, "row lookup")("agent_runtime", ref.toLowerCase())).map(companyScope);
+      const companyId = toCanonicalUuid(text(req.query?.companyId) ?? "");
+      return companyId === null ? [] : [companyScope(companyId)];
     }
     default:
       if (ROW_COMPANY_KINDS.has(kind)) {
