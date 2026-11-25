@@ -203,38 +203,61 @@ describe("coreLookups for the company-wide reads", () => {
     issues: { id: "issues.id" },
     projects: { id: "projects.id" },
     toolConnections: { id: "tool_connections.id", uid: "tool_connections.uid", companyId: "tool_connections.company_id" },
+    cases: { id: "cases.id", identifier: "cases.identifier", companyId: "cases.company_id" },
     pipelineCases: { id: "pipeline_cases.id", companyId: "pipeline_cases.company_id" },
+    pipelines: { id: "pipelines.id", companyId: "pipelines.company_id" },
+    heartbeatRuns: { id: "heartbeat_runs.id", companyId: "heartbeat_runs.company_id", issueId: "heartbeat_runs.issue_id" },
+    toolInvocations: { companyId: "tool_invocations.company_id", runId: "tool_invocations.run_id", issueId: "tool_invocations.issue_id" },
   };
-  const ops = { eq: (column: string, value: unknown) => ({ eq: [column, value] as const }) };
+  type Where = { eq: readonly [string, unknown] } | { and: Where[] };
+  const ops = { eq: (column: string, value: unknown) => ({ eq: [column, value] as const }), and: (...conditions: Where[]) => ({ and: conditions }) };
+  /** Every column a condition compares, with its value, in order. */
+  const terms = (where: Where): Array<readonly [string, unknown]> => ("and" in where ? where.and.flatMap(terms) : [where.eq]);
   /**
-   * A drizzle stand-in over rows keyed by column name: a select answers the rows whose column equals
-   * the value exactly (Postgres compares the canonical UUID), with the columns asked for. Records each.
+   * A drizzle stand-in over rows keyed by column name: a select answers the rows whose columns equal
+   * the values exactly (Postgres compares the canonical UUID), with the columns asked for, once each
+   * for selectDistinct. Records each query, its table and whether it was distinct.
    */
-  function fakeDb(rows: Array<Record<string, string>>) {
-    const queries: Array<{ columns: string[]; where: readonly [string, unknown] }> = [];
-    const db = {
-      select: (columns: Record<string, string>) => ({
-        from: () => ({
-          where: async ({ eq: [column, value] }: { eq: readonly [string, unknown] }) => {
-            queries.push({ columns: Object.keys(columns), where: [column, value] });
-            return rows.filter((row) => row[column] === value).map((row) => Object.fromEntries(Object.entries(columns).map(([key, name]) => [key, row[name]])));
-          },
-        }),
+  function fakeDb(rows: Array<Record<string, string | null>>) {
+    const queries: Array<{ columns: string[]; where: readonly [string, unknown]; terms: Array<readonly [string, unknown]>; distinct: boolean }> = [];
+    const select = (distinct: boolean) => (columns: Record<string, string>) => ({
+      from: () => ({
+        where: async (where: Where) => {
+          const all = terms(where);
+          queries.push({ columns: Object.keys(columns), where: all[0]!, terms: all, distinct });
+          const found = rows
+            .filter((row) => all.every(([column, value]) => row[column] === value))
+            .map((row) => Object.fromEntries(Object.entries(columns).map(([key, name]) => [key, row[name]])));
+          return distinct ? [...new Map(found.map((row) => [JSON.stringify(row), row])).values()] : found;
+        },
       }),
-    };
-    return { db, queries };
+    });
+    return { db: { select: select(false), selectDistinct: select(true) }, queries };
   }
 
-  it("finds a tool connection's company by its id in any spelling, or by its uid in every company, and nothing for a ref that names none", async () => {
-    // The core reads a ref by id when it is a UUID and as the uid otherwise (services/tool-access.js getConnectionRow); a uid is unique within a company only.
+  it("reads a tool connection ref as the core does, by id when it passes the core's UUID test and by uid otherwise, finding a uid in every company", async () => {
+    // services/tool-access.js getConnectionRow: by id when the ref matches its v1-5 UUID test (either
+    // case), as the uid otherwise; a uid is unique within a company only.
     const { db, queries } = fakeDb([
       { "tool_connections.id": ROW, "tool_connections.uid": UID, "tool_connections.company_id": C },
       { "tool_connections.id": "8888bbbb-8888-4888-8888-88888888bbbb", "tool_connections.uid": UID, "tool_connections.company_id": D },
     ]);
     const { toolConnectionCompanies } = coreLookups({ db, tables, ops });
-    for (const spelling of [ROW, ...respell(ROW)]) expect(await toolConnectionCompanies(spelling), spelling).toEqual([C]);
-    expect(queries.filter(({ where }) => where[0] === "tool_connections.id").map(({ where }) => where[1])).toEqual([ROW, ROW, ROW, ROW]);
+    // The spellings the core reads by id find the row, with one query on the id alone.
+    for (const spelling of [ROW, ROW.toUpperCase()]) {
+      const before = queries.length;
+      expect(await toolConnectionCompanies(spelling), spelling).toEqual([C]);
+      expect(queries.slice(before).map(({ terms: compared }) => compared)).toEqual([[["tool_connections.id", ROW]]]);
+    }
+    // The spellings it reads as a uid are looked for as a uid, as the core does, and find nothing.
+    for (const spelling of [`{${ROW}}`, ROW.replaceAll("-", "")]) {
+      const before = queries.length;
+      expect(await toolConnectionCompanies(spelling), spelling).toEqual([]);
+      expect(queries.slice(before).map(({ terms: compared }) => compared)).toEqual([[["tool_connections.uid", spelling]]]);
+    }
+    const before = queries.length;
     expect((await toolConnectionCompanies(UID)).sort()).toEqual([C, D].sort());
+    expect(queries.slice(before).map(({ terms: compared }) => compared)).toEqual([[["tool_connections.uid", UID]]]);
     expect(await toolConnectionCompanies("8888aaaa-8888-4888-8888-88888888aaaa")).toEqual([]);
     expect(await toolConnectionCompanies("github/other-00000000")).toEqual([]);
     // Only the company is read, and a ref that is no UUID is never compared with the uuid column.
@@ -242,16 +265,70 @@ describe("coreLookups for the company-wide reads", () => {
     expect(queries.filter(({ where }) => where[0] === "tool_connections.id" && typeof where[1] === "string" && !/^[0-9a-f-]{36}$/.test(where[1]))).toEqual([]);
   });
 
-  it("finds a pipeline case's company by its id in any spelling, and null for an unknown id or one that is no UUID, which it never sends to the database", async () => {
-    const { db, queries } = fakeDb([{ "pipeline_cases.id": ROW, "pipeline_cases.company_id": C }]);
-    const { caseCompany } = coreLookups({ db, tables, ops });
-    for (const spelling of [ROW, ...respell(ROW)]) expect(await caseCompany(spelling), spelling).toBe(C);
-    expect(await caseCompany("8888aaaa-8888-4888-8888-88888888aaaa")).toBeNull();
-    expect(queries.map(({ columns, where }) => [columns, where])).toEqual([...Array(4).fill([["companyId"], ["pipeline_cases.id", ROW]]), [["companyId"], ["pipeline_cases.id", "8888aaaa-8888-4888-8888-88888888aaaa"]]]);
-    for (const malformed of ["not-a-case", "PAP-17", `${ROW}0`, ""]) {
-      await expect(caseCompany(malformed), malformed).resolves.toBeNull();
+  it("finds a case's company by its id in any spelling or by its identifier upper-cased, as the core's case routes read a ref, in every company", async () => {
+    // routes/cases.js loadCaseByIdOrIdentifier: by id or identifier when the ref is a UUID, by identifier otherwise, trimmed and upper-cased.
+    const { db, queries } = fakeDb([
+      { "cases.id": ROW, "cases.identifier": "CASE-12", "cases.company_id": C },
+      { "cases.id": "8888bbbb-8888-4888-8888-88888888bbbb", "cases.identifier": "OPS-3", "cases.company_id": D },
+    ]);
+    const { caseCompanies } = coreLookups({ db, tables, ops });
+    for (const spelling of [ROW, ...respell(ROW)]) expect(await caseCompanies(spelling), spelling).toEqual([C]);
+    expect(await caseCompanies("case-12")).toEqual([C]);
+    expect(await caseCompanies("OPS-3")).toEqual([D]);
+    expect(await caseCompanies("8888aaaa-8888-4888-8888-88888888aaaa")).toEqual([]);
+    expect(await caseCompanies("not-a-case")).toEqual([]);
+    expect(new Set(queries.flatMap(({ columns }) => columns))).toEqual(new Set(["companyId"]));
+    // Only canonical UUIDs reach the uuid column; the identifier is always looked for upper-cased.
+    expect(queries.filter(({ where }) => where[0] === "cases.id").map(({ where }) => where[1])).toEqual([ROW, ROW, ROW, ROW, "8888aaaa-8888-4888-8888-88888888aaaa"]);
+    expect(queries.filter(({ where }) => where[0] === "cases.identifier").map(({ where }) => where[1])).toContain("CASE-12");
+  });
+
+  // Pipelines are gone from core 2026.1117.0; this test goes with them.
+  it("finds a pipeline case's or a pipeline's company by its id in any spelling, and null for an unknown id or one that is no UUID, which it never sends to the database", async () => {
+    const { db, queries } = fakeDb([{ "pipeline_cases.id": ROW, "pipeline_cases.company_id": C }, { "pipelines.id": ROW, "pipelines.company_id": D }]);
+    const { pipelineCaseCompany, pipelineCompany } = coreLookups({ db, tables, ops });
+    for (const [lookup, table, companyId] of [[pipelineCaseCompany, "pipeline_cases", C], [pipelineCompany, "pipelines", D]] as const) {
+      queries.length = 0;
+      for (const spelling of [ROW, ...respell(ROW)]) expect(await lookup(spelling), `${table} ${spelling}`).toBe(companyId);
+      expect(await lookup("8888aaaa-8888-4888-8888-88888888aaaa")).toBeNull();
+      expect(queries.map(({ columns, where }) => [columns, where])).toEqual([...Array(4).fill([["companyId"], [`${table}.id`, ROW]]), [["companyId"], [`${table}.id`, "8888aaaa-8888-4888-8888-88888888aaaa"]]]);
+      for (const malformed of ["not-a-case", "PAP-17", `${ROW}0`, ""]) {
+        await expect(lookup(malformed), malformed).resolves.toBeNull();
+      }
+      expect(queries).toHaveLength(5);
     }
-    expect(queries).toHaveLength(5);
+  });
+
+  it("finds a run's tasks in the company the path names: the task it is bound to and every task its tool calls were made for, once each", async () => {
+    const RUN = "9999cccc-9999-4999-8999-99999999cccc";
+    const OTHER = "9999dddd-9999-4999-8999-99999999dddd";
+    const [T1, T2, T3] = ["aaaa1111-aaaa-4aaa-8aaa-aaaaaaaa1111", "aaaa2222-aaaa-4aaa-8aaa-aaaaaaaa2222", "aaaa3333-aaaa-4aaa-8aaa-aaaaaaaa3333"];
+    const { db, queries } = fakeDb([
+      { "heartbeat_runs.id": RUN, "heartbeat_runs.company_id": C, "heartbeat_runs.issue_id": T1 },
+      { "heartbeat_runs.id": OTHER, "heartbeat_runs.company_id": D, "heartbeat_runs.issue_id": null },
+      // A tool session takes its task from the run's context, or from the caller when the context has none (services/tool-gateway.js resolveRunContext).
+      { "tool_invocations.company_id": C, "tool_invocations.run_id": RUN, "tool_invocations.issue_id": T1 },
+      { "tool_invocations.company_id": C, "tool_invocations.run_id": RUN, "tool_invocations.issue_id": T2 },
+      { "tool_invocations.company_id": C, "tool_invocations.run_id": RUN, "tool_invocations.issue_id": T2 },
+      { "tool_invocations.company_id": C, "tool_invocations.run_id": RUN, "tool_invocations.issue_id": null },
+      { "tool_invocations.company_id": D, "tool_invocations.run_id": RUN, "tool_invocations.issue_id": T3 },
+    ]);
+    const { runTasks } = coreLookups({ db, tables, ops });
+    expect((await runTasks(RUN, C)).sort()).toEqual([T1, T2].sort());
+    // The run is read by its id; its tool calls through the (company, run) index, distinct tasks only.
+    expect(queries.map(({ columns, terms: compared, distinct }) => [columns, compared, distinct])).toEqual([
+      [["companyId", "issueId"], [["heartbeat_runs.id", RUN]], false],
+      [["issueId"], [["tool_invocations.company_id", C], ["tool_invocations.run_id", RUN]], true],
+    ]);
+    // A run of another company than the path's, or no run, has no tasks here, and its tool calls are not read.
+    queries.length = 0;
+    expect(await runTasks(RUN, D)).toEqual([]);
+    expect(await runTasks(OTHER, C)).toEqual([]);
+    expect(await runTasks("8888aaaa-8888-4888-8888-88888888aaaa", C)).toEqual([]);
+    expect(queries.map(({ where }) => where[0])).toEqual(["heartbeat_runs.id", "heartbeat_runs.id", "heartbeat_runs.id"]);
+    // A run with no task and no tool calls for one.
+    const taskless = fakeDb([{ "heartbeat_runs.id": OTHER, "heartbeat_runs.company_id": D, "heartbeat_runs.issue_id": null }]);
+    expect(await coreLookups({ db: taskless.db, tables, ops }).runTasks(OTHER, D)).toEqual([]);
   });
 });
 

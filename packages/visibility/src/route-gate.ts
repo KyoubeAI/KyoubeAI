@@ -4,13 +4,14 @@
 // gate a restricted person could read, change or delete a hidden task or project by naming it. For a
 // person, the gate looks the task or project up, asks the core's own decision whether they may read
 // it, and answers the core's own not-found for a visibility denial. The same gate stands in front of
-// four company-wide reads that check only membership and show hidden tasks' content (the company
-// kinds below); there it asks the decision for company scope and answers the core's own 403 for a
-// company-wide page. A lookup or decision that throws is answered 503 wherever need-to-know may be
-// on, since the gate cannot tell whether the person may see it; where it can tell need-to-know is
-// off, the request goes on as before. Everything else (agents, an unknown ref, any other denial, a
-// write under a company-wide read's path) goes on to the core's route unchanged. Bundled into
-// decide.mjs, so no dependencies.
+// company-wide reads that check only membership and show hidden tasks' content (the company kinds
+// below); there it asks the decision for company scope and answers the core's own 403 for a
+// company-wide page. In front of a run's tool decisions it asks about each task the run worked for,
+// as for a task, and answers the core's own not-found for a run. A lookup or decision that throws is
+// answered 503 wherever need-to-know may be on, since the gate cannot tell whether the person may
+// see it; where it can tell need-to-know is off, the request goes on as before. Everything else
+// (agents, an unknown ref, any other denial, a write under a read's path) goes on to the core's
+// route unchanged. Bundled into decide.mjs, so no dependencies.
 
 import { CLOSED, HIDDEN } from "./decide.js";
 import { toCanonicalUuid } from "./ids.js";
@@ -20,11 +21,14 @@ export { toCanonicalUuid };
 /**
  * The paths that name a company-wide read rather than one task or project, by what names the company:
  * the path itself (`company`: GET /companies/:id/artifacts and /tools/action-requests), a tool
- * connection (GET /tool-connections/:id/activity) or a pipeline case (GET /cases/:id/issue-links).
+ * connection (GET /tool-connections/:id/activity), a case (every GET under /cases/:id, routes/cases.js),
+ * a pipeline case (every GET under /cases/:id, routes/pipelines.js) or a pipeline (GET
+ * /pipelines/:id/cases).
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case";
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "pipeline_case" | "pipeline";
 
-export type GateKind = "issue" | "project" | CompanyWideKind;
+/** `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks. */
+export type GateKind = "issue" | "project" | "tool_run" | CompanyWideKind;
 
 /** The columns the core's own issue:read decision is built from (routes/issues.js decideIssueAccess). */
 export interface GateIssue {
@@ -53,8 +57,18 @@ export interface RouteGateDeps {
   findProjects(ref: string, companyId: string | null): Promise<GateProject[]>;
   /** The company of every tool connection a ref names: by id, or by uid in any company. Without it the lookup fails. */
   toolConnectionCompanies?(ref: string): Promise<string[]>;
-  /** The company of the pipeline case an id names, or null. Without it the lookup fails. Pipelines leave with core 2026.1117.0, and this with them. */
-  caseCompany?(id: string): Promise<string | null>;
+  /**
+   * Every task a run worked for, if the run is in the company (both ids canonical): the task it is
+   * bound to and every task its tool calls were made for. Without it the lookup fails.
+   */
+  runTasks?(runId: string, companyId: string): Promise<string[]>;
+  /** The company of every case a ref names: by id, or by identifier in any company. Without it the lookup fails. */
+  caseCompanies?(ref: string): Promise<string[]>;
+  // Pipelines are gone from core 2026.1117.0; these two lookups go with them.
+  /** The company of the pipeline case an id names, or null. Without it the lookup fails. */
+  pipelineCaseCompany?(id: string): Promise<string | null>;
+  /** The company of the pipeline an id names, or null. Without it the lookup fails. */
+  pipelineCompany?(id: string): Promise<string | null>;
   /**
    * Asked only after a failed lookup or decision: false when need-to-know is off for the company
    * (null: for every company on the instance), so the request may go on. Without it, or when it
@@ -78,10 +92,16 @@ export interface GateResponse {
 
 export type GateNext = () => unknown;
 
-/** The core's own answers for a task or project the actor may not reach (routes/authz.js getAccessibleResource). */
+/**
+ * The core's own answers for a task or project the actor may not reach (routes/authz.js
+ * getAccessibleResource), and for a run its decisions route does not find in the company
+ * (services/tool-access.js getRunDecisionLookup, `notFound("Run not found")`), so a refused run reads
+ * as one that does not exist.
+ */
 export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error: string }> = {
   issue: { error: "Issue not found" },
   project: { error: "Project not found" },
+  tool_run: { error: "Run not found" },
 };
 
 /**
@@ -93,23 +113,40 @@ export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error:
 export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   company: { error: "Company scope is outside this actor's authorization boundary" },
   tool_connection: { error: "Tool connection activity is outside this actor's authorization boundary" },
-  // Pipelines are gone from core 2026.1117.0; this goes with them.
-  case: { error: "Pipeline case issue links are outside this actor's authorization boundary" },
+  case: { error: "Case is outside this actor's authorization boundary" },
+  // Pipelines are gone from core 2026.1117.0; these two go with them.
+  pipeline_case: { error: "Pipeline case is outside this actor's authorization boundary" },
+  pipeline: { error: "Pipeline cases are outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 
 /**
- * The methods the gate judges, by kind; a kind not listed is judged on every method. Under a
- * company-wide read's path only its reads show hidden work, and the core's writes there go on to its
- * own checks: a trust rule made from a tool action request (POST …/action-requests/:id/trust-rule,
- * operators), and linking a task to a pipeline case or unlinking it (POST and DELETE
- * /cases/:id/issue-links), which the core checks with issue:mutate on the task.
+ * The methods the gate judges, by kind; a kind not listed (a task, a project) is judged on every
+ * method. Under the other kinds' paths only the reads are judged, and the core's writes there go on
+ * to its own checks: a trust rule made from a tool action request (POST …/action-requests/:id/trust-rule,
+ * operators), the writes to a case or a pipeline case (linking or unlinking a task, which the core
+ * checks with issue:mutate on the task; claims, transitions, documents and the rest), and taking a
+ * case into a pipeline (POST /pipelines/:id/cases).
  */
-const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = { company: READS, tool_connection: READS, case: READS };
+const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
+  company: READS,
+  tool_connection: READS,
+  tool_run: READS,
+  case: READS,
+  pipeline_case: READS,
+  pipeline: READS,
+};
 
-/** The answer, with 503, when the gate could not check a task, a project or a company-wide read where need-to-know may be on. */
+/**
+ * The core's own test of a UUID (shared/agent-url-key.ts isUuidLike, services/tool-access.js
+ * getConnectionRow): hyphenated, either case, versions 1 to 5. A tool connection ref that passes it
+ * is read by id, any other as a uid.
+ */
+const CORE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The answer, with 503, when the gate could not check a task, a project, a run or a company-wide read where need-to-know may be on. */
 export const GATE_UNAVAILABLE = { error: "KyoubeAI could not check work visibility just now, so this is refused. Try again in a moment." } as const;
 
 /** What the gate does with a request: pass it on, refuse it (404 or 403, by kind), or answer 503. */
@@ -199,9 +236,25 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
     }
     case "tool_connection":
       return (await required(deps.toolConnectionCompanies, "tool connection lookup")(ref)).map(companyScope);
-    case "case": {
-      // Pipelines are gone from core 2026.1117.0; this case goes with them.
-      const companyId = await required(deps.caseCompany, "pipeline case lookup")(ref);
+    case "tool_run": {
+      // The run's tasks, each decided as the issue kind decides it; a run of no task passes. Ids that
+      // are not UUIDs name no run the core can find.
+      const companyId = toCanonicalUuid(text(req.params?.kyoubeCompanyId) ?? "");
+      const runId = toCanonicalUuid(ref);
+      if (companyId === null || runId === null) return [];
+      const asks: Ask[] = [];
+      for (const issueId of await required(deps.runTasks, "run task lookup")(runId, companyId)) {
+        for (const found of await deps.findIssues(issueId)) asks.push(issueDecision(found));
+      }
+      return asks;
+    }
+    case "case":
+      return (await required(deps.caseCompanies, "case lookup")(ref)).map(companyScope);
+    // Pipelines are gone from core 2026.1117.0; these two cases go with them.
+    case "pipeline_case":
+    case "pipeline": {
+      const lookup = kind === "pipeline_case" ? required(deps.pipelineCaseCompany, "pipeline case lookup") : required(deps.pipelineCompany, "pipeline lookup");
+      const companyId = await lookup(ref);
       return companyId === null ? [] : [companyScope(companyId)];
     }
     default:
@@ -240,9 +293,10 @@ function judged(kind: GateKind, req: GateRequest): boolean {
 }
 
 /**
- * The gate: `gate(kind, req, res, next)` answers a board actor's visibility denial with 404 for a task
- * or project and 403 for a company-wide read, 503 when it could not check where need-to-know may be
- * on, and calls `next()` in every other case. It never rejects, and calls `next` at most once.
+ * The gate: `gate(kind, req, res, next)` answers a board actor's visibility denial with 404 for a
+ * task, a project or a run and 403 for a company-wide read, 503 when it could not check where
+ * need-to-know may be on, and calls `next()` in every other case. It never rejects, and calls `next`
+ * at most once.
  */
 export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateRequest, res: GateResponse, next: GateNext) => Promise<void> {
   return async (kind, req, res, next) => {
@@ -268,12 +322,12 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
   };
 }
 
-/** What the core hands over: drizzle, its tables, `eq`, and its project shortname resolver. */
+/** What the core hands over: drizzle, its tables, `eq` and `and`, and its project shortname resolver. */
 export interface CoreLookupInput {
   db: any;
-  /** Without a company-wide read's table its lookup fails, so the gate answers 503 where need-to-know may be on. */
-  tables: { issues: any; projects: any; toolConnections?: any; pipelineCases?: any };
-  ops: { eq: any };
+  /** Without a table (or `and`) a lookup that needs it fails, so the gate answers 503 where need-to-know may be on. */
+  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; pipelineCases?: any; pipelines?: any };
+  ops: { eq: any; and?: any };
   /** projectService(db).resolveByReference; without it a project shortname finds nothing. */
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
 }
@@ -285,7 +339,19 @@ export interface CoreLookupInput {
  * identifier or shortname when it is not a UUID in the canonical form. A ref that is no UUID is never
  * compared with a uuid column, so it cannot make Postgres throw.
  */
-export function coreLookups({ db, tables: { issues, projects, toolConnections, pipelineCases }, ops: { eq }, resolveProjectReference }: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "caseCompany">> {
+export function coreLookups({
+  db,
+  tables: { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, pipelineCases, pipelines },
+  ops: { eq, and },
+  resolveProjectReference,
+}: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "pipelineCaseCompany" | "pipelineCompany">> {
+  /** The company of the row whose uuid primary key is `ref` in any spelling; null, with no query, for a ref that is no UUID. */
+  const companyById = async (table: any, ref: string): Promise<string | null> => {
+    const id = toCanonicalUuid(ref);
+    if (id === null) return null;
+    const rows: Array<{ companyId: string }> = await db.select({ companyId: table.companyId }).from(table).where(eq(table.id, id));
+    return rows[0]?.companyId ?? null;
+  };
   return {
     async findIssues(ref) {
       const select = (where: unknown): Promise<GateIssue[]> =>
@@ -308,21 +374,40 @@ export function coreLookups({ db, tables: { issues, projects, toolConnections, p
     },
     async toolConnectionCompanies(ref) {
       const table = required(toolConnections, "tool connections table");
-      const select = (where: unknown): Promise<Array<{ companyId: string }>> => db.select({ companyId: table.companyId }).from(table).where(where);
-      const id = toCanonicalUuid(ref);
-      // The core reads a ref by id when it is a UUID and as the connection's uid otherwise
-      // (services/tool-access.js getConnectionRow, with no company), and a uid is unique only within
-      // a company; so both, and every company found.
-      const rows = [...(id === null ? [] : await select(eq(table.id, id))), ...(await select(eq(table.uid, ref)))];
+      // As the core reads it (services/tool-access.js getConnectionRow, with no company): by id when it
+      // passes the core's UUID test, as the connection's uid otherwise. A uid is unique only within a
+      // company, so every company found.
+      const rows: Array<{ companyId: string }> = await db
+        .select({ companyId: table.companyId })
+        .from(table)
+        .where(CORE_UUID_RE.test(ref) ? eq(table.id, ref.toLowerCase()) : eq(table.uid, ref));
       return [...new Set(rows.map((row) => row.companyId))];
     },
-    // Pipelines are gone from core 2026.1117.0; this lookup goes with them.
-    async caseCompany(ref) {
-      const id = toCanonicalUuid(ref);
-      if (id === null) return null;
-      const table = required(pipelineCases, "pipeline cases table");
-      const rows: Array<{ companyId: string }> = await db.select({ companyId: table.companyId }).from(table).where(eq(table.id, id));
-      return rows[0]?.companyId ?? null;
+    async runTasks(runId, companyId) {
+      const runs = required(heartbeatRuns, "heartbeat runs table");
+      const calls = required(toolInvocations, "tool invocations table");
+      const both = required(and, "and");
+      // The task a run is bound to (heartbeat_runs.issue_id, which the core's own run privacy checks,
+      // services/heartbeat-run-privacy.js) and every task its tool calls were made for: a tool session
+      // takes its task from the run's context or, when that has none, from the caller
+      // (services/tool-gateway.js resolveRunContext), and each call, its action request and its
+      // events carry that task. Read through the (company, run) index, each task once.
+      const [run]: Array<{ companyId: string; issueId: string | null }> = await db.select({ companyId: runs.companyId, issueId: runs.issueId }).from(runs).where(eq(runs.id, runId));
+      if (run === undefined || String(run.companyId).toLowerCase() !== companyId) return [];
+      const made: Array<{ issueId: string | null }> = await db.selectDistinct({ issueId: calls.issueId }).from(calls).where(both(eq(calls.companyId, companyId), eq(calls.runId, runId)));
+      return [...new Set([run.issueId, ...made.map((row) => row.issueId)].filter((id): id is string => typeof id === "string" && id !== ""))];
     },
+    async caseCompanies(ref) {
+      const table = required(cases, "cases table");
+      const select = (where: unknown): Promise<Array<{ companyId: string }>> => db.select({ companyId: table.companyId }).from(table).where(where);
+      const id = toCanonicalUuid(ref);
+      // The core reads a ref by id or identifier when it is a UUID and by identifier otherwise,
+      // trimmed and upper-cased (routes/cases.js loadCaseByIdOrIdentifier); every company found.
+      const rows = [...(id === null ? [] : await select(eq(table.id, id))), ...(await select(eq(table.identifier, ref.toUpperCase())))];
+      return [...new Set(rows.map((row) => row.companyId))];
+    },
+    // Pipelines are gone from core 2026.1117.0; these two lookups go with them.
+    pipelineCaseCompany: async (ref) => companyById(required(pipelineCases, "pipeline cases table"), ref),
+    pipelineCompany: async (ref) => companyById(required(pipelines, "pipelines table"), ref),
   };
 }
