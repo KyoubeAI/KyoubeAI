@@ -156,6 +156,11 @@ A match the person may see that is not among those is not found by search, howev
 Hidden matches change what search finds only when one kind has more matches than that: they can push
 a visible match out of reach, and when past 101 work products that match is a work product, its file
 can then show up as an attachment instead. Lists and links still reach what search does not find.
+The Inbox is built from the items whose tasks the person may see: its list, counts, badge and pages
+come from those items alone, and they do not get the items that name no task and are addressed to
+nobody in particular (approvals, join requests, budget and agent-error alerts), a review the core
+marks stalled, a blocker holding up other tasks, the blocker named on a blocked task's request, or
+the Inbox history page.
 Live updates carry only a type and ids for a restricted person (and a run's status or an activity's
 action name), enough for the screen to know what to refresh. Anything addressed by one task or
 project follows it too: opening, changing or deleting a hidden task or project, or its documents,
@@ -171,6 +176,11 @@ the start of its text), which every role holds, viewers included, from core 2026
 channel's activity (its deliveries and publications, with their task links).
 
 Some lists that any member, viewers included, could read before are refused too:
+- the Inbox history page (resolved decisions and questions, with their tasks' titles);
+- every chat endpoint page: the endpoint, its setup, test status, resources, principals,
+  conversations, activity, publication status and GitHub pages, which show chat-linked conversations
+  and tasks. The list of chat endpoints stays open;
+- the Grok binding page (the Grok agent's current task's identifier and title);
 - the Artifacts page and an agent's artifacts list (every task's agent documents, work products and
   attachments, with the task's title);
 - the tool action requests (each with its task's id and its full arguments);
@@ -178,6 +188,10 @@ Some lists that any member, viewers included, could read before are refused too:
 - every case page: the case, its events, documents, revisions, annotations and handoffs (linked tasks'
   identifiers, titles and statuses). The core's Cases are an experimental feature, off by default.
   Core 2026.1117.0 has no pipelines, so their pages are gone.
+
+An operator cannot change the company's observability export (save, remove or test it), which sends
+every agent run's telemetry elsewhere. Its settings page still opens and offers to save; saving is
+refused.
 
 The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
 allow or decline a tool action there, including one for their own task. They can still do so from
@@ -190,7 +204,7 @@ Approvals are refused the same way: a restricted person sees none and cannot dec
 one on their own task. Anyone who needs these should be in a group that sees everything.
 
 Decision queues do not refuse: they show only the items whose task the person may see, and agents'
-error alerts.
+error alerts, which the Inbox leaves out.
 
 **Agents.** An agent that works for a restricted person sees what that person sees during that run. A
 task it creates is visible to the person. An agent whose instructions assume company-wide context has
@@ -224,15 +238,18 @@ cases that reach owners too. Until the image is fixed:
 - every page or action on one task or project, and every run's panel of tool decisions, answers
   "not found" to every person;
 - the lists that refuse (listed under "What refuses") are refused to every person, along with every
-  change made under them.
+  change made under them, and so is the observability export, its settings page included;
+- operators and viewers get an empty Inbox.
 
 `kyoube doctor` shows it.
 
 The second case is a database error while checking one of these, in a company that is need-to-know:
-one task or project, a run's tasks, or one of those lists. When the error leaves the company
-unknown, it is enough that any company on the instance is need-to-know. That page or action (for a
-list or a run's panel, only reading it) is refused to everyone, owners included, with "try again in a
-moment", until the check succeeds again.
+one task or project, a run's tasks, one of those lists, or a change to the observability export.
+When the error leaves the company unknown, it is enough that any company on the instance is
+need-to-know. That page or action (for a list or a run's panel, only reading it; for the
+observability export, only changing it) is refused to everyone, owners included, with "try again in
+a moment", until the check succeeds again. A restricted person's Inbox is not part of this: when
+checking its items fails, that person gets an empty Inbox.
 
 The third is a database error while reading a person's role in a company that is need-to-know, or
 whose policy cannot be read. Without the role an owner cannot be told from an operator, so the
@@ -284,6 +301,10 @@ know about:
   `suggest_tasks` card they wrote on their own task that names it, and can move a task they see there.
   They cannot read it afterwards.
 - Approvals, and the pages listed under "What refuses", are not cut down; they refuse.
+- The Inbox leaves out what does not name a task the person may see: approvals, join requests,
+  budget and agent-error alerts, decisions and failed runs of no task, stalled reviews and blockers
+  holding up other tasks. Its history page refuses. It reads the person's whole feed each time, so
+  how long it takes to load grows with hidden items too.
 - Disabling the `kyoube.apps` plugin leaves the last written policy in force. To lift need-to-know
   without it, delete `/kyoubeai/kyoube/visibility/index.json`, then restart or wait two seconds.
 
