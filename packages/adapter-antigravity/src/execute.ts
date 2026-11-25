@@ -691,7 +691,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     ["PAPERCLIP_WORKSPACE_CWD", workspaceCwd],
     ["PAPERCLIP_WORKSPACE_SOURCE", cfgString(workspaceObj.source) ?? cfgString(context.workspaceSource)],
     ["PAPERCLIP_WORKSPACE_STRATEGY", cfgString(workspaceObj.strategy) ?? cfgString(context.workspaceStrategy)],
-    ["PAPERCLIP_WORKSPACE_ID", cfgString(workspaceObj.id) ?? cfgString(context.workspaceId)],
+    ["PAPERCLIP_WORKSPACE_ID", cfgString(workspaceObj.workspaceId) ?? cfgString(context.workspaceId)],
     ["PAPERCLIP_WORKSPACE_REPO_URL", cfgString(workspaceObj.repoUrl) ?? cfgString(context.workspaceRepoUrl)],
     ["PAPERCLIP_WORKSPACE_REPO_REF", cfgString(workspaceObj.repoRef) ?? cfgString(context.workspaceRepoRef)],
     ["PAPERCLIP_WORKSPACE_BRANCH", cfgString(workspaceObj.branchName) ?? cfgString(context.workspaceBranch)],

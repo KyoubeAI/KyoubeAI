@@ -1005,6 +1005,25 @@ describe("execute & testEnvironment", () => {
     expect((await readFile(path.join(tmp, "pwd-home.txt"), "utf8")).trim()).toBe(await real(configured));
   });
 
+  it("hands the core's workspace id to the agent as PAPERCLIP_WORKSPACE_ID (the core's key is workspaceId)", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-wsid-"));
+    const fakeBin = path.join(tmp, "fake-agy-env");
+    await writeFile(
+      fakeBin,
+      ["#!/usr/bin/env bash", "cat > /dev/null", "printf '%s' \"$PAPERCLIP_WORKSPACE_ID\" > \"$(dirname \"$0\")/ws-id.txt\"", "echo '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'"].join("\n"),
+    );
+    await chmod(fakeBin, 0o755);
+    await execute({
+      runId: "run-ws",
+      agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+      runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+      config: { command: fakeBin, cwd: tmp, env: { HOME: tmp } },
+      context: { paperclipWorkspace: { cwd: tmp, source: "project_primary", workspaceId: "ws-123" } },
+      onLog: async () => {},
+    });
+    expect((await readFile(path.join(tmp, "ws-id.txt"), "utf8")).trim()).toBe("ws-123");
+  });
+
   it("builds wake prompt with issue details and runtime env notes", () => {
     const prompt = buildPrompt(
       {
