@@ -52,4 +52,18 @@ describe("coerceValue", () => {
     expect(() => coerceValue(normalizeFieldSpec({ name: "d", kind: "decimal" }), [])).toThrow("number");
     expect(() => coerceValue(normalizeFieldSpec({ name: "u", kind: "url" }), ["https://x.y"])).toThrow("URL");
   });
+
+  it("refuses a date that does not exist rather than rolling it over", () => {
+    const date = normalizeFieldSpec({ name: "d", kind: "date" });
+    for (const value of ["2025-02-30", "2025-02-29", "2026-04-31", "2026-13-01"]) expect(() => coerceValue(date, value), value).toThrow("YYYY-MM-DD");
+    expect(coerceValue(date, "2024-02-29")).toBe("2024-02-29");
+    expect(coerceValue(date, "2026-12-31")).toBe("2026-12-31");
+  });
+
+  it("keeps an integer inside the range a bigint column holds", () => {
+    const integer = normalizeFieldSpec({ name: "n", kind: "integer" });
+    for (const value of [1e30, -1e30, 1e19, 2 ** 63, -(2 ** 63), "1e19", "9223372036854775808"]) expect(() => coerceValue(integer, value), String(value)).toThrow("integer");
+    expect(coerceValue(integer, Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(coerceValue(integer, -(2 ** 62))).toBe(-(2 ** 62));
+  });
 });

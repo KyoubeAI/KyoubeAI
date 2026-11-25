@@ -44,13 +44,23 @@ function namedSubject(error: object): string {
   return "";
 }
 
+export interface MapPgErrorOptions {
+  /**
+   * The statement is the caller's own text (`sql_select`). A class-42 error (syntax error or access
+   * rule violation, such as a column missing from GROUP BY) is then a mistake in that text, and the
+   * driver's message is what lets its author fix it: it names the author's own SQL, identifiers and
+   * types, never a row's value. A refusal by the database (42501) stays `forbidden`.
+   */
+  authoredSql?: boolean;
+}
+
 /**
  * Maps a raw `pg` driver error (identified by its Postgres SQLSTATE `code`) to
  * the matching `DataError`, or returns null when the error isn't a recognised
  * Postgres error (including when it's already a `DataError`, whose `code` is
  * never one of these 5-character SQLSTATEs) so callers can rethrow it unchanged.
  */
-export function mapPgError(error: unknown): DataError | null {
+export function mapPgError(error: unknown, opts: MapPgErrorOptions = {}): DataError | null {
   if (typeof error !== "object" || error === null) return null;
   const code = "code" in error ? (error as { code?: unknown }).code : undefined;
   if (typeof code !== "string") return null;
@@ -58,6 +68,14 @@ export function mapPgError(error: unknown): DataError | null {
   // The raw driver error rides along as `cause` for the operator log only; no caller-facing
   // surface reads it (they all answer with `message`).
   const as = (code2: DataErrorCode, message: string): DataError => new DataError(code2, message, { cause: error });
+  if (opts.authoredSql && code.startsWith("42") && code !== "42501") {
+    const message = (error as { message?: unknown }).message;
+    return as("invalid", typeof message === "string" && message.length > 0 ? message : "the statement is not valid SQL");
+  }
+  // Class 22, data exception: a value the column or expression cannot take (22P02 text that is not
+  // a uuid or number, an impossible date, an integer out of range, a division by zero). The
+  // driver's message quotes the value, so the caller hears fixed text.
+  if (code.startsWith("22")) return as("invalid", `invalid value${subject}`);
   switch (code) {
     case "23505": // unique_violation
     case "42P07": // duplicate_table (also raised for a duplicate index/view/sequence name)
@@ -67,7 +85,6 @@ export function mapPgError(error: unknown): DataError | null {
     case "23514": // check_violation
     case "23502": // not_null_violation
     case "23503": // foreign_key_violation
-    case "22P02": // invalid_text_representation
       return as("invalid", `invalid value${subject}`);
     case "42703": // undefined_column
     case "42P01": // undefined_table

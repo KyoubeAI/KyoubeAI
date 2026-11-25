@@ -46,6 +46,30 @@ describe("mapPgError", () => {
     expect(cast.message).toBe("invalid: invalid value");
   });
 
+  it("maps every data exception (class 22) to invalid with fixed text, never the driver's message, which can quote a value", () => {
+    for (const [code, message] of [
+      ["22008", 'date/time field value out of range: "2025-02-30"'],
+      ["22003", 'value "10000000000000000000" is out of range for type bigint'],
+      ["22012", "division by zero"],
+      ["22P02", 'invalid input syntax for type integer: "Secret deal"'],
+    ] as const) {
+      expect(mapPgError({ code, message }), code).toMatchObject({ code: "invalid", message: "invalid: invalid value" });
+      expect(mapPgError({ code, message }, { authoredSql: true }), code).toMatchObject({ code: "invalid", message: "invalid: invalid value" });
+    }
+  });
+
+  it("gives sql_select's author the driver's message for a class-42 error, and only there", () => {
+    const grouping = { code: "42803", message: 'column "deals.title" must appear in the GROUP BY clause or be used in an aggregate function' };
+    expect(mapPgError(grouping, { authoredSql: true })).toMatchObject({ code: "invalid", message: `invalid: ${grouping.message}` });
+    const missing = { code: "42703", message: 'column "nme" does not exist' };
+    expect(mapPgError(missing, { authoredSql: true })).toMatchObject({ code: "invalid", message: 'invalid: column "nme" does not exist' });
+    // A refusal by the database stays a refusal.
+    expect(mapPgError({ code: "42501", message: "permission denied for table deals" }, { authoredSql: true })).toMatchObject({ code: "forbidden" });
+    // Every other path keeps its class-42 handling.
+    expect(mapPgError(grouping)).toBeNull();
+    expect(mapPgError(missing)).toMatchObject({ code: "not_found", message: "not_found: not found" });
+  });
+
   it("returns null for unmapped Postgres codes and non-Postgres errors", () => {
     expect(mapPgError({ code: "40001" })).toBeNull(); // serialization_failure: real SQLSTATE, just not one we map
     expect(mapPgError(new Error("boom"))).toBeNull();

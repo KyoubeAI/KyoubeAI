@@ -142,6 +142,15 @@ export function columnDefinition(spec: FieldSpec, table: string): string {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/**
+ * An integer cell's column is a bigint, -2^63 to 2^63 - 1. node-pg sends a number as its
+ * `toString()`, and every whole number below 2^63 in magnitude prints inside that range; -2^63
+ * itself prints as -9223372036854776000, one past the bottom, so it is left out with the rest.
+ */
+function inBigintRange(n: number): boolean {
+  return Math.abs(n) < 2 ** 63;
+}
+
 export function coerceValue(spec: FieldSpec, value: unknown): unknown {
   if (value === null || value === undefined || value === "") {
     if (spec.required) throw new DataError("invalid", `field "${spec.name}" is required`);
@@ -155,11 +164,13 @@ export function coerceValue(spec: FieldSpec, value: unknown): unknown {
       return fail("text");
     case "integer": {
       if (typeof value === "number") {
-        return Number.isInteger(value) ? value : fail("an integer");
+        if (!Number.isInteger(value)) return fail("an integer");
+        return inBigintRange(value) ? value : fail("an integer within the 64-bit range");
       }
       if (typeof value === "string" && value.trim().length > 0) {
         const n = Number(value.trim());
-        return Number.isInteger(n) ? n : fail("an integer");
+        if (!Number.isInteger(n)) return fail("an integer");
+        return inBigintRange(n) ? n : fail("an integer within the 64-bit range");
       }
       return fail("an integer");
     }
@@ -177,8 +188,12 @@ export function coerceValue(spec: FieldSpec, value: unknown): unknown {
       if (typeof value === "boolean") return value;
       if (value === "true" || value === "false") return value === "true";
       return fail("a boolean");
-    case "date":
-      return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? value : fail("a date formatted YYYY-MM-DD");
+    case "date": {
+      // Date.parse rolls a day the month does not have over ("2025-02-30" is 2 March), so the date
+      // must read back as itself; Postgres would refuse it.
+      const ms = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : Number.NaN;
+      return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === value ? value : fail("a date formatted YYYY-MM-DD");
+    }
     case "datetime": {
       const ms = typeof value === "string" || typeof value === "number" ? Date.parse(String(value)) : Number.NaN;
       return Number.isNaN(ms) ? fail("an ISO 8601 timestamp") : new Date(ms).toISOString();

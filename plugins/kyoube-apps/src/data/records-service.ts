@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient, type WithCompanyOptions } from "../db/company-scope.js";
 import type { AuditPlan } from "./audit.js";
-import { DataError, mapPgError } from "./errors.js";
+import { DataError, mapPgError, type MapPgErrorOptions } from "./errors.js";
 import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
 import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
 import { quoteIdent, SYSTEM_COLUMNS } from "./identifiers.js";
@@ -92,11 +92,12 @@ export class RecordsService {
     scope: CompanyScope,
     fn: (scoped: ScopedClient) => Promise<T>,
     opts: WithCompanyOptions<T> = {},
+    errors: MapPgErrorOptions = {},
   ): Promise<T> {
     try {
       return await withCompany(this.pool, scope, fn, opts);
     } catch (error) {
-      throw mapPgError(error) ?? error;
+      throw mapPgError(error, errors) ?? error;
     }
   }
 
@@ -243,7 +244,7 @@ export class RecordsService {
       const truncated = result.rows.length > SQL_LIMIT;
       const columns = result.fields.map((field) => field.name).filter((column) => !column.startsWith(TRASH_PREFIX));
       return { columns, rows: result.rows.slice(0, SQL_LIMIT).map(normalizeRow), truncated };
-    }, { readOnly: true, statementTimeoutMs: 5000 });
+    }, { readOnly: true, statementTimeoutMs: 5000 }, { authoredSql: true });
   }
 
   // ---- the AI-column fill job (plugin-internal; see DataService.scanForAi) -------------------

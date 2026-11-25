@@ -124,6 +124,25 @@ describe("RecordsService", () => {
     await expect(records.sqlSelect(scope, "select pg_sleep(10)")).rejects.toThrow('function "pg_sleep" is not allowed');
   });
 
+  it("answers a broken query, an impossible date or an out-of-range integer as invalid, never as a server error", async () => {
+    // sql_select: a class-42 error is the author's to fix, so they get the driver's message.
+    const grouping = await records.sqlSelect(scope, "select title, count(*) from deals").catch((error: unknown) => error);
+    expect(grouping).toMatchObject({ code: "invalid" });
+    expect((grouping as Error).message).toContain('column "deals.title" must appear in the GROUP BY clause');
+    // A data exception (class 22) answers with fixed text: the driver's can quote a row's value.
+    for (const sql of ["select 1 / 0 as n", "select title::int as n from deals"]) {
+      expect(await records.sqlSelect(scope, sql).catch((error: unknown) => error), sql).toMatchObject({ code: "invalid", message: "invalid: invalid value" });
+    }
+    await schema.createTable(scope, { name: "readings", fields: [{ name: "n", kind: "integer" }, { name: "on_day", kind: "date" }] }, { kind: "user", id: "u1" });
+    // 1e30 already failed as invalid (node-pg prints "1e+30", which Postgres reads as bad syntax); 1e19 reached the column.
+    for (const row of [{ on_day: "2025-02-30" }, { on_day: "0000-01-01" }, { n: 1e30 }, { n: 1e19 }, { n: "9223372036854775808" }]) {
+      expect(await records.insert(scope, "readings", [row], by).catch((error: unknown) => error), JSON.stringify(row)).toMatchObject({ code: "invalid" });
+    }
+    const [kept] = await records.insert(scope, "readings", [{ n: Number.MAX_SAFE_INTEGER, on_day: "2024-02-29" }], by);
+    expect(kept).toMatchObject({ n: Number.MAX_SAFE_INTEGER, on_day: "2024-02-29" });
+    expect(await records.update(scope, "readings", { ids: [String(kept!.id)] }, { on_day: "2025-02-30" }).catch((error: unknown) => error)).toMatchObject({ code: "invalid" });
+  });
+
   it("limits SQL to this company's registered tables (P2-R28)", async () => {
     // Each of these is a query the company role could otherwise run: pg_catalog is
     // world-readable and is first on every search_path, so the bare name resolves too.
