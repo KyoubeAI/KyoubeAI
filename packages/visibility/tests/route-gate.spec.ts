@@ -85,8 +85,21 @@ describe("routeGate", () => {
     expect(asked).toEqual([{ actor: person, action: "project:read", resource: { type: "project", companyId: C, projectId: P_UUID } }]);
   });
 
-  it("judges a task or project on every method, so a write to a hidden one gets the same not-found as a read", async () => {
-    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "delete", undefined]) {
+  it("passes a task or project on, unlooked-at, on a method no core route is registered for, which the core answers alike for every id", async () => {
+    for (const method of ["OPTIONS", "PROPFIND", "TRACE"]) {
+      const issueGate = gateWith({ issues: [issue(T_UUID)], answer: hiddenFor("deny_kyoube_visibility") });
+      const sentIssue = exchange();
+      await issueGate.gate("issue", { actor: person, method, params: { kyoubeRef: T_UUID } }, sentIssue.res, sentIssue.next);
+      expect([sentIssue.sent, sentIssue.next.mock.calls.length, issueGate.lookups, issueGate.asked], `issue ${method}`).toEqual([[], 1, [], []]);
+      const projectGate = gateWith({ projects: [{ id: P_UUID, companyId: C }], answer: hiddenFor("deny_kyoube_visibility") });
+      const sentProject = exchange();
+      await projectGate.gate("project", { actor: person, method, params: { kyoubeRef: P_UUID } }, sentProject.res, sentProject.next);
+      expect([sentProject.sent, sentProject.next.mock.calls.length, projectGate.lookups, projectGate.asked], `project ${method}`).toEqual([[], 1, [], []]);
+    }
+  });
+
+  it("judges a task or project on every method a route answers, so a write to a hidden one gets the same not-found as a read", async () => {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "delete", undefined]) {
       const issueGate = gateWith({ issues: [issue(T_UUID)], answer: hiddenFor("deny_kyoube_visibility") });
       const sentIssue = exchange();
       await issueGate.gate("issue", { actor: person, method, params: { kyoubeRef: T_UUID } }, sentIssue.res, sentIssue.next);
@@ -258,7 +271,7 @@ describe("routeGate on the company-wide reads", () => {
    */
   /** The generic row lookup (ROW_COMPANY) for a row kind, answering from `rows`. */
   const rowLookup = (kind: string) => (rows: Rows, calls: Calls) => ({ rowCompanies: async (asked: string, id: string) => { calls.push([kind, id]); return asked === kind ? (rows[id] ?? []) : []; } });
-  const KINDS: Array<{ kind: string; params: (ref: string) => Record<string, string>; lookups: (rows: Rows, calls: Calls) => Record<string, unknown>; named: (companyId: string) => { ref: string; rows: Rows }; refused: string; method: string; every?: boolean }> = [
+  const KINDS: Array<{ kind: string; params: (ref: string) => Record<string, string>; lookups: (rows: Rows, calls: Calls) => Record<string, unknown>; named: (companyId: string) => { ref: string; rows: Rows }; refused: string; method: string; judges?: string[] }> = [
     {
       kind: "company",
       params: (ref) => ({ kyoubeCompanyId: ref }),
@@ -290,7 +303,7 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Chat endpoint is outside this actor's authorization boundary",
       method: "GET",
-      every: true,
+      judges: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
     },
     {
       // A company-wide setting a restricted person may not change: it judges writes, never reads.
@@ -309,7 +322,7 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Approvals are outside this actor's authorization boundary",
       method: "POST",
-      every: true,
+      judges: ["GET", "HEAD", "POST"],
     },
     {
       // Every request under /routines/:id (routes/routines.js), by the routine's company.
@@ -319,7 +332,7 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Routines are outside this actor's authorization boundary",
       method: "GET",
-      every: true,
+      judges: ["GET", "HEAD", "POST", "PATCH"],
     },
     {
       // Every request under /routine-triggers/:id (routes/routines.js), by the trigger's company.
@@ -329,7 +342,7 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Routines are outside this actor's authorization boundary",
       method: "PATCH",
-      every: true,
+      judges: ["POST", "PATCH", "DELETE"],
     },
     {
       // Every request under /status-cards/:id (routes/status-cards.js), by the card's company.
@@ -339,7 +352,7 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Status cards are outside this actor's authorization boundary",
       method: "GET",
-      every: true,
+      judges: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
     },
     {
       // GET /agents/:id/task-sessions, GET /agents/:id/runtime-state and POST …/reset-session
@@ -350,7 +363,7 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Agent runtime state is outside this actor's authorization boundary",
       method: "GET",
-      every: true,
+      judges: ["GET", "HEAD", "POST"],
     },
     {
       // GET /secrets/:id/usage (routes/secrets.js:870-879): every binding of a company secret with its
@@ -445,13 +458,17 @@ describe("routeGate on the company-wide reads", () => {
         expect(await made.send(T_UUID)).toEqual({ sent: [], nexts: 1 });
       });
 
-      it(spec.kind === "company_write" ? "judges only writes: a read under the path goes on to the core's own checks, without a decision" : spec.every ? "judges every method: a write under the path is refused as a read is" : "judges only reads: a write under the path goes on to the core's own checks, without a lookup or a decision", async () => {
+      it(spec.kind === "company_write" ? "judges only writes: a read under the path goes on to the core's own checks, without a decision" : spec.judges ? `judges the methods its routes answer (${spec.judges.join(", ")}), and passes any other on without a lookup or a decision` : "judges only reads: a write under the path goes on to the core's own checks, without a lookup or a decision", async () => {
         const { ref, rows } = spec.named(C);
         const made = wideGate(spec, { rows, answer: restrictedIn(C) });
         const writes = ["POST", "PUT", "PATCH", "DELETE", "post"];
         // HEAD runs a GET route's handler; a request without a method is read as the core reads it, as a GET.
         const reads = ["GET", "HEAD", "get", undefined];
-        const [passed, judged] = spec.kind === "company_write" ? [[...reads, "OPTIONS"], writes] : spec.every ? [[], [...reads, ...writes, "OPTIONS"]] : [[...writes, "OPTIONS"], reads];
+        // Methods no core route is registered for are never judged: Express answers OPTIONS from the paths alone.
+        const unrouted = ["OPTIONS", "PROPFIND"];
+        const every = [...reads, ...writes];
+        const upper = (method: string | undefined) => (method ?? "GET").toUpperCase();
+        const [passed, judged] = spec.kind === "company_write" ? [[...reads, ...unrouted], writes] : spec.judges ? [[...every.filter((method) => !spec.judges!.includes(upper(method))), ...unrouted], every.filter((method) => spec.judges!.includes(upper(method)))] : [[...writes, ...unrouted], reads];
         for (const method of passed) {
           expect(await made.send(ref, { method }), String(method)).toEqual({ sent: [], nexts: 1 });
         }
@@ -997,7 +1014,7 @@ describe("routeGate on the company-wide reads", () => {
       const gate = routeGate({ decide: async (input: { action: string; resource: Record<string, unknown> }) => restrictedIn(C)(input) as never, ...lookups });
       for (const spelling of [ROW, ...respell(ROW)]) {
         const { res, next, sent } = exchange();
-        await gate(spec.kind as never, { actor: person, method: "GET", params: spec.params(spelling), query: {} } as never, res, next);
+        await gate(spec.kind as never, { actor: person, method: spec.method, params: spec.params(spelling), query: {} } as never, res, next);
         // The core reads a tool connection ref by id only when it passes its own UUID test, hyphenated in
         // either case (services/tool-access.js getConnectionRow), and as a uid otherwise, which finds
         // nothing here; an agent ref likewise (routes/agents.js normalizeAgentReference), as a shortname
@@ -1264,13 +1281,13 @@ describe("routeGate on a run's runtime requests", () => {
     expect(made.asked.length).toBe(1);
   });
 
-  it("judges only writes, and leaves agents to the core, without a lookup or a decision", async () => {
+  it("judges only POST, the one method the core serves there, and leaves agents to the core, without a lookup or a decision", async () => {
     const made = requestGate({ runs: { [RUN]: [T_UUID] }, issues: [issue(T_UUID)], answer: hiding([T_UUID]), fails: "run" });
-    for (const method of ["GET", "HEAD", "OPTIONS"]) expect(await made.send(RUN, { method }), method).toEqual({ sent: [], nexts: 1 });
+    for (const method of ["GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"]) expect(await made.send(RUN, { method }), method).toEqual({ sent: [], nexts: 1 });
     for (const actor of [{ type: "agent", agentId: "a1" }, { type: "none" }, null]) expect(await made.send(RUN, { actor }), JSON.stringify(actor)).toEqual({ sent: [], nexts: 1 });
     expect(made.calls).toEqual([]);
     const writes = requestGate({ runs: { [RUN]: [T_UUID] }, issues: [issue(T_UUID)], answer: hiding([T_UUID]) });
-    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) expect(await writes.send(RUN, { method }), method).toEqual({ sent: NOT_FOUND, nexts: 0 });
+    for (const method of ["POST", "post"]) expect(await writes.send(RUN, { method }), method).toEqual({ sent: NOT_FOUND, nexts: 0 });
   });
 
   it("answers 503 when a lookup fails where any company may be need-to-know, and goes on where it is off", async () => {
@@ -1360,10 +1377,16 @@ describe("routeGate on one decision", () => {
     expect(await unrestricted.send(DECISION)).toEqual({ sent: [], nexts: 1 });
   });
 
-  it("judges every method: deciding, dismissing or cancelling a decision about a hidden task is refused like reading it", async () => {
-    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "get", undefined]) {
+  it("judges reads and POST, the methods its routes answer: deciding, dismissing or cancelling a decision about a hidden task is refused like reading it", async () => {
+    for (const method of ["GET", "HEAD", "POST", "get", "post", undefined]) {
       const made = decisionGate({ decisions: { [DECISION]: about(VISIBLE, [TARGET]) }, issues: tasks, answer: hiding([TARGET]) });
       expect(await made.send(DECISION, { method, path: method === "POST" ? "/decide" : "/" }), String(method)).toEqual({ sent: NOT_FOUND, nexts: 0 });
+    }
+    // The core serves no other method under a decision (routes/decisions.js): passed on, unlooked-at.
+    for (const method of ["PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const made = decisionGate({ decisions: { [DECISION]: about(VISIBLE, [TARGET]) }, issues: tasks, answer: hiding([TARGET]) });
+      expect(await made.send(DECISION, { method }), method).toEqual({ sent: [], nexts: 1 });
+      expect(made.calls, method).toEqual([]);
     }
   });
 

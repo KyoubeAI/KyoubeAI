@@ -82,7 +82,7 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * connections:read, a grant every member holds, and carry tasks' identifiers, titles and the agent's
  * review records, and whose writes include POST …/conversations/:id/publications (:544), which with a
  * commentId answers any comment's body and posts it to the external chat, checking only membership:
- * `chat_endpoint` judges every method, refused in the endpoint's company; and GET
+ * `chat_endpoint` judges every method its routes answer, refused in the endpoint's company; and GET
  * /companies/:id/agents/:agentId/grok-binding (routes/grok-bot.js:52, new in 2026.1117.0), which checks
  * only membership and shows the Grok agent's current task's identifier and title, refused to a
  * restricted person (its writes, pairing, the routine, verify, retry, stop, recover and removal, keep
@@ -103,7 +103,7 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * counts over all of them, filtered and paged in SQL: refused to a restricted person, who reaches
  * their decisions through the Inbox (the agent-only POST there keeps the core's checks). And every
  * request under /decisions/:id (`decision`: GET, and POST /decide, /dismiss and /cancel,
- * routes/decisions.js:179-213, which find the decision by membership alone), judged on every method
+ * routes/decisions.js:179-213, which find the decision by membership alone), judged on reads and POST
  * by the decision's origin task and every target task, as the Inbox filter judges a decision, and
  * answered the core's own "Decision not found" when any of them is hidden from the person. And the
  * company export (`company_write`, judging writes): POST /companies/:id/export, /exports and
@@ -130,7 +130,7 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * in its body), where the core checks only a decision's origin task: for a decision, judged as
  * `decision` judges it, answered the core's own "Attention source not found".
  * The row kinds (packages/visibility ROW_COMPANY: one read of the named row's company by the table's
- * primary key, company scope asked there, every method judged, 403): every request under
+ * primary key, company scope asked there, the methods its routes answer judged, 403): every request under
  * /approvals/:id (`approval`, routes/approvals.js: the reads, which the core already refuses as company
  * scope, :138, and approve, reject, request-revision, resubmit and the comments, which find the approval
  * with membership alone, :130, :413, :443-470, and answer it with its payload), refused to a restricted
@@ -200,8 +200,9 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * with no project, created by and the responsibility of whoever ran it (services/routines.js
  * dispatchRoutineRun), on which the Reflection coach reviews every agent's recent work and the
  * Summarizer summarizes every project; the built-in agents' list, status, reconcile, provision and
- * reset are not under the path.
- * Core
+ * reset are not under the path. Each kind judges only the methods the core's routes under its paths
+ * answer (route-gate.ts JUDGED_METHODS, measured from the route inventory), never OPTIONS or a method
+ * no route is registered for, which the core answers alike for every id. Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
  * /pipelines/:id/cases) are served by nothing and their entries are gone. Exported for the tests.

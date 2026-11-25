@@ -8,7 +8,7 @@
 // below); there it asks the decision for company scope and answers the core's own 403 for a
 // company-wide page. In front of a run's tool decisions it asks about each task the run worked for,
 // as for a task, and answers the core's own not-found for a run; in front of one agent decision, about
-// its origin task and every task it acts on, on every method, answering the core's not-found for it. A lookup or decision that throws is
+// its origin task and every task it acts on, on reads and POST (the methods served there), answering the core's not-found for it. A lookup or decision that throws is
 // answered 503 wherever need-to-know may be on, since the gate cannot tell whether the person may
 // see it; where it can tell need-to-know is off, the request goes on as before. Everything else
 // (agents, an unknown ref, any other denial, a write under a read's path) goes on to the core's
@@ -27,7 +27,7 @@ export { toCanonicalUuid };
  * routes/cases.js and routes/case-handoffs.js) or a chat endpoint (every request under
  * /chat-endpoints/:id, routes/chat-channels.js, whose reads check only connections:read, a grant every
  * member holds, and whose writes include publishing a task's comment to the external chat, which
- * answers the comment's body and checks only membership: judged on every method). One kind judges
+ * answers the comment's body and checks only membership: judged on every method its routes answer). One kind judges
  * writes instead: `company_write`, a company-wide action named by the path that a restricted person
  * may not take (PUT and DELETE /companies/:id/observability and POST …/observability/test,
  * routes/agent-observability.js, new in 2026.1117.0: the company's OTLP export of every agent run,
@@ -46,8 +46,8 @@ export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_end
  * The kinds that refuse a restricted person every request under a path that names one row, by the
  * row's company: one generic lookup (`rowCompanies`) reads the company of the row the path's id
  * names, in the table ROW_COMPANY gives for the kind, and the gate asks company scope there. Each is
- * judged on every method, except `secret_usage` (reads only, JUDGED_METHODS), and answered 403 with its
- * GATE_REFUSED answer.
+ * judged on the methods its routes answer (JUDGED_METHODS: `secret_usage` reads only), and answered
+ * 403 with its GATE_REFUSED answer.
  */
 export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card" | "agent_runtime" | "secret_usage";
 
@@ -107,11 +107,11 @@ export const ROW_TASK: Record<RowTaskKind, { table: string; idColumn: string; co
 /**
  * `tool_run`: GET /companies/:companyId/tools/runs/:runId/decisions, judged by the run's tasks.
  * `decision`: every request under /decisions/:id (routes/decisions.js: GET, and POST /decide, /dismiss
- * and /cancel), judged by the decision's tasks, its origin and every target, on every method; an
+ * and /cancel), judged by the decision's tasks, its origin and every target, on reads and POST (JUDGED_METHODS); an
  * agent's proposal to archive aging Inbox items (rule key attention.bulk_archive) by company scope.
  * `decision_source`: the decision triage, retention and queue-item routes (routes/decision-queues.js),
  * which name an Inbox source by kind and id, in the path or, to add one to a queue, in the body; for
- * a source of kind `decision`, judged as `decision` judges it, on every method. The core checks only
+ * a source of kind `decision`, judged as `decision` judges it, on every method its routes answer. The core checks only
  * the decision's origin task there (services/decision-queues.js canReadDecisionSource).
  * `feedback_trace`: every request under /feedback-traces/:id (routes/issues.js:14153 and :14170, the
  * trace and its bundle, membership only), judged by the trace's task.
@@ -264,34 +264,58 @@ const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 /** The methods that change something; OPTIONS (CORS preflight) does neither. */
 const WRITES: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/** Every method a core route can answer: the reads and the writes. */
+const STANDARD: ReadonlySet<string> = new Set([...READS, ...WRITES]);
+/** A method set from the methods a family's routes answer; a GET brings HEAD with it. */
+const only = (...methods: string[]): ReadonlySet<string> => new Set(methods.flatMap((method) => (method === "GET" ? ["GET", "HEAD"] : [method])));
+
 /**
- * The methods the gate judges, by kind; a kind not listed (a task, a project) is judged on every
- * method. Under the other kinds' paths only the reads are judged, and the core's writes there go on
- * to its own checks: a trust rule made from a tool action request (POST …/action-requests/:id/trust-rule,
- * operators), and the writes to a case (its fields, documents, annotations, attachments, links and
- * handoffs), which core 2026.1117.0 checks with its own case access (routes/cases.js
- * assertCaseAccess, services/case-access.js: the decision about every task and project the case
- * retains as a source, or company scope for a case with none) and, for an agent, its write rule.
- * Linking a task to a case (POST /cases/:id/links) is checked against the task too: from 2026.1117.0
- * the core asks issue:read on it through the decision (routes/cases.js:1179), so need-to-know applies.
- * A chat endpoint is judged on every method: POST …/conversations/:id/publications with a commentId
- * (routes/chat-channels.js:544-558, publications/requests.js:47-94) answers any comment's body and
- * posts it to the external chat, checking only membership in the endpoint's company, and a
- * restricted person loses every read there already. Under a run's runtime requests only writes are
- * judged: the core serves nothing else there (routes/agents.js:6160, resolving one). A secret's usage
- * is a read (routes/secrets.js:870); nothing else is under its path. So is one environment lease
- * (routes/environments.js:924, the only route under /environment-leases/:id) and an environment's lease
- * list: judging another method there would answer a hidden lease the gate's 404 and a missing one the
- * core's "API route not found".
+ * The methods the gate judges, by kind. Never a method no core route is registered for: Express
+ * answers OPTIONS itself from the paths the request matches, the same for every id, and anything else
+ * gets the core's "API route not found"; judging such a method would answer a hidden row the gate's
+ * 404 and a missing or visible one the core's, telling a held id from a missing one. So each kind that
+ * reads a row judges only the methods its paths' routes answer in core 2026.1117.0, measured from the
+ * route inventory (tests/core-routes.spec.ts holds every kind to it, and to the whole family where the
+ * kind judges one): a task and a project, a chat endpoint, an Inbox source and a status card every
+ * method a route answers; a decision and an approval reads and POST; a routine reads, POST and PATCH;
+ * a routine trigger POST, PATCH and DELETE (no read is served there); an agent's runtime reads and
+ * POST; a run's runtime requests POST (routes/agents.js:6160, resolving one); a feedback trace, a
+ * secret's usage, one environment lease and an environment's lease list reads (each family serves
+ * only GET). A core bump that adds a method to a family leaves it unjudged and its new route
+ * unclassed, so the inventory's test fails until it is read. Under the other kinds' paths only the
+ * reads are judged by design, and the core's writes there go on to its own checks: a trust rule made
+ * from a tool action request (POST …/action-requests/:id/trust-rule, operators), and the writes to a
+ * case (its fields, documents, annotations, attachments, links and handoffs), which core 2026.1117.0
+ * checks with its own case access (routes/cases.js assertCaseAccess, services/case-access.js: the
+ * decision about every task and project the case retains as a source, or company scope for a case
+ * with none) and, for an agent, its write rule. Linking a task to a case (POST /cases/:id/links) is
+ * checked against the task too: from 2026.1117.0 the core asks issue:read on it through the decision
+ * (routes/cases.js:1179), so need-to-know applies. A chat endpoint is judged on every method its
+ * routes answer: POST …/conversations/:id/publications with a commentId (routes/chat-channels.js:
+ * 544-558, publications/requests.js:47-94) answers any comment's body and posts it to the external
+ * chat, checking only membership in the endpoint's company, and a restricted person loses every read
+ * there already. The company kinds read no row (the path's company, or the person's companies), so a
+ * method they judge answers every row alike.
  */
-const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
+const JUDGED_METHODS: Record<GateKind, ReadonlySet<string>> = {
+  issue: STANDARD,
+  project: STANDARD,
   company: READS,
   tool_connection: READS,
   tool_run: READS,
-  run_request: WRITES,
+  run_request: only("POST"),
   case: READS,
+  chat_endpoint: STANDARD,
   company_write: WRITES,
+  decision: only("GET", "POST"),
+  decision_source: STANDARD,
+  feedback_trace: only("GET"),
   issue_company: READS,
+  approval: only("GET", "POST"),
+  routine: only("GET", "POST", "PATCH"),
+  routine_trigger: only("POST", "PATCH", "DELETE"),
+  status_card: STANDARD,
+  agent_runtime: only("GET", "POST"),
   secret_usage: READS,
   environment_lease: READS,
   environment_lease_list: READS,
@@ -567,11 +591,17 @@ async function judge(deps: RouteGateDeps, kind: GateKind, req: GateRequest): Pro
 
 /**
  * Whether the gate judges a request with this method for the kind. `USE` and `ALL` (a route that may
- * answer any method) count as judged only for a kind that judges every method; the route inventory's
- * test (tests/core-routes.spec.ts) reads a route's class from it.
+ * answer any method) count as judged only for a kind that judges every method a route can answer;
+ * on a method no route is registered for, a `use` under such a path serves nothing (core 2026.1117.0
+ * has one, the browser routes' check, routes/browser-use.js:11-28, which answers its own 404 or passes
+ * on). The route inventory's test (tests/core-routes.spec.ts) reads a route's class from it.
  */
 export function judgesMethod(kind: GateKind, method: string): boolean {
-  return JUDGED_METHODS[kind]?.has(method.toUpperCase()) ?? true;
+  const methods: ReadonlySet<string> | undefined = Object.hasOwn(JUDGED_METHODS, kind) ? JUDGED_METHODS[kind] : undefined;
+  if (methods === undefined) return true;
+  const upper = method.toUpperCase();
+  if (upper === "USE" || upper === "ALL") return [...STANDARD].every((each) => methods.has(each));
+  return methods.has(upper);
 }
 
 /** Whether the gate judges this request's method for the kind. A request without one is read as the core reads it (routes/authz.js:83), as a GET. */

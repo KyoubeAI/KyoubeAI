@@ -450,7 +450,11 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     deleting a task, and reading or changing its documents, interactions, approval links, queued
     comments, work products, attachment uploads, cost summary, cases, live runs and tree holds; and
     changing, deleting or configuring a project. The gate asks the decision for the task or project first and answers a
-    person's visibility denial with the core's own 404 (`Issue not found`, `Project not found`). It
+    person's visibility denial with the core's own 404 (`Issue not found`, `Project not found`), on
+    every method a route of the core answers there (`GET`, `HEAD`, `POST`, `PUT`, `PATCH` and
+    `DELETE`). Like every entry of the gate, it judges neither `OPTIONS`, which Express answers from
+    the path alone, nor a method no route of the core is registered for: those get the core's answer
+    whatever the id. It
     looks an id up however the UUID is spelt (upper case, in braces, hyphens moved or left out), since
     the core passes a ref it cannot resolve on to its handlers and Postgres reads every such spelling
     as the same row; identifiers and project shortnames are looked up as the core resolves them.
@@ -543,7 +547,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     In front of every request under `/decisions/:decisionId` (reading one decision, and deciding,
     dismissing or cancelling it, `routes/decisions.js`, which find it by company membership alone),
     the gate asks the decision about the decision's origin task and every task its options act on
-    (`decision_target_issues`), as the Inbox filter does, on every method. A person refused any of
+    (`decision_target_issues`), as the Inbox filter does, on reads and `POST`, the only methods the
+    core serves there. A person refused any of
     them gets the core's own 404 (`Decision not found`). A decision the gate cannot judge by its
     tasks (none recorded, one gone, or one of another company) is judged by company scope in its
     company, which refuses a restricted person and nobody else, and so is a proposal to archive aging
@@ -556,8 +561,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     :sourceId` and `POST …/archive` and `…/revive`; and adding it to or removing it from a queue,
     `POST …/decision-queues/:key/items` with the item in its body and `DELETE …/items/:sourceKind/
     :sourceId`), the gate judges an item of kind `decision` as it judges `/decisions/:decisionId`, on
-    every method. The core checks only the decision's origin task there, so without the gate a
-    restricted person could triage, keep, archive or revive a decision aimed at a hidden task, given
+    every method these routes answer. The core checks only the decision's origin task there, so
+    without the gate a restricted person could triage, keep, archive or revive a decision aimed at a hidden task, given
     its id; archiving changes every member's Inbox. A person refused it gets the core's own 404
     (`Attention source not found`). Other kinds of item keep the core's own check, which asks the
     decision about the item's task; a decision of another company than the path's goes on to the core.
@@ -659,9 +664,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
     `/decisions/:decisionId`, `/feedback-traces/:traceId`, the decision-queue
     routes (a queue's list of items aside, which names no item) and the features refused whole above
-    (a secret's usage, a read, aside), where it judges every method, and only writes under a run's runtime
-    requests, on the email send, the skills browse and scan, a skill test run's cancel and delete and
-    the catalogue team preview and install above, and on four more. The first is
+    (a secret's usage, a read, aside), where it judges every method the core's routes there answer:
+    reads and `POST` under a decision, an approval and an agent's runtime state, reads, `POST` and
+    `PATCH` under a routine, `POST`, `PATCH` and `DELETE` under a routine trigger (no read is served
+    there), reads under a feedback trace, and all six elsewhere. It judges only writes under a run's
+    runtime requests (`POST`, the only method served there), on the email send, the skills browse
+    and scan, a skill test run's cancel and delete and the catalogue team preview and install above,
+    and on four more. The first is
     changes to the company's observability export (`PUT` and
     `DELETE /companies/:companyId/observability`, and
     `POST /companies/:companyId/observability/test`, `routes/agent-observability.js`), which send
@@ -1013,10 +1022,14 @@ What is not covered:
   (`services/decisions.js`, `boardCanActDirectly`), not where the task goes. With an assignee the
   core asks `tasks:assign` on the project, which need-to-know refuses. The person cannot read the
   task afterwards.
-- **Residual: an invalid request tells whether a hidden decision's id exists.** The route gate runs
-  before a route checks its body, so a request with an invalid body to `/decisions/:decisionId/…` or
-  to a decision-queue route answers the gate's 404 for a decision aimed at a hidden task and the
-  core's 400 for an id that does not exist. It reveals that the id exists, nothing of the decision.
+- **Residual: a restricted person can confirm that a hidden task, project or decision exists.** One
+  who already holds its id (ids reach them in live events), or tries a task identifier, which is
+  sequential, can tell it from a missing one, and learns nothing of it: the route gate answers the
+  core's not-found before the route runs, so a request the core answers otherwise for any id (an
+  invalid body, a sub-path or method with no route, or a route that words a missing task otherwise
+  or answers it empty, as a task's workspace, browsers, tree holds, child tasks, conversation pages
+  and email thread do) tells the two apart. So does the gate's 403 for a row of a feature refused
+  whole (an approval, a routine), where the core answers 404 for an id of none.
 - **Residual: writes into hidden places through a `suggest_tasks` card or `PATCH /issues/:id`.** With
   the route gate, a card on a hidden task cannot be reached. A card the person authors on their own task
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write

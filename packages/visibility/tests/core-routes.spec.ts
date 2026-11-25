@@ -141,8 +141,13 @@ describe("gateMatch", () => {
   });
 });
 
+/** The methods a core route can answer and the gate may judge; HEAD runs a GET route's handler. */
+const STANDARD = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+/** Methods no route of the core is registered for: Express answers OPTIONS itself, from the paths alone. */
+const UNROUTED = ["OPTIONS", "PROPFIND", "TRACE", "SEARCH"];
+
 describe("judgesMethod", () => {
-  it("judges reads only for the read kinds, writes only for company_write, every method otherwise", () => {
+  it("judges reads only for the read kinds and writes only for company_write, and never a method no core route is registered for", () => {
     expect(judgesMethod("company", "GET")).toBe(true);
     expect(judgesMethod("company", "head")).toBe(true);
     expect(judgesMethod("company", "POST")).toBe(false);
@@ -150,8 +155,50 @@ describe("judgesMethod", () => {
     expect(judgesMethod("company_write", "PATCH")).toBe(true);
     expect(judgesMethod("company_write", "GET")).toBe(false);
     expect(judgesMethod("issue", "DELETE")).toBe(true);
+    for (const kind of new Set((ROUTE_GATE_PATHS as Array<[GateKind, string]>).map(([kind]) => kind))) {
+      for (const method of UNROUTED) expect(judgesMethod(kind, method), `${kind} ${method}`).toBe(false);
+    }
+  });
+
+  it("counts a USE or ALL route as judged only for a kind that judges every method a route can answer", () => {
+    for (const kind of new Set((ROUTE_GATE_PATHS as Array<[GateKind, string]>).map(([kind]) => kind))) {
+      const every = STANDARD.every((method) => judgesMethod(kind, method));
+      expect([judgesMethod(kind, "USE"), judgesMethod(kind, "ALL")], kind).toEqual([every, every]);
+    }
     expect(judgesMethod("issue", "USE")).toBe(true);
-    expect(judgesMethod("issue", "ALL")).toBe(true);
+    expect(judgesMethod("decision", "USE")).toBe(false);
+  });
+
+  it("judges, for each kind that reads a row, only methods the core's routes under its paths answer, and for the kinds that judge their whole family exactly those (HEAD with GET)", async () => {
+    // A request under an entry's path can reach a route whose path extends it, where a route parameter
+    // may take an entry literal's value. A method no such route answers gets the core's API route not
+    // found whatever the row; judging it would answer a hidden row the gate's 404 instead.
+    const inventory = JSON.parse(await readFile(new URL("./fixtures/core-routes-2026.1117.0.json", import.meta.url), "utf8")) as CoreRoute[];
+    const reaches = (entry: string, route: string) => {
+      const g = entry.split("/").filter(Boolean), r = route.split("/").filter(Boolean);
+      return r.length >= g.length && g.every((part, i) => part.startsWith(":") || r[i]!.startsWith(":") || part.toLowerCase() === r[i]!.toLowerCase());
+    };
+    const served = new Map<GateKind, Set<string>>();
+    for (const [kind, entry] of ROUTE_GATE_PATHS as Array<[GateKind, string]>) {
+      const methods = served.get(kind) ?? new Set<string>();
+      for (const route of inventory) {
+        if (route.mount !== "api" || route.method === "USE" || route.method === "ALL" || !reaches(entry, route.path)) continue;
+        methods.add(route.method);
+        if (route.method === "GET") methods.add("HEAD");
+      }
+      served.set(kind, methods);
+    }
+    const judged = (kind: GateKind) => STANDARD.filter((method) => judgesMethod(kind, method));
+    // No row read here: the path's company, or the person's companies, so every row answers alike.
+    const noRow = new Set(["company", "company_write", "environment_lease_list"]);
+    // Reads only by design: their writes keep the core's own checks (a case's own case access, a trust
+    // rule made from an action request).
+    const readsOnly = new Set(["case", "tool_connection", "tool_run", "issue_company"]);
+    for (const [kind, methods] of served) {
+      if (noRow.has(kind)) continue;
+      expect(judged(kind).filter((method) => !methods.has(method)), `${kind} judges a method none of its routes answers`).toEqual([]);
+      if (!readsOnly.has(kind)) expect(judged(kind), kind).toEqual(STANDARD.filter((method) => methods.has(method)));
+    }
   });
 });
 
