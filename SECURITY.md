@@ -459,6 +459,12 @@ What is not covered:
   and in a visible task's parent and ancestor links. The route gate is what stops their use: a route
   addressed by a hidden task or project answers the core's 404, the same answer as for one that does
   not exist.
+- **Residual: an execution workspace's write routes are not gated.** An operator who has the id of
+  the execution workspace of a task hidden from them can start or stop its services, run a runtime
+  command, reconcile its branch, hand off a login or patch it through `/execution-workspaces/:id/…`,
+  which check only `runtime:manage` and membership. The routes that list or show execution
+  workspaces refuse a restricted person, but such an id can still reach them, since activity about a
+  workspace carries its id: in a live event, and in the agent-action audit.
 - **Residual: writes into hidden places through a `suggest_tasks` card or `PATCH /issues/:id`.** With
   the route gate, a card on a hidden task cannot be reached. A card the person authors on their own task
   can still name hidden parents or projects, and accepting it creates tasks there: the person can write
