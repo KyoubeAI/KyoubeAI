@@ -605,6 +605,40 @@ newness**, so it re-installs them at the older image's versions on the next star
 want here — but it is also why running an older image against a database you have *not* restored is
 not a rollback: the plugins would be downgraded while the schema stayed migrated forward.
 
+### 1.19.0 is a rollback floor
+
+KyoubeAI 1.19.0 runs core 2026.1117.0, which moves the contents of skills (the files of every
+skill, bundled and imported) out of PostgreSQL into the core's file storage
+(`instances/default/data/storage/<companyId>/skill-packages/` in the home volume). Migration `0415`
+only adds columns and a table, so a first start that fails before the server is up changes nothing
+an older image needs. The point of no return is the first start that gets as far as the core's
+background job: it reads each skill's contents back from storage, and only then clears them from
+the database. From then on a **1.18.x or older image finds skills with no contents** and cannot
+read the storage.
+
+What that means in practice:
+
+- **`./update.sh --rollback` still works after 1.19.0 has run**, because it does not put an older
+  image on the new data. It restores the backup the update took before it switched, which holds the
+  skill contents in the database, and starts the older image on that. Everything written since the
+  backup is lost, as for any rollback. It stops, before it changes anything, only if the backup
+  itself was written at or after 1.19.0 (by an instance that was already on it).
+- **An older image on the current data is refused.** `./update.sh --version 1.18.3` on a stack that
+  runs 1.19.0 says why and does nothing, and `scripts/restore.sh` refuses a backup written by 1.19.0
+  or later when the image here is older, naming the skill packages. `--force-version` overrides the
+  second check; it leaves skills that cannot be read, so use it only to get at the other data.
+- **Setting `KYOUBE_VERSION` in `.env` back by hand and running `docker compose up` is not a
+  rollback.** Nothing stops it, and the skills come up empty. Restore the pre-update backup first.
+- **A backup from before 1.19.0 restores onto a 1.19.0 image** (the image is the newer one, so
+  `restore.sh` allows it). The core then converts the skills again in the background; nothing else
+  is needed.
+- `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED=false` is not a way back. It stops the conversion and
+  makes new skills be written to the database again, for the case of old and new servers running at
+  once against one database; a single compose stack never does that.
+
+The skill storage is part of the home backup (`docs/operations.md`, "Volumes and what lives
+where"); if you moved the core's storage to S3, back the bucket up with the database.
+
 ### The 0.1.x migration's own snapshot
 
 `scripts/migrate-from-0.1.sh` writes `backups/pre-0.2-migration-<timestamp>/` containing

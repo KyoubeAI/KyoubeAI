@@ -1330,3 +1330,110 @@ stayed_put() {
   [ "$(grep -c '^pull ghcr.io/kyoubeai/kyoubeai:1.2.0$' "$STUB_LOG")" = 3 ]
   [ "$(backups_taken)" = 1 ]
 }
+
+# ---- The rollback floor: core 2026.1117.0 (KyoubeAI 1.19.0) moves skill packages out of PostgreSQL, and an older image
+# cannot read the data after that. ----
+
+# floor_repo: origin gets v1.18.3, v1.19.0 and v1.19.1; the stack runs 1.18.3 with the checkout on v1.19.0.
+floor_repo() {
+  for v in 1.18.3 1.19.0 1.19.1; do
+    git -C "$SEED" commit -q --allow-empty -m "release $v" && git -C "$SEED" tag "v$v"
+  done
+  git -C "$INST" fetch -q --tags origin
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.19.0
+  printf 'KYOUBE_VERSION=1.18.3\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+}
+
+# manifest_for VERSION: the MANIFEST of a backup taken by an instance running that KyoubeAI release.
+manifest_for() {
+  printf 'kyoubeai_version=%s\ncore_version=%s\ncreated_utc=2026-11-25T10:00:00Z\n' "$1" "${2:-2026.1117.0}" > "$MARKS/backup-dir/MANIFEST"
+}
+
+@test "a rollback to a release before 1.19.0 is allowed after 1.19.0 has run, because it restores the backup taken before the update" {
+  floor_repo
+  run_update --version 1.19.0 --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "KYOUBE_VERSION=1.19.0" "$INST/.env"
+  # the backup the update took was written by the instance while it ran 1.18.3: its data holds the skill contents
+  manifest_for 1.18.3 2026.1023.0
+  run_update --rollback --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolled back to v1.18.3"* ]]
+  [ "$(cat "$MARKS/restores")" = "$MARKS/backup-dir" ]
+  grep -Fx "KYOUBE_VERSION=1.18.3" "$INST/.env"
+}
+
+@test "a rollback to a release before 1.19.0 whose backup was written by 1.19.0 or later is refused before anything stops, saying why and what to do" {
+  floor_repo
+  run_update --version 1.19.0 --yes
+  [ "$status" -eq 0 ]
+  manifest_for 1.19.0
+  : > "$STUB_LOG"
+  cp "$INST/.env" "$BATS_TEST_TMPDIR/env-before"
+  run_update --rollback --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"skill packages"* ]]
+  [[ "$output" == *"older image cannot read"* ]]
+  [[ "$output" == *"1.19.0"* ]]
+  [[ "$output" == *"nothing was changed"* ]]
+  [[ "$output" == *"bash scripts/restore.sh"* ]]
+  ! grep -E '^(pull|compose (up|build|stop|exec))' "$STUB_LOG" || false
+  [ ! -e "$MARKS/restores" ]
+  cmp "$INST/.env" "$BATS_TEST_TMPDIR/env-before"
+  ! grep -q '^rollback=' "$INST/.kyoube/update-state" || false
+}
+
+@test "a backup from a dev build is judged by its core version, which a 1.19.0 rollback also refuses" {
+  floor_repo
+  run_update --version 1.19.0 --yes
+  [ "$status" -eq 0 ]
+  manifest_for dev 2026.1117.0
+  run_update --rollback --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"skill packages"* ]]
+}
+
+@test "an update to 1.19.0 that never became healthy can still be rolled back" {
+  floor_repo
+  STUB_FAIL_UP=1 run_update --version 1.19.0 --yes
+  [ "$status" -ne 0 ]
+  [ "$(grep '^done=' "$INST/.kyoube/update-state")" = "done=0" ]
+  manifest_for 1.18.3 2026.1023.0
+  run_update --rollback --yes
+  [ "$status" -eq 0 ]
+  [ "$(cat "$MARKS/restores")" = "$MARKS/backup-dir" ]
+  grep -Fx "KYOUBE_VERSION=1.18.3" "$INST/.env"
+}
+
+@test "a rollback to 1.19.0 itself, from a later release, is not held back by the floor" {
+  floor_repo
+  printf 'KYOUBE_VERSION=1.19.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.19.0
+  run_update --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "KYOUBE_VERSION=1.19.1" "$INST/.env"
+  manifest_for 1.19.0
+  run_update --rollback --yes
+  [ "$status" -eq 0 ]
+  grep -Fx "KYOUBE_VERSION=1.19.0" "$INST/.env"
+}
+
+@test "--version below 1.19.0 on a stack that runs 1.19.0 is refused as a downgrade, naming the skill packages, before any backup" {
+  floor_repo
+  printf 'KYOUBE_VERSION=1.19.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  run_update --version 1.18.3 --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"older than"* ]]
+  [[ "$output" == *"skill packages"* ]]
+  nothing_happened
+}
+
+@test "a checkout on a release before 1.19.0 over a stack that runs 1.19.0 is refused, naming the skill packages, before any backup" {
+  floor_repo
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.18.3
+  printf 'KYOUBE_VERSION=1.19.1\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  run_update --version 1.18.3 --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"skill packages"* ]]
+  nothing_happened
+}

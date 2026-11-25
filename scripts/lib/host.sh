@@ -10,6 +10,14 @@ KYOUBE_IMAGE_DEFAULT="ghcr.io/kyoubeai/kyoubeai"
 # there, and later ones too while the release workflow mirrors them); update.sh moves an install that names it to
 # KYOUBE_IMAGE_DEFAULT.
 KYOUBE_IMAGE_LEGACY="ghcr.io/jknigel/kyoubeai"
+# The rollback floor. KyoubeAI 1.19.0 runs core 2026.1117.0, which moves skill package contents out of PostgreSQL into
+# the core's file storage (migration 0415 adds the columns, and a background job at the next server start converts
+# the rows and clears the originals). An older image finds the database without the contents and cannot read the
+# storage. So data written by 1.19.0 or later must never be started under an older image; data written before it can
+# be, and update.sh --rollback only ever restores data from before the update.
+KYOUBE_ROLLBACK_FLOOR="1.19.0"
+KYOUBE_ROLLBACK_FLOOR_CORE="2026.1117.0"
+KYOUBE_FLOOR_WHY="KyoubeAI $KYOUBE_ROLLBACK_FLOOR (core $KYOUBE_ROLLBACK_FLOOR_CORE) moved the skill packages out of the database, and an older image cannot read them"
 # The first release that ships install.sh and update.sh; older tags are never
 # installed or updated to by them.
 KYOUBE_MIN_RELEASE="1.1.0"
@@ -81,6 +89,20 @@ version_newer() {
   [[ "$1" =~ $re && "$2" =~ $re ]] || return 2
   if version_ge "$2" "$1"; then return 1; fi
   return 0
+}
+
+# below_floor VERSION: true when VERSION is a release older than the rollback floor. A version that is not three
+# numbers (dev, an empty one) cannot be placed, so it is not below it.
+below_floor() { is_release_version "$1" && ! version_ge "$1" "$KYOUBE_ROLLBACK_FLOOR"; }
+
+# data_past_floor BACKUP_DIR: true when the backup's MANIFEST says its data was written at or after the rollback floor:
+# by KyoubeAI 1.19.0 or later, or, for a build with no release number (dev), by core 2026.1117.0 or later. A backup
+# without a MANIFEST (written before 1.18.3) is from before the floor.
+data_past_floor() {
+  local kv cv
+  kv="$(env_get "$1/MANIFEST" kyoubeai_version)"; cv="$(env_get "$1/MANIFEST" core_version)"
+  if is_release_version "$kv"; then version_ge "$kv" "$KYOUBE_ROLLBACK_FLOOR"; return; fi
+  [[ "$cv" =~ ^[0-9]+(\.[0-9]+)*$ ]] && version_ge "$cv" "$KYOUBE_ROLLBACK_FLOOR_CORE"
 }
 
 # container_env CONTAINER KEY: the value of KEY in the environment the container was created with (the image's ENV

@@ -83,6 +83,12 @@ pin_project_name() {
   fi
 }
 
+# floor_note TARGET FROM: when moving to TARGET from FROM would cross the rollback floor downwards, a sentence (with a
+# leading space) saying why that cannot work; nothing otherwise.
+floor_note() {
+  if below_floor "$1" && is_release_version "$2" && ! below_floor "$2"; then printf ' %s.' "$KYOUBE_FLOOR_WHY"; fi
+}
+
 # harness_types_in_use: one "adapter_type count" line per kind of agent that is not terminated; nothing when the database cannot be read.
 harness_types_in_use() {
   docker compose exec -T db psql -U kyoubeai -d kyoubeai -Atc \
@@ -406,7 +412,7 @@ update_release() {
     :  # nothing to check out
   elif [ -n "$current" ]; then
     version_ge "${target#v}" "${current#v}" \
-      || die "$target is older than $current; databases only migrate forward. To go back after an update: ./update.sh --rollback"
+      || die "$target is older than $current; databases only migrate forward.$(floor_note "${target#v}" "${current#v}") To go back after an update: ./update.sh --rollback"
   else
     # On a branch or an untagged commit: the release has to contain this code, or it would be older.
     git merge-base --is-ancestor HEAD "refs/tags/$target" \
@@ -417,7 +423,7 @@ update_release() {
   stack="$(env_get .env KYOUBE_VERSION)"
   if is_release_version "$stack"; then
     version_ge "${target#v}" "$stack" \
-      || die "$target is older than v$stack, the release this stack runs; databases only migrate forward. Check out v$stack or a newer release (git fetch --tags, then git checkout v$stack) and run ./update.sh again"
+      || die "$target is older than v$stack, the release this stack runs; databases only migrate forward.$(floor_note "${target#v}" "$stack") Check out v$stack or a newer release (git fetch --tags, then git checkout v$stack) and run ./update.sh again"
   fi
   stack_position release "$target"
   newcode="$(git rev-parse "refs/tags/$target^{commit}")"
@@ -581,7 +587,7 @@ resume_update() {
 }
 
 do_rollback() {
-  local mode ref branch backup from again previous sums attempt notes=""
+  local mode ref branch backup from again previous sums attempt notes="" target
   [ -f "$STATE" ] || die "there is no update to roll back. To restore any backup: bash scripts/restore.sh backups/<timestamp>"
   mode="$(env_get "$STATE" mode)"; ref="$(env_get "$STATE" ref)"; branch="$(env_get "$STATE" branch)"
   backup="$(env_get "$STATE" backup)"; from="$(env_get "$STATE" from)"
@@ -597,6 +603,13 @@ do_rollback() {
     printf '%s\n' "$sums" >&2
     die "the backup $backup does not match its SHA256SUMS (above), so it cannot be restored safely; nothing was changed. To restore another backup by hand: bash scripts/restore.sh <backup dir>"
   }
+  # An image older than the floor must not meet data written at or after it. The data a rollback puts back is the
+  # backup's, so that is what is checked, and it is checked here, before the app is stopped or .env changed.
+  target="$(env_get "$ENV_BEFORE" KYOUBE_VERSION)"
+  is_release_version "$target" || target="${from#v}"
+  if below_floor "$target" && data_past_floor "$backup"; then
+    die "the rollback would start $target on the data in $backup, which KyoubeAI $(env_get "$backup/MANIFEST" kyoubeai_version) (core $(env_get "$backup/MANIFEST" core_version)) wrote. $KYOUBE_FLOOR_WHY; nothing was changed. To put that backup back under the image the stack runs now, which migrates it forward: bash scripts/restore.sh $backup. Going back to $target needs a backup written before the move to $KYOUBE_ROLLBACK_FLOOR"
+  fi
   say "Roll back to $from and restore $backup."
   say "Everything written since that backup (tasks, data, files) is replaced, and .env goes back to its copy from before the update."
   confirm "Roll back?" || { say "Nothing was changed."; exit 1; }

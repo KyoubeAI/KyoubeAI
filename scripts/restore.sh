@@ -104,13 +104,16 @@ if [[ -f "$SRC/MANIFEST" ]]; then
   BACKUP_VER="$(env_get "$SRC/MANIFEST" kyoubeai_version)"
   IMAGE_VER="$(container_env "$APP_CID" KYOUBE_VERSION)"
   rc=0; version_newer "$BACKUP_VER" "$IMAGE_VER" || rc=$?
+  # Data from 1.19.0 on cannot be read by an image older than that: the skill packages left the database.
+  FLOOR_NOTE=""
+  if below_floor "$IMAGE_VER" && data_past_floor "$SRC"; then FLOOR_NOTE=" $KYOUBE_FLOOR_WHY (the skill contents are in the core's file storage, which the older image does not open)."; fi
   case "$rc" in
     0)
       if [[ "$FORCE_VERSION" == 1 ]]; then
-        echo "restore: warning: the backup is from KyoubeAI $BACKUP_VER, newer than the image here ($IMAGE_VER); going on because of --force-version" >&2
+        echo "restore: warning: the backup is from KyoubeAI $BACKUP_VER, newer than the image here ($IMAGE_VER); going on because of --force-version.$FLOOR_NOTE" >&2
       else
         echo "restore: the backup is from KyoubeAI $BACKUP_VER, but the image that would be started is $IMAGE_VER." >&2
-        echo "restore: its databases were migrated by the newer release and an older image cannot read them. Update the image first (./update.sh), or pass --force-version to restore anyway." >&2
+        echo "restore: its databases were migrated by the newer release and an older image cannot read them.$FLOOR_NOTE Update the image first (./update.sh), or pass --force-version to restore anyway." >&2
         exit 1
       fi ;;
     2) echo "restore: warning: cannot compare the backup's version (${BACKUP_VER:-none}) with the image's (${IMAGE_VER:-none}); going on" >&2 ;;

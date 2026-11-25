@@ -95,3 +95,32 @@ run_restore() { run env PATH="$STUB_BIN:$PATH" bash "$REPO/scripts/restore.sh" "
   [ "$status" -ne 0 ]
   ! grep -Fx "compose stop app" "$STUB_LOG" || false
 }
+
+@test "restore.sh puts a backup from before 1.19.0 under a 1.19.0 image, which then migrates it forward" {
+  seal "$(manifest 1.18.3)"
+  STUB_KYOUBE_VERSION=1.19.0 run_restore "$BK"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"restored from"* ]]
+  [[ "$output" != *"skill packages"* ]]
+  grep -Fx "compose stop app" "$STUB_LOG"
+  grep -Fx "compose start app" "$STUB_LOG"
+}
+
+@test "restore.sh refuses 1.19.0's data under an older image and says the skill packages are why" {
+  seal "$(printf 'kyoubeai_version=1.19.0\ncore_version=2026.1117.0\ncreated_utc=2026-11-26T10:00:00Z\n')"
+  STUB_KYOUBE_VERSION=1.18.3 run_restore "$BK"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1.19.0"* ]]
+  [[ "$output" == *"1.18.3"* ]]
+  [[ "$output" == *"skill packages"* ]]
+  [[ "$output" == *"--force-version"* ]]
+  ! grep -Fx "compose stop app" "$STUB_LOG" || false
+}
+
+@test "restore.sh --force-version still restores 1.19.0's data under an older image, and says it is dangerous" {
+  seal "$(printf 'kyoubeai_version=1.19.0\ncore_version=2026.1117.0\ncreated_utc=2026-11-26T10:00:00Z\n')"
+  STUB_KYOUBE_VERSION=1.18.3 run_restore "$BK" --force-version
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning"* ]]
+  [[ "$output" == *"skill packages"* ]]
+}
