@@ -158,6 +158,22 @@ describe("extract-core-routes", () => {
     expect(() => extractCoreRoutes(tests, NO_TABLES)).not.toThrow();
   });
 
+  it("fails on Router imported or taken under another name, which would build routers the Router() check cannot see", async () => {
+    const aliased = await core({ "server/dist/routes/things.js": THINGS.replace('import { Router } from "express";', 'import { Router as R } from "express";').replace("    const router = Router();", '    const router = R();\n    const extra = R();\n    extra.get("/hidden", (req, res) => res.end());\n    router.use("/extra", extra);') });
+    expect(() => extractCoreRoutes(aliased, NO_TABLES)).toThrow(/routes\/things\.js:1: Router is imported or taken as `R`/);
+    const destructured = await core({ "server/dist/services/sub.js": 'import express from "express";\nconst { json, Router: Make } = express;\nexport const sub = Make();\nsub.get("/hidden", (req, res) => res.end());\n' });
+    expect(() => extractCoreRoutes(destructured, NO_TABLES)).toThrow(/services\/sub\.js:2: Router is imported or taken as `Make`/);
+  });
+
+  it("fails on a route chain off a router (`router.route(path).get(…)`), whose verbs the script would not read", async () => {
+    const chained = await core({ "server/dist/routes/things.js": THINGS.replace('router.get("/things/:id",', 'router.route("/things/:id").get(') });
+    expect(() => extractCoreRoutes(chained, NO_TABLES)).toThrow(/routes\/things\.js:5: `router\.route\(…\)` chains its verbs off a path/);
+    const onApp = await core({ "server/dist/app.js": APP.replace('app.get("/api/x/callback",', 'app.route("/api/x/callback").get(') });
+    expect(() => extractCoreRoutes(onApp, NO_TABLES)).toThrow(/app\.js:15: `app\.route\(…\)` chains its verbs off a path/);
+    const onApi = await core({ "server/dist/app.js": APP.replace("    api.use(thingRoutes(db));", '    api.use(thingRoutes(db));\n    api.route("/y").post((req, res) => res.end());') });
+    expect(() => extractCoreRoutes(onApi, NO_TABLES)).toThrow(/app\.js:24: `api\.route\(…\)` chains its verbs off a path/);
+  });
+
   it("fails on a registration outside every mounted factory in any file that builds a router, not only under routes/", async () => {
     const dist = await core({ "server/dist/services/extra.js": 'import { Router } from "express";\nexport function extraRoutes() {\n    const router = Router();\n    router.get("/extra", (req, res) => res.end());\n    return router;\n}\n' });
     expect(() => extractCoreRoutes(dist, NO_TABLES)).toThrow(/services\/extra\.js:4: a registration outside every factory app\.js mounts/);

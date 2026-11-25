@@ -29,8 +29,10 @@
 // nothing, a registration outside every mounted factory in any file that builds a router, a mounted
 // factory (or a function it hands its router to) that registers nothing on `router`, a `Router()`
 // anywhere under server/dist (tests aside) bound to another name than `router` and not listed in
-// ROUTER_BINDINGS, a WebSocket upgrade handler not listed in UPGRADES, and an app.js that no longer
-// mounts its routers as read here.
+// ROUTER_BINDINGS, `Router` imported or taken under another name (`import { Router as R }`), a route
+// chain off a router (`router.route(path).get(…)`), a WebSocket upgrade handler not listed in
+// UPGRADES, and an app.js that no longer mounts its routers as read here. Each failure names the file
+// and line, and the script exits 1.
 // Anything else app.js itself registers or mounts (an inline handler, a static file server, a
 // middleware not in APP_MIDDLEWARE) is listed as a route of app.js, so it is classified too.
 //
@@ -551,6 +553,17 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
   for (const file of walk(DIST)) {
     const src = source(file);
     const key = rel(file);
+    // Router imported or taken under another name (`import { Router as R }`, `const { Router: R } =
+    // express`) builds routers the Router() check below cannot see.
+    for (const m of src.matchAll(/(?<![\w$.])Router\s+as\s+([\w$]+)|\{[^{}]*?(?<![\w$.])Router\s*:\s*([\w$]+)/g)) {
+      fail(`${key}:${lineOf(src, m.index + m[0].indexOf("Router"))}: Router is imported or taken as \`${m[1] ?? m[2]}\`; the script finds Router() only by that name, so routers built with it would be missed`);
+    }
+    // A route chain off a router (`router.route(path).get(…)`, Express's other way to register) puts
+    // its verbs after the path, where the script does not read them.
+    const routerNames = new Set(["router", ...(tables.routerBindings[key] ?? []), ...(key === "app.js" ? ["app"] : [])]);
+    for (const m of src.matchAll(/(?<![\w$.])([\w$]+)\s*\.\s*route\(/g)) {
+      if (routerNames.has(m[1])) fail(`${key}:${lineOf(src, m.index)}: \`${m[1]}.route(…)\` chains its verbs off a path; the script reads only \`${m[1]}.<verb>(path, …)\`, so those routes would be missed`);
+    }
     for (const m of src.matchAll(/(?<![\w$.])(?:express\.)?Router\(/g)) {
       builders.add(key);
       const name = /([\w$]+)\s*=\s*$/.exec(src.slice(Math.max(0, m.index - 80), m.index))?.[1] ?? null;
