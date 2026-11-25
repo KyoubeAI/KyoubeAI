@@ -177,7 +177,13 @@ describe("ProviderResolver outside a request (the fill job, a fill an action sta
     for (let run = 0; run < 3; run++) expect(await job(host, () => r.settings("c1"))).toBeNull();
     await expect(job(host, () => r.resolve("c1"))).rejects.toMatchObject({ code: "disabled" });
     expect(host.calls("config.get", "c1")).toBe(1);
-    expect(logs).toHaveLength(1);
+    // Worded as what is known: the host's background set is the companies whose stored settings it
+    // could list at worker start or at the last save, and that listing is best-effort.
+    expect(logs).toEqual([{
+      level: "info",
+      message: "the host does not let the plugin's background work act on this company: it has no stored plugin settings, or the host could not read them when the worker started. Its AI columns are not filled and jobs leave out its activity-log lines; the plugin does not ask again until plugin settings are saved or the app restarts, which refreshes that",
+      meta: { companyId: "c1", method: "config.get", error: expect.stringContaining('is not allowed to perform "config.get": company context is required') },
+    }]);
     // The plugin's settings were saved (onConfigChanged): the next background read asks again.
     background.forget();
     expect(await job(host, () => r.settings("c1"))).toBeNull();

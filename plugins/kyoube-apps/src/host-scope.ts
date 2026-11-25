@@ -102,7 +102,9 @@ export class BackgroundAccess {
     }
     if (!this.refused.has(companyId)) {
       this.refused.add(companyId);
-      this.log?.info("no stored plugin settings for this company outside a request; its background AI work waits until a provider is set", { companyId, method, error: String(error) });
+      // What is known: the host's background set is the companies whose stored settings it listed at
+      // worker start or at the last save, and the listing at start is best-effort.
+      this.log?.info("the host does not let the plugin's background work act on this company: it has no stored plugin settings, or the host could not read them when the worker started. Its AI columns are not filled and jobs leave out its activity-log lines; the plugin does not ask again until plugin settings are saved or the app restarts, which refreshes that", { companyId, method, error: String(error) });
     }
     return true;
   }
