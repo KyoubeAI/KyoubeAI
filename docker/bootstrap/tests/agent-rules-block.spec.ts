@@ -143,11 +143,14 @@ describe("the v3 block", () => {
     // an adapter that still PATCHes is not affected.
     for (const level of ["none", "line", "any"] as const) {
       const block = rulesBlock(level).replace(/\s+/g, " ");
-      expect(block).toContain("`paperclip_finish` with `needs_review`");
+      expect(block).toContain("call it with `needs_review`");
       expect(block).toContain("native_run_status_reported_by_finish");
       expect(block).toContain("`paperclip_block`");
       expect(block).toContain("otherwise set the task to `in_review`");
-      expect(block).toContain("then set the task to `in_review`. If you have the `paperclip_finish` tool");
+      expect(block).toContain("If you have the `paperclip_finish` tool, call it with `needs_review`");
+      expect(block).toContain("a one-line `summary` of what to approve");
+      expect(block).toContain("Otherwise ask them with a `request_confirmation` or `ask_user_questions` card");
+      expect(block).not.toContain("don't use a card");
     }
   });
 
