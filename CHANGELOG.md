@@ -4,6 +4,125 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.19.0 - 2026-11-26
+
+KyoubeAI moves to Paperclip core 2026.1117.0. Going back to 1.18 from here means restoring a backup
+from before the update.
+
+### Upgrading
+
+- **1.19.0 is a rollback floor.** On the first start the core runs 118 database migrations
+  (0334–0451). Once the server is up it copies the files of each skill version into its file storage
+  in the home volume, checks them, and empties them in the database; the core's bundled skills keep
+  theirs there, and so does each skill's current text. No 1.18 image can run on that data.
+  `./update.sh --rollback` still returns to 1.18, because it restores the backup the update took; it
+  stops before changing anything only when that backup was itself written by 1.19.0 or later.
+  `update.sh` and `restore.sh` name the skill packages when they refuse an older release or a newer
+  backup. Read [docs/upgrading.md](docs/upgrading.md#moving-to-119) before you update.
+- **The first start takes a few seconds to a few minutes**, depending on how much the instance holds,
+  and the healthcheck's 600-second start period stands. An update from 1.18.2 still runs 1.18.2's
+  script, which waits 300 seconds and backs up with the app running.
+- **People are put on the Classic layout once.** The core's new default is its Coordinator
+  workspace. The theme and the Studio sidebar are built for the Classic layout; Coordinator works but
+  is not restyled and shows no Team, Build group or Workspace link. The new `kyoube layout --watch`
+  loop sets each person's **Classic workspace** preference once, the first time it sees them, and
+  their own later choice stands. `KYOUBE_CLASSIC_LAYOUT=off` turns it off
+  ([docs/operations.md](docs/operations.md#the-classic-layout-is-the-default)).
+- **Finished tasks' worktrees are removed after 1 day (from the core; was 7)**, once their work is
+  merged and they hold no uncommitted or untracked files. Files Git ignores go with them, and
+  dependency and build folders go an hour after the task tree finishes. A project's own folder is
+  never touched. `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=7` in `.env` keeps the old timing
+  ([docs/operations.md](docs/operations.md#cleaning-up-finished-tasks-workspaces)).
+- **Permissions to review (from the core).** Migration 0423 gives existing active agents
+  `agents:read`, so they can read other agents' configuration, skills and instructions; remove it
+  from any agent that should not. Every person, viewers included, holds `commentary:view` (Audit →
+  Commentary). A CEO agent whose **Can create new agents** was turned off can create agents again until
+  the switch is turned off once more on this core.
+- **The core's built-in Google Workspace connector is off (from the core).** Google apps are offered
+  through Composio and Arcade instead, and a connection made with the built-in connector does not run
+  until it is turned on under Settings → Experimental.
+
+### Changed
+
+- The core is Paperclip 2026.1117.0 (was 2026.1023.0, crossing 2026.1106.0), with the plugin SDK
+  pinned to match. The server still starts from `server/dist/index.js`, not from upstream's new
+  precompiled `server/dist-runtime` bundle, and the image build fails if that changes.
+- **Native agents report through the core (from the core).** An agent on the core's native runner
+  finishes with `paperclip_finish` and reports a blocker with `paperclip_block`; the core refuses a
+  status change it makes itself (`409 native_run_status_reported_by_finish`). The working-rules block
+  is v3 and says so, and it replaces the v2 block in every agent's instructions on the first start.
+  App tasks and the Kyoube Data skill say the same. A native agent waiting for another agent's answer
+  leaves its task in progress, where 1.18 showed in review. The rules also tell an agent never to
+  split a subtask again: the core now puts a subtask's subtask beside it.
+- **Notify announces review requests.** When a native agent hands work over for review, the core
+  raises a **Review requested** card, and notify sends the task's responsible person "<agent>: ready
+  for your review", once. A task that a native agent finishes or blocks is announced once.
+- **The server exits when it loses the database while working (from the core).** After a minute of
+  failed lease renewals while it holds work, the server exits and Docker starts it again; a server
+  with nothing running waits for the database instead. `PAPERCLIP_CONTROLLER_INSTANCE_LEASE=off` turns
+  the exit off ([docs/operations.md](docs/operations.md#when-the-database-goes-away)).
+- **What people see (from the core).** Enter sends a task reply or a new task, and Shift+Enter adds a
+  line; **Command/Ctrl+Enter to Submit** under Settings → Experimental brings back the old keys. Task
+  lists hide the tasks agents and automation created, app tasks included, until **Show agent-created
+  tasks** is on; the app's link still opens them. The Inbox's **Mine** keeps only the tasks you
+  created, are assigned, commented on or have an open request on. Chat is always on and has its own
+  sidebar link. Each subtask gets its own workspace instead of its parent's checkout.
+- **Files added in the New task dialog** are still the task's first message, as in 1.18.2, and now
+  also show in the core's Artifacts tab. If the task's creation is cut short and tried again, the
+  files the first try uploaded show in the Artifacts tab only.
+- **Theme.** The core's Live chips, "N live" counts and pulsing dots, and a person's own message
+  bubbles, are brand teal. On an agent's page the agent's name is set in the display face with its
+  role as a small label under it, since the core now heads the page with the role. On a phone, the
+  agent page's header wraps instead of squeezing the name.
+- **Assistant connections stay at `/mcp/kyoubeai`.** Core 2026.1117.0 writes its endpoint into the
+  OAuth discovery documents itself, so a new core patch, `mcp-path-discovery`, names `/mcp/kyoubeai`
+  there; without it every assistant sign-in would fail.
+- Core patches: `child-stdin-closed-early` and `setup-token-copy-hint` are gone, since the core carries
+  upstream PRs #14057 and #15550. The `onboarding-skip-harness-*` entries are redone for the new
+  first-run wizard, and the other `mcp-*` entries for the new core. `new-task-files-message` is now a
+  standing entry: KyoubeAI's own behaviour, not a wait for upstream. The theme's sidebar check now
+  picks the one bundle file whose sidebar sections all match, since the core ships three sidebars,
+  and no longer expects a Pipelines link. The rebrand leaves the personal-Muse kit exactly as upstream
+  ships it, so a person setting up a personal Muse sees upstream's name in it
+  ([docs/branding.md](docs/branding.md)).
+- `.env` and the compose file pass `KYOUBE_CLASSIC_LAYOUT` and five core settings through:
+  `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS`, `PAPERCLIP_WORKSPACE_COMPACTION_ENABLED`,
+  `PAPERCLIP_WORKSPACE_COMPACTION_DELAY_HOURS`, `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED` and
+  `PAPERCLIP_CONTROLLER_INSTANCE_LEASE`, each empty by default, which means the core's own default.
+- The smoke checks that every Tailwind class the plugin UIs use has a rule in the core's stylesheet
+  (`scripts/plugin-css-check.mjs`).
+- The core image's own CLIs moved to Claude Code 2.1.325, Codex 0.169.0, OpenCode 1.19.5, Gemini CLI
+  0.68.0 and Kimi Code 2.6.2.
+- Plugin versions: `kyoube.apps` 0.16.2, `kyoube.files` 0.5.2, `kyoube.license` 0.1.1,
+  `kyoube.notify` 0.3.0. The Antigravity adapter is 0.1.2.
+
+### Fixed
+
+- **AI columns fill when an action starts them.** A fill started by creating an AI column, changing
+  its question or pressing Refill was refused by the plugin host once the action had answered, on
+  1.18 as well, and wrote an error cell per row; rows were filled only by a later job's retry. Such a
+  fill now runs outside the action. A company with no stored plugin settings counts as having no
+  provider: its rows are left as they are, and the job logs one line instead of an error cell per row
+  and a warning every run.
+- **An agent stays in its groups when the agent listing is cut short.** Apps removes an agent from
+  its groups only when the core's agent listing is shown complete, so a short listing can no longer
+  leave an agent in no group and open to everyone.
+- **Plugin styles the core's stylesheet does not carry.** Nine classes in Apps, Files and the licence
+  chip had no rule in the core's stylesheet (eight of them on 1.18 as well), so they did nothing.
+  Secondary text in Data and Files is now muted, a remove or delete × turns red on hover, HTML and SVG
+  previews in Files sit on white, the Files list keeps its width beside the viewer on a wide screen,
+  the Files panel on a task page sits below the top bar at its own width, and the licence chip's hover
+  shows again.
+- **Antigravity agents get `PAPERCLIP_WORKSPACE_ID`.** The adapter read it from a key the core never
+  sets.
+- **The licence loop waits quietly on a first start.** It no longer logs that the core's user table
+  does not exist while the core creates it, and says once, after ten minutes, if it is still waiting.
+
+### Removed
+
+- **Pipelines (from the core).** Pipeline boards, stage settings, case automation and review queues
+  are gone; their records stay in the database, and Cases and Routines remain.
+
 ## 1.18.3 - 2026-11-25
 
 A patch release on core 2026.1023.0: defect fixes in Apps, Files, need-to-know, the terminal,
