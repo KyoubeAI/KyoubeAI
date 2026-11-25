@@ -42,10 +42,10 @@ const SEARCH_REQUEST_KEYS = ["query", "normalizedQuery", "scope", "sort", "limit
 /**
  * A search answer built only from `results`, which are already the person's: the request fields
  * copied, every count recomputed from the kept items (the facets from the kept tasks' own fields;
- * labels and recency are not on an item, so they stay empty), no zero-results hint and no next page,
- * since the core's figures count every match, hidden ones included.
+ * labels and recency are not on an item, so they stay empty) and no zero-results hint, since the
+ * core's figures count every match, hidden ones included. `hasMore` is the caller's.
  */
-export function searchAnswer(result: SearchResult, results: SearchResult["results"]): SearchResult {
+export function searchAnswer(result: SearchResult, results: SearchResult["results"], hasMore = false): SearchResult {
   const answer: Record<string, unknown> = {};
   for (const key of SEARCH_REQUEST_KEYS) if (Object.hasOwn(result ?? {}, key)) answer[key] = result[key];
   const countsByType: Record<string, number> = Object.fromEntries(SEARCH_TYPES.map((type) => [type, 0]));
@@ -58,7 +58,14 @@ export function searchAnswer(result: SearchResult, results: SearchResult["result
       if (typeof value === "string" && value !== "") filterOptionCounts[facet]![value] = (filterOptionCounts[facet]![value] ?? 0) + 1;
     }
   }
-  return { ...answer, results, countsByType, filterOptionCounts, zeroResults: null, hasMore: false };
+  return { ...answer, results, countsByType, filterOptionCounts, zeroResults: null, hasMore };
+}
+
+/** How many of the core's pages one restricted search reads, the core's own answer included. */
+const MAX_SEARCH_PAGES = 5;
+
+function pageNumber(value: unknown, min: number): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= min ? value : null;
 }
 
 /** How long a role and a company's task snapshot are trusted. */
@@ -268,9 +275,15 @@ export function liveEventFilter(input: { companyId: string; userId: string; look
   };
 }
 
-/** Search for a restricted person: each result through the core's own decision, then recounted. */
-export async function filterSearchResults(input: { companyId: string; result: SearchResult; decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }> }): Promise<SearchResult> {
-  const { companyId, result, decide } = input;
+/**
+ * Search for a restricted person: each result through the core's own decision, then recounted.
+ * `result` is the core's answer at the requested offset; while fewer than its `limit` results are
+ * kept and the core has more, the next raw page is read with `fetchPage(offset)`, up to
+ * MAX_SEARCH_PAGES pages in all. `hasMore` is true only when that bound stopped the reading with
+ * matches left unread. A failure anywhere finds nothing.
+ */
+export async function filterSearchResults(input: { companyId: string; result: SearchResult; fetchPage: (offset: number) => Promise<SearchResult>; decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }> }): Promise<SearchResult> {
+  const { companyId, result, fetchPage, decide } = input;
   try {
     const decisions = new Map<string, Promise<boolean>>();
     const allowed = (action: string, id: unknown, resource: (id: string) => Record<string, unknown>): Promise<boolean> => {
@@ -284,23 +297,45 @@ export async function filterSearchResults(input: { companyId: string; result: Se
       return decision;
     };
     const issue = (issueId: string) => ({ type: "issue", companyId, issueId });
-    const keep = await Promise.all(
-      result.results.map((item) => {
-        switch (item.type) {
-          case "issue":
-            return allowed("issue:read", item.id, issue);
-          case "project":
-            return allowed("project:read", item.id, (projectId) => ({ type: "project", companyId, projectId }));
-          case "artifact":
-            return allowed("issue:read", item.artifact?.issueId, issue);
-          case "agent":
-            return true;
-          default:
-            return false;
-        }
-      }),
-    );
-    return searchAnswer(result, result.results.filter((_, index) => keep[index] === true));
+    const visibleOf = async (results: SearchResult["results"]) => {
+      const keep = await Promise.all(
+        results.map((item) => {
+          switch (item.type) {
+            case "issue":
+              return allowed("issue:read", item.id, issue);
+            case "project":
+              return allowed("project:read", item.id, (projectId) => ({ type: "project", companyId, projectId }));
+            case "artifact":
+              return allowed("issue:read", item.artifact?.issueId, issue);
+            case "agent":
+              return true;
+            default:
+              return false;
+          }
+        }),
+      );
+      return results.filter((_, index) => keep[index] === true);
+    };
+    const limit = pageNumber(result.limit, 1);
+    const offset = pageNumber(result.offset, 0);
+    const kept: SearchResult["results"] = [];
+    const listed = new Set<string>();
+    let page = result;
+    let read = 1;
+    for (;;) {
+      for (const item of await visibleOf(page.results)) {
+        // The core's pages are separate queries, so a match can move from one to the next.
+        const key = `${item.type}:${String(item.id)}`;
+        if (listed.has(key)) continue;
+        listed.add(key);
+        kept.push(item);
+      }
+      if (limit === null || offset === null || kept.length >= limit || page.hasMore !== true || read >= MAX_SEARCH_PAGES) break;
+      page = await fetchPage(offset + read * limit);
+      read += 1;
+    }
+    const stoppedAtBound = limit !== null && kept.length < limit && page.hasMore === true && read >= MAX_SEARCH_PAGES;
+    return searchAnswer(result, limit === null ? kept : kept.slice(0, limit), stoppedAtBound);
   } catch (error) {
     reportFailure(error);
     try {

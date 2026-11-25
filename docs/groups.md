@@ -143,7 +143,8 @@ never restricted, and a broken policy never locks them out.
 - Agents, by name, role and status.
 
 Search and the live updates the screen subscribes to follow the same rule. Search finds only what the
-person may see, and its counts cover only that. Live updates carry only a type and ids for a
+person may see, and its counts cover only that. To fill a page it reads up to five of the core's pages
+of matches, so a match the person may see that ranks below those is not found. Live updates carry only a type and ids for a
 restricted person, enough for the screen to know what to refresh. Anything addressed by one task or
 project follows it too: opening, changing or deleting a hidden task or project, or its documents,
 comments, work products and the rest, by its id or by an identifier such as `PAP-17`, answers "not

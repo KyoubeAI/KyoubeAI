@@ -624,13 +624,18 @@ export const PATCHES = [
     // followed by `res.json(result);` occurs once in routes/issues.js (2026.1023.0), at the end of
     // the company search route (search/extract calls `.extract(...)`). The core's own read
     // conditions already leave out private tasks and projects; ours goes further for need-to-know. A denied company scope reaches it only for
-    // a visibility denial (visibility-search-scope), and only then is the result filtered. Once
-    // patched, `res.json(` is followed by the marker, so a second apply matches nothing.
+    // a visibility denial (visibility-search-scope), and only then is the result filtered. The
+    // filter reads further raw pages (when the first holds too few the person may see) through
+    // `fetchPage`, the same search at another offset; `getSearchService`, `query`, `db`, `req` and
+    // the two read-condition helpers are in scope there. Once patched, `res.json(` is followed by
+    // the marker, so a second apply matches nothing.
     pattern: /(\n( *)const result = await getSearchService\(\)\.search\(companyId, query, \{\n *issueReadCondition: await issueReadSqlCondition\(db, req\.actor\),\n *projectReadCondition: await projectReadSqlCondition\(db, req\.actor\),\n *\}\);\n *)res\.json\(result\);/g,
     replacement:
       "$1/* kyoube-visibility (docs/groups.md) */ res.json(" +
       'companyScopeDecision.reason === "deny_kyoube_visibility" ? await import("/opt/kyoube/visibility/decide.mjs").then(' +
-      "(m) => m.filterSearchResults({ companyId, result, decide: (action, resource) => access.decide({ actor: req.actor, action, resource }) }), " +
+      "(m) => m.filterSearchResults({ companyId, result, " +
+      "fetchPage: async (offset) => getSearchService().search(companyId, { ...query, offset }, { issueReadCondition: await issueReadSqlCondition(db, req.actor), projectReadCondition: await projectReadSqlCondition(db, req.actor) }), " +
+      "decide: (action, resource) => access.decide({ actor: req.actor, action, resource }) }), " +
       // Without the module nothing is found, and nothing of the core's answer is passed on but the
       // request it echoes: its counts, facets, zero-results hint and paging cover hidden matches.
       '(error) => { console.error("[kyoube] visibility module unavailable", error); return { query: result.query, normalizedQuery: result.normalizedQuery, scope: result.scope, sort: result.sort, limit: result.limit, offset: result.offset, results: [], ' +
