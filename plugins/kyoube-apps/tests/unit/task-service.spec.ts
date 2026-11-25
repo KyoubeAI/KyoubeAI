@@ -768,6 +768,28 @@ describe("TaskService under need-to-know (SECURITY.md, Visibility, an app's task
     expect(await few(true).service.list(C, RESTRICTED, APP.id, {})).toEqual(fewA);
   });
 
+  it("hidden tasks older than every readable one change nothing, whether the readable ones fill a page or not, and are not read once a page is full", async () => {
+    const build = (readableCount: number, hiddenOlder: number) => {
+      const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+      // The readable tasks at the same times in both worlds; the hidden ones before all of them.
+      for (let i = 0; i < hiddenOlder; i += 1) seed(t, { id: `theirs-old-${i}`, slot: i, status: "done", reply: "HIDDEN-OLD" });
+      for (let i = 0; i < readableCount; i += 1) seed(t, { id: `mine-${i}`, slot: 100 + i, startedBy: "viewer" });
+      return t;
+    };
+    for (const count of [1, 3, 49, LIST_LIMIT, LIST_LIMIT + 1, 55, 60]) {
+      const a = build(count, 0);
+      const b = build(count, 30);
+      const inA = await a.service.list(C, RESTRICTED, APP.id, {});
+      const inB = await b.service.list(C, RESTRICTED, APP.id, {});
+      expect(inA, `${count}`).toHaveLength(Math.min(count, LIST_LIMIT));
+      expect(inA[0]!.id, `${count}`).toBe(`mine-${count - 1}`);
+      expect(inB, `${count}`).toEqual(inA);
+      expect(JSON.stringify(inB)).not.toContain("HIDDEN-OLD");
+      const oldReads = b.issues.get.mock.calls.map(([id]) => id).filter((id) => id.startsWith("theirs-old-"));
+      expect(oldReads, `${count}`).toHaveLength(count >= LIST_LIMIT ? 0 : 30);
+    }
+  });
+
   it("get of a task they may not read is the same not_found as an id no task has, without reading its reply", async () => {
     const a = world(false);
     const b = world(true);
