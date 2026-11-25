@@ -1,4 +1,4 @@
-import { access, readFile, realpath } from "node:fs/promises";
+import { access, readdir, readFile, realpath } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import { readConfig, resolveConfigPath, type KyoubeConfig } from "../config.js";
@@ -655,6 +655,41 @@ export function pluginsCheck(installed: InstalledPlugin[], bundles: LocalPluginB
   return { name: "plugins", ok: true, detail: list };
 }
 
+/** Every readable process's command line as `/proc` lists it; `root` is a seam for tests. Unreadable or vanished entries are left out. */
+export async function procCmdlines(root = "/proc"): Promise<string[][]> {
+  const lines: string[][] = [];
+  for (const entry of await readdir(root)) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const raw = await readFile(path.join(root, entry, "cmdline"), "utf8");
+      lines.push(raw.split("\0").filter((part) => part.length > 0));
+    } catch {
+      // the process ended, or its command line is not ours to read
+    }
+  }
+  return lines;
+}
+
+/**
+ * The `server entry` line: the running server started from `server/dist/index.js`. The build-time
+ * patches (licence enforcement, visibility, agent questions, ...) change files under `server/dist`,
+ * so a server started from any other entry runs without them whatever the marker lines say.
+ */
+export async function serverEntryCheck(readCmdlines: () => Promise<string[][]> = procCmdlines): Promise<Check> {
+  const name = "server entry";
+  let entries: string[];
+  try {
+    entries = (await readCmdlines()).flatMap((argv) => argv.filter((arg) => /(^|\/)server\/[^/]+\/index\.m?js$/.test(arg)));
+  } catch (error) {
+    return { name, ok: true, warn: true, detail: `cannot read the process list (${error instanceof Error ? error.message : String(error)}); not checked` };
+  }
+  if (entries.length === 0) return { name, ok: true, warn: true, detail: "no running server process found; not checked" };
+  if (entries.some((entry) => /(^|\/)server\/dist\/index\.js$/.test(entry))) {
+    return { name, ok: true, detail: "server/dist/index.js — the build-time patches are in the running server" };
+  }
+  return { name, ok: false, detail: `the server runs ${entries[0]}, not server/dist/index.js: the build-time patches are applied to server/dist and are not in effect` };
+}
+
 export function formatCheck(check: Check): string {
   return `${check.ok ? (check.warn ? "WARN" : "ok  ") : "FAIL"} ${check.name.padEnd(20)} ${check.detail}`;
 }
@@ -760,6 +795,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
   checks.push(await agentQuestionsDoctorCheck(env));
   checks.push(...await visibilityDoctorChecks(env, config, deploymentMode, apiKey));
   checks.push(...await licenceDoctorChecks(env, config.home));
+  checks.push(await serverEntryCheck());
 
   const claudeFile = path.posix.join(config.home, ".claude", ".credentials.json");
   checks.push({ name: "claude credentials", ok: true, detail: claudeCredentialDetail(await readOptional(claudeFile), claudeFile) });
