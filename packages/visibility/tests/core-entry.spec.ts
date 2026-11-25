@@ -218,99 +218,154 @@ describe("liveEventFilter", () => {
 });
 
 describe("filterSearchResults", () => {
-  /** For an answer the core says is its last page: the filter must not ask for another. */
-  const noFurtherPage = async (): Promise<never> => { throw new Error("no further page expected"); };
-  /** `total` matching tasks t0, t1, … as the core pages them, and the offsets the filter asked for. */
-  function rawPages(total: number, limit: number) {
-    const all = Array.from({ length: total }, (_, i) => ({ id: `t${i}`, type: "issue" }));
-    const page = (offset: number) => ({ query: "q", limit, offset, results: all.slice(offset, offset + limit), countsByType: { issue: total }, hasMore: offset + limit < total });
+  /** The page the patch asks the core for (its largest), and how many the filter reads at most. */
+  const PAGE = 50;
+  const MAX_PAGES = 5;
+  type Row = { id: string; type: string; title?: string; issue?: Record<string, unknown>; artifact?: { issueId?: string | null } | null };
+  const row = (id: string, issue: Record<string, unknown> = {}): Row => ({ id, type: "issue", title: id, issue: { id, status: "todo", priority: "medium", assigneeAgentId: null, assigneeUserId: null, projectId: null, ...issue } });
+  const hiddenRows = (tag: string, count: number): Row[] => Array.from({ length: count }, (_, i) => row(`h-${tag}-${i}`, { status: "done", priority: "high", assigneeUserId: "bob", projectId: "p-hidden" }));
+  /**
+   * The core's search over `rows`, in its order: its answer to the person's request (with its own
+   * figures over every match, hidden ones included) and its raw pages of PAGE from any offset,
+   * recording each offset the filter asks for.
+   */
+  function coreSearch(rows: Row[], request: { offset?: number; limit?: number } = { offset: 0, limit: 20 }) {
+    const figures = {
+      countsByType: { issue: rows.length, comment: 3, document: 1, artifact: 0, agent: 0, project: 0 },
+      filterOptionCounts: { status: { done: rows.length }, priority: {}, assigneeAgentId: {}, assigneeUserId: { bob: rows.length }, projectId: { "p-hidden": rows.length }, labelId: { l1: 2 }, updatedWithin: { "7d": rows.length } },
+      zeroResults: { unfilteredTotal: rows.length, loosenSuggestions: [] },
+    };
+    const answer = (offset: number, limit: number) => ({
+      query: "q", normalizedQuery: "q", scope: "all", sort: "relevance", limit, offset,
+      results: rows.slice(offset, offset + limit), ...figures, hasMore: rows.length > offset + limit,
+    });
     const fetched: number[] = [];
-    return { page, fetched, fetchPage: async (offset: number) => { fetched.push(offset); return page(offset); } };
+    const result: Record<string, unknown> = { ...answer(request.offset ?? 0, request.limit ?? 20) };
+    if (request.offset === undefined) delete result.offset;
+    if (request.limit === undefined) delete result.limit;
+    return { result: result as ReturnType<typeof answer>, fetched, fetchPage: async (offset: number) => { fetched.push(offset); return answer(offset, PAGE); } };
   }
-  const allowing = (ids: string[]) => async (_action: string, resource: Record<string, unknown>) => ({ allowed: ids.includes(String(resource.issueId)) });
-  it("finds visible matches beyond the first raw page, reading at most five raw pages, and says there is more when it stopped at that bound", async () => {
-    // 200 matches, 20 a page; the 10 the person may see are matches 40-49, on the third raw page.
-    const visibleIds = Array.from({ length: 10 }, (_, i) => `t${40 + i}`);
-    const { page, fetched, fetchPage } = rawPages(200, 20);
-    const answer = await filterSearchResults({ companyId: C, result: page(0), fetchPage, decide: allowing(visibleIds) });
-    expect(answer.results.map((r) => r.id)).toEqual(visibleIds);
+  const allowing = (ids: string[]) => async (_action: string, resource: Record<string, unknown>) => ({ allowed: ids.includes(String(resource.issueId ?? resource.projectId)) });
+  const run = (rows: Row[], visibleIds: string[], request?: { offset?: number; limit?: number }) => {
+    const search = coreSearch(rows, request);
+    return filterSearchResults({ companyId: C, result: search.result, fetchPage: search.fetchPage, decide: allowing(visibleIds) }).then((answer) => ({ answer, fetched: search.fetched }));
+  };
+  const ids = (answer: { results: Array<{ id: string }> }) => answer.results.map((r) => r.id);
+
+  it("answers alike for two searches with the same visible matches and different hidden ones", async () => {
+    const visible = Array.from({ length: 15 }, (_, i) => row(`v${i}`, { projectId: "p1", assigneeUserId: i % 2 === 0 ? "ann" : null }));
+    const visibleIds = visible.map((r) => r.id);
+    // A hidden match after every visible one (30 matches), against 100 hidden matches first and the
+    // visible ones behind gaps of 0 to 9 more (178 matches): both within the five-page bound.
+    const fewHidden = visible.flatMap((r, i) => [r, ...hiddenRows(`a${i}`, 1)]);
+    const manyHidden = [...hiddenRows("b", 100), ...visible.flatMap((r, i) => [...hiddenRows(`b${i}`, (i % 4) * 3), r])];
+    expect(manyHidden.length).toBeLessThanOrEqual(PAGE * MAX_PAGES);
+    for (const limit of [1, 2, 20]) {
+      for (let offset = 0; offset <= 12; offset += 1) {
+        const [few, many] = await Promise.all([run(fewHidden, visibleIds, { offset, limit }), run(manyHidden, visibleIds, { offset, limit })]);
+        expect(many.answer, `limit ${limit}, offset ${offset}`).toEqual(few.answer);
+        expect(ids(few.answer), `limit ${limit}, offset ${offset}`).toEqual(visibleIds.slice(offset, offset + limit));
+        expect(few.answer.hasMore, `limit ${limit}, offset ${offset}`).toBe(offset + limit < visibleIds.length);
+      }
+    }
+  });
+  it("counts the offset in matches the person may see", async () => {
+    // 10 visible matches scattered among 150 hidden ones, over four raw pages.
+    const at = [5, 20, 33, 50, 71, 90, 104, 120, 141, 159];
+    const rows = hiddenRows("x", 160).map((r, i) => (at.includes(i) ? row(`v${at.indexOf(i)}`) : r));
+    const visibleIds = at.map((_, n) => `v${n}`);
+    const middle = await run(rows, visibleIds, { offset: 3, limit: 2 });
+    expect(ids(middle.answer)).toEqual(["v3", "v4"]);
+    expect(middle.answer).toMatchObject({ offset: 3, limit: 2, hasMore: true });
+    const last = await run(rows, visibleIds, { offset: 8, limit: 2 });
+    expect(ids(last.answer)).toEqual(["v8", "v9"]);
+    expect(last.answer.hasMore).toBe(false);
+  });
+  it("finds visible matches beyond the first raw page, reading the core's pages from its first match", async () => {
+    // 200 matches; the 10 the person may see are matches 150-159, on the fourth raw page.
+    const rows = hiddenRows("x", 200).map((r, i) => (i >= 150 && i < 160 ? row(`v${i - 150}`) : r));
+    const visibleIds = Array.from({ length: 10 }, (_, i) => `v${i}`);
+    const { answer, fetched } = await run(rows, visibleIds, { offset: 0, limit: 20 });
+    expect(ids(answer)).toEqual(visibleIds);
     expect(answer.countsByType).toMatchObject({ issue: 10 });
-    expect(fetched).toEqual([20, 40, 60, 80]); // the first page is the core's own answer
-    expect(answer).toMatchObject({ offset: 0, limit: 20, hasMore: true });
-  });
-  it("stops when the raw matches run out, with no next page", async () => {
-    // 200 matches, 50 a page; the 10 visible ones are matches 150-159, on the last raw page.
-    const visibleIds = Array.from({ length: 10 }, (_, i) => `t${150 + i}`);
-    const { page, fetched, fetchPage } = rawPages(200, 50);
-    const answer = await filterSearchResults({ companyId: C, result: page(0), fetchPage, decide: allowing(visibleIds) });
-    expect(answer.results.map((r) => r.id)).toEqual(visibleIds);
-    expect(fetched).toEqual([50, 100, 150]);
     expect(answer.hasMore).toBe(false);
+    expect(fetched).toEqual([0, 50, 100, 150]);
   });
-  it("stops once it has a full page, keeping the page size, and leaves hasMore to the page bound", async () => {
-    // 30 visible matches from the first; raw pages of 20: the first raw page fills the answer, the second would overfill it.
-    const visibleIds = Array.from({ length: 30 }, (_, i) => `t${i}`);
-    const first = rawPages(200, 20);
-    const full = await filterSearchResults({ companyId: C, result: first.page(0), fetchPage: first.fetchPage, decide: allowing(visibleIds) });
-    expect(full.results.map((r) => r.id)).toEqual(visibleIds.slice(0, 20));
-    expect(first.fetched).toEqual([]);
-    expect(full.hasMore).toBe(false);
-    // 15 visible on the first raw page and 10 on the second: the answer takes the first 5 of those 10.
-    const spread = [...Array.from({ length: 15 }, (_, i) => `t${i}`), ...Array.from({ length: 10 }, (_, i) => `t${20 + i}`)];
-    const second = rawPages(200, 20);
-    const overfull = await filterSearchResults({ companyId: C, result: second.page(0), fetchPage: second.fetchPage, decide: allowing(spread) });
-    expect(overfull.results.map((r) => r.id)).toEqual(spread.slice(0, 20));
-    expect(second.fetched).toEqual([20]);
-    expect(overfull.hasMore).toBe(false);
+  it("reads at most five raw pages: what ranks below them is not found, and there is no more to say", async () => {
+    const rows = hiddenRows("x", 400).map((r, i) => (i >= 260 && i < 270 ? row(`v${i - 260}`) : r));
+    const visibleIds = Array.from({ length: 10 }, (_, i) => `v${i}`);
+    const { answer, fetched } = await run(rows, visibleIds, { offset: 0, limit: 20 });
+    expect(answer.results).toEqual([]);
+    expect(answer.hasMore).toBe(false);
+    expect(fetched).toEqual([0, 50, 100, 150, 200]);
+    // Every page holds what the person may see: still five pages at most, and the 250th is the last.
+    const open = hiddenRows("y", 1000);
+    const everything = open.map((r) => r.id);
+    for (const [offset, limit] of [[0, 1], [0, 50], [199, 50], [200, 50], [12, 20]] as const) {
+      const search = await run(open, everything, { offset, limit });
+      expect(search.fetched.length, `offset ${offset}, limit ${limit}`).toBeLessThanOrEqual(MAX_PAGES);
+      expect(ids(search.answer), `offset ${offset}, limit ${limit}`).toEqual(everything.slice(offset, Math.min(offset + limit, PAGE * MAX_PAGES)));
+      expect(search.answer.hasMore, `offset ${offset}, limit ${limit}`).toBe(offset + limit < PAGE * MAX_PAGES);
+    }
+    // Nothing visible at all: five pages, then nothing.
+    const none = await run(open, [], { offset: 0, limit: 1 });
+    expect(none.fetched).toEqual([0, 50, 100, 150, 200]);
+    expect(none.answer).toMatchObject({ results: [], hasMore: false });
+  });
+  it("stops reading once it has one more visible match than the page needs", async () => {
+    const rows = Array.from({ length: 300 }, (_, i) => row(`v${i}`));
+    const { answer, fetched } = await run(rows, rows.map((r) => r.id), { offset: 30, limit: 20 });
+    expect(ids(answer)).toEqual(rows.slice(30, 50).map((r) => r.id));
+    expect(answer.hasMore).toBe(true);
+    expect(fetched).toEqual([0, 50]);
   });
   it("lists a match only once when it moves between raw pages", async () => {
-    const page = (offset: number, ids: string[], hasMore: boolean) => ({ query: "q", limit: 2, offset, results: ids.map((id) => ({ id, type: "issue" })), hasMore });
-    const answer = await filterSearchResults({ companyId: C, result: page(0, ["t1", "t2"], true), fetchPage: async (offset) => page(offset, ["t2", "t3"], false), decide: allowing(["t2", "t3"]) });
-    expect(answer.results.map((r) => r.id)).toEqual(["t2", "t3"]);
+    const page = (offset: number, list: string[], hasMore: boolean) => ({ query: "q", limit: PAGE, offset, results: list.map((id) => ({ id, type: "issue" })), hasMore });
+    const result = { query: "q", limit: 2, offset: 0, results: [], hasMore: true };
+    const fetchPage = async (offset: number) => (offset === 0 ? page(0, ["t1", "t2"], true) : page(offset, ["t2", "t3"], false));
+    const answer = await filterSearchResults({ companyId: C, result, fetchPage, decide: allowing(["t2", "t3"]) });
+    expect(ids(answer)).toEqual(["t2", "t3"]);
+    expect(answer.hasMore).toBe(false);
   });
   it("keeps visible tasks and projects, artifacts of visible tasks, every agent, and recounts", async () => {
     const allowed = new Set(["issue:read:r", "project:read:p1"]);
     const calls: string[] = [];
     const decide = async (action: string, resource: Record<string, unknown>) => { const id = String(resource.issueId ?? resource.projectId); calls.push(`${action}:${id}`); return { allowed: allowed.has(`${action}:${id}`) }; };
-    const result = { query: "q", results: [
+    const results = [
       { id: "r", type: "issue" }, { id: "h", type: "issue" }, { id: "p1", type: "project" }, { id: "p2", type: "project" },
       { id: "art1", type: "artifact", artifact: { issueId: "r" } }, { id: "art2", type: "artifact", artifact: { issueId: "h" } }, { id: "art3", type: "artifact", artifact: null },
       { id: "a1", type: "agent" }, { id: "x", type: "unknown" },
-    ], countsByType: { issue: 2, project: 2, artifact: 3, agent: 1 } };
-    const filtered = await filterSearchResults({ companyId: C, result, fetchPage: noFurtherPage, decide });
-    expect(filtered.results.map((r) => r.id)).toEqual(["r", "p1", "art1", "a1"]);
+    ];
+    const result = { query: "q", limit: 20, offset: 0, results, countsByType: { issue: 2, project: 2, artifact: 3, agent: 1 }, hasMore: false };
+    const filtered = await filterSearchResults({ companyId: C, result, fetchPage: async () => result, decide });
+    expect(ids(filtered)).toEqual(["r", "p1", "art1", "a1"]);
     expect(filtered.countsByType).toEqual({ issue: 1, comment: 0, document: 0, project: 1, artifact: 1, agent: 1 });
     expect(filtered.query).toBe("q");
     expect(calls.filter((c) => c === "issue:read:r")).toHaveLength(1); // memoised across the task and its artifact
   });
-  it("answers from an allow-list: the request fields, and counts, facets and paging from the kept items only", async () => {
-    const decide = async (_action: string, resource: Record<string, unknown>) => ({ allowed: resource.issueId === "r" });
-    const task = (id: string, issue: Record<string, unknown>) => ({ id, type: "issue", title: id, issue: { id, ...issue } });
-    // The core's answer counts every match: here the hidden tasks h and h2 in the hidden project p2.
-    const counts = {
-      countsByType: { issue: 2, comment: 4, document: 1, artifact: 0, agent: 0, project: 0 },
-      filterOptionCounts: { status: { todo: 1, done: 7 }, priority: { high: 1, low: 7 }, assigneeAgentId: { a9: 7 }, assigneeUserId: { ann: 1 }, projectId: { p1: 1, p2: 7 }, labelId: { l1: 7 }, updatedWithin: { "7d": 8 } },
-      zeroResults: { unfilteredTotal: 9, loosenSuggestions: [{ filter: "status", values: ["done"], resultCount: 7, additionalCount: 7 }] },
-      internal: "never copied",
-    };
-    const result = {
-      query: "secret", normalizedQuery: "secret", scope: "all", sort: "relevance", limit: 20, offset: 0,
-      results: [task("r", { status: "todo", priority: "high", assigneeAgentId: null, assigneeUserId: "ann", projectId: "p1" }), task("h", { status: "done", priority: "low", assigneeAgentId: "a9", assigneeUserId: null, projectId: "p2" })],
-      ...counts,
-      hasMore: true,
-    };
-    // The core's next page, its last: one more hidden task, and the same figures over every match.
-    const fetchPage = async (offset: number) => ({ ...result, offset, results: [task("h2", { status: "done", projectId: "p2" })], ...counts, hasMore: false });
-    expect(await filterSearchResults({ companyId: C, result, fetchPage, decide })).toEqual({
-      query: "secret", normalizedQuery: "secret", scope: "all", sort: "relevance", limit: 20, offset: 0,
-      results: [result.results[0]],
+  it("answers from an allow-list: the request fields, and counts and facets from the answer's own results", async () => {
+    const visible = row("r", { status: "todo", priority: "high", assigneeUserId: "ann", projectId: "p1" });
+    const rows = [visible, ...hiddenRows("x", 2)];
+    const search = coreSearch(rows, { offset: 0, limit: 20 });
+    const result = { ...search.result, internal: "never copied" };
+    expect(await filterSearchResults({ companyId: C, result, fetchPage: search.fetchPage, decide: allowing(["r"]) })).toEqual({
+      query: "q", normalizedQuery: "q", scope: "all", sort: "relevance", limit: 20, offset: 0,
+      results: [visible],
       countsByType: { issue: 1, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 },
       filterOptionCounts: { status: { todo: 1 }, priority: { high: 1 }, assigneeAgentId: {}, assigneeUserId: { ann: 1 }, projectId: { p1: 1 }, labelId: {}, updatedWithin: {} },
       zeroResults: null,
       hasMore: false,
     });
   });
-  it("never throws: a failing decision or a failing next page returns no results at all, and no counts", async () => {
+  it("finds nothing, and reads nothing, for a request without a whole-number offset and limit", async () => {
+    for (const request of [{ limit: 20 }, { offset: 0 }, { offset: -1, limit: 20 }, { offset: 0, limit: 0 }, { offset: 1.5, limit: 20 }]) {
+      const { answer, fetched } = await run([row("v0")], ["v0"], request);
+      expect(answer.results, JSON.stringify(request)).toEqual([]);
+      expect(answer.hasMore).toBe(false);
+      expect(fetched).toEqual([]);
+    }
+  });
+  it("never throws: a failing decision or a failing page returns no results at all, and no counts", async () => {
     const result = { query: "q", limit: 20, offset: 0, results: [{ id: "a1", type: "agent" }, { id: "r", type: "issue" }], countsByType: { agent: 1, issue: 1 }, filterOptionCounts: { projectId: { p2: 3 } }, hasMore: true };
     const nothing = {
       query: "q", limit: 20, offset: 0, results: [],
@@ -319,7 +374,7 @@ describe("filterSearchResults", () => {
       zeroResults: null, hasMore: false,
     };
     const failing = async (): Promise<never> => { throw new Error("db down"); };
-    expect(await filterSearchResults({ companyId: C, result, fetchPage: noFurtherPage, decide: failing })).toEqual(nothing);
+    expect(await filterSearchResults({ companyId: C, result, fetchPage: async () => result, decide: failing })).toEqual(nothing);
     expect(await filterSearchResults({ companyId: C, result, fetchPage: failing, decide: async () => ({ allowed: true }) })).toEqual(nothing);
     expect(console.error).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.any(Error));
   });

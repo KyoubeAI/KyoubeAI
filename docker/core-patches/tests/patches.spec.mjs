@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MESSAGES as ASK_MESSAGES } from "../ask-level.mjs";
 import { applyPatches, applyToText, countMatches, coreVersionHint, expandGlob } from "../lib.mjs";
-import { CORE_VERSION, PATCHES, ROUTE_GATE_PATHS, SKIP_HARNESS_LABEL } from "../patches.mjs";
+import { CORE_VERSION, PATCHES, ROUTE_GATE_PATHS, SKIP_HARNESS_LABEL, VISIBILITY_SEARCH_PAGE } from "../patches.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APPLY = path.join(HERE, "..", "apply.mjs");
@@ -1508,7 +1508,7 @@ function fakeResponse() {
  * access.decide answers company_scope:read with `scope` and issue:read for the
  * task "visible" only, the search service finds "visible" and "hidden" on its
  * first page and nothing on the next, and the module path points at a stand-in
- * filterSearchResults that reads the next page through fetchPage and asks
+ * filterSearchResults that reads two raw pages through fetchPage and asks
  * access.decide about each task (or at no file, with `moduleMissing`). Returns
  * the response, every decision and every search asked for, and the actor the
  * route was called with.
@@ -1523,9 +1523,10 @@ async function runPatchedSearch({ scope, route = "/companies/:companyId/search",
   if (!moduleMissing) {
     await writeFile(moduleFile,
       "export async function filterSearchResults({ companyId, result, fetchPage, decide }) {\n" +
-      "  const next = await fetchPage(result.offset + result.limit);\n" +
+      "  const first = await fetchPage(0);\n" +
+      "  const next = await fetchPage(first.results.length);\n" +
       "  const results = [];\n" +
-      '  for (const item of [...result.results, ...next.results]) if ((await decide("issue:read", { type: "issue", companyId, issueId: item.id })).allowed) results.push(item);\n' +
+      '  for (const item of [...first.results, ...next.results]) if ((await decide("issue:read", { type: "issue", companyId, issueId: item.id })).allowed) results.push(item);\n' +
       "  return { ...result, results, countsByType: { issue: results.length } };\n" +
       "}\n");
   }
@@ -1555,7 +1556,7 @@ async function runPatchedSearch({ scope, route = "/companies/:companyId/search",
     const service = {
       search: async (companyId, query, conditions) => {
         searches.push([companyId, query, conditions]);
-        return query.offset ? { ...found, offset: query.offset, results: [], hasMore: false } : found;
+        return query.offset ? { ...found, offset: query.offset, limit: query.limit, results: [], hasMore: false } : found;
       },
       extract: async () => found,
     };
@@ -1736,7 +1737,7 @@ describe("visibility patches", () => {
     const filtered = applyToText(SEARCH_RESULT_2026_1023_0, byId("visibility-search-filter")).text;
     expect(filtered).toContain(
       "filterSearchResults({ companyId, result, " +
-        "fetchPage: async (offset) => getSearchService().search(companyId, { ...query, offset }, { issueReadCondition: await issueReadSqlCondition(db, req.actor), projectReadCondition: await projectReadSqlCondition(db, req.actor) }), " +
+        "fetchPage: async (offset) => getSearchService().search(companyId, { ...query, offset, limit: 50 }, { issueReadCondition: await issueReadSqlCondition(db, req.actor), projectReadCondition: await projectReadSqlCondition(db, req.actor) }), " +
         "decide: (action, resource) => access.decide({ actor: req.actor, action, resource }) })",
     );
     expect(filtered).toContain("results: [], countsByType: { issue: 0, comment: 0, document: 0, artifact: 0, agent: 0, project: 0 }, filterOptionCounts: {");
@@ -1759,9 +1760,11 @@ describe("visibility patches", () => {
     // What the module answers goes out as it is (here the stand-in's recount).
     expect(hidden.res.body).toMatchObject({ results: [{ id: "visible", type: "issue" }], countsByType: { issue: 1 } });
     expect(hidden.decisions.slice(1).map(({ actor, action, resource }) => [actor, action, resource.issueId])).toEqual([[hidden.actor, "issue:read", "visible"], [hidden.actor, "issue:read", "hidden"]]);
-    // The next raw page is the core's own search at the next offset, with the person's read conditions.
+    // The raw pages are the core's own search, from its first match, at its largest page (50, its
+    // validator's maximum limit), with the person's read conditions.
     const conditions = { issueReadCondition: { issueReadFor: "u1" }, projectReadCondition: { projectReadFor: "u1" } };
-    expect(hidden.searches).toEqual([["c1", { q: "x" }, conditions], ["c1", { q: "x", offset: 20 }, conditions]]);
+    expect(hidden.searches).toEqual([["c1", { q: "x" }, conditions], ["c1", { q: "x", offset: 0, limit: 50 }, conditions], ["c1", { q: "x", offset: 2, limit: 50 }, conditions]]);
+    expect(VISIBILITY_SEARCH_PAGE).toBe(50);
   });
   it("the patched search route finds nothing when the module cannot be loaded, and extract stays refused", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

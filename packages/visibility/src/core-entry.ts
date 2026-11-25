@@ -43,7 +43,8 @@ const SEARCH_REQUEST_KEYS = ["query", "normalizedQuery", "scope", "sort", "limit
  * A search answer built only from `results`, which are already the person's: the request fields
  * copied, every count recomputed from the kept items (the facets from the kept tasks' own fields;
  * labels and recency are not on an item, so they stay empty) and no zero-results hint, since the
- * core's figures count every match, hidden ones included. `hasMore` is the caller's.
+ * core's figures count every match, hidden ones included. `hasMore` is the caller's, worked out
+ * from matches the person may see.
  */
 export function searchAnswer(result: SearchResult, results: SearchResult["results"], hasMore = false): SearchResult {
   const answer: Record<string, unknown> = {};
@@ -61,7 +62,10 @@ export function searchAnswer(result: SearchResult, results: SearchResult["result
   return { ...answer, results, countsByType, filterOptionCounts, zeroResults: null, hasMore };
 }
 
-/** How many of the core's pages one restricted search reads, the core's own answer included. */
+/**
+ * How many of the core's pages one restricted search reads. The patch asks for the core's largest
+ * page (50 in 2026.1023.0), so a restricted search looks through the first 250 matches.
+ */
 const MAX_SEARCH_PAGES = 5;
 
 function pageNumber(value: unknown, min: number): number | null {
@@ -285,11 +289,16 @@ export function liveEventFilter(input: { companyId: string; userId: string; look
 }
 
 /**
- * Search for a restricted person: each result through the core's own decision, then recounted.
- * `result` is the core's answer at the requested offset; while fewer than its `limit` results are
- * kept and the core has more, the next raw page is read with `fetchPage(offset)`, up to
- * MAX_SEARCH_PAGES pages in all. `hasMore` is true only when that bound stopped the reading with
- * matches left unread. A failure anywhere finds nothing.
+ * Search for a restricted person, answered from the matches they may see and nothing else, so two
+ * searches whose visible matches are the same answer alike however many hidden ones lie between
+ * them. Of `result`, the core's answer to the request, only the request it echoes is used (query,
+ * normalizedQuery, scope, sort, limit, offset). `offset` and `limit` count matches the person may
+ * see: the core's matches are read from its first, in its order, a page at a time through
+ * `fetchPage(rawOffset)`, each through the core's own decision, until `offset + limit + 1` visible
+ * ones are found, the core has no more, or MAX_SEARCH_PAGES pages are read. `hasMore` is true
+ * exactly when more than `offset + limit` were found; the page bound adds nothing to it. Counts
+ * and facets are recounted from the answer's own results. A failure anywhere, or a request without
+ * a whole-number offset and a positive limit, finds nothing.
  */
 export async function filterSearchResults(input: { companyId: string; result: SearchResult; fetchPage: (offset: number) => Promise<SearchResult>; decide: (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }> }): Promise<SearchResult> {
   const { companyId, result, fetchPage, decide } = input;
@@ -327,24 +336,25 @@ export async function filterSearchResults(input: { companyId: string; result: Se
     };
     const limit = pageNumber(result.limit, 1);
     const offset = pageNumber(result.offset, 0);
-    const kept: SearchResult["results"] = [];
+    if (limit === null || offset === null) return searchAnswer(result, []);
+    const wanted = offset + limit + 1;
+    const visible: SearchResult["results"] = [];
     const listed = new Set<string>();
-    let page = result;
-    let read = 1;
-    for (;;) {
-      for (const item of await visibleOf(page.results)) {
+    let rawOffset = 0;
+    for (let read = 0; read < MAX_SEARCH_PAGES && visible.length < wanted; read += 1) {
+      const page = await fetchPage(rawOffset);
+      const rows = Array.isArray(page?.results) ? page.results : [];
+      for (const item of await visibleOf(rows)) {
         // The core's pages are separate queries, so a match can move from one to the next.
         const key = `${item.type}:${String(item.id)}`;
         if (listed.has(key)) continue;
         listed.add(key);
-        kept.push(item);
+        visible.push(item);
       }
-      if (limit === null || offset === null || kept.length >= limit || page.hasMore !== true || read >= MAX_SEARCH_PAGES) break;
-      page = await fetchPage(offset + read * limit);
-      read += 1;
+      if (page?.hasMore !== true || rows.length === 0) break;
+      rawOffset += rows.length;
     }
-    const stoppedAtBound = limit !== null && kept.length < limit && page.hasMore === true && read >= MAX_SEARCH_PAGES;
-    return searchAnswer(result, limit === null ? kept : kept.slice(0, limit), stoppedAtBound);
+    return searchAnswer(result, visible.slice(offset, offset + limit), visible.length > offset + limit);
   } catch (error) {
     reportFailure(error);
     try {

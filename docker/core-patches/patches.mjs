@@ -79,6 +79,14 @@ export const ROUTE_GATE_PATHS = [
 ];
 
 /**
+ * The page `visibility-search-filter` asks the core's search for: the largest its search validator
+ * allows (COMPANY_SEARCH_MAX_LIMIT, packages/shared/dist/validators/search.js:8 in 2026.1023.0). The
+ * filter reads at most five, so a restricted search looks through the first 250 matches
+ * (SECURITY.md and docs/groups.md say so). Exported for the tests.
+ */
+export const VISIBILITY_SEARCH_PAGE = 50;
+
+/**
  * The core's public MCP tools (2026.1023.0), without the `paperclip_` prefix: every `name:
  * "paperclip_…"` in server/dist/services/public-mcp/{capabilities,expanded-capabilities,
  * file-transfers}.js except the Dot runner's `dot_*`, which stay as they are. `mcp-tool-names`
@@ -625,16 +633,18 @@ export const PATCHES = [
     // the company search route (search/extract calls `.extract(...)`). The core's own read
     // conditions already leave out private tasks and projects; ours goes further for need-to-know. A denied company scope reaches it only for
     // a visibility denial (visibility-search-scope), and only then is the result filtered. The
-    // filter reads further raw pages (when the first holds too few the person may see) through
-    // `fetchPage`, the same search at another offset; `getSearchService`, `query`, `db`, `req` and
-    // the two read-condition helpers are in scope there. Once patched, `res.json(` is followed by
-    // the marker, so a second apply matches nothing.
+    // filter answers from the matches the person may see alone: it reads the core's matches from
+    // the first through `fetchPage`, the same search at another offset and at the core's largest
+    // page (VISIBILITY_SEARCH_PAGE), and of `result` keeps only the request it echoes;
+    // `getSearchService`, `query`, `db`, `req` and the two read-condition helpers are in scope
+    // there. The service itself does not validate, so the patch's limit stands. Once patched,
+    // `res.json(` is followed by the marker, so a second apply matches nothing.
     pattern: /(\n( *)const result = await getSearchService\(\)\.search\(companyId, query, \{\n *issueReadCondition: await issueReadSqlCondition\(db, req\.actor\),\n *projectReadCondition: await projectReadSqlCondition\(db, req\.actor\),\n *\}\);\n *)res\.json\(result\);/g,
     replacement:
       "$1/* kyoube-visibility (docs/groups.md) */ res.json(" +
       'companyScopeDecision.reason === "deny_kyoube_visibility" ? await import("/opt/kyoube/visibility/decide.mjs").then(' +
       "(m) => m.filterSearchResults({ companyId, result, " +
-      "fetchPage: async (offset) => getSearchService().search(companyId, { ...query, offset }, { issueReadCondition: await issueReadSqlCondition(db, req.actor), projectReadCondition: await projectReadSqlCondition(db, req.actor) }), " +
+      `fetchPage: async (offset) => getSearchService().search(companyId, { ...query, offset, limit: ${VISIBILITY_SEARCH_PAGE} }, { issueReadCondition: await issueReadSqlCondition(db, req.actor), projectReadCondition: await projectReadSqlCondition(db, req.actor) }), ` +
       "decide: (action, resource) => access.decide({ actor: req.actor, action, resource }) }), " +
       // Without the module nothing is found, and nothing of the core's answer is passed on but the
       // request it echoes: its counts, facets, zero-results hint and paging cover hidden matches.
