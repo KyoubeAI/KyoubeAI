@@ -1017,6 +1017,23 @@ What is not covered:
   a core-private task or project the person may not read; it knows nothing of need-to-know. The
   routes that list or show execution workspaces refuse a restricted person, but such an id can still
   reach them: a live event about a workspace carries it.
+- **Known gap: a task can be bound to another task's execution workspace.** A task can be bound to
+  an execution workspace that was created for another task: by a person allowed to select that
+  workspace (creating the task with it, or `PUT /issues/:id/workspace`, which ask whether that person
+  may read the task the workspace was created for and every task bound to it,
+  `assertExecutionWorkspaceRecordAccess` in `services/task-workspace-access.js`), by an agent, or,
+  when the instance's isolated-workspaces experiment is on, by anyone who may edit the task and knows
+  the workspace's id (`PATCH /issues/:id` with `executionWorkspaceId`, which checks only that the
+  workspace is in the task's company: `assertValidExecutionWorkspace` in `services/issues.js` and
+  `prepareTaskWorkspaceUpdate` in `services/execution-workspaces.js`). Everyone who can read the
+  bound task then sees that workspace's details on it (`currentExecutionWorkspace` in
+  `GET /issues/:id` and `GET /issues/:id/heartbeat-context`, `routes/issues.js`) and on the lease of
+  its run. In KyoubeAI's default managed project folder those details name the other task by its id
+  only (`sourceIssueId`, with no branch and the project's folder); in the git-worktree modes they
+  also carry the branch and folder named from that task's identifier and title, and the repository
+  URL. Need-to-know does not judge it. The core's own view of a task's workspace
+  (`GET /issues/:id/workspace`) already refuses a person who may not read the task the workspace was
+  created for and every task bound to it.
 - **Known gap in the core: every company's environment leases reach a member of any company.** In
   core 2026.1117.0 an environment belongs to the instance, and any member of any company on it can
   read every company's leases: an environment's list (`GET /environments/:environmentId/leases`)
