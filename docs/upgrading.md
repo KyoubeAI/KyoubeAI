@@ -169,8 +169,9 @@ to a `json` field is stored.
   - Migration `0423` gives existing active agents `agents:read`, so they can read other agents'
     configuration, skills and instructions. Remove it from any agent that should not.
   - Every person, viewers included, now holds `commentary:view` and can open Audit → Commentary.
-  - A CEO agent whose **Can create new agents** was turned off before 1.19 can create agents again:
-    on a CEO the core honours that switch only once it is saved on this core. Turn it off again.
+  - On 1.18 the core let a CEO agent create agents whatever its **Can create new agents** switch
+    said. 1.19 honours the switch for a CEO, but only once it is turned off on 1.19: a CEO whose
+    switch was off before shows it as on. If a CEO should not hire, turn the switch off again.
 - **The core image's own CLIs moved** to Claude Code 2.1.325, Codex 0.169.0, OpenCode 1.19.5, Gemini
   CLI 0.68.0 and Kimi Code 2.6.2. They are fallbacks: a harness installed from the Terminal still comes
   first.

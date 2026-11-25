@@ -38,8 +38,9 @@ from before the update.
 - **Permissions to review (from the core).** Migration 0423 gives existing active agents
   `agents:read`, so they can read other agents' configuration, skills and instructions; remove it
   from any agent that should not. Every person, viewers included, holds `commentary:view` (Audit →
-  Commentary). A CEO agent whose **Can create new agents** was turned off can create agents again until
-  the switch is turned off once more on this core.
+  Commentary). On 1.18 the core let a CEO agent create agents whatever its **Can create new agents**
+  switch said; 1.19 honours the switch for a CEO once it is turned off on 1.19, and a CEO whose switch
+  was off before shows it as on. Turn it off again for a CEO that should not hire.
 - **The core's built-in Google Workspace connector is off (from the core).** Google apps are offered
   through Composio and Arcade instead, and a connection made with the built-in connector does not run
   until it is turned on under Settings → Experimental.
