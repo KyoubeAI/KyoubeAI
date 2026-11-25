@@ -3,12 +3,13 @@ import net from "node:net";
 import path from "node:path";
 import { readConfig, resolveConfigPath, type KyoubeConfig } from "../config.js";
 import { readBoardKey, resolveBoardApiKey, resolveBoardKeyPath } from "../key-store.js";
-import { CoreApiError, createCoreClient, withTimeout, type CompanySkill, type CompanySummary, type CoreClient, type ProjectFolder } from "../core-api.js";
+import { CoreApiError, createCoreClient, withTimeout, type CompanySkill, type CompanySummary, type CoreClient, type InstalledPlugin, type ProjectFolder } from "../core-api.js";
 import { createBoardKeyApi, currentKey, RENEW_WITHIN_MS, type BoardKeyApi } from "../board-key-renewal.js";
 import { describeHarness, harnessesForAdapterTypes, missingHarnesses, probeHarnesses, systemProbe, type HarnessSpec, type HarnessStatus } from "../harnesses.js";
 import { describeMissing, KYOUBE_SKILLS, missingKyoubeSkills } from "../skills.js";
 import { readState, resolveStatePath, type AgentRulesState } from "../agent-rules/state.js";
 import { failureLines } from "../agent-rules/report.js";
+import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle } from "../plugins.js";
 import { readQuestionSummaries, type QuestionSummary } from "../agent-rules/questions-db.js";
 import { agentRulesEnabled } from "./agent-rules.js";
 import { AUTH_MODULE_PATH, ENFORCE_MODULE_PATH, HOOK_MARKER, licensePaths, licenseStatus, readTrimmed, readUserSnapshot, TRUSTED_KEYS, type LicenseStatus } from "@kyoube/license";
@@ -631,6 +632,29 @@ export async function assistantConnectionsCheck(input: {
   }
 }
 
+/**
+ * The `plugins` line: every `kyoube.*` row ready, and every bundle the image ships installed at the
+ * version it ships. The rows alone cannot say that a bundle was never installed or is a version
+ * behind, so the bundles on disk are held against them with the planner `ensure-plugins` uses.
+ * With no bundles on disk (a development shell) only the rows are judged.
+ */
+export function pluginsCheck(installed: InstalledPlugin[], bundles: LocalPluginBundle[]): Check {
+  const ours = installed.filter((plugin) => plugin.pluginKey.startsWith("kyoube."));
+  const list = ours.map((plugin) => `${plugin.pluginKey}@${plugin.version}=${plugin.status}`).join(", ") || "none installed";
+  const plans = planPluginInstalls(bundles, installed);
+  const missing = plans.filter((plan) => plan.action === "install").map((plan) => plan.bundle.pluginKey);
+  const behind = plans
+    .filter((plan) => plan.installed && plan.installed.status !== "uninstalled" && plan.installed.version !== plan.bundle.version)
+    .map((plan) => `${plan.bundle.pluginKey} ${plan.installed!.version}, bundle ${plan.bundle.version}`);
+  const notReady = ours.some((plugin) => plugin.status !== "ready");
+  const problems: string[] = [];
+  if (missing.length > 0) problems.push(`not installed: ${missing.join(", ")}`);
+  if (behind.length > 0) problems.push(`behind the image: ${behind.join("; ")}`);
+  if (problems.length === 0 && (ours.length === 0 || notReady)) return { name: "plugins", ok: false, detail: list };
+  if (problems.length > 0) return { name: "plugins", ok: false, detail: `${list} — ${problems.join("; ")} (kyoube ensure-plugins)` };
+  return { name: "plugins", ok: true, detail: list };
+}
+
 export function formatCheck(check: Check): string {
   return `${check.ok ? (check.warn ? "WARN" : "ok  ") : "FAIL"} ${check.name.padEnd(20)} ${check.detail}`;
 }
@@ -684,9 +708,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
     try {
       const authed = createCoreClient({ apiBase: config.paperclipApiUrl, apiKey });
       const plugins = await authed.listPlugins();
-      const ours = plugins.filter((plugin) => plugin.pluginKey.startsWith("kyoube."));
-      const bad = ours.filter((plugin) => plugin.status !== "ready");
-      checks.push({ name: "plugins", ok: ours.length > 0 && bad.length === 0, detail: ours.map((plugin) => `${plugin.pluginKey}@${plugin.version}=${plugin.status}`).join(", ") || "none installed" });
+      checks.push(pluginsCheck(plugins, await scanPluginRoot(config.pluginRoot)));
     } catch (error) {
       checks.push({ name: "plugins", ok: false, detail: error instanceof Error ? error.message : String(error) });
     }
