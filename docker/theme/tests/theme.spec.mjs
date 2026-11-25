@@ -327,6 +327,16 @@ describe("theme.css", () => {
     expect(block(".dark")).toMatch(/--liveness-blue:\s*#0f766e;/);
   });
 
+  it("lets the core agent header wrap on a phone, with a smaller character, whatever layout is on", async () => {
+    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
+    const media = css.slice(css.indexOf("@media (max-width: 639px)"));
+    const header = ".agent-settings-content > header.agent-character-header";
+    expect(media).toMatch(new RegExp(`${header.replace(/[.>]/g, "\\$&")} \\{[^}]*flex-wrap: wrap;[^}]*--agent-header-character-size: 64px;`));
+    expect(media).toMatch(/header\.agent-character-header > div\.min-w-0\.flex-1 \{[^}]*flex: 1 1 10rem;/);
+    // Not behind the Studio gate: the phone page is not Studio's (the roster is not mounted there).
+    expect(media.slice(media.indexOf(header) - 40, media.indexOf(header))).not.toContain("data-kyoube-shell");
+  });
+
   it("never names the upstream project, which the rebrand sweep would flag", async () => {
     expect(await cssPromise).not.toMatch(/Paperclip/);
   });

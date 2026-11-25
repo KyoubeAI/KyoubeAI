@@ -327,3 +327,15 @@ main div:has(> div > div > [data-kyoube-studio="home"]) > div:not([class]):has(>
   :root[data-kyoube-shell="studio"] aside[aria-live="polite"][aria-atomic="false"] { bottom: calc(76px + env(safe-area-inset-bottom)); right: 12px; width: auto; }
   :root[data-kyoube-shell="studio"] aside[aria-live="polite"][aria-atomic="false"] > ol > :nth-child(n+3) { display: none; }
 }
+
+/* Phones: the core's agent page header is one non-wrapping row of a 102px
+   character, the name column and the action buttons, which squeezes the name
+   to a sliver (the heading cut to one character, the status text one word per
+   line, the "Live" badge over it). Let the actions drop to a second row and
+   shrink the character. Not gated on Studio: on a phone this page is the
+   core's (the roster is not mounted there), so the flag is absent. Hides and
+   moves nothing. */
+@media (max-width: 639px) {
+  .agent-settings-content > header.agent-character-header { flex-wrap: wrap; row-gap: 12px; --agent-header-character-size: 64px; }
+  .agent-settings-content > header.agent-character-header > div.min-w-0.flex-1 { flex: 1 1 10rem; }
+}
