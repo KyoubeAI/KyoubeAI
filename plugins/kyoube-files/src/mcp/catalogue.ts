@@ -29,6 +29,7 @@ export interface FilesMcpContext {
   folder: { id: string; name: string };
   /** The Files tab of this project, for a file the assistant cannot be shown. */
   link: string;
+  /** Records a change that was made; never rejects, so a tool answers with the change even when the log refuses it (the plugin warns the operator). */
   audit(operation: string, target: string, extra?: Record<string, unknown>): Promise<void>;
 }
 

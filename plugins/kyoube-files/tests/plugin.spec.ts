@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import { compileCompanyPolicy, compileIndex, createPolicyReader, writePolicyFiles } from "@kyoube/visibility";
 import type { Project } from "@paperclipai/plugin-sdk";
@@ -200,6 +200,24 @@ describe("files actions", () => {
     await expect(act("files.write", { path: "shared.txt", content: "mine", baseMtimeMs: seen.mtimeMs })).rejects.toThrow("conflict");
     await act("files.write", { path: "shared.txt", content: "mine", baseMtimeMs: null });
     expect(await readFile(path.join(root, "shared.txt"), "utf8")).toBe("mine");
+  });
+
+  it("answers a change that was made even when the activity log refuses it, and warns the operator", async () => {
+    const { act, harness } = await setup();
+    vi.spyOn(harness.ctx.activity, "log").mockRejectedValue(new Error("activity store unavailable"));
+    const saved = await act<{ path: string; kind: string; size: number }>("files.write", { path: "notes.md", content: "hello" });
+    expect(saved).toMatchObject({ path: "notes.md", kind: "file", size: 5 });
+    expect(await readFile(path.join(root, "notes.md"), "utf8")).toBe("hello");
+    expect(await act("files.create", { dir: "", name: "docs", kind: "dir" })).toMatchObject({ path: "docs", kind: "dir" });
+    expect(await act("files.upload", { dir: "docs", name: "a.bin", contentBase64: "AA==" })).toMatchObject({ path: "docs/a.bin", size: 1 });
+    expect(await act("files.rename", { path: "docs/a.bin", newPath: "docs/b.bin" })).toMatchObject({ path: "docs/b.bin" });
+    expect(await act("files.delete", { path: "docs", recursive: true })).toEqual({ ok: true, path: "docs", kind: "dir" });
+    const warnings = harness.logs.filter((entry) => entry.level === "warn");
+    expect(warnings.map((entry) => entry.meta?.operation)).toEqual(["saved", "created folder", "uploaded", "renamed", "deleted folder"]);
+    expect(warnings[0]).toMatchObject({ message: "project-file change made but not recorded in the activity log", meta: { path: "notes.md", projectId: PROJECT, userId: "admin-1" } });
+    // A refused write is refused as before, and nothing is logged for it.
+    await expect(act("files.write", { path: "notes.md", content: "x", baseMtimeMs: 1 })).rejects.toThrow("conflict");
+    expect(harness.logs.filter((entry) => entry.level === "warn")).toHaveLength(5);
   });
 
   it("refuses a name longer than the file system allows as invalid, and creates nothing", async () => {
@@ -439,6 +457,15 @@ describe("project-file tools for assistant connections", () => {
     expect(lines.some((line) => line.includes("saved docs/a.md"))).toBe(true);
     expect(lines.some((line) => line.includes("edited docs/a.md"))).toBe(true);
     expect(lines.some((line) => line.includes("secret-word"))).toBe(false);
+  });
+
+  it("a tool's write that was made answers completed even when the activity log refuses it", async () => {
+    const { call, harness } = await mcp();
+    vi.spyOn(harness.ctx.activity, "log").mockRejectedValue(new Error("activity store unavailable"));
+    const response = await call("kyoubeai_files_write", { requestId: reqId(9), path: "a.md", content: "hi" });
+    expect(response.body).toMatchObject({ outcome: "completed", data: { path: "a.md", kind: "file", size: 2 } });
+    expect(await readFile(path.join(root, "a.md"), "utf8")).toBe("hi");
+    expect(harness.logs).toContainEqual(expect.objectContaining({ level: "warn", meta: expect.objectContaining({ operation: "saved", path: "a.md" }) }));
   });
 
   it("a viewer is refused a write", async () => {

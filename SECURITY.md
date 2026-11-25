@@ -677,7 +677,9 @@ for a task outside the company — and shows the icon only when the caller's rol
 docked panel then goes through exactly the same actions and checks as the project tab.
 
 **What is logged.** Every mutation writes one line to the company's activity log — the operation, the
-path, the workspace and the user — and never file content. Reads are not logged.
+path, the workspace and the user — and never file content. Reads are not logged. The line is written
+after the change, as for a completed connection write: if it cannot be saved, the change is still
+answered and the failure is logged on the server as a warning with the same fields.
 
 ## Assistant connections
 

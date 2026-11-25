@@ -146,15 +146,30 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
         return { companyId, userId, role, settings, projectId, workspace, files };
       }
 
-      /** One activity-log line per mutation: what and where, never content. */
+      /**
+       * One activity-log line per mutation: what and where, never content. It runs after the change
+       * is made, so a log that refuses the line cannot undo it: the caller is still answered with
+       * what changed and the operator is warned, as for a completed connection write (SECURITY.md,
+       * "Connections"). Reads are not logged, so there is no read to hold back.
+       */
       const audit = async (auth: Authorized, operation: string, target: string, extra: Record<string, unknown> = {}) => {
-        await ctx.activity.log({
-          companyId: auth.companyId,
-          message: `Kyoube files: ${operation} ${target} in project folder ${auth.workspace.name}`,
-          entityType: "project",
-          entityId: auth.projectId,
-          metadata: { operation, path: target, workspaceId: auth.workspace.id, userId: auth.userId, ...extra },
-        });
+        const metadata = { operation, path: target, workspaceId: auth.workspace.id, userId: auth.userId, ...extra };
+        try {
+          await ctx.activity.log({
+            companyId: auth.companyId,
+            message: `Kyoube files: ${operation} ${target} in project folder ${auth.workspace.name}`,
+            entityType: "project",
+            entityId: auth.projectId,
+            metadata,
+          });
+        } catch (error) {
+          ctx.logger.warn("project-file change made but not recorded in the activity log", {
+            ...metadata,
+            companyId: auth.companyId,
+            projectId: auth.projectId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       };
 
       /** What the Files tab (and an assistant connection) may know about one project's folders for this person. */
