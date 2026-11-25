@@ -158,6 +158,14 @@ line stays as written. The reference check no longer reports `./name` strings th
 hash (module keys such as `./elk-api.js` inside the ELK chunk, or a regex's `i.test`); a hashed
 chunk name that does not exist, and any `/assets/<name>`, still fail the build.
 
+The personal-Muse kit (`client.py`, `detector.sh` and `instructions.md` of each version under
+`server/dist/services/scripts/v*/`) keeps upstream's name and bytes: it is not rewritten and is listed
+as a known residual. A remote Muse agent downloads it, verifies its SHA-256 and runs it as supplied,
+upstream keeps published versions byte-stable, and its three files must agree with each other and with
+the server on protocol names that contain the upstream name (the `~/.config/paperclip-muse` directory, the
+`X-Paperclip-Muse-Binding` header, the `PAPERCLIP_MUSE` wake token). A person who sets up a personal Muse
+connection therefore sees upstream's name inside the kit.
+
 Verified against the built image on 2026-09-14, after the final review fix wave (the history at the
 end of this section says what each round closed). That build's `rebrand:` header lines were
 

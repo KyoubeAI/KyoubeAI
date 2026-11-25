@@ -38,10 +38,18 @@ const SKIP_DIRS = new Set(["node_modules", "bin", ".git"]);
 /** Extensions whose `packages/**` files are rewritten with the code-context rules. */
 export const CODE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 
+/**
+ * The personal-Muse kit (2026.1117): the three files of each published,
+ * versioned asset set the server hands to a remote Muse agent. Left exactly as
+ * upstream ships it, so it is neither rewritten nor a failure when swept; see
+ * the known residual of the same pattern.
+ */
+const MUSE_KIT = /^server\/dist\/services\/scripts\/v\d+\/(?:client\.py|detector\.sh|instructions\.md)$/;
+
 /** [relative root, extension allowlist, filter on the path relative to that root] */
 const ROOTS = [
   ["ui/dist", TEXT, () => true],
-  ["server/dist", [".js", ".mjs", ".cjs", ".json", ".md"], () => true],
+  ["server/dist", [".js", ".mjs", ".cjs", ".json", ".md"], (rel) => !MUSE_KIT.test(`server/dist/${rel}`)],
   ["packages", PACKAGE_TEXT, () => true],
   ["skills", SCRIPTS, () => true],
   ["skills-releases", SCRIPTS, () => true],
@@ -205,6 +213,12 @@ export const SWEEP_KNOWN_RESIDUALS = [
     pattern: /^(?:server\/dist\/vendor\/paperclip-runner|packages\/paperclip-runner\/dist)\/cli\/patch-antigravity-runtime\.admission\.py$/,
     reason:
       "an Antigravity provisioning input: provision-antigravity.js refuses to provision unless this file's SHA-256 equals the distribution's pinned admissionSourceSha256 (\"Antigravity native admission patch source digest mismatch\"), so editing it would stop Antigravity from provisioning. Its messages only reach someone running the Antigravity harness, which the image does not ship",
+  },
+  {
+    // 2026.1117: the personal-Muse asset kit, all versions; also skipped by the rewrite (ROOTS).
+    pattern: MUSE_KIT,
+    reason:
+      "the personal-Muse kit (client.py, detector.sh, instructions.md of each published asset version), left exactly as upstream ships it. A remote Muse agent downloads it, verifies its SHA-256 and runs it as supplied, and upstream keeps published versions byte-stable for clients that already installed them. Its three files must agree with each other and with the server on protocol names that contain the upstream name (the ~/.config/paperclip-muse directory, the X-Paperclip-Muse-Binding header, the PAPERCLIP_MUSE wake token, the installed Paperclip skill), so rewriting some of them, or only instructions.md, would make the files disagree and could break the connection",
   },
   {
     // 2026.1117: the license notices of upstream's teams catalog entries.

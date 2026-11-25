@@ -322,6 +322,37 @@ describe("runRebrand", () => {
       }
     });
 
+    it("leaves the personal-Muse kit byte for byte as upstream ships it, and rewrites everything around it as before", async () => {
+      const kit = {
+        "server/dist/services/scripts/v1/client.py": 'raise RuntimeError("Invalid Paperclip endpoint")\n',
+        "server/dist/services/scripts/v1/detector.sh": 'wake "PAPERCLIP_MUSE: load the installed Paperclip skill"\n',
+        "server/dist/services/scripts/v1/instructions.md": "# Paperclip for personal Muse\n\nRead this file when a user mentions Paperclip.\n",
+        "server/dist/services/scripts/v9/client.py": 'raise RuntimeError("Paperclip HTTP %d")\n',
+        "server/dist/services/scripts/v9/detector.sh": 'X-Paperclip-Muse-Binding Paperclip\n',
+        "server/dist/services/scripts/v9/instructions.md": "# Paperclip for personal Muse\n",
+      };
+      const { root, brandDir } = await makeTree({
+        ...kit,
+        "server/dist/docs/guide.md": "# Paperclip guide\n",
+        "server/dist/services/scripts/adapter-auth-read.cjs": 'module.exports = "Paperclip auth";\n',
+        "server/dist/services/scripts/v9/notes.md": "Paperclip notes\n",
+      });
+      const result = await runRebrand({ root, brandDir, verify: true, report: false, log: () => {} });
+      expect(result.sweepFailures).toEqual([]);
+      for (const [rel, content] of Object.entries(kit)) {
+        expect(await read(root, rel)).toBe(content);
+        expect(knownResidualReason(rel)).toBeDefined();
+        expect(result.knownResiduals.join("\n")).toContain(rel);
+      }
+      expect(await read(root, "server/dist/docs/guide.md")).toBe("# KyoubeAI guide\n");
+      expect(await read(root, "server/dist/services/scripts/adapter-auth-read.cjs")).toBe('module.exports = "KyoubeAI auth";\n');
+      // Only the three kit files of a versioned directory are exempt.
+      expect(await read(root, "server/dist/services/scripts/v9/notes.md")).toBe("KyoubeAI notes\n");
+      for (const rel of ["server/dist/services/scripts/v9/notes.md", "server/dist/services/scripts/v9/sub/client.py", "server/dist/services/scripts/vX/client.py", "server/dist/services/other/v9/client.py"]) {
+        expect(knownResidualReason(rel)).toBeUndefined();
+      }
+    });
+
     it("still fails on a preview page or root file nobody has triaged", async () => {
       const preview = await makeTree({ "ui/other-preview.html": "<title>Paperclip preview</title>\n" });
       await expect(runRebrand({ ...preview, verify: true, report: false, log: () => {} })).rejects.toThrow(/sweep: ui still carries 1 display match/);
