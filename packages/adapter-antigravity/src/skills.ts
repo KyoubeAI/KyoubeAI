@@ -123,25 +123,66 @@ async function readInstalledTargets(
   return out;
 }
 
-async function ensureSkillSymlink(source: string, target: string): Promise<void> {
+export interface ReconcileOptions {
+  /**
+   * Unlink managed skills that are no longer desired. Off by default: a run only adds links.
+   * An explicit skill sync (the person changed the assignment) turns it on.
+   */
+  prune?: boolean;
+  /** Called for a skill whose name is taken by something this adapter did not put there. */
+  onForeign?: (runtimeName: string, occupiedBy: string) => void;
+}
+
+/** A runtime name becomes one path segment under the skills folder: no separators, no `..`. */
+function assertSafeRuntimeName(runtimeName: string): void {
+  if (
+    runtimeName === "." ||
+    runtimeName.includes("/") ||
+    runtimeName.includes("\\") ||
+    runtimeName.includes("..") ||
+    runtimeName.includes("\0")
+  ) {
+    throw new Error(`Invalid skill runtime name "${runtimeName}": it must be a single folder name.`);
+  }
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = path.relative(root, candidate);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/**
+ * Links `source` at `target`. A link already pointing into one of the adapter's own skills source
+ * folders (`ownRoots`) may be re-pointed; anything else at that name (another link, a folder, a
+ * file) is not ours and is left alone. Returns whether the name now holds the link to `source`.
+ */
+async function ensureSkillSymlink(
+  source: string,
+  target: string,
+  ownRoots: string[],
+): Promise<"linked" | "foreign"> {
   const resolvedSource = path.resolve(source);
   const existingLink = await fs.readlink(target).catch(() => null);
   if (existingLink) {
     const resolvedExisting = path.resolve(path.dirname(target), existingLink);
-    if (resolvedExisting === resolvedSource) return;
+    if (resolvedExisting === resolvedSource) return "linked";
+    if (!ownRoots.some((root) => isInside(root, resolvedExisting))) return "foreign";
     await fs.unlink(target).catch(() => {});
   } else {
     const stat = await fs.lstat(target).catch(() => null);
-    if (stat) return;
+    if (stat) return "foreign";
   }
   await fs.symlink(resolvedSource, target, "dir");
+  return "linked";
 }
 
 export async function reconcileAntigravitySkills(
   config: Record<string, unknown>,
   requestedDesiredSkills?: string[],
+  options: ReconcileOptions = {},
 ): Promise<string[]> {
   const availableEntries = readConfiguredRuntimeSkills(config);
+  for (const entry of availableEntries) assertSafeRuntimeName(entry.runtimeName);
   const desiredSkills = requestedDesiredSkills
     ? Array.from(
         new Set(
@@ -158,27 +199,22 @@ export async function reconcileAntigravitySkills(
   const availableByRuntimeName = new Map(
     availableEntries.map((entry) => [entry.runtimeName, entry]),
   );
+  const ownRoots = [...new Set(availableEntries.map((entry) => path.dirname(path.resolve(entry.source))))];
 
   for (const entry of availableEntries) {
     if (!desiredSet.has(entry.key) || entry.sourceStatus === "missing") continue;
     const target = path.join(skillsHome, entry.runtimeName);
-    await ensureSkillSymlink(entry.source, target);
-    const linkedSource = await fs.readlink(target).catch(() => null);
-    const resolvedSource = linkedSource
-      ? path.resolve(path.dirname(target), linkedSource)
-      : null;
-    if (resolvedSource !== path.resolve(entry.source)) {
-      throw new Error(
-        `Cannot reconcile Antigravity skill "${entry.key}" because ${target} is occupied by another installation.`,
-      );
-    }
+    const outcome = await ensureSkillSymlink(entry.source, target, ownRoots);
+    if (outcome === "foreign") options.onForeign?.(entry.runtimeName, target);
   }
 
-  for (const [name, installedEntry] of installed.entries()) {
-    const available = availableByRuntimeName.get(name);
-    if (!available || desiredSet.has(available.key)) continue;
-    if (installedEntry.targetPath !== path.resolve(available.source)) continue;
-    await fs.unlink(path.join(skillsHome, name)).catch(() => {});
+  if (options.prune) {
+    for (const [name, installedEntry] of installed.entries()) {
+      const available = availableByRuntimeName.get(name);
+      if (!available || desiredSet.has(available.key)) continue;
+      if (installedEntry.targetPath !== path.resolve(available.source)) continue;
+      await fs.unlink(path.join(skillsHome, name)).catch(() => {});
+    }
   }
 
   return desiredSkills;
@@ -329,6 +365,6 @@ export async function syncAntigravitySkills(
   desiredSkills: string[],
 ): Promise<AdapterSkillSnapshot> {
   const config = ctx.config ?? {};
-  const reconciled = await reconcileAntigravitySkills(config, desiredSkills);
+  const reconciled = await reconcileAntigravitySkills(config, desiredSkills, { prune: true });
   return buildSkillSnapshot(config, reconciled);
 }

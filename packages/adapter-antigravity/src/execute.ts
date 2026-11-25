@@ -553,12 +553,23 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   // 1. Reconcile KyoubeAI runtime skills into ~/.gemini/config/skills
   if (Object.prototype.hasOwnProperty.call(config, "paperclipRuntimeSkills")) {
+    const foreign: string[] = [];
     try {
-      const synced = await reconcileAntigravitySkills(config);
+      const synced = await reconcileAntigravitySkills(config, undefined, {
+        onForeign: (name, occupiedBy) => {
+          foreign.push(`${name} (${occupiedBy})`);
+        },
+      });
       if (synced.length > 0) {
         await ctx.onLog(
           "stdout",
           `[antigravity] Reconciled ${synced.length} KyoubeAI-managed skill(s) into ~/.gemini/config/skills.\n`,
+        );
+      }
+      if (foreign.length > 0) {
+        await ctx.onLog(
+          "stdout",
+          `[antigravity] Left alone, not installed by KyoubeAI: ${foreign.join(", ")}. The skill of the same name was not linked.\n`,
         );
       }
     } catch (err) {

@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import {
   listSkills,
   parseAntigravityJsonl,
   parseModelsOutput,
+  reconcileAntigravitySkills,
   runChildProcess,
   resolveModelId,
   sessionCodec,
@@ -318,6 +319,79 @@ describe("skills reconciliation", () => {
     expect(after.entries[0]?.state).toBe("installed");
     const targetLink = path.join(tmp, ".gemini", "config", "skills", "kyoube-data");
     expect(await readlink(targetLink)).toBe(skillSource);
+  });
+});
+
+describe("skills at run start", () => {
+  async function setup() {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-skills2-"));
+    const mk = async (name: string) => {
+      const dir = path.join(tmp, "source-skills", name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "SKILL.md"), `---\nname: ${name}\n---\n`);
+      return dir;
+    };
+    const skillsHome = path.join(tmp, ".gemini", "config", "skills");
+    await mkdir(skillsHome, { recursive: true });
+    return { tmp, mk, skillsHome };
+  }
+
+  it("adds links at run start and removes none", async () => {
+    const { tmp, mk, skillsHome } = await setup();
+    const a = await mk("skill-a");
+    const b = await mk("skill-b");
+    const config = {
+      env: { HOME: tmp },
+      paperclipRuntimeSkills: [
+        { key: "k/a", runtimeName: "skill-a", source: a },
+        { key: "k/b", runtimeName: "skill-b", source: b },
+      ],
+      paperclipSkillSync: { desiredSkills: ["k/a", "k/b"] },
+    };
+    await reconcileAntigravitySkills(config);
+    // The person unassigns skill-b; the next run only adds.
+    const narrowed = { ...config, paperclipSkillSync: { desiredSkills: ["k/a"] } };
+    await reconcileAntigravitySkills(narrowed);
+    expect(await readlink(path.join(skillsHome, "skill-b"))).toBe(b);
+    // An explicit skill sync is where an unassigned skill is unlinked.
+    await syncSkills({ adapterType: "antigravity_local", config: narrowed }, ["k/a"]);
+    await expect(lstat(path.join(skillsHome, "skill-b"))).rejects.toThrow();
+    expect(await readlink(path.join(skillsHome, "skill-a"))).toBe(a);
+  });
+
+  it("leaves a foreign symlink of the same name alone and reports it", async () => {
+    const { tmp, mk, skillsHome } = await setup();
+    const a = await mk("skill-a");
+    const b = await mk("skill-b");
+    const foreignTarget = await mkdtemp(path.join(os.tmpdir(), "agy-foreign-"));
+    await symlink(foreignTarget, path.join(skillsHome, "skill-a"), "dir");
+    const reported: string[] = [];
+    const config = {
+      env: { HOME: tmp },
+      paperclipRuntimeSkills: [
+        { key: "k/a", runtimeName: "skill-a", source: a },
+        { key: "k/b", runtimeName: "skill-b", source: b },
+      ],
+    };
+    await reconcileAntigravitySkills(config, undefined, { onForeign: (name) => reported.push(name) });
+    expect(await readlink(path.join(skillsHome, "skill-a"))).toBe(foreignTarget);
+    expect(reported).toEqual(["skill-a"]);
+    // One occupied name does not stop the others.
+    expect(await readlink(path.join(skillsHome, "skill-b"))).toBe(b);
+  });
+
+  it("rejects a runtime name with a path separator or .. before touching the disk", async () => {
+    const { tmp, mk } = await setup();
+    const a = await mk("skill-a");
+    for (const runtimeName of ["../escape", "a/b", "a\\b", "..", "x..y"]) {
+      const config = {
+        env: { HOME: tmp },
+        paperclipRuntimeSkills: [{ key: "k/a", runtimeName, source: a }],
+      };
+      await expect(reconcileAntigravitySkills(config)).rejects.toThrow(/runtime name/);
+    }
+    await expect(lstat(path.join(tmp, ".gemini", "config", "escape"))).rejects.toThrow();
+    await expect(lstat(path.join(tmp, "escape"))).rejects.toThrow();
   });
 });
 
