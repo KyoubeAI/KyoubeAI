@@ -502,7 +502,10 @@ describe("agent profile", () => {
 
   it("says when the agent does not exist, and lists the team without an agent", async () => {
     installBridge({ agent: { found: false, agent: null, access: null } }, "/BAP/team/nobody");
-    expect(render(AgentProfilePage)).toContain("does not exist");
+    const missing = render(AgentProfilePage);
+    expect(missing).toContain("does not exist");
+    // The core may still know it (a retired agent): its own page for that ref, kept from coming straight back here.
+    expect(missing).toContain('href="/BAP/agents/nobody/overview?classic=1"');
     installBridge({ agents: agents([MANAGER]) }, "/BAP/team");
     await loadBoard();
     const index = render(AgentProfilePage);

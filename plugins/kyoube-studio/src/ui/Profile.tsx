@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import type { AskLevel } from "../ask-levels.js";
-import { buildProfile, type AgentProfile, type ProfileAgentLike, type ProfileTask } from "../profile.js";
+import { buildProfile, coreAgentHref, type AgentProfile, type ProfileAgentLike, type ProfileTask } from "../profile.js";
 import { useIssueComments, useTeamData } from "./board-data.js";
 import { AssignForm, DutySwitch } from "./agent-actions.js";
 import { Icon } from "./icons.js";
@@ -292,7 +292,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
     return (
       <div className="ks-profile" data-kyoube-page="team">
         {data && !data.found ? (
-          <div className="ks-panel ks-none">This agent does not exist or has been removed. <a {...navigation.linkProps("/team")}>See the team</a></div>
+          <div className="ks-panel ks-none">This agent does not exist or has been removed. <a {...navigation.linkProps("/team")}>See the team</a> or <a {...navigation.linkProps(`${coreAgentHref({ id: agentRef, urlKey: agentRef }, "overview")}?classic=1`)}>try the core's own page for it</a></div>
         ) : (result.error && !result.loading) || source.error ? (
           <div className="ks-panel ks-none" role="status">Couldn’t load this agent. Retrying…</div>
         ) : (

@@ -15,7 +15,7 @@ describe("the core agent page", () => {
   it("leaves the agent list's filter tabs alone (they are routes, not agents)", () => {
     for (const tab of ["all", "active", "paused", "error", "builtin"]) {
       expect(coreAgentPage(`/BAP/agents/${tab}`)).toBeNull();
-      expect(agentRedirectTarget(`/BAP/agents/${tab}`, "")).toBeNull();
+      expect(agentRedirectTarget(`/BAP/agents/${tab}`, "", [{ id: "a1", urlKey: tab }])).toBeNull();
     }
     for (const tab of ["all", "active", "paused", "error", "builtin"]) expect(isAgentListPage(`/BAP/agents/${tab}`)).toBe(true);
     expect(isAgentListPage("/BAP/agents/all/")).toBe(true);
@@ -25,16 +25,26 @@ describe("the core agent page", () => {
     expect(isAgentListPage("/BAP/team/ai-manager")).toBe(false);
   });
 
+  const ROSTER = [{ id: "a2", urlKey: "ai-manager" }, { id: "a3", urlKey: "writer" }];
+
   it("sends only the default view to the profile, under either name, and keeps the classic view on request", () => {
-    expect(agentRedirectTarget("/BAP/agents/ai-manager", "")).toBe("/team/ai-manager");
-    expect(agentRedirectTarget("/BAP/agents/ai-manager/overview", "")).toBe("/team/ai-manager");
-    expect(agentRedirectTarget("/BAP/agents/ai-manager/overview/", "?x=1")).toBe("/team/ai-manager");
+    expect(agentRedirectTarget("/BAP/agents/ai-manager", "", ROSTER)).toBe("/team/ai-manager");
+    expect(agentRedirectTarget("/BAP/agents/ai-manager/overview", "", ROSTER)).toBe("/team/ai-manager");
+    expect(agentRedirectTarget("/BAP/agents/ai-manager/overview/", "?x=1", ROSTER)).toBe("/team/ai-manager");
     // The name before core 2026.916; old links and bookmarks still carry it.
-    expect(agentRedirectTarget("/BAP/agents/ai-manager/dashboard", "")).toBe("/team/ai-manager");
-    expect(agentRedirectTarget("/BAP/agents/ai-manager/overview", "?classic=1")).toBeNull();
-    expect(agentRedirectTarget("/BAP/agents/ai-manager/runtime", "")).toBeNull();
-    expect(agentRedirectTarget("/BAP/agents/ai-manager/instructions", "")).toBeNull();
-    expect(agentRedirectTarget("/BAP/agents/all", "")).toBeNull();
+    expect(agentRedirectTarget("/BAP/agents/ai-manager/dashboard", "", ROSTER)).toBe("/team/ai-manager");
+    expect(agentRedirectTarget("/BAP/agents/ai-manager/overview", "?classic=1", ROSTER)).toBeNull();
+    expect(agentRedirectTarget("/BAP/agents/ai-manager/runtime", "", ROSTER)).toBeNull();
+    expect(agentRedirectTarget("/BAP/agents/ai-manager/instructions", "", ROSTER)).toBeNull();
+    expect(agentRedirectTarget("/BAP/agents/all", "", ROSTER)).toBeNull();
+  });
+
+  it("sends a ref to the profile only when the roster holds that agent, by its url key or its id", () => {
+    expect(agentRedirectTarget("/BAP/agents/a3", "", ROSTER)).toBe("/team/a3");
+    expect(agentRedirectTarget("/BAP/agents/retired-agent", "", ROSTER)).toBeNull();
+    expect(agentRedirectTarget("/BAP/agents/retired-agent/overview", "", [])).toBeNull();
+    // The roster is not in yet: nothing to decide on, so the core's page stays.
+    expect(agentRedirectTarget("/BAP/agents/ai-manager", "", null)).toBeNull();
   });
 
   it("paints the agent's character over that agent's header avatar only", () => {

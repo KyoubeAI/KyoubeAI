@@ -32,11 +32,16 @@ export function coreAgentPage(pathname: string): { ref: string; tab: string } | 
   return { ref, tab: match[2] ? decodeURIComponent(match[2]) : "overview" };
 }
 
-/** Where the Studio layout sends a core agent URL: its default view goes to the profile; everything else stays. */
-export function agentRedirectTarget(pathname: string, search: string): string | null {
+/**
+ * Where the Studio layout sends a core agent URL: its default view goes to the profile, but only
+ * for an agent the roster holds (so a ref the core alone knows keeps the core's page); everything
+ * else stays. Without the roster yet there is nothing to decide on.
+ */
+export function agentRedirectTarget(pathname: string, search: string, roster: ReadonlyArray<{ id: string; urlKey?: string | null }> | null): string | null {
   if (/(?:^|[?&])classic=1(?:&|$)/.test(search)) return null;
   const page = coreAgentPage(pathname);
   if (!page || !DEFAULT_VIEWS.has(page.tab)) return null;
+  if (!roster?.some((agent) => agent.urlKey === page.ref || agent.id === page.ref)) return null;
   return `/team/${encodeURIComponent(page.ref)}`;
 }
 

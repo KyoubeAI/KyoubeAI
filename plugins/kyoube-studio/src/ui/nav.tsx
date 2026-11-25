@@ -20,12 +20,12 @@ const AVATAR_STYLE_ID = "kyoube-studio-agent-avatar";
  * agent page (see agent-route.ts): its default view opens the Studio profile,
  * and its other tabs get the agent's character in the header.
  */
-function useCoreAgentPages(team: TeamSnapshot | null) {
+function useCoreAgentPages(team: TeamSnapshot | null, roster: ReadonlyArray<{ id: string; urlKey?: string | null }> | null) {
   const navigation = useHostNavigation();
   const location = useHostLocation();
   useEffect(() => {
     const root = document.documentElement;
-    const target = agentRedirectTarget(location.pathname, location.search);
+    const target = agentRedirectTarget(location.pathname, location.search, roster);
     if (!target) {
       root.removeAttribute("data-kyoube-redirecting");
       return;
@@ -35,7 +35,7 @@ function useCoreAgentPages(team: TeamSnapshot | null) {
     navigation.navigate(target, { replace: true });
     const timer = setTimeout(() => root.removeAttribute("data-kyoube-redirecting"), 1500);
     return () => clearTimeout(timer);
-  }, [location.pathname, location.search]);
+  }, [location.pathname, location.search, roster]);
   useEffect(() => {
     const page = coreAgentPage(location.pathname);
     const profilePath = page ? `/team/${encodeURIComponent(page.ref)}` : null;
@@ -103,7 +103,7 @@ export function StudioTeam(_props: PluginSidebarProps) {
   const source = useTeamData(TEAM_POLL_MS);
   // Each agent's state comes from the tasks the signed-in person may see.
   const team = useMemo(() => (source.agents && source.board ? summarizeTeam(source.agents, source.board.issues) : null), [source.agents, source.board]);
-  useCoreAgentPages(team);
+  useCoreAgentPages(team, source.agents);
   const members = team?.members ?? [];
   const total = team?.total ?? 0;
   return (
