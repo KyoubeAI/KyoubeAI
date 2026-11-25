@@ -339,6 +339,15 @@ describe("coreLookups for the company-wide reads", () => {
     // A run with no task and no tool calls for one.
     const taskless = fakeDb([{ "heartbeat_runs.id": OTHER, "heartbeat_runs.company_id": D, "heartbeat_runs.issue_id": null }]);
     expect(await coreLookups({ db: taskless.db, tables, ops }).runTasks(OTHER, D)).toEqual([]);
+    // Without a company (a path that names none), the run's own company is used for its tool calls,
+    // through the same index.
+    queries.length = 0;
+    expect((await runTasks(RUN, null)).sort()).toEqual([T1, T2].sort());
+    expect(queries.map(({ columns, terms: compared, distinct }) => [columns, compared, distinct])).toEqual([
+      [["companyId", "issueId"], [["heartbeat_runs.id", RUN]], false],
+      [["issueId"], [["tool_invocations.company_id", C], ["tool_invocations.run_id", RUN]], true],
+    ]);
+    expect(await runTasks("8888aaaa-8888-4888-8888-88888888aaaa", null)).toEqual([]);
   });
 });
 

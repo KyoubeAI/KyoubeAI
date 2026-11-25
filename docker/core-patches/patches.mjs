@@ -152,7 +152,10 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * state, and resetting its session (`agent_runtime` at /agents/:id/task-sessions and
  * /agents/:id/runtime-state, routes/agents.js:3611-3634: every task's session key of the agent, and its
  * runtime state, refused "Agent runtime state is outside this actor's authorization boundary"); the
- * rest of /agents/:id is not gated.
+ * rest of /agents/:id is not gated. Resolving a run's runtime request (`run_request` at
+ * /heartbeat-runs/:runId/runtime-requests, routes/agents.js:6160, which finds the run with membership
+ * alone): writes only, judged by the run's tasks as `tool_run` judges a run's tool decisions, answered
+ * the core's own "Heartbeat run not found".
  * Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
  * (/companies/:id/pipelines-attention and /case-events, a pipeline case under /cases/:id and
@@ -198,6 +201,7 @@ export const ROUTE_GATE_PATHS = [
   ["company_write", "/companies/:kyoubeCompanyId/summary-slots"],
   ["agent_runtime", "/agents/:kyoubeRef/task-sessions"],
   ["agent_runtime", "/agents/:kyoubeRef/runtime-state"],
+  ["run_request", "/heartbeat-runs/:kyoubeRef/runtime-requests"],
 ];
 
 /**
@@ -225,6 +229,7 @@ export const ROUTE_GATE_FALLBACK = {
   routine_trigger: { status: 403, error: "Routines are outside this actor's authorization boundary" },
   status_card: { status: 403, error: "Status cards are outside this actor's authorization boundary" },
   agent_runtime: { status: 403, error: "Agent runtime state is outside this actor's authorization boundary" },
+  run_request: { status: 404, error: "Heartbeat run not found" },
 };
 
 /**

@@ -229,7 +229,8 @@ A run's panel of tool decisions answers "Run not found" when a task the run work
 the person, and opens as before for runs of tasks they may see. One agent decision answers "Decision
 not found", to opening, deciding, dismissing or cancelling it alike, when it comes from or acts on a
 task hidden from the person. One feedback trace answers "Feedback trace not found" when its task is
-hidden from the person.
+hidden from the person. Answering a run's runtime request (an approval or a question a running agent
+waits on) answers "Heartbeat run not found" when a task the run worked for is hidden from the person.
 
 Approvals are refused the same way: a restricted person sees none and cannot decide or comment on
 one, even by its id, including one on their own task. Anyone who needs these should be in a group
@@ -270,8 +271,8 @@ access. A refused state is read again at the next two-second check, so it heals 
 back. A decision module that does not load (a broken image; the build checks it) is one of three
 cases that reach owners too. Until the image is fixed:
 - live updates are stripped for everyone;
-- every page or action on one task or project, every run's panel of tool decisions, every action on
-  one agent decision or feedback trace, and every triage, retention or queue-item action on an Inbox
+- every page or action on one task or project, every run's panel of tool decisions, every answer to
+  a run's runtime request, every action on one agent decision or feedback trace, and every triage, retention or queue-item action on an Inbox
   item (a queue's item list included) answers "not found" to every person;
 - the lists that refuse (listed under "What refuses") are refused to every person, along with every
   change made under them, and so is the observability export, its settings page included;

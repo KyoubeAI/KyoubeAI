@@ -89,7 +89,7 @@ const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY))
  * `feedback_trace`: every request under /feedback-traces/:id (routes/issues.js:14153 and :14170, the
  * trace and its bundle, membership only), judged by the trace's task.
  */
-export type GateKind = "issue" | "project" | "tool_run" | "decision" | "decision_source" | "feedback_trace" | CompanyWideKind;
+export type GateKind = "issue" | "project" | "tool_run" | "run_request" | "decision" | "decision_source" | "feedback_trace" | CompanyWideKind;
 
 /** The columns the core's own issue:read decision is built from (routes/issues.js decideIssueAccess). */
 export interface GateIssue {
@@ -133,10 +133,11 @@ export interface RouteGateDeps {
   /** The company of every tool connection a ref names: by id, or by uid in any company. Without it the lookup fails. */
   toolConnectionCompanies?(ref: string): Promise<string[]>;
   /**
-   * Every task a run worked for, if the run is in the company (both ids canonical): the task it is
-   * bound to and every task its tool calls were made for. Without it the lookup fails.
+   * Every task a run worked for, if the run is in the company (both ids canonical), or in any company
+   * when `companyId` is null: the task it is bound to and every task its tool calls were made for.
+   * Without it the lookup fails.
    */
-  runTasks?(runId: string, companyId: string): Promise<string[]>;
+  runTasks?(runId: string, companyId: string | null): Promise<string[]>;
   /** The company of every case a ref names: by id, or by identifier in any company. Without it the lookup fails. */
   caseCompanies?(ref: string): Promise<string[]>;
   /** The company of the chat endpoint a ref names, by id. Without it the lookup fails. */
@@ -187,6 +188,8 @@ export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error:
   issue: { error: "Issue not found" },
   project: { error: "Project not found" },
   tool_run: { error: "Run not found" },
+  // The core's own answer for a run it does not find there (routes/agents.js:6164).
+  run_request: { error: "Heartbeat run not found" },
   decision: { error: "Decision not found" },
   decision_source: { error: "Attention source not found" },
   feedback_trace: { error: "Feedback trace not found" },
@@ -232,12 +235,14 @@ const WRITES: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  * A chat endpoint is judged on every method: POST …/conversations/:id/publications with a commentId
  * (routes/chat-channels.js:544-558, publications/requests.js:47-94) answers any comment's body and
  * posts it to the external chat, checking only membership in the endpoint's company, and a
- * restricted person loses every read there already.
+ * restricted person loses every read there already. Under a run's runtime requests only writes are
+ * judged: the core serves nothing else there (routes/agents.js:6160, resolving one).
  */
 const JUDGED_METHODS: Partial<Record<GateKind, ReadonlySet<string>>> = {
   company: READS,
   tool_connection: READS,
   tool_run: READS,
+  run_request: WRITES,
   case: READS,
   company_write: WRITES,
   issue_company: READS,
@@ -349,6 +354,19 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       if (companyId === null || runId === null) return [];
       const asks: Ask[] = [];
       for (const issueId of await required(deps.runTasks, "run task lookup")(runId, companyId)) {
+        for (const found of await deps.findIssues(issueId)) asks.push(issueDecision(found));
+      }
+      return asks;
+    }
+    case "run_request": {
+      // The run's tasks, each decided as the issue kind decides it; a run of no task passes. The core
+      // takes the run id only as a UUID by isUuidLike with no surrounding space (routes/agents.js
+      // readHeartbeatRunId, :6107) and answers 400 otherwise; the path names no company, so the run
+      // is read in its own.
+      const raw = req.params?.kyoubeRef;
+      if (typeof raw !== "string" || raw !== raw.trim() || !CORE_UUID_RE.test(raw)) return [];
+      const asks: Ask[] = [];
+      for (const issueId of await required(deps.runTasks, "run task lookup")(raw.toLowerCase(), null)) {
         for (const found of await deps.findIssues(issueId)) asks.push(issueDecision(found));
       }
       return asks;
@@ -587,8 +605,8 @@ export function coreLookups({
       // (services/tool-gateway.js resolveRunContext), and each call, its action request and its
       // events carry that task. Read through the (company, run) index, each task once.
       const [run]: Array<{ companyId: string; issueId: string | null }> = await db.select({ companyId: runs.companyId, issueId: runs.issueId }).from(runs).where(eq(runs.id, runId));
-      if (run === undefined || String(run.companyId).toLowerCase() !== companyId) return [];
-      const made: Array<{ issueId: string | null }> = await db.selectDistinct({ issueId: calls.issueId }).from(calls).where(both(eq(calls.companyId, companyId), eq(calls.runId, runId)));
+      if (run === undefined || (companyId !== null && String(run.companyId).toLowerCase() !== companyId)) return [];
+      const made: Array<{ issueId: string | null }> = await db.selectDistinct({ issueId: calls.issueId }).from(calls).where(both(eq(calls.companyId, companyId ?? run.companyId), eq(calls.runId, runId)));
       return [...new Set([run.issueId, ...made.map((row) => row.issueId)].filter((id): id is string => typeof id === "string" && id !== ""))];
     },
     async caseCompanies(ref) {

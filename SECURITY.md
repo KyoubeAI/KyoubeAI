@@ -495,6 +495,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     (`Run not found`), so the refusal reads as a missing run. A run of no task, or of another company
     than the path's, goes on to the core.
 
+    In front of answering a run's runtime request (`POST /heartbeat-runs/:runId/runtime-requests/
+    :requestId/resolve`, `routes/agents.js`: an approval or a question a running agent waits on, which
+    the core finds by the run with membership alone), the gate asks the decision about each task the
+    run worked for in the same way, in the run's own company, and answers a person refused any of them
+    with the core's own 404 for the run (`Heartbeat run not found`). A run of no task, an unknown run
+    and an id the core does not take (it answers 400) go on to the core.
+
     In front of every request under `/decisions/:decisionId` (reading one decision, and deciding,
     dismissing or cancelling it, `routes/decisions.js`, which find it by company membership alone),
     the gate asks the decision about the decision's origin task and every task its options act on
@@ -559,9 +566,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       gated: agents are visible to every member (below).
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent), the
-    gate reads that row's
-    company with one read by the row's id (`ROW_COMPANY` in `packages/visibility`) and asks the decision
-    for company scope there. An id that is no UUID, or that names no row, goes on to the core.
+    gate reads that row's company with one read by the row's id (`ROW_COMPANY` in
+    `packages/visibility`) and asks the decision for company scope there. An id that is no UUID (an
+    agent's shortname aside), or that names no row, goes on to the core.
 
     The gate judges only reads on these paths, except under `/chat-endpoints/:endpointId`,
     `/decisions/:decisionId`, `/feedback-traces/:traceId`, the decision-queue routes and the features
@@ -619,7 +626,7 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   asks the decision about it. When either throws (a database error, say), the gate cannot tell whether the
   person may see it. It then answers `503` to every person, owners and admins included, for as long
   as the failure lasts. On the company-wide reads and a run's tool decisions above, it does this only
-  for a read, on the observability export, the company export and the import into the path's company
+  for a read, on a run's runtime requests, the observability export, the company export and the import into the path's company
   only for a change, and under a chat endpoint, one decision, a decision-queue item, a feedback trace
   or a feature refused whole for every request.
   It does so only where need-to-know may be on:
@@ -637,7 +644,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     included;
   - every request under the company-wide reads' paths, the observability export's and the paths of
     the features refused whole answers 403 to every person, writes and reads included;
-  - every request for a run's tool decisions, every request under `/decisions/:decisionId` and
+  - every request for a run's tool decisions, every answer to a run's runtime request, every request
+    under `/decisions/:decisionId` and
     `/feedback-traces/:traceId`, and every decision triage, retention and queue-item request (a
     queue's list of items included, whatever the item's kind), answers 404 to every person;
   - operators and viewers get an empty Inbox (the decision refuses them company scope), and nothing
@@ -807,7 +815,9 @@ What is not covered:
   hidden from them, and open as before for runs of tasks they may see. One agent decision (opening
   it, deciding, dismissing or cancelling it) answers `Decision not found` when it comes from or acts
   on a task hidden from them, and opens as before otherwise. One feedback trace and its bundle answer
-  `Feedback trace not found` when its task is hidden from them.
+  `Feedback trace not found` when its task is hidden from them. Answering a run's runtime request (an
+  approval or a question its agent waits on) answers `Heartbeat run not found` when a task the run
+  worked for is hidden from them.
 
   Decision queues are not refused: the core lists and counts a queue's items only where the person
   may read the item's source. A restricted person sees the items of tasks they may see, and agents'
