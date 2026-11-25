@@ -1,6 +1,6 @@
 {
   "name": "@kyoube/plugin-files",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Browse and manage the files in a project's working folder from the project page (Paperclip plugin)",
   "license": "BUSL-1.1",
   "type": "module",
