@@ -55,10 +55,12 @@ afterEach(async () => {
 
 /**
  * The sidebar's roster on the page, then the profile opened: the worker's `agent` read is still in
- * flight (null data) unless `agentLands`. Returns every URL the browser fetched.
+ * flight (null data) unless `agentLands`, and its `agent-access` read always is. Returns every URL the
+ * browser fetched and every worker read the views asked for, with its params.
  */
 async function openFromSidebar(agentLands = false) {
   const urls: string[] = [];
+  const reads: Array<{ key: string; params: Record<string, unknown> | undefined }> = [];
   const pending = { data: null, loading: true, error: null, refresh: () => {} };
   const roster = { data: { agents: [WRITER] }, loading: false, error: null, refresh: () => {} };
   const agent = { data: { found: true, agent: WRITER, agents: [WRITER] }, loading: false, error: null, refresh: () => {} };
@@ -67,7 +69,10 @@ async function openFromSidebar(agentLands = false) {
       useHostContext: () => context,
       useHostLocation: () => ({ pathname: "/BAP/team/writer", search: "", hash: "" }),
       useHostNavigation: () => ({ resolveHref: (to: string) => `/BAP${to}`, navigate: () => {}, linkProps: (to: string) => ({ href: `/BAP${to}`, onClick: () => {} }) }),
-      usePluginData: (key: string) => (key === "agents" ? roster : key === "agent" && agentLands ? agent : pending),
+      usePluginData: (key: string, params?: Record<string, unknown>) => {
+        reads.push({ key, params });
+        return key === "agents" ? roster : key === "agent" && agentLands ? agent : pending;
+      },
       usePluginToast: () => () => null,
       usePluginAction: () => async () => ({}),
     },
@@ -83,13 +88,28 @@ async function openFromSidebar(agentLands = false) {
   await settle();
   await act(async () => { root!.render(createElement("div", null, createElement(StudioTeam as never, { context } as never), createElement(AgentProfilePage as never, { context } as never))); });
   await settle();
-  return urls;
+  return { urls, reads };
 }
 
 describe("the agent profile, in a browser", () => {
   it("reads the agent's tasks beside the worker's agent read when the sidebar already knows its id", async () => {
-    const urls = await openFromSidebar();
+    const { urls } = await openFromSidebar();
     expect(urls).toContain("/api/companies/c1/issues?participantAgentId=a1&sortField=updated&sortDir=desc&limit=1000&view=index");
+  });
+
+  it("starts its permissions read with them, before the agent read lands", async () => {
+    const { reads } = await openFromSidebar();
+    const access = reads.filter((read) => read.key === "agent-access");
+    expect(access.length).toBeGreaterThan(0);
+    // Only ever for the agent: never asked before its id is known.
+    expect(access.every((read) => read.params?.agentId === "a1")).toBe(true);
+  });
+
+  it("keeps the permission panel's place while its read is in flight", async () => {
+    await openFromSidebar(true);
+    const panel = host!.querySelector('section[aria-label="Permissions"]');
+    expect(panel?.getAttribute("aria-busy")).toBe("true");
+    expect(panel?.querySelector('[role="switch"]')).toBeNull();
   });
 
   it("keeps the Assign form open, with what was typed, when the duty switch is flipped", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginData, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import type { AskLevel } from "../ask-levels.js";
@@ -261,17 +261,31 @@ function ChangeAccess({ profile, access, onChanged }: { profile: AgentProfile; a
 /** The worker's `agent` read: the agent and the company's agents, from one list. Its tasks are read here. */
 type AgentRead = { found: true; agent: ProfileAgentLike; agents: ProfileAgentLike[] } | { found: false; agent: null; agents: ProfileAgentLike[] };
 
-/**
- * The permission panel, with what the agent may do as the worker's `agent-access` read has it (none
- * shown while it loads, or when the host would not say). Read when the profile opens and after a
- * change here, not polled.
- */
-function AgentAccess({ profile, onChanged }: { profile: AgentProfile; onChanged: () => void }) {
+/** The worker's `agent-access` read: what the agent may do, or null when the host would not say. */
+type AccessResult = { data: AgentProfile["access"] | null; loading: boolean; refresh: () => void };
+/** Before the profile knows the agent's id. */
+const ACCESS_UNREAD: AccessResult = { data: null, loading: true, refresh: () => {} };
+
+/** The worker's `agent-access` read for `agentId`, made when this mounts, for what `children` draws. */
+function AccessRead({ agentId, children }: { agentId: string; children: (access: AccessResult) => ReactNode }) {
   const host = useHostContext();
-  const params = useMemo(() => ({ companyId: host.companyId, agentId: profile.agent.id, userId: host.userId }), [host.companyId, profile.agent.id, host.userId]);
-  const read = usePluginData<AgentProfile["access"]>("agent-access", params);
-  if (!read.data) return null;
-  return <ChangeAccess profile={profile} access={read.data} onChanged={() => { read.refresh(); onChanged(); }} />;
+  const params = useMemo(() => ({ companyId: host.companyId, agentId, userId: host.userId }), [host.companyId, agentId, host.userId]);
+  return <>{children(usePluginData<AgentProfile["access"]>("agent-access", params))}</>;
+}
+
+/**
+ * The permission panel, with what the agent may do as the profile's `agent-access` read (`read`) has
+ * it: its place kept while that read is in flight, and none when the host would not say.
+ */
+function AgentAccess({ profile, read, onChanged }: { profile: AgentProfile; read: AccessResult; onChanged: () => void }) {
+  if (read.data) return <ChangeAccess profile={profile} access={read.data} onChanged={onChanged} />;
+  if (!read.loading) return null;
+  return (
+    <section className="ks-panel" aria-label="Permissions" aria-busy="true">
+      <div className="ks-panel-head"><b>Permissions</b></div>
+      <div className="ks-perm"><span className="ks-text"><span className="ks-skeleton" style={{ margin: 0, width: "60%", height: 36 }} /></span></div>
+    </section>
+  );
 }
 
 function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tasks" }) {
@@ -289,6 +303,10 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
   // sidebar usually knows the agent's id already, so they are read beside the worker's agent read.
   const agentId = asked?.agent.id ?? (host.companyId ? rosterAgentId({ userId: host.userId, companyId: host.companyId }, agentRef) : null);
   const tasks = useAgentTasks(agentId, PROFILE_POLL_MS);
+  // What the agent may do, for the permission panel: read as soon as the id is known, beside the agent
+  // and its tasks, and kept through whatever the page shows meanwhile (the reader keeps its place in
+  // both of the page's forms below); read again after a change there, not polled.
+  const withAccess = (page: (access: AccessResult) => ReactNode) => (agentId ? <AccessRead key={agentId} agentId={agentId}>{page}</AccessRead> : page(ACCESS_UNREAD));
   const issues = tasks.data;
   // Built once per change of the agents or its tasks; the task it is working on says whose comments
   // to read, and they only add that task's notes.
@@ -298,7 +316,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
   const profile: AgentProfile | null = useMemo(() => (found ? withNotes(found, comments) : null), [found, comments]);
 
   if (!profile) {
-    return (
+    return withAccess(() => (
       <div className="ks-profile" data-kyoube-page="team">
         {data && !data.found ? (
           <div className="ks-panel ks-none">This agent does not exist or has been removed. <a {...navigation.linkProps("/team")}>See the team</a> or <a {...navigation.linkProps(`${coreAgentHref({ id: agentRef, urlKey: agentRef }, "overview")}?classic=1`)}>try the core's own page for it</a></div>
@@ -308,7 +326,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
           <div className="ks-prof"><span className="ks-skeleton ks-skeleton-avatar" /><div className="ks-prof-name"><span className="ks-skeleton" style={{ width: 280, height: 34 }} /><span className="ks-skeleton" style={{ width: 360 }} /></div></div>
         )}
       </div>
-    );
+    ));
   }
 
   const { agent, stats } = profile;
@@ -332,7 +350,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
   // A new task (or cancelling) closes the Assign form; a change on the duty switch or the permissions leaves it as it is.
   const refresh = () => { setAssigning(false); reload(); };
 
-  return (
+  return withAccess((access) => (
     <div className="ks-profile" data-kyoube-page="team" data-agent={agent.urlKey}>
       <header className="ks-prof">
         <Avatar icon={agent.icon} name={agent.name} size={72} state={profile.state} />
@@ -399,7 +417,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
               <div className="ks-panel-head"><b>Skills</b><a {...navigation.linkProps(profile.links.skills)}>Manage</a></div>
               {profile.skills.length === 0 ? <div className="ks-none">No extra skills yet.</div> : <div className="ks-chips">{profile.skills.map((skill) => <span key={skill}>{skill}</span>)}</div>}
             </section>
-            <AgentAccess profile={profile} onChanged={reload} />
+            <AgentAccess profile={profile} read={access} onChanged={() => { access.refresh(); reload(); }} />
             <section className="ks-panel" aria-label="Works with">
               <div className="ks-panel-head"><b>Works with</b></div>
               {profile.worksWith.length === 0 ? <div className="ks-none">It works on its own so far.</div> : profile.worksWith.map((other) => (
@@ -420,7 +438,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
       )}
       <p className="ks-classic"><a {...navigation.linkProps(profile.links.classic)}>Open the core's own agent overview</a></p>
     </div>
-  );
+  ));
 }
 
 /** `/<company>/team` (the team) and `/<company>/team/<agent>[/tasks]` (an agent's profile). */
