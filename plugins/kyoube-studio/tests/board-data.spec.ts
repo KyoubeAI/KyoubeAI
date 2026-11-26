@@ -38,11 +38,11 @@ describe("board data", () => {
     const clock = { now: 1_000 };
     const load = () => loadBoardSnapshot(AS_U1, { fetchImpl: board.impl, now: () => clock.now });
     // A task on both pages is listed once; a recent page with nothing after it holds every task.
-    expect(await load()).toEqual({ issues: [ISSUE], approvals: [APPROVAL], approvalsHidden: false, completeAfter: null });
+    expect(await load()).toEqual({ issues: [ISSUE], approvals: [APPROVAL], approvalsHidden: false, openCapped: false, completeAfter: null });
     expect(board.urls()).toEqual([OPEN, RECENT, APPROVALS]);
     expect(board.calls.every((call) => call.init?.credentials === "include" && (call.init?.method ?? "GET") === "GET")).toBe(true);
     clock.now += 7_999;
-    expect(await load()).toEqual({ issues: [ISSUE], approvals: [APPROVAL], approvalsHidden: false, completeAfter: null });
+    expect(await load()).toEqual({ issues: [ISSUE], approvals: [APPROVAL], approvalsHidden: false, openCapped: false, completeAfter: null });
     expect(board.calls).toHaveLength(3);
     clock.now += 1;
     await load();
@@ -65,7 +65,7 @@ describe("board data", () => {
 
   it("treats a 403 from approvals as hidden, not as an error", async () => {
     const board = fakeFetch({ [OPEN]: { body: [ISSUE] }, [RECENT]: { body: [ISSUE], more: false }, [APPROVALS]: { status: 403, body: { error: "Forbidden" } } });
-    expect(await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl })).toEqual({ issues: [ISSUE], approvals: [], approvalsHidden: true, completeAfter: null });
+    expect(await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl })).toEqual({ issues: [ISSUE], approvals: [], approvalsHidden: true, openCapped: false, completeAfter: null });
   });
 
   it("does not cache a failed load", async () => {
@@ -73,7 +73,7 @@ describe("board data", () => {
     const board = fakeFetch(answers);
     await expect(loadBoardSnapshot(AS_U1, { fetchImpl: board.impl })).rejects.toMatchObject({ status: 500, message: "Database unavailable" });
     answers[OPEN] = { body: [ISSUE] };
-    expect(await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl })).toEqual({ issues: [ISSUE], approvals: [], approvalsHidden: false, completeAfter: null });
+    expect(await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl })).toEqual({ issues: [ISSUE], approvals: [], approvalsHidden: false, openCapped: false, completeAfter: null });
     expect(board.urls()).toEqual([OPEN, RECENT, APPROVALS, OPEN, RECENT, APPROVALS]);
   });
 
@@ -217,7 +217,7 @@ describe("what the views read in a busy company", () => {
   });
 
   it("homeHistoryNeeds asks for nothing when the snapshot holds every task", () => {
-    const complete: BoardSnapshot = { issues: [], approvals: [], approvalsHidden: false, completeAfter: null };
+    const complete: BoardSnapshot = { issues: [], approvals: [], approvalsHidden: false, openCapped: false, completeAfter: null };
     expect(homeHistoryNeeds(complete, Date.now(), true)).toEqual({ week: false, seenThrough: false });
     const recent: BoardSnapshot = { ...complete, completeAfter: Date.now() - DAY };
     expect(homeHistoryNeeds(recent, Date.now(), true)).toEqual({ week: true, seenThrough: true });

@@ -24,10 +24,10 @@ function readDismissed(companyId: string | null): boolean {
   try { return typeof localStorage !== "undefined" && localStorage.getItem(dismissKey(companyId)) === "1"; } catch { return false; }
 }
 
-/** "3 things need you." / "Nothing needs you right now." */
-export function headline(needsTotal: number): { lead: string; count: string | null; tail: string } {
+/** "3 things need you." / "Nothing needs you right now."; "1,000+ things" when the open work read was `capped`. */
+export function headline(needsTotal: number, capped = false): { lead: string; count: string | null; tail: string } {
   if (needsTotal === 0) return { lead: "Nothing needs you", count: null, tail: " right now." };
-  return { lead: "", count: needsTotal === 1 ? "1 thing" : `${needsTotal} things`, tail: " need you." };
+  return { lead: "", count: plural(needsTotal, "thing", "things", capped), tail: " need you." };
 }
 
 function needMeta(item: NeedItem): string {
@@ -62,7 +62,7 @@ export function StudioHome(_props: PluginWidgetProps) {
     );
   }
 
-  const title = headline(data.needsTotal);
+  const title = headline(data.needsTotal, source.board.openCapped);
   const steps = data.steps;
   const stepThree: HistoryPart = steps.seenThrough ? "known" : history.steps;
   const updates: HistoryPart = settledUpdates(source.board) ? "known"
@@ -82,7 +82,7 @@ export function StudioHome(_props: PluginWidgetProps) {
         <div>
           <h2>{greeting(now)}. {title.lead}{title.count ? <em>{title.count}</em> : null}{title.tail}</h2>
           {history.week === "known" ? (
-            <p>{longDate(now)} · your team finished <b>{plural(data.doneThisWeek, "task")}</b> this week</p>
+            <p>{longDate(now)} · your team finished <b>{plural(data.doneThisWeek, "task", "tasks", history.weekCapped)}</b> this week</p>
           ) : (
             <p>{longDate(now)} · {history.week === "failed" ? "couldn’t count what your team finished this week, retrying…" : "counting what your team finished this week…"}</p>
           )}

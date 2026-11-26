@@ -29,6 +29,11 @@ export function longDate(date: Date = new Date()): string {
   return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 }
 
-export function plural(count: number, one: string, many: string = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
+/** `count`, or "1,000+" when it is only the least there is (`capped`: a read stopped short of every task). */
+export function countText(count: number, capped = false): string {
+  return capped ? `${count.toLocaleString("en-US")}+` : String(count);
+}
+
+export function plural(count: number, one: string, many: string = `${one}s`, capped = false): string {
+  return `${countText(count, capped)} ${count === 1 && !capped ? one : many}`;
 }

@@ -47,6 +47,8 @@ export interface BoardSnapshot {
   approvals: ApprovalLike[];
   /** The core refused the approvals: a person whose visibility is restricted sees none. */
   approvalsHidden: boolean;
+  /** The open work read stopped at its limit and the core said more follow: counts drawn from it are the least there is. */
+  openCapped: boolean;
   /**
    * Every task this person may see that changed after this time (ms) is in `issues`; null when every
    * task is. Home reads further back (`loadHomeHistory`) only for what lies before it.
@@ -122,7 +124,7 @@ async function readSnapshot(companyId: string, filtered: boolean, fetchImpl: typ
   ]);
   const recent = first.more === null && !filtered ? await recentPage(FILTERED_RECENT) : first;
   return {
-    snapshot: { issues: withoutRepeats(open.rows, recent.rows), approvals: approvals ?? [], approvalsHidden: approvals === null, completeAfter: reach(recent) },
+    snapshot: { issues: withoutRepeats(open.rows, recent.rows), approvals: approvals ?? [], approvalsHidden: approvals === null, openCapped: open.more === true, completeAfter: reach(recent) },
     filtered: recent.more === null,
   };
 }
@@ -158,10 +160,14 @@ async function readSeenThrough(companyId: string, once: boolean, fetchImpl: type
   }
 }
 
+/** A read of tasks, and whether it stopped at its limit with the core saying more follow. */
+export interface TaskPage { rows: IssueLike[]; capped: boolean }
+
 /** The tasks done in the seven days before `now`, newest change first, in the index view (see OPEN_WORK). */
-function readWeek(companyId: string, now: number, fetchImpl: typeof fetch): Promise<IssueLike[]> {
+async function readWeek(companyId: string, now: number, fetchImpl: typeof fetch): Promise<TaskPage> {
   const since = encodeURIComponent(new Date(now - WEEK_MS).toISOString());
-  return boardList<IssueLike>(`${issuesPath(companyId)}?status=done&updatedSince=${since}&sortField=updated&sortDir=desc&limit=${WEEK_LIMIT}&view=index`, fetchImpl);
+  const page = await boardPage<IssueLike>(`${issuesPath(companyId)}?status=done&updatedSince=${since}&sortField=updated&sortDir=desc&limit=${WEEK_LIMIT}&view=index`, fetchImpl);
+  return { rows: page.rows, capped: page.more === true };
 }
 
 /**
@@ -193,11 +199,14 @@ function lastAnswers<T>() {
 /** A company's snapshot (keyOf). */
 const latestSnapshots = lastAnswers<BoardSnapshot>();
 /** The tasks done in Home's week (weekKey). */
-const latestWeek = lastAnswers<IssueLike[]>();
+const latestWeek = lastAnswers<TaskPage>();
 /** The done tasks Home read for its "See it through" step (homeKey). */
 const latestSeenThrough = lastAnswers<IssueLike[]>();
-/** An agent's tasks (agentKey). */
-const latestAgentTasks = lastAnswers<IssueLike[]>();
+/**
+ * An agent's tasks (agentKey), and, when the read stopped at its limit with more following, the last
+ * activity on its oldest row: every task of the agent's that changed after it is in `rows`.
+ */
+const latestAgentTasks = lastAnswers<{ rows: IssueLike[]; cutAt: number | null }>();
 /** Each person's last comments on a task that loaded. */
 const comments = new Map<string, CommentLike[]>();
 const NO_COMMENTS: CommentLike[] = [];
@@ -264,12 +273,12 @@ export function loadBoardSnapshot({ userId, companyId }: BoardKey, opts: { fetch
  * The tasks done in Home's week, as the person sees them. It needs no snapshot, so Home can read it
  * beside one (`useHomeHistory`).
  */
-export async function loadHomeWeek({ userId, companyId }: BoardKey, opts: { fetchImpl?: typeof fetch; now?: () => number } = {}): Promise<IssueLike[]> {
+export async function loadHomeWeek({ userId, companyId }: BoardKey, opts: { fetchImpl?: typeof fetch; now?: () => number } = {}): Promise<TaskPage> {
   const at = (opts.now ?? Date.now)();
   holdFor(userId);
-  const rows = await readWeek(companyId, at, opts.fetchImpl ?? fetch);
-  latestWeek.keep(userId, weekKey(userId, companyId), at, rows);
-  return rows;
+  const week = await readWeek(companyId, at, opts.fetchImpl ?? fetch);
+  latestWeek.keep(userId, weekKey(userId, companyId), at, week);
+  return week;
 }
 
 /**
@@ -295,8 +304,8 @@ export async function loadHomeSeenThrough({ userId, companyId }: BoardKey, snaps
  */
 export async function loadHomeHistory(key: BoardKey, snapshot: BoardSnapshot, opts: { fetchImpl?: typeof fetch; now?: () => number; stepsShown?: boolean } = {}): Promise<IssueLike[]> {
   const needsWeek = homeHistoryNeeds(snapshot, (opts.now ?? Date.now)(), false).week;
-  const [week, people] = await Promise.all([needsWeek ? loadHomeWeek(key, opts) : NO_ISSUES, loadHomeSeenThrough(key, snapshot, opts)]);
-  return withoutRepeats(week, people);
+  const [week, people] = await Promise.all([needsWeek ? loadHomeWeek(key, opts) : null, loadHomeSeenThrough(key, snapshot, opts)]);
+  return withoutRepeats(week?.rows ?? NO_ISSUES, people);
 }
 
 /** Whether the person has seen, on Home, a task they gave an agent finished (`loadHomeSeenThrough`). */
@@ -308,9 +317,9 @@ export function homeSeenThrough({ userId, companyId }: BoardKey): boolean {
 export async function loadAgentTasks({ userId, companyId, agentId }: BoardKey & { agentId: string }, opts: { fetchImpl?: typeof fetch; now?: () => number } = {}): Promise<IssueLike[]> {
   const at = (opts.now ?? Date.now)();
   holdFor(userId);
-  const rows = await boardList<IssueLike>(`${issuesPath(companyId)}?participantAgentId=${encodeURIComponent(agentId)}&sortField=updated&sortDir=desc&limit=${AGENT_LIMIT}&view=index`, opts.fetchImpl ?? fetch);
-  latestAgentTasks.keep(userId, agentKey(userId, companyId, agentId), at, rows);
-  return rows;
+  const page = await boardPage<IssueRow>(`${issuesPath(companyId)}?participantAgentId=${encodeURIComponent(agentId)}&sortField=updated&sortDir=desc&limit=${AGENT_LIMIT}&view=index`, opts.fetchImpl ?? fetch);
+  latestAgentTasks.keep(userId, agentKey(userId, companyId, agentId), at, { rows: page.rows, cutAt: page.more === true ? reach(page) : null });
+  return page.rows;
 }
 
 /** The comments on one task, in whatever order the core lists them (the profile sorts its notes itself). */
@@ -390,14 +399,15 @@ function usePolledRead(key: string, wanted: boolean, read: () => Promise<unknown
  * The tasks Home adds to `board` (see `homeHistoryNeeds`), [] until they land, and which of the parts
  * they decide are known: the week's count (`week`) and the "See it through" step (`steps`), each
  * "loading" until its read lands and "failed" while it keeps failing with nothing kept. Each is read
- * when its need appears and on each poll while it lasts; the last answer is kept. `seenThrough` says the
- * step has been seen done (`homeSeenThrough`).
+ * when its need appears and on each poll while it lasts; the last answer is kept. `weekCapped` says the
+ * week's read stopped at its limit with more following. `seenThrough` says the step has been seen done
+ * (`homeSeenThrough`).
  *
  * The week needs no snapshot, so it is read beside it: whenever the last snapshot of the company kept
  * here needed it (as when the roster read it first), and on a first load before any snapshot is in,
  * when a busy company needs it and a quiet one's week is a short list.
  */
-export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean, intervalMs: number): { issues: IssueLike[]; week: HistoryPart; steps: HistoryPart; seenThrough: boolean } {
+export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean, intervalMs: number): { issues: IssueLike[]; week: HistoryPart; weekCapped: boolean; steps: HistoryPart; seenThrough: boolean } {
   const { userId, companyId } = useHostContext();
   const home = homeKey(userId, companyId ?? "");
   const week = weekKey(userId, companyId ?? "");
@@ -405,20 +415,26 @@ export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean,
   const needs = board ? homeHistoryNeeds(board, Date.now(), stepsShown && !proven) : null;
   const weekError = usePolledRead(week, Boolean(companyId) && (needs?.week ?? true), () => loadHomeWeek({ userId, companyId: companyId ?? "" }), intervalMs);
   const stepsError = usePolledRead(home, Boolean(companyId) && board !== null && (needs?.seenThrough ?? false), () => loadHomeSeenThrough({ userId, companyId: companyId ?? "" }, board!, { stepsShown }), intervalMs);
-  const weekRows = needs?.week ? latestWeek.get(week) : NO_ISSUES;
+  const weekPage = needs?.week ? latestWeek.get(week) : null;
+  const weekRows = needs?.week ? weekPage?.rows ?? null : NO_ISSUES;
   const stepRows = needs?.seenThrough ? latestSeenThrough.get(home) : NO_ISSUES;
   const issues = useMemo(() => (weekRows?.length || stepRows?.length ? withoutRepeats(weekRows ?? NO_ISSUES, stepRows ?? NO_ISSUES) : NO_ISSUES), [weekRows, stepRows]);
   const part = (rows: IssueLike[] | null, error: string | null): HistoryPart => (rows ? "known" : error !== null ? "failed" : "loading");
   return {
     issues,
     week: needs ? part(weekRows, weekError) : "loading",
+    weekCapped: weekPage?.capped ?? false,
     steps: needs ? part(stepRows, stepsError) : "loading",
     seenThrough: proven,
   };
 }
 
-/** An agent's tasks (`loadAgentTasks`), read when the agent changes and on each poll; `refresh` reads again, for after a change. */
-export function useAgentTasks(agentId: string | null, intervalMs: number): { data: IssueLike[] | null; error: string | null; refresh: () => void } {
+/**
+ * An agent's tasks (`loadAgentTasks`), read when the agent changes and on each poll; `refresh` reads
+ * again, for after a change. `cutAt`, when the read stopped short of every task, is the last activity
+ * on its oldest row (see `latestAgentTasks`).
+ */
+export function useAgentTasks(agentId: string | null, intervalMs: number): { data: IssueLike[] | null; cutAt: number | null; error: string | null; refresh: () => void } {
   const { userId, companyId } = useHostContext();
   const key = agentKey(userId, companyId ?? "", agentId ?? "");
   const [outcome, setOutcome] = useState<{ key: string; error: string | null }>({ key, error: null });
@@ -432,8 +448,10 @@ export function useAgentTasks(agentId: string | null, intervalMs: number): { dat
   const error = outcome.key === key ? outcome.error : null;
   useEffect(load, [key]);
   usePoll(load, intervalMs, error !== null);
+  const kept = companyId && agentId ? latestAgentTasks.get(key) : null;
   return {
-    data: companyId && agentId ? latestAgentTasks.get(key) : null,
+    data: kept?.rows ?? null,
+    cutAt: kept?.cutAt ?? null,
     error,
     refresh: load,
   };

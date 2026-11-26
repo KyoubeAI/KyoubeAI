@@ -309,6 +309,21 @@ describe("Home", () => {
     expect(html).not.toContain('aria-label="Getting started"');
   });
 
+  it("says a count is at least what it shows when a read was cut short", async () => {
+    // 1,100 blocked tasks: the open read stops at the core's 1,000 and says more follow.
+    const blocked = busyCompany(1_100, ["a1", "m1"]).map((row) => ({ ...row, status: "blocked", completedAt: null }));
+    installBridge({ agents: agents([WRITER, MANAGER]) }, "/BAP/dashboard");
+    serveCore(blocked);
+    await loadBoard();
+    expect(render(StudioHome)).toContain("<em>1,000+ things</em> need you.");
+    _resetBoardData();
+    // 560 tasks done this week: the week read stops at 500 and says more follow.
+    serveCore(busyCompany(700, ["a1", "m1"]));
+    await loadBoard();
+    const html = render(StudioHome);
+    expect(html).toContain("your team finished <b>500+ tasks</b> this week");
+  });
+
   it("renders a greeting while the first answer loads", () => {
     installBridge({});
     const html = render(StudioHome);
@@ -320,6 +335,7 @@ describe("Home", () => {
     expect(headline(0)).toEqual({ lead: "Nothing needs you", count: null, tail: " right now." });
     expect(headline(1).count).toBe("1 thing");
     expect(headline(4).count).toBe("4 things");
+    expect(headline(1_000, true).count).toBe("1,000+ things");
   });
 });
 
@@ -510,6 +526,19 @@ describe("agent profile", () => {
     expect(render(AgentProfilePage)).not.toContain("Can ask other agents");
     installProfile(read(WRITER, { canChangeAgents: false, canManage: true }));
     expect(render(AgentProfilePage)).not.toContain("Can ask other agents");
+  });
+
+  it("says an agent's open tasks are at least what it shows when its task read was cut short", async () => {
+    // 1,100 tasks the agent took part in, newest first: the read stops at 1,000 and says more follow.
+    const many = busyCompany(1_100, ["a1"]);
+    installProfile(read());
+    serveCore(many);
+    await loadProfile();
+    expect(render(AgentProfilePage)).toMatch(/<b>200\+<\/b><span>Open tasks<\/span>/);
+    installProfile(read(), `${PROFILE_PATH}/tasks`);
+    serveCore(many);
+    await loadProfile();
+    expect(panel(render(AgentProfilePage), "Up next")).toContain("<span>100+</span>");
   });
 
   it("shows the task lists on the Tasks tab", async () => {

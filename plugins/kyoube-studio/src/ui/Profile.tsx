@@ -8,7 +8,7 @@ import { AssignForm, DutySwitch } from "./agent-actions.js";
 import { Icon } from "./icons.js";
 import { Avatar, usePolledData } from "./shared.js";
 import { ensureStyles } from "./styles.js";
-import { timeAgo } from "./time.js";
+import { countText, timeAgo } from "./time.js";
 import { TeamOrg } from "./TeamOrg.js";
 
 const PROFILE_POLL_MS = 15_000;
@@ -310,12 +310,16 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
   }
 
   const { agent, stats } = profile;
+  // When its task read stopped short, the open tasks it holds are the least there are, and so are this
+  // week's done ones unless the read reaches back past the week.
+  const openCapped = tasks.cutAt !== null;
+  const weekCapped = tasks.cutAt !== null && tasks.cutAt >= Date.now() - 7 * 24 * 60 * 60 * 1000;
   const base = `/team/${encodeURIComponent(agent.urlKey)}`;
   // "Chat" opens the task you would talk to it in: what it is on now, else what waits on you, else its latest.
   const chatTask = profile.current?.task ?? profile.waitingOn ?? profile.tasks.waiting[0] ?? profile.tasks.active[0] ?? profile.tasks.queued[0] ?? profile.recent[0] ?? null;
-  const tabs: Array<{ label: string; to: string; current: boolean; count?: number }> = [
+  const tabs: Array<{ label: string; to: string; current: boolean; count?: string }> = [
     { label: "Overview", to: base, current: view === "overview" },
-    { label: "Tasks", to: `${base}/tasks`, current: view === "tasks", count: stats.open },
+    { label: "Tasks", to: `${base}/tasks`, current: view === "tasks", count: stats.open > 0 ? countText(stats.open, openCapped) : undefined },
     { label: "Instructions", to: profile.links.instructions, current: false },
     { label: "Skills", to: profile.links.skills, current: false },
     { label: "Runs", to: profile.links.runs, current: false },
@@ -361,13 +365,13 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
       {view === "tasks" ? (
         <div className="ks-tasklists">
           {([
-            ["Working on", profile.tasks.active],
-            ["Waiting on you", profile.tasks.waiting],
-            ["Up next", profile.tasks.queued],
-            ["Done recently", profile.tasks.done],
-          ] as const).map(([title, list]) => (
+            ["Working on", profile.tasks.active, openCapped],
+            ["Waiting on you", profile.tasks.waiting, openCapped],
+            ["Up next", profile.tasks.queued, openCapped],
+            ["Done recently", profile.tasks.done, false],
+          ] as const).map(([title, list, capped]) => (
             <section key={title} className="ks-panel" aria-label={title}>
-              <div className="ks-panel-head"><b>{title}</b><span>{list.length}</span></div>
+              <div className="ks-panel-head"><b>{title}</b><span>{countText(list.length, capped)}</span></div>
               {list.length === 0 ? <div className="ks-none">Nothing here.</div> : list.map((t) => <TaskRow key={t.id} task={t} />)}
             </section>
           ))}
@@ -384,8 +388,8 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
           <div className="ks-pcol">
             <section className="ks-panel" aria-label="This week">
               <div className="ks-stats">
-                <div><b>{stats.doneThisWeek}</b><span>Tasks done this week</span></div>
-                <div><b>{stats.open}</b><span>Open tasks</span></div>
+                <div><b>{countText(stats.doneThisWeek, weekCapped)}</b><span>Tasks done this week</span></div>
+                <div><b>{countText(stats.open, openCapped)}</b><span>Open tasks</span></div>
                 <div><b>{money(stats.spentMonthlyCents)}</b><span>{stats.budgetMonthlyCents > 0 ? `Spent of ${money(stats.budgetMonthlyCents)} this month` : "Spent this month"}</span></div>
               </div>
             </section>
