@@ -12,7 +12,8 @@ setup() {
   sed -n '/^# --- harness: begin/,/^# --- harness: end/p' "$ROOT/scripts/smoke.sh" >"$WORK/harness.sh"
   # The harness's own mktemp -d lands in WORK, so a test can see what it kept.
   export TMPDIR="$WORK"
-  unset KEEP KYOUBE_SMOKE_LICENSE KYOUBE_SMOKE_REQUIRE_LICENSE SMOKE_SKIP_LEGACY
+  # The harness reads CI too, and these tests run on CI.
+  unset CI KEEP KYOUBE_SMOKE_LICENSE KYOUBE_SMOKE_REQUIRE_LICENSE SMOKE_SKIP_LEGACY
 }
 
 teardown() {
@@ -242,4 +243,28 @@ echo "not reached"'
 @test "CI requires the smoke's licence except on a fork's pull request, which gets no secrets" {
   grep -Fx "          KYOUBE_SMOKE_REQUIRE_LICENSE: \${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}" "$ROOT/.github/workflows/ci.yml"
   grep -Fx '          KYOUBE_SMOKE_LICENSE: ${{ secrets.KYOUBE_SMOKE_LICENSE }}' "$ROOT/.github/workflows/ci.yml"
+}
+
+@test "SMOKE_SKIP_LEGACY=1 skips the two legacy rehearsals, says so, and names them on the last line" {
+  sed -n '/^if \[\[ "\${SMOKE_SKIP_LEGACY:-0}" == "1" \]\]; then$/,/^fi$/p' "$ROOT/scripts/smoke.sh" >"$WORK/legacy.sh"
+  [ -s "$WORK/legacy.sh" ] || { echo "no SMOKE_SKIP_LEGACY gate in scripts/smoke.sh"; return 1; }
+  # Both legacy sections sit in the branch that runs without the setting.
+  sed -n '/^else$/,/^fi$/p' "$WORK/legacy.sh" | grep -Fx '  step "migration rehearsal: turn the stack into the 0.1.x layout, then migrate it"'
+  sed -n '/^else$/,/^fi$/p' "$WORK/legacy.sh" | grep -Fx '  step "restore a 0.1.x-named backup"'
+  export SMOKE_SKIP_LEGACY=1
+  smoke_case "$(cat "$WORK/legacy.sh")
+step_done"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "${lines[@]}" | grep -Fx '    migration rehearsal SKIPPED: SMOKE_SKIP_LEGACY=1'
+  printf '%s\n' "${lines[@]}" | grep -Fx '    legacy-named restore SKIPPED: SMOKE_SKIP_LEGACY=1'
+  [[ "${lines[-1]}" == "smoke passed in "*" s; skipped: migration rehearsal, legacy-named restore" ]]
+}
+
+@test "SMOKE_SKIP_LEGACY=1 is refused on CI before anything starts, and CI never sets it" {
+  export SMOKE_SKIP_LEGACY=1 CI=true
+  smoke_case 'echo "started"'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"SMOKE_SKIP_LEGACY=1 is for local runs"* ]]
+  [[ "$output" != *started* ]]
+  ! grep -rn SMOKE_SKIP_LEGACY "$ROOT/.github"
 }

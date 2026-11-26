@@ -12,6 +12,11 @@
 #                                   are skipped without it
 #   KYOUBE_SMOKE_REQUIRE_LICENSE=1  fail instead of skipping them (CI sets it except on a fork's pull
 #                                   request, which gets no secrets)
+#   KYOUBE_ALLOW_NO_CHROME=1        skip the three browser checks where there is no Chrome, instead of
+#                                   failing
+#   SMOKE_SKIP_LEGACY=1             skip the two 0.1.x rehearsals at the end (the migration and the
+#                                   0.1.x-named restore), about a minute; for local runs only, refused
+#                                   when CI is set
 
 # --- harness: begin. scripts/tests/smoke-harness.bats runs this block on its own, so nothing in it
 # may use what is defined below it.
@@ -24,6 +29,10 @@ BASE_URL="http://localhost:3199"
 KEEP="${KEEP:-0}"
 if [[ "${KYOUBE_SMOKE_REQUIRE_LICENSE:-0}" == "1" && -z "${KYOUBE_SMOKE_LICENSE:-}" ]]; then
   echo "KYOUBE_SMOKE_REQUIRE_LICENSE=1 but KYOUBE_SMOKE_LICENSE is not set, so the licensed parts could not run (on CI: the repository secret is missing)" >&2
+  exit 1
+fi
+if [[ "${SMOKE_SKIP_LEGACY:-0}" == "1" && "${CI:-}" =~ ^(1|[Tt][Rr][Uu][Ee])$ ]]; then
+  echo "SMOKE_SKIP_LEGACY=1 is for local runs; on CI (CI=$CI) the smoke runs the 0.1.x rehearsals" >&2
   exit 1
 fi
 TMP="$(mktemp -d)"
@@ -2552,110 +2561,111 @@ for i in $(seq 1 60); do
 done
 echo "    ensure-plugins installed the Kyoube skills into the pre-existing company at container start"
 
-step "migration rehearsal: turn the stack into the 0.1.x layout, then migrate it"
-# A 0.1.x install has the role/database `paperclip`, its home on
-# <project>_paperclip-home and PAPERCLIP_* keys in .env. A real 0.1.x image is a
-# cold build away, so the rehearsal makes that layout out of the running stack —
-# the inverse of the migration, through the same temporary-superuser trick — and
-# runs scripts/migrate-from-0.1.sh against it. That proves the rename, the
-# volume copy, the marker, the entrypoint's compatibility link, the .env rewrite
-# and --check, against a database with a real company, agents and plugins.
-LEGACY_ENV="$TMP/legacy.env"
-sed -e 's/^KYOUBE_PUBLIC_URL=/PAPERCLIP_PUBLIC_URL=/' -e 's/^KYOUBE_DEPLOYMENT_EXPOSURE=/PAPERCLIP_DEPLOYMENT_EXPOSURE=/' -e 's/^KYOUBE_CORE_VERSION=/PAPERCLIP_VERSION=/' "$ENV_FILE" > "$LEGACY_ENV"
-grep -q '^PAPERCLIP_PUBLIC_URL=' "$LEGACY_ENV" || { echo "could not derive a legacy env file" >&2; exit 1; }
-compose stop app
-MIGRATE_AT="$(now_utc)"
-# One agent gets a 0.1.x-style absolute workspace path for --check to find.
-compose exec -T db psql -U kyoubeai -d kyoubeai -v ON_ERROR_STOP=1 -Atqc \
-  "update agents set adapter_config = adapter_config || '{\"cwd\":\"/paperclip/workspaces/legacy\"}'::jsonb where name = 'smoke-claude_local'" >/dev/null
-compose exec -T db psql -U kyoubeai -d postgres -v ON_ERROR_STOP=1 -Atqc "CREATE ROLE kyoube_rehearsal LOGIN SUPERUSER" >/dev/null
-compose exec -T db psql -U kyoube_rehearsal -d postgres -v ON_ERROR_STOP=1 -Atqc "ALTER ROLE kyoubeai RENAME TO paperclip; ALTER DATABASE kyoubeai RENAME TO paperclip" >/dev/null
-compose exec -T db psql -U paperclip -d postgres -v ON_ERROR_STOP=1 -Atqc "DROP ROLE kyoube_rehearsal" >/dev/null
-docker volume create "${PROJECT}_paperclip-home" >/dev/null
-MSYS_NO_PATHCONV=1 docker run --rm -v "${PROJECT}_kyoubeai-home:/from" -v "${PROJECT}_paperclip-home:/to" alpine:3.20 \
-  sh -c 'cp -a /from/. /to/ && rm -rf /from/..?* /from/.[!.]* /from/* 2>/dev/null; ls -A /from | wc -l' | tr -d '\r' | grep -qx 0 \
-  || { echo "could not move the home volume into the 0.1.x layout" >&2; exit 1; }
-COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$LEGACY_ENV" bash "$ROOT/scripts/migrate-from-0.1.sh" --no-backup | tee "$TMP/migrate.log"
-for LINE in 'PAPERCLIP_PUBLIC_URL -> KYOUBE_PUBLIC_URL' 'PAPERCLIP_VERSION -> KYOUBE_CORE_VERSION' 'renaming role paperclip -> kyoubeai' 'renaming database paperclip -> kyoubeai' "copying ${PROJECT}_paperclip-home -> ${PROJECT}_kyoubeai-home" '1 stored path(s) still start with /paperclip/'; do
-  grep -qF "$LINE" "$TMP/migrate.log" || { echo "migration log lacks: $LINE" >&2; exit 1; }
-done
-{ grep -q '^KYOUBE_PUBLIC_URL=' "$LEGACY_ENV" && ! grep -q '^PAPERCLIP_PUBLIC_URL=' "$LEGACY_ENV"; } || { echo ".env keys were not renamed" >&2; exit 1; }
-DBS="$(compose exec -T db psql -U kyoubeai -d postgres -Atc 'select datname from pg_database order by 1' | tr -d '\r')"
-{ grep -qx kyoubeai <<<"$DBS" && ! grep -qx paperclip <<<"$DBS"; } || { echo "databases after migration: $DBS" >&2; exit 1; }
-compose exec -T db psql -U kyoubeai -d postgres -Atc "select count(*) from pg_roles where rolname in ('paperclip','kyoube_migrator')" | tr -d '\r' | grep -qx 0 \
-  || { echo "legacy or temporary roles survived the migration" >&2; exit 1; }
-STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins")"
-[[ "$STATUS" == "200" ]] || { echo "the board token stopped working after the migration: $STATUS" >&2; exit 1; }
-compose exec -T app sh -c 'test -f /kyoubeai/kyoube/board-key.json && test -f /kyoubeai/.migrated-from-paperclip-home && test -L /paperclip && test -f /paperclip/kyoube/board-key.json' \
-  || { echo "home volume, marker or compatibility link missing after the migration" >&2; exit 1; }
-wait_core_ready || { echo "the migrated app is not ready" >&2; exit 1; }
-wait_agent_rules_pass "$MIGRATE_AT"
-compose exec -T app kyoube doctor | tee "$TMP/doctor-migrated.log"
-grep -Eq '^ok +legacy home link .*compatibility link active' "$TMP/doctor-migrated.log" || { echo "doctor did not report the compatibility link" >&2; exit 1; }
-grep -Eq '^ok +legacy env +none' "$TMP/doctor-migrated.log" || { echo "doctor still sees legacy env keys" >&2; exit 1; }
-# `--check` is tee'd rather than piped straight into `grep -q`: grep would exit on
-# the first match and the script's next log line would die of SIGPIPE, which
-# `set -o pipefail` turns into a spurious failure. It also puts the count in the log.
-COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$LEGACY_ENV" bash "$ROOT/scripts/migrate-from-0.1.sh" --check | tee "$TMP/check-legacy.log"
-grep -q '1 stored path' "$TMP/check-legacy.log" || { echo "--check did not count the legacy agent path" >&2; exit 1; }
-compose exec -T db psql -U kyoubeai -d kyoubeai -v ON_ERROR_STOP=1 -Atqc \
-  "update agents set adapter_config = adapter_config || '{\"cwd\":\"/kyoubeai/workspaces/smoke\"}'::jsonb where name = 'smoke-claude_local'" >/dev/null
-COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$LEGACY_ENV" bash "$ROOT/scripts/migrate-from-0.1.sh" --check | tee "$TMP/check-clear.log"
-grep -q '0 stored path' "$TMP/check-clear.log" || { echo "--check still counts a legacy path" >&2; exit 1; }
-# Git Bash rewrites a bare POSIX path argument into a Windows one, so the marker
-# path goes through `sh -c` (where it is part of a single non-path argument).
-compose exec -T app sh -c 'rm -f /kyoubeai/.migrated-from-paperclip-home'
-compose restart app
-for i in $(seq 1 180); do
-  if curl -fsS "$BASE_URL/api/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-  if [[ $i -eq 180 ]]; then echo "the app did not come back after removing the marker" >&2; exit 1; fi
-done
-compose exec -T app sh -c 'test ! -e /paperclip' || { echo "/paperclip still exists after the marker was removed" >&2; exit 1; }
-echo "    0.1.x layout migrated: role/database renamed, home copied with the marker, link present, then gone with the marker"
+# The two 0.1.x rehearsals. SMOKE_SKIP_LEGACY=1 skips them on a local run (CI refuses it, above).
+if [[ "${SMOKE_SKIP_LEGACY:-0}" == "1" ]]; then
+  step "migration rehearsal: turn the stack into the 0.1.x layout, then migrate it"
+  skip "migration rehearsal" "SMOKE_SKIP_LEGACY=1"
+  step "restore a 0.1.x-named backup"
+  skip "legacy-named restore" "SMOKE_SKIP_LEGACY=1"
+else
+  step "migration rehearsal: turn the stack into the 0.1.x layout, then migrate it"
+  # A 0.1.x install has the role/database `paperclip`, its home on
+  # <project>_paperclip-home and PAPERCLIP_* keys in .env. A real 0.1.x image is a
+  # cold build away, so the rehearsal makes that layout out of the running stack —
+  # the inverse of the migration, through the same temporary-superuser trick — and
+  # runs scripts/migrate-from-0.1.sh against it. That proves the rename, the
+  # volume copy, the marker, the entrypoint's compatibility link, the .env rewrite
+  # and --check, against a database with a real company, agents and plugins.
+  LEGACY_ENV="$TMP/legacy.env"
+  sed -e 's/^KYOUBE_PUBLIC_URL=/PAPERCLIP_PUBLIC_URL=/' -e 's/^KYOUBE_DEPLOYMENT_EXPOSURE=/PAPERCLIP_DEPLOYMENT_EXPOSURE=/' -e 's/^KYOUBE_CORE_VERSION=/PAPERCLIP_VERSION=/' "$ENV_FILE" > "$LEGACY_ENV"
+  grep -q '^PAPERCLIP_PUBLIC_URL=' "$LEGACY_ENV" || { echo "could not derive a legacy env file" >&2; exit 1; }
+  compose stop app
+  MIGRATE_AT="$(now_utc)"
+  # One agent gets a 0.1.x-style absolute workspace path for --check to find.
+  compose exec -T db psql -U kyoubeai -d kyoubeai -v ON_ERROR_STOP=1 -Atqc \
+    "update agents set adapter_config = adapter_config || '{\"cwd\":\"/paperclip/workspaces/legacy\"}'::jsonb where name = 'smoke-claude_local'" >/dev/null
+  compose exec -T db psql -U kyoubeai -d postgres -v ON_ERROR_STOP=1 -Atqc "CREATE ROLE kyoube_rehearsal LOGIN SUPERUSER" >/dev/null
+  compose exec -T db psql -U kyoube_rehearsal -d postgres -v ON_ERROR_STOP=1 -Atqc "ALTER ROLE kyoubeai RENAME TO paperclip; ALTER DATABASE kyoubeai RENAME TO paperclip" >/dev/null
+  compose exec -T db psql -U paperclip -d postgres -v ON_ERROR_STOP=1 -Atqc "DROP ROLE kyoube_rehearsal" >/dev/null
+  docker volume create "${PROJECT}_paperclip-home" >/dev/null
+  MSYS_NO_PATHCONV=1 docker run --rm -v "${PROJECT}_kyoubeai-home:/from" -v "${PROJECT}_paperclip-home:/to" alpine:3.20 \
+    sh -c 'cp -a /from/. /to/ && rm -rf /from/..?* /from/.[!.]* /from/* 2>/dev/null; ls -A /from | wc -l' | tr -d '\r' | grep -qx 0 \
+    || { echo "could not move the home volume into the 0.1.x layout" >&2; exit 1; }
+  COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$LEGACY_ENV" bash "$ROOT/scripts/migrate-from-0.1.sh" --no-backup | tee "$TMP/migrate.log"
+  for LINE in 'PAPERCLIP_PUBLIC_URL -> KYOUBE_PUBLIC_URL' 'PAPERCLIP_VERSION -> KYOUBE_CORE_VERSION' 'renaming role paperclip -> kyoubeai' 'renaming database paperclip -> kyoubeai' "copying ${PROJECT}_paperclip-home -> ${PROJECT}_kyoubeai-home" '1 stored path(s) still start with /paperclip/'; do
+    grep -qF "$LINE" "$TMP/migrate.log" || { echo "migration log lacks: $LINE" >&2; exit 1; }
+  done
+  { grep -q '^KYOUBE_PUBLIC_URL=' "$LEGACY_ENV" && ! grep -q '^PAPERCLIP_PUBLIC_URL=' "$LEGACY_ENV"; } || { echo ".env keys were not renamed" >&2; exit 1; }
+  DBS="$(compose exec -T db psql -U kyoubeai -d postgres -Atc 'select datname from pg_database order by 1' | tr -d '\r')"
+  { grep -qx kyoubeai <<<"$DBS" && ! grep -qx paperclip <<<"$DBS"; } || { echo "databases after migration: $DBS" >&2; exit 1; }
+  compose exec -T db psql -U kyoubeai -d postgres -Atc "select count(*) from pg_roles where rolname in ('paperclip','kyoube_migrator')" | tr -d '\r' | grep -qx 0 \
+    || { echo "legacy or temporary roles survived the migration" >&2; exit 1; }
+  STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins")"
+  [[ "$STATUS" == "200" ]] || { echo "the board token stopped working after the migration: $STATUS" >&2; exit 1; }
+  compose exec -T app sh -c 'test -f /kyoubeai/kyoube/board-key.json && test -f /kyoubeai/.migrated-from-paperclip-home && test -L /paperclip && test -f /paperclip/kyoube/board-key.json' \
+    || { echo "home volume, marker or compatibility link missing after the migration" >&2; exit 1; }
+  wait_core_ready || { echo "the migrated app is not ready" >&2; exit 1; }
+  wait_agent_rules_pass "$MIGRATE_AT"
+  compose exec -T app kyoube doctor | tee "$TMP/doctor-migrated.log"
+  grep -Eq '^ok +legacy home link .*compatibility link active' "$TMP/doctor-migrated.log" || { echo "doctor did not report the compatibility link" >&2; exit 1; }
+  grep -Eq '^ok +legacy env +none' "$TMP/doctor-migrated.log" || { echo "doctor still sees legacy env keys" >&2; exit 1; }
+  # `--check` is tee'd rather than piped straight into `grep -q`: grep would exit on
+  # the first match and the script's next log line would die of SIGPIPE, which
+  # `set -o pipefail` turns into a spurious failure. It also puts the count in the log.
+  COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$LEGACY_ENV" bash "$ROOT/scripts/migrate-from-0.1.sh" --check | tee "$TMP/check-legacy.log"
+  grep -q '1 stored path' "$TMP/check-legacy.log" || { echo "--check did not count the legacy agent path" >&2; exit 1; }
+  compose exec -T db psql -U kyoubeai -d kyoubeai -v ON_ERROR_STOP=1 -Atqc \
+    "update agents set adapter_config = adapter_config || '{\"cwd\":\"/kyoubeai/workspaces/smoke\"}'::jsonb where name = 'smoke-claude_local'" >/dev/null
+  COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$LEGACY_ENV" bash "$ROOT/scripts/migrate-from-0.1.sh" --check | tee "$TMP/check-clear.log"
+  grep -q '0 stored path' "$TMP/check-clear.log" || { echo "--check still counts a legacy path" >&2; exit 1; }
+  # Git Bash rewrites a bare POSIX path argument into a Windows one, so the marker
+  # path goes through `sh -c` (where it is part of a single non-path argument).
+  compose exec -T app sh -c 'rm -f /kyoubeai/.migrated-from-paperclip-home'
+  compose restart app
+  for i in $(seq 1 180); do
+    if curl -fsS "$BASE_URL/api/health" >/dev/null 2>&1; then break; fi
+    sleep 1
+    if [[ $i -eq 180 ]]; then echo "the app did not come back after removing the marker" >&2; exit 1; fi
+  done
+  compose exec -T app sh -c 'test ! -e /paperclip' || { echo "/paperclip still exists after the marker was removed" >&2; exit 1; }
+  echo "    0.1.x layout migrated: role/database renamed, home copied with the marker, link present, then gone with the marker"
 
-step "restore a 0.1.x-named backup"
-# scripts/restore.sh has a second entry path: a backup directory written by a
-# 0.1.x checkout, whose core dump and home archive carry the old names. Nothing
-# else exercises it. A real 0.1.x backup is a cold build away, so this renames
-# the 0.2.x backup taken in the disaster-recovery stage and re-checksums it.
-#
-# What that proves and what it does not: the *name* path — that restore.sh finds
-# paperclip.dump / paperclip-home.tgz, restores both, and writes the migration
-# marker so the entrypoint recreates /paperclip. The dump's own objects still
-# belong to `kyoubeai` (pg_restore --no-owner ignores that anyway), so this is
-# not a paperclip-owned cluster dump.
-LEGACY_BACKUP="$TMP/legacy-backup"
-rm -rf "$LEGACY_BACKUP"
-cp -a "$BACKUP_PATH" "$LEGACY_BACKUP"
-mv "$LEGACY_BACKUP/kyoubeai.dump" "$LEGACY_BACKUP/paperclip.dump"
-mv "$LEGACY_BACKUP/kyoubeai-home.tgz" "$LEGACY_BACKUP/paperclip-home.tgz"
-(cd "$LEGACY_BACKUP" && sha256sum paperclip.dump kyoube.dump roles.sql paperclip-home.tgz > SHA256SUMS)
-LEGACY_RESTORE_AT="$(now_utc)"
-COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$ENV_FILE" \
-  bash "$ROOT/scripts/restore.sh" "$LEGACY_BACKUP" | tee "$TMP/restore-legacy.log"
-grep -q '0.1.x backup — leaving the migration marker' "$TMP/restore-legacy.log" \
-  || { echo "restore.sh did not take its legacy-backup path" >&2; exit 1; }
-wait_core_ready || { echo "the app never came back after the legacy-named restore" >&2; exit 1; }
-compose exec -T app sh -c 'test -f /kyoubeai/.migrated-from-paperclip-home && test -L /paperclip && test -f /paperclip/kyoube/board-key.json' \
-  || { echo "the legacy-named restore left no marker or no /paperclip link" >&2; exit 1; }
-STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins")"
-[[ "$STATUS" == "200" ]] || { echo "the board token did not work after the legacy-named restore: $STATUS" >&2; exit 1; }
-wait_for_plugin_api
-wait_agent_rules_pass "$LEGACY_RESTORE_AT"
-compose exec -T app kyoube doctor | tee "$TMP/doctor-legacy-restore.log"
-grep -Eq '^ok +legacy home link .*compatibility link active' "$TMP/doctor-legacy-restore.log" \
-  || { echo "doctor did not report the compatibility link after the legacy-named restore" >&2; exit 1; }
-# Back to the clean 0.2.x state the stage above left behind.
-compose exec -T app sh -c 'rm -f /kyoubeai/.migrated-from-paperclip-home'
-compose restart app
-for i in $(seq 1 180); do
-  if curl -fsS "$BASE_URL/api/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-  if [[ $i -eq 180 ]]; then echo "the app did not come back after clearing the marker again" >&2; exit 1; fi
-done
-compose exec -T app sh -c 'test ! -e /paperclip' || { echo "/paperclip survived the marker removal" >&2; exit 1; }
-echo "    restore.sh read a 0.1.x-named backup, wrote the marker, and the link came and went with it"
+  step "restore a 0.1.x-named backup"
+  # scripts/restore.sh has a second entry path: a backup directory written by a
+  # 0.1.x checkout, whose core dump and home archive carry the old names. Nothing
+  # else exercises it. A real 0.1.x backup is a cold build away, so this renames
+  # the 0.2.x backup taken in the disaster-recovery stage and re-checksums it.
+  #
+  # What that proves and what it does not: the *name* path — that restore.sh finds
+  # paperclip.dump / paperclip-home.tgz, restores both, and writes the migration
+  # marker so the entrypoint recreates /paperclip. The dump's own objects still
+  # belong to `kyoubeai` (pg_restore --no-owner ignores that anyway), so this is
+  # not a paperclip-owned cluster dump.
+  LEGACY_BACKUP="$TMP/legacy-backup"
+  rm -rf "$LEGACY_BACKUP"
+  cp -a "$BACKUP_PATH" "$LEGACY_BACKUP"
+  mv "$LEGACY_BACKUP/kyoubeai.dump" "$LEGACY_BACKUP/paperclip.dump"
+  mv "$LEGACY_BACKUP/kyoubeai-home.tgz" "$LEGACY_BACKUP/paperclip-home.tgz"
+  (cd "$LEGACY_BACKUP" && sha256sum paperclip.dump kyoube.dump roles.sql paperclip-home.tgz > SHA256SUMS)
+  LEGACY_RESTORE_AT="$(now_utc)"
+  COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$ENV_FILE" \
+    bash "$ROOT/scripts/restore.sh" "$LEGACY_BACKUP" | tee "$TMP/restore-legacy.log"
+  grep -q '0.1.x backup — leaving the migration marker' "$TMP/restore-legacy.log" \
+    || { echo "restore.sh did not take its legacy-backup path" >&2; exit 1; }
+  wait_core_ready || { echo "the app never came back after the legacy-named restore" >&2; exit 1; }
+  compose exec -T app sh -c 'test -f /kyoubeai/.migrated-from-paperclip-home && test -L /paperclip && test -f /paperclip/kyoube/board-key.json' \
+    || { echo "the legacy-named restore left no marker or no /paperclip link" >&2; exit 1; }
+  STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins")"
+  [[ "$STATUS" == "200" ]] || { echo "the board token did not work after the legacy-named restore: $STATUS" >&2; exit 1; }
+  wait_for_plugin_api
+  wait_agent_rules_pass "$LEGACY_RESTORE_AT"
+  compose exec -T app kyoube doctor | tee "$TMP/doctor-legacy-restore.log"
+  grep -Eq '^ok +legacy home link .*compatibility link active' "$TMP/doctor-legacy-restore.log" \
+    || { echo "doctor did not report the compatibility link after the legacy-named restore" >&2; exit 1; }
+  # The link going with the marker is proved once, at the end of the migration rehearsal above: the
+  # entrypoint drops /paperclip when the marker is gone whoever wrote it, and nothing runs after this.
+  echo "    restore.sh read a 0.1.x-named backup, wrote the marker, and the link came with it"
+fi
 
 step_done
 echo "==> smoke passed"
