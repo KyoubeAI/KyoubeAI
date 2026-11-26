@@ -187,7 +187,8 @@ to a `json` field is stored.
   ([operations.md](operations.md#cleaning-up-finished-tasks-workspaces)).
 - **The server restarts after a database outage.** If the database is unreachable for more than a
   minute while agents are working, the server exits and Docker starts it again. There is nothing to do
-  ([operations.md](operations.md#when-the-database-goes-away)).
+  ([operations.md](operations.md#when-the-database-goes-away)). Only an outage with no agent working
+  was tried; this exit is as the core's code reads.
 - **Assistant connections stay at `/mcp/kyoubeai`**, and so do the documents their sign-in reads.
   Nothing needs to be connected again.
 - **What people notice, from the core.**

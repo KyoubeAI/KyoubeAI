@@ -374,7 +374,8 @@ lost while holding work; stopping so a newer server can recover it` and exits wi
 the next server can pick the work up. The compose file restarts the `app` service after any exit
 (`restart: unless-stopped`), and the container's PID 1 (tini) ends together with the server, so the
 app comes back by itself once the database does. If you run the image without compose, give it an
-equivalent restart policy (`--restart unless-stopped`).
+equivalent restart policy (`--restart unless-stopped`). Only the idle case below was tried; this
+exit is as the core's code reads.
 
 A server that holds no work does not renew the lease and does not exit. While the database is gone,
 `/api/health` answers 503, `docker compose ps` shows the app `unhealthy` after about a minute, and the

@@ -141,8 +141,9 @@ and what need-to-know hides.
   for your review", once. A task that a native agent finishes or blocks is announced once.
 - **The server exits when it loses the database while working (from the core).** After a minute of
   failed lease renewals while it holds work, the server exits and Docker starts it again; a server
-  with nothing running waits for the database instead. `PAPERCLIP_CONTROLLER_INSTANCE_LEASE=off` turns
-  the exit off ([docs/operations.md](docs/operations.md#when-the-database-goes-away)).
+  with nothing running waits for the database instead (the only case tried; the exit is as the core's
+  code reads). `PAPERCLIP_CONTROLLER_INSTANCE_LEASE=off` turns the exit off
+  ([docs/operations.md](docs/operations.md#when-the-database-goes-away)).
 - **What people see (from the core).** Enter sends a task reply or a new task, and Shift+Enter adds a
   line; **Command/Ctrl+Enter to Submit** under Settings → Experimental brings back the old keys. Task
   lists hide the tasks agents and automation created, app tasks included, until **Show agent-created
