@@ -174,17 +174,46 @@ describe("what the views read in a busy company", () => {
     const busy = busyCompany(600, ["a1", "a2"]);
     const first = await home([...busy, given]);
     expect(first.view.steps).toEqual({ hireAgent: true, giveTask: true, seenThrough: true });
-    expect(first.urls.filter((url) => url.includes("includeAgentCreatedTasks=false"))).toHaveLength(1);
+    expect(first.urls.filter((url) => url.includes("status=done&sortField="))).toHaveLength(1);
     // Once seen, the step stays done for this person and Home stops looking.
     expect(homeSeenThrough(AS_U1)).toBe(true);
     const board = core([...busy, given]);
     await loadHomeHistory(AS_U1, first.snapshot, { fetchImpl: board.impl });
-    expect(board.urls.some((url) => url.includes("includeAgentCreatedTasks=false"))).toBe(false);
+    expect(board.urls.some((url) => url.includes("status=done&sortField="))).toBe(false);
     expect(homeSeenThrough(AS_U2)).toBe(false);
     _resetBoardData();
     // Once the strip is hidden for good, Home does not look.
     const hidden = await home([...busy, given], false);
-    expect(hidden.urls.some((url) => url.includes("includeAgentCreatedTasks=false"))).toBe(false);
+    expect(hidden.urls.some((url) => url.includes("status=done&sortField="))).toBe(false);
+  });
+
+  it("finds the step done on a company of a few hundred tasks whichever way a person gave the agent its task, as the 500 did", async () => {
+    // 200 tasks agents made today, and 60 done tasks people gave people yesterday.
+    const busy = busyCompany(200, ["a1", "a2"]);
+    const peoples: CoreIssue[] = Array.from({ length: 60 }, (_, i) => ({ id: `h${i}`, identifier: `H-${i}`, title: `For a person ${i}`, status: "done", assigneeAgentId: null, createdByUserId: "u1", originKind: "manual", hiddenAt: null, createdAt: daysAgo(2), updatedAt: daysAgo(1 + i / 1000), completedAt: daysAgo(1 + i / 1000) }));
+    const given = { identifier: "BAP-2", title: "First task", status: "done", assigneeAgentId: "a1", createdByUserId: "u1", hiddenAt: null, createdAt: daysAgo(12), updatedAt: daysAgo(10), completedAt: daysAgo(10) };
+    // Given in a chat (the core counts only manual and onboarding tasks as a person's), or by hand.
+    for (const task of [{ ...given, id: "i-chat", originKind: "chat_channel" }, { ...given, id: "i-manual", originKind: "manual" }] as CoreIssue[]) {
+      _resetBoardData();
+      const { view } = await home([...busy, ...peoples, task]);
+      expect(view.steps.seenThrough, task.id).toBe(true);
+    }
+  });
+
+  it("pages through the done tasks until one decides the step, and once all were read without one, reads only the newest page", async () => {
+    const DONE = `/api/companies/${COMPANY}/issues?status=done&sortField=updated&sortDir=desc&limit=500&view=index`;
+    const busy = busyCompany(700, ["a1", "a2"]);
+    const given: CoreIssue = { id: "i-given", identifier: "BAP-2", title: "First task", status: "done", assigneeAgentId: "a1", createdByUserId: "u1", hiddenAt: null, createdAt: daysAgo(40), updatedAt: daysAgo(30), completedAt: daysAgo(30) };
+    const found = await home([...busy, given]);
+    expect(found.view.steps.seenThrough).toBe(true);
+    expect(found.urls.filter((url) => url.startsWith(DONE))).toEqual([DONE, `${DONE}&offset=500`]);
+    _resetBoardData();
+    const none = await home(busy);
+    expect(none.view.steps.seenThrough).toBe(false);
+    expect(none.urls.filter((url) => url.startsWith(DONE))).toEqual([DONE, `${DONE}&offset=500`]);
+    const board = core(busy);
+    await loadHomeHistory(AS_U1, none.snapshot, { fetchImpl: board.impl });
+    expect(board.urls.filter((url) => url.startsWith(DONE))).toEqual([DONE]);
   });
 
   it("homeHistoryNeeds asks for nothing when the snapshot holds every task", () => {

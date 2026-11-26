@@ -32,8 +32,11 @@ const FILTERED_RECENT = "sortField=updated&sortDir=desc&limit=500&view=index";
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /** Done tasks Home reads for its week when the recent page does not reach back that far (what a snapshot held before). */
 const WEEK_LIMIT = 500;
-/** The newest done tasks people created, read for Home's "See it through" step when the snapshot shows none an agent finished. */
-const SEEN_THROUGH_LIMIT = 50;
+/**
+ * Done tasks read a page at a time, newest change first, for Home's "See it through" step when the
+ * snapshot shows none a person gave an agent: as many as a snapshot held before.
+ */
+const SEEN_THROUGH_PAGE = 500;
 /** An agent's tasks on its profile, at most the core's largest page. */
 const AGENT_LIMIT = 1000;
 
@@ -128,22 +131,40 @@ const seenThrough = (issues: IssueLike[]) => gettingStarted([], issues).seenThro
 
 /**
  * What Home must read beyond `snapshot` at `now`: the done tasks of its week when the recent page
- * does not reach back that far, and, while its getting-started strip may show (`stepsShown`), people's
- * newest done tasks when the snapshot holds none an agent finished.
+ * does not reach back that far, and, while its getting-started strip may show (`stepsShown`), done
+ * tasks when the snapshot holds none a person gave an agent.
  */
 export function homeHistoryNeeds(snapshot: BoardSnapshot, now: number, stepsShown: boolean): { week: boolean; seenThrough: boolean } {
   if (snapshot.completeAfter === null) return { week: false, seenThrough: false };
   return { week: snapshot.completeAfter >= now - WEEK_MS, seenThrough: stepsShown && !seenThrough(snapshot.issues) };
 }
 
-/** Home's further reads, in the index view (see OPEN_WORK). */
-async function readHomeHistory(companyId: string, needs: { week: boolean; seenThrough: boolean }, now: number, fetchImpl: typeof fetch): Promise<IssueLike[]> {
+/**
+ * Done tasks, newest change first, a page at a time until one is a task a person gave an agent, by the
+ * model's own rule (`gettingStarted`: a person created it, an agent has it), or none follow. The
+ * core's own "made by a person" filter is narrower (no agent creator, and made by hand or at
+ * onboarding), so it is not used. `once` reads only the newest page: enough once every done task has
+ * been read without one, since a task that becomes one changes, which puts it first. A person the core
+ * filters row by row gets no word of more pages, so one page is read for them. Returns the newest
+ * page and any later row that decides the step, and whether the list was read to its end.
+ */
+async function readSeenThrough(companyId: string, once: boolean, fetchImpl: typeof fetch): Promise<{ rows: IssueLike[]; ended: boolean }> {
+  const rows: IssueLike[] = [];
+  for (let offset = 0; ; offset += SEEN_THROUGH_PAGE) {
+    const page = await boardPage<IssueLike>(`${issuesPath(companyId)}?status=done&sortField=updated&sortDir=desc&limit=${SEEN_THROUGH_PAGE}&view=index${offset > 0 ? `&offset=${offset}` : ""}`, fetchImpl);
+    rows.push(...(offset === 0 ? page.rows : page.rows.filter((row) => seenThrough([row]))));
+    if (seenThrough(page.rows) || page.more !== true || once) return { rows, ended: page.more === false && !seenThrough(page.rows) };
+  }
+}
+
+/** Home's further reads, in the index view (see OPEN_WORK); `scanned` as `readSeenThrough`'s `once`. */
+async function readHomeHistory(companyId: string, needs: { week: boolean; seenThrough: boolean }, scanned: boolean, now: number, fetchImpl: typeof fetch): Promise<{ rows: IssueLike[]; ended: boolean }> {
   const since = encodeURIComponent(new Date(now - WEEK_MS).toISOString());
   const [week, people] = await Promise.all([
     needs.week ? boardList<IssueLike>(`${issuesPath(companyId)}?status=done&updatedSince=${since}&sortField=updated&sortDir=desc&limit=${WEEK_LIMIT}&view=index`, fetchImpl) : [],
-    needs.seenThrough ? boardList<IssueLike>(`${issuesPath(companyId)}?status=done&includeAgentCreatedTasks=false&sortField=updated&sortDir=desc&limit=${SEEN_THROUGH_LIMIT}&view=index`, fetchImpl) : [],
+    needs.seenThrough ? readSeenThrough(companyId, scanned, fetchImpl) : { rows: [], ended: false },
   ]);
-  return withoutRepeats(week, people);
+  return { rows: withoutRepeats(week, people.rows), ended: people.ended };
 }
 
 /**
@@ -186,6 +207,8 @@ const NO_ISSUES: IssueLike[] = [];
  * through" step stays done, and Home stops looking for one.
  */
 const provenSeenThrough = new Set<string>();
+/** The companies (homeKey) whose done tasks were all read without one that proves the step (`readSeenThrough`). */
+const seenThroughScanned = new Set<string>();
 /** The companies (keyOf) whose last snapshot found the core filtering the person's tasks row by row (`readSnapshot`). */
 const rowFiltered = new Set<string>();
 /** Whose reads the memory holds (undefined: no one's yet). */
@@ -205,6 +228,7 @@ function forgetAll(): void {
   latestAgentTasks.clear();
   comments.clear();
   provenSeenThrough.clear();
+  seenThroughScanned.clear();
   rowFiltered.clear();
 }
 
@@ -245,8 +269,9 @@ export async function loadHomeHistory({ userId, companyId }: BoardKey, snapshot:
   holdFor(userId);
   const key = homeKey(userId, companyId);
   const needs = homeHistoryNeeds(snapshot, at, (opts.stepsShown ?? true) && !provenSeenThrough.has(key));
-  const rows = needs.week || needs.seenThrough ? await readHomeHistory(companyId, needs, at, opts.fetchImpl ?? fetch) : [];
+  const { rows, ended } = needs.week || needs.seenThrough ? await readHomeHistory(companyId, needs, seenThroughScanned.has(key), at, opts.fetchImpl ?? fetch) : { rows: NO_ISSUES, ended: false };
   if (holder === userId && (seenThrough(snapshot.issues) || seenThrough(rows))) provenSeenThrough.add(key);
+  if (holder === userId && ended) seenThroughScanned.add(key);
   latestHistory.keep(userId, key, at, rows);
   return rows;
 }
