@@ -249,11 +249,11 @@ export async function runRunnerDefault(env: NodeJS.ProcessEnv, overrides: Partia
         : "the core's native runner is already off, but KyoubeAI could not record its default as applied"} (${outcome.recordError}). Until it is recorded, \`kyoube doctor\` reports the runner as off by an admin, and each start turns it off again if an admin has turned it on; fix what the error names, then docker compose restart app`);
     } else if (outcome.status === "applied") {
       deps.log(outcome.added
-        ? "kyoube: agent runner: turned the core's native runner off (KyoubeAI's default): new Claude and Codex agents use the CLI adapters. An admin can turn it on under Adapters; KyoubeAI does not change it again"
+        ? "kyoube: agent runner: turned the core's native runner off (KyoubeAI's default): new agents use the CLI adapters. An admin can turn it on under Adapters; KyoubeAI does not change it again"
         : "kyoube: agent runner: the core's native runner is already off; KyoubeAI's default is recorded as applied");
     }
   } catch (error) {
-    deps.log(`kyoube: agent runner: could not turn the core's native runner off (${error instanceof Error ? error.message : String(error)}); the server starts with the core's own choice, which can put new Claude and Codex agents on the native runner. \`kyoube doctor\` shows this until it is fixed`);
+    deps.log(`kyoube: agent runner: could not turn the core's native runner off (${error instanceof Error ? error.message : String(error)}); the server starts with the core's own choice, which can put new agents on the native runner. \`kyoube doctor\` shows this until it is fixed`);
   }
   return 0;
 }
@@ -275,7 +275,7 @@ export async function runnerDoctorCheck(home: string): Promise<Check> {
   } catch (error) {
     return {
       name: NAME, ok: true, warn: true,
-      detail: `cannot read the core's adapter settings (${error instanceof Error ? error.message : String(error)}), so KyoubeAI could not apply its default; the core may treat every adapter as on, and new Claude and Codex agents may then start on the native runner. Fix or remove ${file}, then docker compose restart app`,
+      detail: `cannot read the core's adapter settings (${error instanceof Error ? error.message : String(error)}), so KyoubeAI could not apply its default; the core may treat every adapter as on, and new agents may then start on the native runner. Fix or remove ${file}, then docker compose restart app`,
     };
   }
   if (off) return { name: NAME, ok: true, detail: recorded ? "new agents use the CLI adapters (native runner off, KyoubeAI's default)" : "new agents use the CLI adapters (native runner off by an admin)" };
@@ -283,6 +283,6 @@ export async function runnerDoctorCheck(home: string): Promise<Check> {
   if (recorded) return { name: NAME, ok: true, detail: "native runner on (chosen by an admin under Adapters)" };
   return {
     name: NAME, ok: true, warn: true,
-    detail: "KyoubeAI's default (native runner off) is not applied, so new Claude and Codex agents may start on the native runner, which did not start in this image when tried (arm64). Read the `kyoube: agent runner` line in docker compose logs app, fix what it names, then docker compose restart app (or turn the runner off under Adapters)",
+    detail: "KyoubeAI's default (native runner off) is not applied, so new agents may start on the native runner, which did not start in this image when tried (arm64). Read the `kyoube: agent runner` line in docker compose logs app, fix what it names, then docker compose restart app (or turn the runner off under Adapters)",
   };
 }

@@ -423,11 +423,12 @@ has not appeared after ten minutes, and nothing otherwise.
 
 ## New agents use the CLI adapters
 
-Core 2026.1117 can run a Claude or Codex agent on its own **native runner** (the `paperclip_runner`
-adapter) instead of through the `claude` or `codex` command line, and gives a new agent the runner
-while that adapter is on. KyoubeAI turns the adapter off once, so new Claude and Codex agents are
-created on `claude_local` and `codex_local`, the CLI adapters its onboarding, subscription sign-in,
-Terminal page and working rules are built around:
+Core 2026.1117 can run an agent on its own **native runner** (the `paperclip_runner` adapter)
+instead of through the harness's command line, and gives the runner to a new Claude or Codex agent,
+and on x64 to a new Pi, OpenCode or Grok agent, while that adapter is on (a new Cursor Cloud agent
+gets the runner only when it is chosen). KyoubeAI turns the adapter off once, so those agents are
+created on their CLI adapters (`claude_local`, `codex_local` and the like), the adapters its
+onboarding, subscription sign-in, Terminal page and working rules are built around:
 
 - **A runner agent did not start when tried (arm64).** It failed its verification before any sign-in
   was checked (`acpx_runtime_unavailable`), as it did in the upstream image; x64 was not tried.
@@ -512,7 +513,7 @@ through here.
 | `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED` | `true` | `false` keeps skill contents in PostgreSQL. It exists for a rolling upgrade in which old and new servers run at the same time, which a single compose stack never does. Not a way back to an older image: see [Going back](upgrading.md#rolling-back). |
 | `PAPERCLIP_CONTROLLER_INSTANCE_LEASE` | `on` | `off` stops the server from exiting when it loses its instance lease (see [When the database goes away](#when-the-database-goes-away)). |
 | `KYOUBE_CLASSIC_LAYOUT` | `on` | Each person is put on the Classic layout once, the first time KyoubeAI sees them. `off` leaves people on the core's default (Coordinator) layout. |
-| `KYOUBE_NATIVE_RUNNER` | `off` | KyoubeAI turns the core's native agent runner off once, at the first start, so new Claude and Codex agents use the CLI adapters ([New agents use the CLI adapters](#new-agents-use-the-cli-adapters)). `on` before that start leaves the runner as the core sets it. Afterwards the Adapters page decides. |
+| `KYOUBE_NATIVE_RUNNER` | `off` | KyoubeAI turns the core's native agent runner off once, at the first start, so new agents (Claude and Codex, and on x64 Pi, OpenCode and Grok) use the CLI adapters ([New agents use the CLI adapters](#new-agents-use-the-cli-adapters)). `on` before that start leaves the runner as the core sets it. Afterwards the Adapters page decides. |
 
 A value that is empty, negative or not a number counts as unset for the first three.
 

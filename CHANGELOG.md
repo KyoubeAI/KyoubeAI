@@ -122,11 +122,12 @@ and what need-to-know hides.
 - The core is Paperclip 2026.1117.0 (was 2026.1023.0, crossing 2026.1106.0), with the plugin SDK
   pinned to match. The server still starts from `server/dist/index.js`, not from upstream's new
   precompiled `server/dist-runtime` bundle, and the image build fails if that changes.
-- **New Claude and Codex agents use the CLI adapters.** At the first start, before the server, the
+- **New agents use the CLI adapters.** At the first start, before the server, the
   container turns the core's native agent runner (`paperclip_runner`) off once, in the core's own
   `adapter-settings.json`, and records that it did; an instance admin can turn it on under Settings →
   Adapters, and `KYOUBE_NATIVE_RUNNER=on` keeps KyoubeAI from turning it off. Without this the core
-  picked the runner or the CLI by a one-second race at start, and a runner agent did not start in
+  picked the runner or the CLI for a new Claude or Codex agent (and on x64 a Pi, OpenCode or Grok
+  one) by a one-second race at start, and a runner agent did not start in
   this image when tried (arm64) ([docs/operations.md](docs/operations.md#new-agents-use-the-cli-adapters)).
 - **Native agents report through the core (from the core).** An agent on the core's native runner
   finishes with `paperclip_finish` and reports a blocker with `paperclip_block`; the core refuses a
