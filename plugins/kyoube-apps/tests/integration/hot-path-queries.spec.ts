@@ -219,8 +219,11 @@ describe("what the Apps hot paths ask Postgres for", () => {
     const before = commentReads;
     const measured = await counting.measure(() => harness.performAction("apps.task_get", { slug: "help-desk", id: taskId }, asUser("op-1")));
     report["apps.task_get"] = { ...summary(measured), commentReads: commentReads - before, statements: measured.statements.map((entry) => entry.sql) };
-    // Budget: a task read never loads the app's page source.
+    // Budget: a task read never loads the app's page source. By name, and by size, so that a
+    // `SELECT *` or any other way of reading the 64 KiB page fails as well.
     expect(measured.statements.filter((entry) => /\bsource\b/.test(entry.sql)).map((entry) => entry.sql)).toEqual([]);
+    expect(Buffer.byteLength(SOURCE)).toBeGreaterThanOrEqual(64 * 1024);
+    expect(measured.bytes).toBeLessThan(64 * 1024);
   });
 
   it("apps.task_list of finished tasks, read twice", async () => {

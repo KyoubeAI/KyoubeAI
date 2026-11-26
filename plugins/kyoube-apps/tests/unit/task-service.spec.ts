@@ -1032,6 +1032,23 @@ describe("TaskService under need-to-know (SECURITY.md, Visibility, an app's task
       expect(t.issues.listComments).toHaveBeenCalledTimes(2);
     });
 
+    it("a done task reopened and done again with a new reply shows the new reply", async () => {
+      const t = setup();
+      seed(t, { id: "done-1", slot: 1, status: "done", reply: "FIRST" });
+      expect((await t.service.get(C, VIEWER, APP.id, "done-1")).result).toBe("FIRST");
+      // Each change of status moves the issue's updatedAt, as the core's issue update does.
+      const issue = t.issuesById.get("done-1")!;
+      issue.status = "in_progress";
+      issue.updatedAt = later(issue.updatedAt, 1000);
+      expect(await t.service.get(C, VIEWER, APP.id, "done-1")).toMatchObject({ status: "working", result: null });
+      t.comments.get("done-1")!.push({ body: "SECOND", authorType: "agent", authorAgentId: "agent-1", createdAt: later(issue.updatedAt, 1000) });
+      issue.status = "done";
+      issue.updatedAt = later(issue.updatedAt, 2000);
+      expect(await t.service.get(C, VIEWER, APP.id, "done-1")).toMatchObject({ status: "done", result: "SECOND" });
+      expect(await t.service.get(C, VIEWER, APP.id, "done-1")).toMatchObject({ status: "done", result: "SECOND" });
+      expect(t.issues.listComments).toHaveBeenCalledTimes(2);
+    });
+
     it(`is read again ${RESULT_MEMO_MS / 60_000} minutes after it was read, whatever the issue says`, async () => {
       const t = setup();
       seed(t, { id: "done-1", slot: 1, status: "done", reply: "FIRST" });
