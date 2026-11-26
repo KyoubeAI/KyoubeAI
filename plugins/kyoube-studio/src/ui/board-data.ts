@@ -38,6 +38,14 @@ const WEEK_LIMIT = 500;
  * snapshot shows none a person gave an agent: as many as a snapshot held before.
  */
 const SEEN_THROUGH_PAGE = 500;
+/**
+ * The deepest Home looks for the "See it through" step: this many pages of done tasks (2,000), four
+ * times the 500 tasks of any status the read before this one saw. A company whose task a person gave an
+ * agent lies deeper shows the step not yet done, as that read showed it for any it did not hold.
+ */
+const SEEN_THROUGH_PAGES = 4;
+/** A look that a failed read cut short goes on this many rows back, so a task that moved up meanwhile is not skipped. */
+const RESUME_OVERLAP = 50;
 /** An agent's tasks on its profile, at most the core's largest page. */
 const AGENT_LIMIT = 1000;
 
@@ -143,21 +151,42 @@ export function homeHistoryNeeds(snapshot: BoardSnapshot, now: number, stepsShow
 }
 
 /**
- * Done tasks, newest change first, a page at a time until one is a task a person gave an agent, by the
- * model's own rule (`gettingStarted`: a person created it, an agent has it), or none follow. The
- * core's own "made by a person" filter is narrower (no agent creator, and made by hand or at
- * onboarding), so it is not used. `once` reads only the newest page: enough once every done task has
- * been read without one, since a task that becomes one changes, which puts it first. A person the core
- * filters row by row gets no word of more pages, so one page is read for them. Returns the newest
- * page and any later row that decides the step, and whether the list was read to its end.
+ * How far Home's look for the "See it through" step has got below the newest page of done tasks: the
+ * offset of the next page to read, and whether the look is over (the list ended, or it went
+ * SEEN_THROUGH_PAGES deep, without a task that decides the step).
  */
-async function readSeenThrough(companyId: string, once: boolean, fetchImpl: typeof fetch): Promise<{ rows: IssueLike[]; ended: boolean }> {
-  const rows: IssueLike[] = [];
-  for (let offset = 0; ; offset += SEEN_THROUGH_PAGE) {
-    const page = await boardPage<IssueLike>(`${issuesPath(companyId)}?status=done&sortField=updated&sortDir=desc&limit=${SEEN_THROUGH_PAGE}&view=index${offset > 0 ? `&offset=${offset}` : ""}`, fetchImpl);
-    rows.push(...(offset === 0 ? page.rows : page.rows.filter((row) => seenThrough([row]))));
-    if (seenThrough(page.rows) || page.more !== true || once) return { rows, ended: page.more === false && !seenThrough(page.rows) };
+interface SeenThroughWalk { next: number; over: boolean }
+
+/**
+ * Done tasks, newest change first: the newest page, then, until `walk` is over, the pages below it
+ * from where it got to, until one holds a task a person gave an agent, by the model's own rule
+ * (`gettingStarted`: a person created it, an agent has it). The core's own "made by a person" filter
+ * is narrower (no agent creator, and made by hand or at onboarding), so it is not used. At most
+ * SEEN_THROUGH_PAGES reads, and `walk` moves on after each that lands, so a look a failed read cut
+ * short goes on from there. Once it is over only the newest page is read: a task that becomes one
+ * changes, which puts it first. A person the core filters row by row gets no word of more pages, so
+ * only the newest is read for them. Returns the newest page and any later row that decides the step.
+ */
+async function readSeenThrough(companyId: string, walk: SeenThroughWalk, fetchImpl: typeof fetch): Promise<IssueLike[]> {
+  const page = (offset: number) => boardPage<IssueLike>(`${issuesPath(companyId)}?status=done&sortField=updated&sortDir=desc&limit=${SEEN_THROUGH_PAGE}&view=index${offset > 0 ? `&offset=${offset}` : ""}`, fetchImpl);
+  const newest = await page(0);
+  if (seenThrough(newest.rows) || walk.over || newest.more !== true) {
+    if (newest.more === false) walk.over = true;
+    return newest.rows;
   }
+  let offset = walk.next > SEEN_THROUGH_PAGE ? walk.next - RESUME_OVERLAP : SEEN_THROUGH_PAGE;
+  for (let reads = 1; reads < SEEN_THROUGH_PAGES; reads++) {
+    const deeper = await page(offset);
+    walk.next = offset + SEEN_THROUGH_PAGE;
+    const deciding = deeper.rows.filter((row) => seenThrough([row]));
+    if (deciding.length > 0) return [...newest.rows, ...deciding];
+    if (deeper.more !== true || walk.next >= SEEN_THROUGH_PAGES * SEEN_THROUGH_PAGE) {
+      walk.over = true;
+      break;
+    }
+    offset = walk.next;
+  }
+  return newest.rows;
 }
 
 /** A read of tasks, and whether it stopped at its limit with the core saying more follow. */
@@ -219,8 +248,8 @@ const NO_ISSUES: IssueLike[] = [];
  * through" step stays done, and Home stops looking for one.
  */
 const provenSeenThrough = new Set<string>();
-/** The companies (homeKey) whose done tasks were all read without one that proves the step (`readSeenThrough`). */
-const seenThroughScanned = new Set<string>();
+/** How far each look for the step has got (homeKey; `readSeenThrough`): kept through a failed read, and for the tab. */
+const seenThroughWalks = new Map<string, SeenThroughWalk>();
 /** The companies (keyOf) whose last snapshot found the core filtering the person's tasks row by row (`readSnapshot`). */
 const rowFiltered = new Set<string>();
 /** Whose reads the memory holds (undefined: no one's yet). */
@@ -242,8 +271,9 @@ function forgetAll(): void {
   latestRosters.clear();
   comments.clear();
   provenSeenThrough.clear();
-  seenThroughScanned.clear();
+  seenThroughWalks.clear();
   rowFiltered.clear();
+  inFlight.clear();
 }
 
 /** Whose view of which company a snapshot is. */
@@ -295,9 +325,10 @@ export async function loadHomeSeenThrough({ userId, companyId }: BoardKey, snaps
   holdFor(userId);
   const key = homeKey(userId, companyId);
   const needed = homeHistoryNeeds(snapshot, at, (opts.stepsShown ?? true) && !provenSeenThrough.has(key)).seenThrough;
-  const { rows, ended } = needed ? await readSeenThrough(companyId, seenThroughScanned.has(key), opts.fetchImpl ?? fetch) : { rows: NO_ISSUES, ended: false };
+  let walk = seenThroughWalks.get(key);
+  if (!walk) seenThroughWalks.set(key, (walk = { next: 0, over: false }));
+  const rows = needed ? await readSeenThrough(companyId, walk, opts.fetchImpl ?? fetch) : NO_ISSUES;
   if (holder === userId && (seenThrough(snapshot.issues) || seenThrough(rows))) provenSeenThrough.add(key);
-  if (holder === userId && ended) seenThroughScanned.add(key);
   latestSeenThrough.keep(userId, key, at, rows);
   return rows;
 }
@@ -341,18 +372,44 @@ export async function loadIssueComments({ userId, issueId }: { userId: string | 
 }
 
 /**
+ * How long a read in flight holds back the next under its key: a fetch the server never answers
+ * must not stop a view polling for good.
+ */
+const MAX_FLIGHT_MS = 60_000;
+/** The read in flight under each key, whichever view started it, and when (`usePolledRead`). */
+const inFlight = new Map<string, { value: Promise<unknown>; at: number }>();
+
+/** The read in flight under `key` that started at most MAX_FLIGHT_MS ago, if any. */
+function flying(key: string): Promise<unknown> | null {
+  const running = inFlight.get(key);
+  return running && Date.now() - running.at <= MAX_FLIGHT_MS ? running.value : null;
+}
+
+/** `read()` under `key`, unless one is `flying` there: then that one. */
+function readOnce(key: string, read: () => Promise<unknown>): Promise<unknown> {
+  const running = flying(key);
+  if (running) return running;
+  const value = read().finally(() => { if (inFlight.get(key)?.value === value) inFlight.delete(key); });
+  inFlight.set(key, { value, at: Date.now() });
+  return value;
+}
+
+/**
  * Calls `read` when `key` changes or `wanted` turns true, and on each poll while `wanted` (`usePoll`:
  * skipped while the tab is hidden, slower while reads keep failing, never sooner than the core's
- * Retry-After, and counted afresh for each key). It says why the last read under `key` failed, while
- * it keeps failing; `reload` reads at once with `fresh`, for after a change. Each read that lands sets
- * state, so the view draws what it kept.
+ * Retry-After, and counted afresh for each key). A poll never starts a read while one is in flight
+ * under the same key (from any view; for up to MAX_FLIGHT_MS): it waits for that one's answer;
+ * `reload` (fresh, for after a change) reads once that one has landed. It says why the last read under `key` failed, while it
+ * keeps failing. Each read that lands sets state, so the view draws what it kept.
  */
 function usePolledRead(key: string, wanted: boolean, read: (fresh: boolean) => Promise<unknown>, intervalMs: number): { error: string | null; reload: () => void } {
   const [outcome, setOutcome] = useState<{ key: string; error: string | null; retryAfterMs: number | null }>({ key, error: null, retryAfterMs: null });
   const load = (fresh: boolean) => {
     if (!wanted) return;
+    const running = flying(key);
+    const start = () => readOnce(key, () => read(fresh));
     // On a failure the last answer stays (or the view says what it could not read); the next poll tries again.
-    read(fresh).then(
+    (running && fresh ? running.then(start, start) : start()).then(
       () => setOutcome({ key, error: null, retryAfterMs: null }),
       (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error), retryAfterMs: error instanceof BoardApiError ? error.retryAfterMs : null }),
     );

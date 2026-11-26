@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { _resetBoardData, homeHistoryNeeds, homeSeenThrough, loadAgentTasks, loadBoardSnapshot, loadHomeHistory, loadIssueComments, type BoardSnapshot } from "../src/ui/board-data.js";
+import { _resetBoardData, homeHistoryNeeds, homeSeenThrough, loadAgentTasks, loadBoardSnapshot, loadHomeHistory, loadHomeSeenThrough, loadIssueComments, type BoardSnapshot } from "../src/ui/board-data.js";
 import { buildHome } from "../src/model.js";
 import { answerIssueList, busyCompany, type CoreIssue } from "./fake-core.js";
 import { readBoardResponse } from "../src/ui/board-api.js";
@@ -245,6 +245,55 @@ describe("what the views read in a busy company", () => {
     const board = core(busy);
     await loadHomeHistory(AS_U1, none.snapshot, { fetchImpl: board.impl });
     expect(board.urls.filter((url) => url.startsWith(DONE))).toEqual([DONE]);
+  });
+
+  describe("on a company of 5,000 done tasks agents gave themselves", () => {
+    const DONE = `/api/companies/${COMPANY}/issues?status=done&sortField=updated&sortDir=desc&limit=500&view=index`;
+    const steps = (urls: string[]) => urls.filter((url) => url.startsWith(DONE));
+    const now = Date.now();
+    const agentsOwn: CoreIssue[] = Array.from({ length: 5000 }, (_, i) => {
+      const at = new Date(now - (i + 1) * 60_000).toISOString();
+      return { id: `own-${i}`, identifier: `BAP-${i + 10}`, title: `Own task ${i}`, status: "done", assigneeAgentId: "a1", createdByAgentId: "a2", hiddenAt: null, createdAt: at, updatedAt: at, completedAt: at };
+    });
+    /** A task a person gave an agent, finished just after the `after`th newest of the agents' own. */
+    const givenAfter = (after: number): CoreIssue => {
+      const at = new Date(now - (after + 1) * 60_000 - 30_000).toISOString();
+      return { id: `given-${after}`, identifier: "BAP-2", title: "First task", status: "done", assigneeAgentId: "a1", createdByUserId: "u1", hiddenAt: null, createdAt: at, updatedAt: at, completedAt: at };
+    };
+
+    it("looks at most four pages (2,000 tasks) deep for the step, then only at the newest page, and shows it not yet done, as the 500 did", async () => {
+      // The one task a person gave an agent is 3,000 deep: past where Home looks.
+      const first = await home([...agentsOwn, givenAfter(3000)]);
+      expect(first.view.steps.seenThrough).toBe(false);
+      expect(steps(first.urls)).toEqual([DONE, `${DONE}&offset=500`, `${DONE}&offset=1000`, `${DONE}&offset=1500`]);
+      const next = core([...agentsOwn, givenAfter(3000)]);
+      await loadHomeSeenThrough(AS_U1, first.snapshot, { fetchImpl: next.impl });
+      expect(steps(next.urls)).toEqual([DONE]);
+    });
+
+    it("keeps how far it got when a page fails midway, and goes on from there", async () => {
+      const tasks = [...agentsOwn, givenAfter(1200)];
+      let failing: string | null = `${DONE}&offset=1000`;
+      const urls: string[] = [];
+      const impl = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        urls.push(url);
+        if (url === failing) {
+          failing = null;
+          return new Response(JSON.stringify({ error: "Database unavailable" }), { status: 500, headers: { "Content-Type": "application/json" } });
+        }
+        return answerIssueList(url, tasks) ?? new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+      }) as typeof fetch;
+      const snapshot = await loadBoardSnapshot(AS_U1, { fetchImpl: impl });
+      await expect(loadHomeSeenThrough(AS_U1, snapshot, { fetchImpl: impl })).rejects.toThrow(/Database unavailable/);
+      expect(steps(urls)).toEqual([DONE, `${DONE}&offset=500`, `${DONE}&offset=1000`]);
+      urls.length = 0;
+      // The newest page again, then on from 1,000 (50 back, for tasks that moved up meanwhile), not from 500.
+      const rows = await loadHomeSeenThrough(AS_U1, snapshot, { fetchImpl: impl });
+      expect(steps(urls)).toEqual([DONE, `${DONE}&offset=950`]);
+      expect(rows.map((row) => row.id)).toContain("given-1200");
+      expect(homeSeenThrough(AS_U1)).toBe(true);
+    });
   });
 
   it("homeHistoryNeeds asks for nothing when the snapshot holds every task", () => {
