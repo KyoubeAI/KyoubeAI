@@ -73,6 +73,10 @@ export interface AppTask {
 export const START_PER_MINUTE = 10;
 export const MAX_OPEN_PER_APP = 25;
 export const LIST_LIMIT = 50;
+/** Done tasks whose result text is kept (`resultFor`): four apps' full lists. At most 20,001 characters each. */
+export const RESULT_MEMO_SIZE = 200;
+/** How long a kept result text is used before the comments are read again. */
+export const RESULT_MEMO_MS = 5 * 60_000;
 /** Issues read at once by `list` and the open-task count. */
 const READ_CONCURRENCY = 10;
 const START_WINDOW_MS = 60_000;
@@ -133,6 +137,8 @@ type Decided = { issue: TaskIssue } | "hidden" | "failed";
 
 export class TaskService {
   private readonly visibility: TaskVisibility;
+  /** Done tasks' result texts, least recently used first (see `resultFor`). */
+  private readonly results = new Map<string, { text: string; readAt: number }>();
 
   constructor(private readonly deps: TaskServiceDeps) {
     // Roles from the 30-second cache, as every read in this plugin takes them; parents through the
@@ -451,15 +457,47 @@ export class TaskService {
   /** A task as the app sees it, from its issue as just read. */
   private async build(row: AppTaskRow, issue: TaskIssue): Promise<AppTask> {
     const status = mapIssueStatus(issue.status);
-    let result: string | null = null;
-    if (status === "done" || status === "needs_review") {
-      const replies = (await this.deps.issues.listComments(row.issueId, row.companyId))
-        .filter((c) => c.authorType === "agent" && c.authorAgentId === row.agentId && !c.deletedAt)
-        .sort((a, b) => time(b.createdAt) - time(a.createdAt));
-      result = resultText(replies[0]?.body);
-    }
+    const result = status === "done" || status === "needs_review" ? await this.resultFor(row, issue, status) : null;
     if (!isOpenStatus(status)) await this.close(row);
     return this.shape(row, issue, status, status === "waiting" ? row.waitingReason : null, result, await this.deps.taskUrl(row.companyId, issue));
+  }
+
+  /**
+   * The newest live reply of the task's agent, as its result. Only `build` asks, so only for a task
+   * the caller has already been allowed to read; and the text is the same for everyone who may.
+   *
+   * A done task's text is kept, for at most RESULT_MEMO_MS after it was read and for the
+   * RESULT_MEMO_SIZE done tasks read most recently, keyed by company, issue, agent and the issue's
+   * `updatedAt` exactly as the host gave it: the core moves `updatedAt` whenever a comment on the
+   * issue is added, removed or replaced by its deletion notice, so a changed reply is a new key.
+   * One change does not move it (the core's permanent deletion of an agent removes that agent's
+   * comments and leaves the issue's `updatedAt` as it was), which the time limit bounds. A task in
+   * review can still change and is read every time; so is a done task with no reply yet.
+   */
+  private async resultFor(row: AppTaskRow, issue: TaskIssue, status: "done" | "needs_review"): Promise<string | null> {
+    const updatedAt = issue.updatedAt instanceof Date ? issue.updatedAt.toISOString() : issue.updatedAt;
+    const key = status === "done" && typeof updatedAt === "string" && updatedAt !== ""
+      ? JSON.stringify([row.companyId, row.issueId, row.agentId, updatedAt])
+      : null;
+    if (key !== null) {
+      const kept = this.results.get(key);
+      if (kept) {
+        this.results.delete(key);
+        if (this.now() - kept.readAt < RESULT_MEMO_MS) {
+          this.results.set(key, kept);
+          return kept.text;
+        }
+      }
+    }
+    const replies = (await this.deps.issues.listComments(row.issueId, row.companyId))
+      .filter((c) => c.authorType === "agent" && c.authorAgentId === row.agentId && !c.deletedAt)
+      .sort((a, b) => time(b.createdAt) - time(a.createdAt));
+    const text = resultText(replies[0]?.body);
+    if (key !== null && text !== null) {
+      this.results.set(key, { text, readAt: this.now() });
+      if (this.results.size > RESULT_MEMO_SIZE) this.results.delete(this.results.keys().next().value!);
+    }
+    return text;
   }
 
   private shape(row: AppTaskRow, issue: { updatedAt?: string | Date }, status: AppTaskStatus, waitingReason: string | null, result: string | null, url: string): AppTask {

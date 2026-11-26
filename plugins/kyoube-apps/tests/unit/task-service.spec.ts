@@ -5,7 +5,7 @@ import type { AuditEntry } from "../../src/data/audit.js";
 import { DataError } from "../../src/data/errors.js";
 import type { AccessLevel, DataActor } from "../../src/data/permissions.js";
 import {
-  LIST_LIMIT, MAX_OPEN_PER_APP, START_PER_MINUTE, TaskService, visibilityUndecided, waitingReasonFor,
+  LIST_LIMIT, MAX_OPEN_PER_APP, RESULT_MEMO_MS, RESULT_MEMO_SIZE, START_PER_MINUTE, TaskService, visibilityUndecided, waitingReasonFor,
   type StartContext, type TaskIssues, type TaskServiceDeps,
 } from "../../src/tasks/service.js";
 import type { AppTaskRow, AppTaskStore } from "../../src/tasks/store.js";
@@ -1014,5 +1014,80 @@ describe("TaskService under need-to-know (SECURITY.md, Visibility, an app's task
     for (let slot = 0; slot < 500; slot += 1) seed(all, { id: `task-${slot}`, slot, startedBy: "viewer" });
     expect(await all.service.list(C, RESTRICTED, APP.id, {})).toHaveLength(LIST_LIMIT);
     expect(all.issues.get).toHaveBeenCalledTimes(LIST_LIMIT);
+  });
+
+  describe("a done task's result text, kept between reads", () => {
+    const later = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+
+    it("is read from the comments once while the issue is unchanged, and again once the issue changes", async () => {
+      const t = setup();
+      seed(t, { id: "done-1", slot: 1, status: "done", reply: "FIRST" });
+      for (let i = 0; i < 3; i += 1) expect((await t.service.get(C, VIEWER, APP.id, "done-1")).result).toBe("FIRST");
+      expect(t.issues.listComments).toHaveBeenCalledTimes(1);
+      // A new reply, as the core records one: the comment, and the issue's updatedAt moved.
+      const issue = t.issuesById.get("done-1")!;
+      t.comments.get("done-1")!.push({ body: "SECOND", authorType: "agent", authorAgentId: "agent-1", createdAt: later(issue.updatedAt, 1000) });
+      issue.updatedAt = later(issue.updatedAt, 1000);
+      expect((await t.service.get(C, VIEWER, APP.id, "done-1")).result).toBe("SECOND");
+      expect(t.issues.listComments).toHaveBeenCalledTimes(2);
+    });
+
+    it(`is read again ${RESULT_MEMO_MS / 60_000} minutes after it was read, whatever the issue says`, async () => {
+      const t = setup();
+      seed(t, { id: "done-1", slot: 1, status: "done", reply: "FIRST" });
+      expect((await t.service.get(C, VIEWER, APP.id, "done-1")).result).toBe("FIRST");
+      // A reply gone without the issue moving (the core's permanent deletion of an agent does this).
+      t.comments.set("done-1", []);
+      t.clock.t += RESULT_MEMO_MS - 1;
+      expect((await t.service.get(C, VIEWER, APP.id, "done-1")).result).toBe("FIRST");
+      t.clock.t += 1;
+      expect((await t.service.get(C, VIEWER, APP.id, "done-1")).result).toBeNull();
+      expect(t.issues.listComments).toHaveBeenCalledTimes(2);
+    });
+
+    it(`keeps the ${RESULT_MEMO_SIZE} read most recently`, async () => {
+      const t = setup();
+      for (let slot = 0; slot <= RESULT_MEMO_SIZE; slot += 1) seed(t, { id: `done-${slot}`, slot, status: "done", reply: `REPLY-${slot}` });
+      for (let slot = 0; slot <= RESULT_MEMO_SIZE; slot += 1) await t.service.get(C, VIEWER, APP.id, `done-${slot}`);
+      expect(t.issues.listComments).toHaveBeenCalledTimes(RESULT_MEMO_SIZE + 1);
+      // The first was dropped to make room for the last; reading it again drops the second.
+      expect((await t.service.get(C, VIEWER, APP.id, "done-0")).result).toBe("REPLY-0");
+      expect(t.issues.listComments).toHaveBeenCalledTimes(RESULT_MEMO_SIZE + 2);
+      expect((await t.service.get(C, VIEWER, APP.id, `done-${RESULT_MEMO_SIZE}`)).result).toBe(`REPLY-${RESULT_MEMO_SIZE}`);
+      expect(t.issues.listComments).toHaveBeenCalledTimes(RESULT_MEMO_SIZE + 2);
+      expect((await t.service.get(C, VIEWER, APP.id, "done-1")).result).toBe("REPLY-1");
+      expect(t.issues.listComments).toHaveBeenCalledTimes(RESULT_MEMO_SIZE + 3);
+    });
+
+    it("is never kept for a task in review, nor for a done task with no reply yet", async () => {
+      const t = setup();
+      seed(t, { id: "review-1", slot: 1, status: "in_review", reply: "DRAFT" });
+      seed(t, { id: "done-2", slot: 2, status: "done" });
+      for (let i = 0; i < 2; i += 1) {
+        expect((await t.service.get(C, VIEWER, APP.id, "review-1")).result).toBe("DRAFT");
+        expect((await t.service.get(C, VIEWER, APP.id, "done-2")).result).toBeNull();
+      }
+      expect(t.issues.listComments).toHaveBeenCalledTimes(4);
+    });
+
+    it("a list reads each done task's comments once over repeated lists", async () => {
+      const t = setup();
+      for (let slot = 0; slot < 5; slot += 1) seed(t, { id: `done-${slot}`, slot, status: "done", reply: `REPLY-${slot}` });
+      const first = await t.service.list(C, VIEWER, APP.id, {});
+      expect(await t.service.list(C, VIEWER, APP.id, {})).toEqual(first);
+      expect(first.map((task) => task.result)).toEqual(["REPLY-4", "REPLY-3", "REPLY-2", "REPLY-1", "REPLY-0"]);
+      expect(t.issues.listComments).toHaveBeenCalledTimes(5);
+    });
+
+    it("is consulted only after the reader may read the task: a text kept for an owner reaches no restricted person", async () => {
+      const t = setup({ policy: NEED_TO_KNOW, roles: ROLES });
+      seed(t, { id: "theirs-1", slot: 1, status: "done", reply: "HIDDEN-REPLY" });
+      seed(t, { id: "mine-2", slot: 2, startedBy: "viewer", status: "done", reply: "MINE-REPLY" });
+      expect((await t.service.get(C, as("owner"), APP.id, "theirs-1")).result).toBe("HIDDEN-REPLY");
+      expect(await refusal(t.service.get(C, RESTRICTED, APP.id, "theirs-1"))).toEqual(await refusal(t.service.get(C, RESTRICTED, APP.id, "no-such-task")));
+      const listed = await t.service.list(C, RESTRICTED, APP.id, {});
+      expect(listed.map((task) => task.id)).toEqual(["mine-2"]);
+      expect(JSON.stringify(listed)).not.toContain("HIDDEN-REPLY");
+    });
   });
 });
