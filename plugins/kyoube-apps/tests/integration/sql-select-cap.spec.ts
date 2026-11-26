@@ -81,20 +81,52 @@ async function ownDatabase(): Promise<{ records: RecordsService; scope: CompanyS
   };
 }
 
+/** A RecordsService on a pool of one connection whose socket counts the bytes the database sends the worker. */
+function counted(): { records: RecordsService; received(): number; close(): Promise<void> } {
+  const pool = new pg.Pool({ connectionString: db.url, max: 1 });
+  let received = 0;
+  pool.on("connect", (client) => {
+    (client as unknown as { connection: { stream: NodeJS.EventEmitter } }).connection.stream.on("data", (chunk: Buffer) => { received += chunk.length; });
+  });
+  return { records: new RecordsService(pool, new SchemaService(pool)), received: () => received, close: () => pool.end() };
+}
+
+/** How far the worker's heap and buffers rose above where they started while `run` ran, at their highest (sampled every millisecond). */
+async function peakGrowth<T>(run: () => Promise<T>): Promise<{ result: T; heap: number; buffers: number }> {
+  gc();
+  const start = process.memoryUsage();
+  let heap = 0;
+  let buffers = 0;
+  const sample = () => {
+    const now = process.memoryUsage();
+    heap = Math.max(heap, now.heapUsed - start.heapUsed);
+    buffers = Math.max(buffers, now.arrayBuffers - start.arrayBuffers);
+  };
+  const timer = setInterval(sample, 1);
+  try {
+    const result = await run();
+    sample();
+    return { result, heap, buffers };
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 const summary = (result: { columns: string[]; rows: unknown[]; truncated: boolean }) => ({ columns: result.columns, rows: result.rows.length, truncated: result.truncated });
 
 describe("sql_select's byte cap", () => {
-  it("cuts a 500 MB value in SQL: truncated within the timeout, and the worker's heap grows by less than 16 MiB", async () => {
-    gc();
-    const before = process.memoryUsage();
-    const started = performance.now();
-    const result = await records.sqlSelect(scope, "select repeat('x', 500000000) as big");
-    const elapsed = performance.now() - started;
-    const after = process.memoryUsage();
-    expect(summary(result)).toEqual({ columns: ["big"], rows: 0, truncated: true });
-    expect(elapsed).toBeLessThan(5000);
-    expect((after.heapUsed - before.heapUsed) / MiB).toBeLessThan(16);
-    expect((after.arrayBuffers - before.arrayBuffers) / MiB).toBeLessThan(16);
+  it("cuts a value over the cap in SQL: the database sends the worker none of it, and the worker's heap never rises by 16 MiB", async () => {
+    // 50 MB proves the bound; 500 MB (KYOUBE_SQL_CAP_LARGE=1) is the size the worker once had to hold.
+    const own = counted();
+    try {
+      const { result, heap, buffers } = await peakGrowth(() => own.records.sqlSelect(scope, `select repeat('x', ${LARGE ? 500_000_000 : 50_000_000}) as big`));
+      expect(summary(result)).toEqual({ columns: ["big"], rows: 0, truncated: true });
+      expect(own.received()).toBeLessThan(64 * 1024);
+      expect(heap / MiB).toBeLessThan(16);
+      expect(buffers / MiB).toBeLessThan(16);
+    } finally {
+      await own.close();
+    }
   });
 
   it("keeps a result just under the cap unchanged, keeps one exactly at it, and cuts one a byte over", async () => {
@@ -121,14 +153,17 @@ describe("sql_select's byte cap", () => {
     expect(result.rows.every((row) => row.s === "x".repeat(10000))).toBe(true);
   });
 
-  it("cuts a thousand rows of 1.5 MB each within the time limit, rendering as text only the rows it can still keep", async () => {
-    // 1.5 GB in all: turned into text whole, it takes the database longer than the 5 s limit.
-    const sql = "select n, repeat(md5(n::text), 46875) as s from generate_series(1, 1001) as n";
-    const started = performance.now();
-    const result = await records.sqlSelect(scope, sql);
-    expect(performance.now() - started).toBeLessThan(5000);
-    expect(summary(result)).toEqual({ columns: ["n", "s"], rows: 2, truncated: true });
-    expect(result.rows.map((row) => row.n)).toEqual([1, 2]);
+  it("cuts a thousand rows of 1.5 MB each after the first two, and sends the worker those two only", async () => {
+    // 1.5 GB in all, which the worker once received whole; the 5 s limit itself fails a slow cut.
+    const own = counted();
+    try {
+      const result = await own.records.sqlSelect(scope, "select n, repeat(md5(n::text), 46875) as s from generate_series(1, 1001) as n");
+      expect(summary(result)).toEqual({ columns: ["n", "s"], rows: 2, truncated: true });
+      expect(result.rows.map((row) => row.n)).toEqual([1, 2]);
+      expect(own.received()).toBeLessThan(SQL_MAX_BYTES);
+    } finally {
+      await own.close();
+    }
   });
 
   it("reads the statement's rows no further than the one after the cut", async () => {
