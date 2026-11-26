@@ -18,6 +18,12 @@ function issue(id: string, companyId: string, identifier: string, status: string
   return { id, companyId, identifier, title: `Task ${identifier}`, status, assigneeAgentId, hiddenAt: null, createdAt: at(minutesAgo + 10), updatedAt: at(minutesAgo), completedAt: status === "done" ? at(minutesAgo) : null } as never;
 }
 
+/** A profile's permission panel: the `agent-access` read for the agent the address names. */
+async function accessOf(harness: ReturnType<typeof createTestHarness>, agentRef: string, userId: string) {
+  const read = await harness.getData<{ agent: { id: string } | null }>("agent", { companyId: COMPANY, agentRef, userId });
+  return harness.getData("agent-access", { companyId: COMPANY, agentId: read.agent!.id, userId });
+}
+
 async function setup(rulesTokenPath?: string) {
   const harness = createTestHarness({ manifest });
   harness.seed({
@@ -46,11 +52,15 @@ describe("kyoube.studio worker", () => {
   it("serves the agent profile without tasks", async () => {
     const { harness } = await setup();
     const read = await harness.getData<Record<string, unknown>>("agent", { companyId: COMPANY, agentRef: "ambassador-content-agent", userId: "owner-1" });
-    expect(read).toMatchObject({ found: true, agent: { id: "a1", name: "Ambassador Content Agent", status: "running" }, access: { canChangeAgents: false, canManage: true, askLevel: "line" } });
+    expect(read).toMatchObject({ found: true, agent: { id: "a1", name: "Ambassador Content Agent", status: "running" } });
+    expect(await harness.getData("agent-access", { companyId: COMPANY, agentId: "a1", userId: "owner-1" })).toEqual({ canChangeAgents: false, canManage: true, askLevel: "line" });
     // Its tasks, its current task and its notes are read in the browser, as the signed-in person.
-    expect(Object.keys(read).sort()).toEqual(["access", "agent", "found"]);
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "someone-else" })).toEqual({ found: false, agent: null, access: null });
+    expect(Object.keys(read).sort()).toEqual(["agent", "agents", "found"]);
+    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "someone-else" })).toMatchObject({ found: false, agent: null });
     await expect(harness.getData("agent", { companyId: COMPANY })).rejects.toThrow(/agentRef is required/);
+    // Another company's agent, or none, has no permissions to show.
+    expect(await harness.getData("agent-access", { companyId: COMPANY, agentId: "x1", userId: "owner-1" })).toBeNull();
+    await expect(harness.getData("agent-access", { companyId: COMPANY })).rejects.toThrow(/agentId is required/);
   });
 
   it("sends an agent's skills to the browser but nothing else from its adapter configuration", async () => {
@@ -84,7 +94,31 @@ describe("kyoube.studio worker", () => {
 
   it("refuses a call without a company", async () => {
     const { harness } = await setup();
-    for (const key of ["agents", "agent", "workspace"]) await expect(harness.getData(key, {})).rejects.toThrow(/companyId is required/);
+    for (const key of ["agents", "agent", "agent-access", "workspace"]) await expect(harness.getData(key, {})).rejects.toThrow(/companyId is required/);
+  });
+
+  it("answers a profile's poll with one host call, and its permissions with a read of their own", async () => {
+    const { harness } = await setup();
+    const calls: string[] = [];
+    const counted = (name: string, target: object, method: string) => {
+      const host = target as Record<string, (...args: unknown[]) => unknown>;
+      const real = host[method]!.bind(target);
+      host[method] = (...args: unknown[]) => { calls.push(name); return real(...args); };
+    };
+    counted("agents.list", harness.ctx.agents, "list");
+    counted("agents.get", harness.ctx.agents, "get");
+    counted("authorization.grants.list", harness.ctx.authorization.grants, "list");
+    counted("access.members.list", harness.ctx.access.members, "list");
+    counted("state.get", harness.ctx.state, "get");
+    // What the profile polls every 15 s: the agent the address names and the company's agents, from one list.
+    const read = await harness.getData<{ agents: Array<{ id: string }> }>("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "owner-1" });
+    expect(calls).toEqual(["agents.list"]);
+    expect(read).toMatchObject({ found: true, agent: { id: "a2", name: "AI Manager" } });
+    expect(read.agents.map((row) => row.id)).toEqual(["a1", "a2"]);
+    // What it reads when it opens and after a change on its permissions panel.
+    calls.length = 0;
+    expect(await harness.getData("agent-access", { companyId: COMPANY, agentId: "a2", userId: "owner-1" })).toEqual({ canChangeAgents: false, canManage: true, askLevel: "line" });
+    expect(calls.sort()).toEqual(["access.members.list", "agents.get", "authorization.grants.list", "state.get"]);
   });
 });
 
@@ -99,8 +133,8 @@ describe("an agent's permission to change agents", () => {
   it("shows on the profile whether the agent holds it, and whether the viewer may change it", async () => {
     const { harness } = await setup();
     harness.seed({ principalGrants: [grant("a2", CONFIGURE)] });
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "owner-1" })).toMatchObject({ access: { canChangeAgents: true, canManage: true } });
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ambassador-content-agent", userId: "member-1" })).toMatchObject({ access: { canChangeAgents: false, canManage: false } });
+    expect(await accessOf(harness, "ai-manager", "owner-1")).toMatchObject({ canChangeAgents: true, canManage: true });
+    expect(await accessOf(harness, "ambassador-content-agent", "member-1")).toMatchObject({ canChangeAgents: false, canManage: false });
   });
 
   it("lets an owner switch it on and off, keeping every other grant", async () => {
@@ -123,9 +157,9 @@ describe("an agent's permission to change agents", () => {
     const { harness } = await setup();
     const member = (id: string, role: string) => ({ id: `m-${id}`, companyId: COMPANY, principalType: "user", principalId: id, status: "active", membershipRole: role, grants: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" }) as never;
     harness.seed({ accessMembers: [member("cap-owner", "Owner"), member("cap-admin", "ADMIN"), member("cap-member", "Member")] });
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "cap-owner" })).toMatchObject({ access: { canManage: true } });
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "cap-admin" })).toMatchObject({ access: { canManage: true } });
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "cap-member" })).toMatchObject({ access: { canManage: false } });
+    expect(await accessOf(harness, "ai-manager", "cap-owner")).toMatchObject({ canManage: true });
+    expect(await accessOf(harness, "ai-manager", "cap-admin")).toMatchObject({ canManage: true });
+    expect(await accessOf(harness, "ai-manager", "cap-member")).toMatchObject({ canManage: false });
     expect(await harness.performAction("agent.change-access", { agentId: "a1", on: true }, { actor: { type: "user", userId: "cap-admin" }, companyId: COMPANY })).toEqual({ canChangeAgents: true });
   });
 
@@ -165,10 +199,10 @@ describe("an agent's ask level", () => {
 
   it("shows line until someone sets it, and the level once set", async () => {
     const { harness } = await setup();
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "owner-1" })).toMatchObject({ access: { askLevel: "line" } });
+    expect(await accessOf(harness, "ai-manager", "owner-1")).toMatchObject({ askLevel: "line" });
     expect(await harness.performAction("agent.change-ask-level", { agentId: "a2", level: "none" }, asUser("owner-1"))).toEqual({ askLevel: "none" });
     expect(stored(harness)).toEqual({ a2: "none" });
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "ai-manager", userId: "member-1" })).toMatchObject({ access: { askLevel: "none", canManage: false } });
+    expect(await accessOf(harness, "ai-manager", "member-1")).toMatchObject({ askLevel: "none", canManage: false });
   });
 
   it("removes the entry when set back to line", async () => {
@@ -192,7 +226,7 @@ describe("an agent's ask level", () => {
     await expect(harness.performAction("agent.change-ask-level", { agentId: "x1", level: "none" }, asUser("owner-1"))).rejects.toThrow(/not found/);
     await expect(harness.performAction("agent.change-ask-level", { agentId: "p1", level: "none" }, asUser("owner-1"))).rejects.toThrow(/approved/);
     await expect(harness.performAction("agent.change-ask-level", { agentId: "b1", level: "none" }, asUser("owner-1"))).rejects.toThrow(/Built-in agents/);
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "reflection-coach", userId: "owner-1" })).toMatchObject({ access: { askLevel: null } });
+    expect(await accessOf(harness, "reflection-coach", "owner-1")).toMatchObject({ askLevel: null });
   });
 
   it("lets owners set the level of an agent that gave itself a marker the core would not read", async () => {
@@ -200,7 +234,7 @@ describe("an agent's ask level", () => {
     harness.seed({ agents: [{ ...(agent("f1", COMPANY, "Forger", "idle") as object), metadata: { paperclipBuiltInAgent: { key: "reflection-coach" } } } as never] });
     await harness.performAction("agent.change-ask-level", { agentId: "f1", level: "none" }, asUser("owner-1"));
     expect(stored(harness)).toEqual({ f1: "none" });
-    expect(await harness.getData("agent", { companyId: COMPANY, agentRef: "forger", userId: "owner-1" })).toMatchObject({ access: { askLevel: "none" } });
+    expect(await accessOf(harness, "forger", "owner-1")).toMatchObject({ askLevel: "none" });
   });
 
   it("gives the loop the map through its route, with the rules token or an owner", async () => {

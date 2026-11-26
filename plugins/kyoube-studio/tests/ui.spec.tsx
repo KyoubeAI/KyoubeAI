@@ -351,9 +351,13 @@ describe("helpers", () => {
 
 describe("agent profile", () => {
   const PROFILE_PATH = "/BAP/team/ambassador-content-agent";
-  /** The worker's `agent` read: the agent and, when the host would say, its access. */
-  const read = (agent: ProfileAgentLike = WRITER, access: Record<string, unknown> | null = null) => ({ found: true, agent, access });
-  const installProfile = (agentRead: unknown = read(), pathname = PROFILE_PATH) => installBridge({ agents: agents([WRITER, MANAGER]), agent: agentRead }, pathname, BOARD);
+  /** The worker's reads for a profile: the agent with the company's agents (`agent`), and, when the host would say, its access (`agent-access`). */
+  const read = (agent: ProfileAgentLike = WRITER, access: Record<string, unknown> | null = null) => {
+    const team = [WRITER, MANAGER];
+    const rows = team.some((row) => row.id === agent.id) ? team.map((row) => (row.id === agent.id ? agent : row)) : [...team, agent];
+    return { agent: { found: true, agent, agents: rows }, "agent-access": access };
+  };
+  const installProfile = (reads: Record<string, unknown> = read(), pathname = PROFILE_PATH) => installBridge({ agents: agents([WRITER, MANAGER]), ...reads }, pathname, BOARD);
   /** What the profile's effects read: the agent's own tasks, as the person. */
   const loadProfile = (userId = context.userId, agentId = WRITER.id) => loadAgentTasks({ userId, companyId: context.companyId, agentId });
 
@@ -382,7 +386,7 @@ describe("agent profile", () => {
 
   it("shows a running agent as working, never idle, when none of its tasks is visible to the viewer, and hints at no task", async () => {
     const hidden = ISSUES.map((issue) => (issue.id === "i45" || issue.id === "i41" ? { ...issue, hiddenAt: minutesAgo(1) } : issue));
-    installBridge({ agents: agents([WRITER, MANAGER]), agent: read() }, PROFILE_PATH, { ...BOARD, issues: hidden });
+    installBridge({ agents: agents([WRITER, MANAGER]), ...read() }, PROFILE_PATH, { ...BOARD, issues: hidden });
     await loadProfile();
     const html = render(AgentProfilePage);
     expect(html).toContain("Working now");
@@ -397,7 +401,7 @@ describe("agent profile", () => {
     await loadProfile("u1");
     await loadIssueComments({ userId: "u1", issueId: "i45" });
     expect(render(AgentProfilePage)).toContain("Writing post 2");
-    installBridge({ agents: agents([WRITER, MANAGER]), agent: read() }, PROFILE_PATH, BOARD, { ...context, userId: "u2" });
+    installBridge({ agents: agents([WRITER, MANAGER]), ...read() }, PROFILE_PATH, BOARD, { ...context, userId: "u2" });
     await loadProfile("u2");
     const html = render(AgentProfilePage);
     expect(html).toContain("Working now");
@@ -523,7 +527,7 @@ describe("agent profile", () => {
   // lets it be paused from there and refuses to resume it, so the switch shows it on duty.
   it("shows a new agent the core is still checking as on duty, and says what it waits for", async () => {
     const NEWCOMER: ProfileAgentLike = { id: "n1", name: "New Hire", urlKey: "new-hire", title: null, icon: null, status: "paused", adapterType: "claude_local", lastHeartbeatAt: null };
-    const at = (agent: ProfileAgentLike) => installBridge({ agents: agents([WRITER, MANAGER, agent]), agent: read(agent) }, "/BAP/team/new-hire", BOARD);
+    const at = (agent: ProfileAgentLike) => installBridge({ agents: agents([WRITER, MANAGER, agent]), ...read(agent) }, "/BAP/team/new-hire", BOARD);
     at({ ...NEWCOMER, lifecycleState: "verifying" });
     await loadProfile(context.userId, NEWCOMER.id);
     let html = render(AgentProfilePage);
@@ -540,7 +544,7 @@ describe("agent profile", () => {
   });
 
   it("says when the agent does not exist, and lists the team without an agent", async () => {
-    installBridge({ agent: { found: false, agent: null, access: null } }, "/BAP/team/nobody");
+    installBridge({ agent: { found: false, agent: null, agents: [] } }, "/BAP/team/nobody");
     const missing = render(AgentProfilePage);
     expect(missing).toContain("does not exist");
     // The core may still know it (a retired agent): its own page for that ref, kept from coming straight back here.

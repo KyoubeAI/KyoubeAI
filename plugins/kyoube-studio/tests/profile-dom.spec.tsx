@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProfileAgentLike } from "../src/profile.js";
 import { AgentProfilePage } from "../src/ui/index.js";
 import { _resetBoardData } from "../src/ui/board-data.js";
@@ -16,14 +16,16 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+/** The worker reads the profile asked the host to read again, in order. */
+let refreshed: string[] = [];
 
-function mount(pathname = "/BAP/team/writer") {
+function mount(pathname = "/BAP/team/writer", access: Record<string, unknown> | null = null) {
   (globalThis as BridgeGlobal).__paperclipPluginBridge__ = {
     sdkUi: {
       useHostContext: () => context,
       useHostLocation: () => ({ pathname, search: "", hash: "" }),
       useHostNavigation: () => ({ resolveHref: (to: string) => `/BAP${to}`, navigate: () => {}, linkProps: (to: string) => ({ href: `/BAP${to}`, onClick: () => {} }) }),
-      usePluginData: (key: string) => ({ data: key === "agent" ? { found: true, agent: WRITER, access: null } : { agents: [WRITER] }, loading: false, error: null, refresh: () => {} }),
+      usePluginData: (key: string) => ({ data: key === "agent" ? { found: true, agent: WRITER, agents: [WRITER] } : key === "agent-access" ? access : { agents: [WRITER] }, loading: false, error: null, refresh: () => { refreshed.push(key); } }),
       usePluginToast: () => () => null,
       usePluginAction: () => async () => ({}),
     },
@@ -47,6 +49,8 @@ afterEach(async () => {
   delete (globalThis as BridgeGlobal).__paperclipPluginBridge__;
   globalThis.fetch = realFetch;
   _resetBoardData();
+  refreshed = [];
+  vi.useRealTimers();
 });
 
 describe("the agent profile, in a browser", () => {
@@ -65,5 +69,16 @@ describe("the agent profile, in a browser", () => {
     await act(async () => { host!.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
     await settle();
     expect(host!.querySelector<HTMLInputElement>("#ks-assign-title")?.value).toBe("Draft the launch post");
+  });
+
+  it("reads its permissions when it opens and after a change there, not on every poll", async () => {
+    vi.useFakeTimers();
+    await mount("/BAP/team/writer", { canChangeAgents: false, canManage: true, askLevel: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    // Three polls of the agent; its permissions are not read again.
+    expect(refreshed.filter((key) => key === "agent")).toHaveLength(3);
+    expect(refreshed).not.toContain("agent-access");
+    await act(async () => { host!.querySelector<HTMLButtonElement>('[aria-label="Can change agents"]')!.click(); });
+    expect(refreshed.filter((key) => key === "agent-access")).toHaveLength(1);
   });
 });

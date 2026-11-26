@@ -120,26 +120,36 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
       // The sidebar roster, Home and the team page: agents are visible to everyone in the company.
       ctx.data.register("agents", async (params) => ({ agents: await liveAgents(companyOf(params)) }));
 
+      // A profile, polled: the agent the address names and the company's agents, from one read of the list.
       ctx.data.register("agent", async (params) => {
         const companyId = companyOf(params);
         const ref = typeof params.agentRef === "string" ? params.agentRef : "";
         if (!ref) throw new Error("agentRef is required");
-        const agent = (await liveAgents(companyId)).find((row) => row.urlKey === ref || row.id === ref);
-        if (!agent) return { found: false, agent: null, access: null };
+        const agents = await liveAgents(companyId);
+        const agent = agents.find((row) => row.urlKey === ref || row.id === ref);
+        return agent ? { found: true, agent, agents } : { found: false, agent: null, agents };
+      });
+
+      // A profile's permission panel, read when the profile opens and after a change there. Without
+      // an answer the profile still shows; only the panel is left out.
+      ctx.data.register("agent-access", async (params) => {
+        const companyId = companyOf(params);
+        const agentId = typeof params.agentId === "string" ? params.agentId : "";
+        if (!agentId) throw new Error("agentId is required");
         const userId = typeof params.userId === "string" ? params.userId : null;
-        // Without it the profile still shows; only the permission panel is left out.
-        const access = await Promise.all([
-          ctx.authorization.grants.list({ companyId, principalType: "agent", principalId: agent.id }),
+        const [row, grants, members, levels] = await Promise.all([
+          ctx.agents.get(agentId, companyId),
+          ctx.authorization.grants.list({ companyId, principalType: "agent", principalId: agentId }),
           ctx.access.members.list({ companyId }),
           readLevels(companyId),
-          ctx.agents.get(agent.id, companyId),
-        ]).then(([grants, members, levels, row]) => ({
+        ]);
+        if (!row || row.status === "terminated") return null;
+        return {
           canChangeAgents: (grants as GrantLike[]).some((grant) => grant.permissionKey === CHANGE_AGENTS && isUnscoped(grant)),
           // Cosmetic only: the action checks the signed-in person itself.
           canManage: isCompanyAdmin(members as MemberLike[], userId),
-          askLevel: isBuiltInAgent(row?.metadata) ? null : levelOf(levels, agent.id),
-        }), () => null);
-        return { found: true, agent, access };
+          askLevel: isBuiltInAgent(row.metadata) ? null : levelOf(levels, agentId),
+        };
       });
 
       ctx.actions.register("agent.change-access", async (params, context) => {
