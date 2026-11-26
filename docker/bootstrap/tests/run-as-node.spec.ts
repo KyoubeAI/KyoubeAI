@@ -25,9 +25,10 @@ describe("writesAsNode", () => {
   });
 });
 
-it("re-runs license, layout and users as node, since they write files the server's node processes rewrite", () => {
+it("re-runs license, layout, runner-default and users as node, since they write files the server's node processes rewrite", () => {
   expect(writesAsNode("license", ["set"])).toBe(true);
   expect(writesAsNode("layout", [])).toBe(true);
+  expect(writesAsNode("runner-default", [])).toBe(true);
   expect(writesAsNode("users", ["remove"])).toBe(true);
   expect(writesAsNode("doctor", [])).toBe(false);
 });

@@ -16,6 +16,7 @@ import { AUTH_MODULE_PATH, ENFORCE_MODULE_PATH, HOOK_MARKER, licensePaths, licen
 import { pathToFileURL } from "node:url";
 import { coreDatabaseUrl, openCoreUsersDb } from "../license/core-db.js";
 import { visibilityDoctorChecks } from "../visibility/doctor.js";
+import { runnerDoctorCheck } from "./runner-default.js";
 
 export interface Check { name: string; ok: boolean; detail: string; /** Printed as WARN; doesn't fail doctor. */ warn?: boolean }
 
@@ -821,6 +822,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
   const statuses = await probeHarnesses(config.home, systemProbe(harnessEnv));
   checks.push(...harnessChecks(statuses));
   if (inUse) checks.push(harnessesInUseCheck(statuses, inUse));
+  checks.push(await runnerDoctorCheck(config.home, env));
 
   const stateDir = path.posix.join(config.home, ".kyoube");
   checks.push(systemPackagesCheck(

@@ -20,7 +20,7 @@ export const AS_NODE_ENV = "KYOUBE_AS_NODE";
  * background loop, both node, read and rewrite.
  */
 export function writesAsNode(command: string | null, positionals: string[]): boolean {
-  return command === "connect" || command === "agent-rules" || command === "license" || command === "layout" || command === "users" || (command === "harness" && positionals[0] === "install");
+  return command === "connect" || command === "agent-rules" || command === "license" || command === "layout" || command === "runner-default" || command === "users" || (command === "harness" && positionals[0] === "install");
 }
 
 export type NodeUserPlan =

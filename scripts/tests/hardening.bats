@@ -77,3 +77,19 @@ CORE_PASSTHROUGHS="PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=1 PAPERCLIP_WORKSPAC
   grep -Fx 'KYOUBE_CLASSIC_LAYOUT=on' "$ROOT/.env.example"
   grep -F '`KYOUBE_CLASSIC_LAYOUT`' "$ROOT/docs/operations.md" >/dev/null
 }
+
+@test "KYOUBE_NATIVE_RUNNER reaches the app's environment, unset meaning off, and .env.example shows it" {
+  grep -Fx '      KYOUBE_NATIVE_RUNNER: ${KYOUBE_NATIVE_RUNNER:-off}' "$ROOT/docker-compose.yml"
+  grep -Fx 'KYOUBE_NATIVE_RUNNER=off' "$ROOT/.env.example"
+}
+
+@test "the entrypoint applies the agent runner default after write-config and before the server, and its failure never stops the start" {
+  e="$ROOT/docker/entrypoint.sh"
+  line="$(grep -n 'run_as_node "$NODE" "$BOOTSTRAP" runner-default || true$' "$e" | cut -d: -f1)"
+  config="$(grep -n 'run_as_node "$NODE" "$BOOTSTRAP" write-config$' "$e" | cut -d: -f1)"
+  server="$(grep -n '^exec /usr/local/bin/docker-entrypoint.sh' "$e" | cut -d: -f1)"
+  [ -n "$line" ] && [ -n "$config" ] && [ -n "$server" ] || { echo "line=$line config=$config server=$server"; return 1; }
+  [ "$line" -gt "$config" ] && [ "$line" -lt "$server" ]
+  # Not in a background loop: it finishes before the server reads the file.
+  ! grep -E 'runner-default.*&' "$e"
+}

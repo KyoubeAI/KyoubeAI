@@ -5,6 +5,7 @@ import { runEnsurePlugins } from "./commands/ensure-plugins.js";
 import { runHarness } from "./commands/harness.js";
 import { runLayout } from "./commands/layout.js";
 import { runLicense } from "./commands/license.js";
+import { runRunnerDefault } from "./commands/runner-default.js";
 import { runUsers } from "./commands/users.js";
 import { runSetup } from "./commands/setup.js";
 import { runWriteConfig } from "./commands/write-config.js";
@@ -63,6 +64,7 @@ Commands:
   harness which <name>  Print where a harness CLI is (exit 1 when it is not installed)
   harness missing <adapterType...>  Print the harnesses those adapter types need that are not installed
   write-config          (internal) Render /kyoubeai/kyoube/config.json from the environment
+  runner-default        (internal) Turn the core's native agent runner off once, before the server starts (KYOUBE_NATIVE_RUNNER=on skips it)
 `;
 
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
@@ -108,6 +110,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return runConnect(parsed.positionals, parsed.flags, env);
     case "write-config":
       return runWriteConfig(env);
+    case "runner-default":
+      return runRunnerDefault(env);
     default:
       console.log(`Unknown command: ${parsed.command}\n\n${USAGE}`);
       return 1;

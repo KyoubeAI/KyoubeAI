@@ -62,6 +62,13 @@ fi
 
 run_as_node "$NODE" "$BOOTSTRAP" write-config
 
+# KyoubeAI's default for the core's native agent runner (docs/operations.md): off,
+# applied once and recorded, so new Claude and Codex agents use the CLI
+# adapters. The core reads adapter-settings.json once, when the server starts,
+# so this runs before it, in the foreground. KYOUBE_NATIVE_RUNNER=on skips it.
+# It never stops the start: on a failure it logs one line and the server starts.
+run_as_node "$NODE" "$BOOTSTRAP" runner-default || true
+
 if [ "${KYOUBE_BOOTSTRAP_DISABLED:-0}" != "1" ]; then
   # Double-fork through a subshell so the watcher is re-parented to PID 1 (tini)
   # and reaped there. Backgrounding it directly would make it a child of this
