@@ -3,7 +3,7 @@ import type { PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginData, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import type { AskLevel } from "../ask-levels.js";
 import { buildProfile, coreAgentHref, withNotes, type AgentProfile, type ProfileAgentLike, type ProfileTask } from "../profile.js";
-import { useAgentTasks, useIssueComments } from "./board-data.js";
+import { rosterAgentId, useAgentTasks, useIssueComments } from "./board-data.js";
 import { AssignForm, DutySwitch } from "./agent-actions.js";
 import { Icon } from "./icons.js";
 import { Avatar, usePolledData } from "./shared.js";
@@ -285,8 +285,10 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
   const asked = data && data.found && (data.agent.urlKey === agentRef || data.agent.id === agentRef) ? data : null;
   // The company's agents, this one among them: the same read.
   const agents = asked?.agents ?? null;
-  // Its own tasks, and those it created, read whole: the profile needs no other task.
-  const tasks = useAgentTasks(asked?.agent.id ?? null, PROFILE_POLL_MS);
+  // Its own tasks, and those it created, read whole: the profile needs no other task. The roster in the
+  // sidebar usually knows the agent's id already, so they are read beside the worker's agent read.
+  const agentId = asked?.agent.id ?? (host.companyId ? rosterAgentId({ userId: host.userId, companyId: host.companyId }, agentRef) : null);
+  const tasks = useAgentTasks(agentId, PROFILE_POLL_MS);
   const issues = tasks.data;
   // Built once per change of the agents or its tasks; the task it is working on says whose comments
   // to read, and they only add that task's notes.

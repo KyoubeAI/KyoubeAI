@@ -179,6 +179,7 @@ const keyOf = (userId: string | null, id: string) => `${userId ?? ""}:${id}`;
 const homeKey = (userId: string | null, companyId: string) => keyOf(userId, `home:${companyId}`);
 const weekKey = (userId: string | null, companyId: string) => keyOf(userId, `week:${companyId}`);
 const agentKey = (userId: string | null, companyId: string, agentId: string) => keyOf(userId, `agent:${companyId}:${agentId}`);
+const rosterKey = (userId: string | null, companyId: string) => keyOf(userId, `roster:${companyId}`);
 /** Each person's latest read of a company, reused for SNAPSHOT_MS. */
 const snapshots = new Map<string, { at: number; value: Promise<BoardSnapshot> }>();
 
@@ -207,6 +208,8 @@ const latestSeenThrough = lastAnswers<IssueLike[]>();
  * activity on its oldest row: every task of the agent's that changed after it is in `rows`.
  */
 const latestAgentTasks = lastAnswers<{ rows: IssueLike[]; cutAt: number | null }>();
+/** The company's agents as the worker last listed them for the person (rosterKey), for `rosterAgentId`. */
+const latestRosters = lastAnswers<ProfileAgentLike[]>();
 /** Each person's last comments on a task that loaded. */
 const comments = new Map<string, CommentLike[]>();
 const NO_COMMENTS: CommentLike[] = [];
@@ -236,6 +239,7 @@ function forgetAll(): void {
   latestWeek.clear();
   latestSeenThrough.clear();
   latestAgentTasks.clear();
+  latestRosters.clear();
   comments.clear();
   provenSeenThrough.clear();
   seenThroughScanned.clear();
@@ -320,6 +324,12 @@ export async function loadAgentTasks({ userId, companyId, agentId }: BoardKey & 
   const page = await boardPage<IssueRow>(`${issuesPath(companyId)}?participantAgentId=${encodeURIComponent(agentId)}&sortField=updated&sortDir=desc&limit=${AGENT_LIMIT}&view=index`, opts.fetchImpl ?? fetch);
   latestAgentTasks.keep(userId, agentKey(userId, companyId, agentId), at, { rows: page.rows, cutAt: page.more === true ? reach(page) : null });
   return page.rows;
+}
+
+/** The id of the agent `agentRef` (its id or URL key) names in the company's agents the roster last read for the person, if it is there. */
+export function rosterAgentId({ userId, companyId }: BoardKey, agentRef: string): string | null {
+  if (holder !== userId) return null;
+  return latestRosters.get(rosterKey(userId, companyId))?.find((agent) => agent.urlKey === agentRef || agent.id === agentRef)?.id ?? null;
 }
 
 /** The comments on one task, in whatever order the core lists them (the profile sorts its notes itself). */
@@ -452,6 +462,13 @@ export function useTeamData(intervalMs: number) {
   const host = useHostContext();
   const agents = usePolledData<{ agents: ProfileAgentLike[] }>("agents", useCompanyParams(), intervalMs);
   const board = useBoardSnapshot(host.companyId ?? "", intervalMs);
+  const roster = agents.data?.agents ?? null;
+  // Kept so a profile opened from the sidebar knows its agent's id before the worker's agent read lands.
+  useEffect(() => {
+    if (!roster || !host.companyId) return;
+    holdFor(host.userId);
+    latestRosters.keep(host.userId, rosterKey(host.userId, host.companyId), Date.now(), roster);
+  }, [roster, host.userId, host.companyId]);
   return {
     agents: agents.data?.agents ?? null,
     board: board.data,
