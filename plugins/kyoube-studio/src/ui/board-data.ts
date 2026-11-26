@@ -156,11 +156,27 @@ const homeKey = (userId: string | null, companyId: string) => keyOf(userId, `hom
 const agentKey = (userId: string | null, companyId: string, agentId: string) => keyOf(userId, `agent:${companyId}:${agentId}`);
 /** Each person's latest read of a company, reused for SNAPSHOT_MS. */
 const snapshots = new Map<string, { at: number; value: Promise<BoardSnapshot> }>();
-/**
- * Each person's last answer that loaded: a company's snapshot (keyOf), Home's history (homeKey) and an
- * agent's tasks (agentKey), which the views show while the next read is in flight.
- */
-const latest = new Map<string, { at: number; data: unknown }>();
+
+/** Each person's last answers of one kind that loaded, by key, which the views show while the next read is in flight. */
+function lastAnswers<T>() {
+  const answers = new Map<string, { at: number; data: T }>();
+  return {
+    /** Keeps `data` as `userId`'s latest answer under `key`, read at `at`. */
+    keep(userId: string | null, key: string, at: number, data: T): void {
+      // Not kept once someone else's read has started (they signed in meanwhile),
+      // and a slower, older read never replaces a newer answer.
+      if (holder === userId && (answers.get(key)?.at ?? -Infinity) <= at) answers.set(key, { at, data });
+    },
+    get: (key: string): T | null => answers.get(key)?.data ?? null,
+    clear: () => answers.clear(),
+  };
+}
+/** A company's snapshot (keyOf). */
+const latestSnapshots = lastAnswers<BoardSnapshot>();
+/** Home's further tasks (homeKey). */
+const latestHistory = lastAnswers<IssueLike[]>();
+/** An agent's tasks (agentKey). */
+const latestAgentTasks = lastAnswers<IssueLike[]>();
 /** Each person's last comments on a task that loaded. */
 const comments = new Map<string, CommentLike[]>();
 const NO_COMMENTS: CommentLike[] = [];
@@ -178,22 +194,19 @@ let holder: string | null | undefined;
 /** Before a read for `userId`: if the memory holds another person's reads, drop every one of them. */
 function holdFor(userId: string | null): void {
   if (holder === userId) return;
-  snapshots.clear();
-  latest.clear();
-  comments.clear();
-  provenSeenThrough.clear();
-  rowFiltered.clear();
+  forgetAll();
   holder = userId;
 }
 
-/** Keeps `data` as `userId`'s latest answer under `key`, read at `at`. */
-function keep(userId: string | null, key: string, at: number, data: unknown): void {
-  // Not kept once someone else's read has started (they signed in meanwhile),
-  // and a slower, older read never replaces a newer answer.
-  if (holder === userId && (latest.get(key)?.at ?? -Infinity) <= at) latest.set(key, { at, data });
+function forgetAll(): void {
+  snapshots.clear();
+  latestSnapshots.clear();
+  latestHistory.clear();
+  latestAgentTasks.clear();
+  comments.clear();
+  provenSeenThrough.clear();
+  rowFiltered.clear();
 }
-
-const kept = <T>(key: string): T | null => (latest.get(key)?.data as T | undefined) ?? null;
 
 /** Whose view of which company a snapshot is. */
 export interface BoardKey { userId: string | null; companyId: string }
@@ -215,7 +228,7 @@ export function loadBoardSnapshot({ userId, companyId }: BoardKey, opts: { fetch
   });
   snapshots.set(key, { at, value });
   value.then(
-    (data) => keep(userId, key, at, data),
+    (data) => latestSnapshots.keep(userId, key, at, data),
     // A failed read must not be served from the cache for the next 8 s.
     () => { if (snapshots.get(key)?.value === value) snapshots.delete(key); },
   );
@@ -234,7 +247,7 @@ export async function loadHomeHistory({ userId, companyId }: BoardKey, snapshot:
   const needs = homeHistoryNeeds(snapshot, at, (opts.stepsShown ?? true) && !provenSeenThrough.has(key));
   const rows = needs.week || needs.seenThrough ? await readHomeHistory(companyId, needs, at, opts.fetchImpl ?? fetch) : [];
   if (holder === userId && (seenThrough(snapshot.issues) || seenThrough(rows))) provenSeenThrough.add(key);
-  keep(userId, key, at, rows);
+  latestHistory.keep(userId, key, at, rows);
   return rows;
 }
 
@@ -248,7 +261,7 @@ export async function loadAgentTasks({ userId, companyId, agentId }: BoardKey & 
   const at = (opts.now ?? Date.now)();
   holdFor(userId);
   const rows = await boardList<IssueLike>(`${issuesPath(companyId)}?participantAgentId=${encodeURIComponent(agentId)}&sortField=updated&sortDir=desc&limit=${AGENT_LIMIT}&view=index`, opts.fetchImpl ?? fetch);
-  keep(userId, agentKey(userId, companyId, agentId), at, rows);
+  latestAgentTasks.keep(userId, agentKey(userId, companyId, agentId), at, rows);
   return rows;
 }
 
@@ -269,7 +282,7 @@ export async function loadIssueComments({ userId, issueId }: { userId: string | 
 export function useBoardSnapshot(companyId: string, intervalMs: number): { data: BoardSnapshot | null; error: string | null; refresh: () => void } {
   const { userId } = useHostContext();
   const key = keyOf(userId, companyId);
-  // Set after each read so the view draws what landed; the snapshot itself lives in `latest`.
+  // Set after each read so the view draws what landed; the snapshot itself lives in `latestSnapshots`.
   const [outcome, setOutcome] = useState<{ key: string; error: string | null }>({ key, error: null });
   const load = (fresh: boolean) => {
     if (!companyId) return;
@@ -282,7 +295,7 @@ export function useBoardSnapshot(companyId: string, intervalMs: number): { data:
   useEffect(() => load(false), [key]);
   usePoll(() => load(false), intervalMs, error !== null);
   return {
-    data: companyId ? kept<BoardSnapshot>(key) : null,
+    data: companyId ? latestSnapshots.get(key) : null,
     error,
     refresh: () => load(true),
   };
@@ -312,7 +325,7 @@ export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean,
   useEffect(load, [key, needs.week, needs.seenThrough]);
   usePoll(load, intervalMs, error !== null);
   return {
-    issues: !board ? null : needed ? kept<IssueLike[]>(key) : NO_ISSUES,
+    issues: !board ? null : needed ? latestHistory.get(key) : NO_ISSUES,
     seenThrough: proven,
     error,
   };
@@ -334,7 +347,7 @@ export function useAgentTasks(agentId: string | null, intervalMs: number): { dat
   useEffect(load, [key]);
   usePoll(load, intervalMs, error !== null);
   return {
-    data: companyId && agentId ? kept<IssueLike[]>(key) : null,
+    data: companyId && agentId ? latestAgentTasks.get(key) : null,
     error,
     refresh: load,
   };
@@ -371,10 +384,6 @@ export function useTeamData(intervalMs: number) {
 
 /** Clears every cache, between tests. */
 export function _resetBoardData(): void {
-  snapshots.clear();
-  latest.clear();
-  comments.clear();
-  provenSeenThrough.clear();
-  rowFiltered.clear();
+  forgetAll();
   holder = undefined;
 }
