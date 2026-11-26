@@ -383,7 +383,7 @@ export class AppService {
 
   /** The published page a viewer runs, plus the context handed to it. */
   async runtime(companyId: string, actor: DataActor, slug: string, viewerName: string): Promise<{ context: AppContext; source: string }> {
-    const { app, version, level } = await this.open(companyId, actor, slug, true);
+    const { app, version, level } = await this.openWithSource(companyId, actor, slug);
     const sets = Object.keys(version.manifest.decisions ?? {});
     let available = false;
     if (sets.length > 0 && this.decisions) {
@@ -860,19 +860,20 @@ export class AppService {
     return this.tasks;
   }
 
-  /**
-   * The published version comes without its page source unless `withSource` asks for it: only the
-   * page load (`runtime`) shows the page, and every other runtime call reads the manifest alone.
-   */
-  private async open(companyId: string, actor: DataActor, slug: string): Promise<{ app: AppRecord; version: AppVersionMeta; level: AccessLevel }>;
-  private async open(companyId: string, actor: DataActor, slug: string, withSource: true): Promise<{ app: AppRecord; version: AppVersion; level: AccessLevel }>;
-  private async open(companyId: string, actor: DataActor, slug: string, withSource = false): Promise<{ app: AppRecord; version: AppVersionMeta; level: AccessLevel }> {
+  /** A published app for a runtime call, its current version without the page source. */
+  private open(companyId: string, actor: DataActor, slug: string): Promise<{ app: AppRecord; version: AppVersionMeta; level: AccessLevel }> {
+    return this.openWith(companyId, actor, slug, (app) => (app.currentVersion === null ? Promise.resolve(null) : this.store.getVersionMeta(app.id, app.currentVersion)));
+  }
+
+  /** A published app with its page source, for the page load (`runtime`) alone. */
+  private openWithSource(companyId: string, actor: DataActor, slug: string): Promise<{ app: AppRecord; version: AppVersion; level: AccessLevel }> {
+    return this.openWith(companyId, actor, slug, (app) => this.store.getVersion(app, "current"));
+  }
+
+  private async openWith<V>(companyId: string, actor: DataActor, slug: string, readVersion: (app: AppRecord) => Promise<V | null>): Promise<{ app: AppRecord; version: V; level: AccessLevel }> {
     const level = await this.authorize(companyId, actor, "read", "open an app");
     const app = await this.store.get(companyId, slug);
-    let version: AppVersionMeta | null = null;
-    if (app?.status === "published") {
-      version = withSource ? await this.store.getVersion(app, "current") : app.currentVersion === null ? null : await this.store.getVersionMeta(app.id, app.currentVersion);
-    }
+    const version = app?.status === "published" ? await readVersion(app) : null;
     if (!app || !version) throw new DataError("not_found", `app "${slug}" is not published`);
     await this.assertAppAccess(companyId, actor, app);
     return { app, version, level };
