@@ -714,26 +714,28 @@ branch and the checkout are and how to return to the branch.
 
 A rollback that stops part way (a failed restore, for one) is finished by running
 `./update.sh --rollback` again; until then every other `./update.sh` refuses, so nothing backs up or
-starts on the half-restored data. The steps below are for everything else.
+starts on the half-restored data. The steps below are for everything else. They are the ones
+`./update.sh --rollback` takes, in its order: the older image is put in place without starting, the
+backup from before the bump is restored, and only then does the app start, so the older image never
+meets the data the newer one migrated.
 
 ```bash
-git revert <the bump commit>       # or: git checkout <previous tag>
-docker compose up -d --build
+docker compose stop app
+git checkout <previous tag>        # or: git revert <the bump commit>
+# On a published image, set KYOUBE_VERSION in .env back to that release, then:
+docker compose pull app            # on a source build: docker compose build app
+docker compose up -d --no-build --no-deps --wait db
+docker compose up -d --no-build --no-deps --no-start app
+bash scripts/restore.sh backups/<the one from before the bump>   # restores, then starts the app
+docker compose up -d --no-build --wait
 ```
-
-On a published image, check out the previous release tag instead, set `KYOUBE_VERSION` in `.env`
-back to that release, and run `docker compose pull && docker compose up -d` rather than building.
 
 **Databases migrate forward only.** Neither the core's migrations nor Kyoube's have a `down` step.
 An older image against a database a newer image has already migrated is unsupported: it may start
-and then fail in obscure ways, or refuse to start at all. If a core migration has to be undone,
-the supported route is to restore the backup you took before the upgrade. On a release older than
+and then fail in obscure ways, or refuse to start at all. That is why the restore comes before the
+start: the backup you took before the upgrade is the supported way back. On a release older than
 1.19.0, never restore a backup taken on 1.19.0 or later: read
 [1.19.0 is a rollback floor](#1190-is-a-rollback-floor) first.
-
-```bash
-bash scripts/restore.sh backups/<the one from before the bump>
-```
 
 Restore replaces both databases and the home volume wholesale, so everything written since that
 backup is lost — which is the argument for taking one immediately before every bump, not nightly
