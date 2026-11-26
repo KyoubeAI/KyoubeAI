@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { _resetBoardData, homeHistoryNeeds, homeSeenThrough, loadAgentTasks, loadBoardSnapshot, loadHomeHistory, loadIssueComments, type BoardSnapshot } from "../src/ui/board-data.js";
 import { buildHome } from "../src/model.js";
 import { answerIssueList, busyCompany, type CoreIssue } from "./fake-core.js";
+import { readBoardResponse } from "../src/ui/board-api.js";
 
 const COMPANY = "c1";
 /** The signed-in person and the company: what every board read is kept under. */
@@ -85,6 +86,26 @@ describe("board data", () => {
     _resetBoardData();
     const other = fakeFetch({ [OPEN]: { status: 503, body: { error: "Unavailable" } }, [RECENT]: { body: [], more: false }, [APPROVALS]: { body: [] } });
     await expect(loadBoardSnapshot(AS_U1, { fetchImpl: other.impl })).rejects.toMatchObject({ status: 503, retryAfterMs: null });
+  });
+
+  it("takes a Retry-After in whole seconds, at most a minute of it, and anything else as no header", async () => {
+    const asked = async (value: string | null) => {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (value !== null) headers["Retry-After"] = value;
+      const error: unknown = await readBoardResponse(new Response(JSON.stringify({ error: "Busy" }), { status: 429, headers })).catch((thrown: unknown) => thrown);
+      return (error as { retryAfterMs: number | null }).retryAfterMs;
+    };
+    expect(await asked("1")).toBe(1_000);
+    expect(await asked("0")).toBe(0);
+    expect(await asked("60")).toBe(60_000);
+    // A proxy's day, or a value no server means, does not stop a view polling.
+    expect(await asked("86400")).toBe(60_000);
+    expect(await asked("9".repeat(400))).toBeNull();
+    expect(await asked("-1")).toBeNull();
+    expect(await asked("1.5")).toBeNull();
+    expect(await asked(new Date(Date.now() + 120_000).toUTCString())).toBeNull();
+    expect(await asked("")).toBeNull();
+    expect(await asked(null)).toBeNull();
   });
 
   it("fresh bypasses the cache", async () => {

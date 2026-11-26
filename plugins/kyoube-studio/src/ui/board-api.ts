@@ -11,13 +11,21 @@ export class BoardApiError extends Error {
   constructor(message: string, readonly status: number, readonly retryAfterMs: number | null = null) { super(message); }
 }
 
-/** A Retry-After header in ms: delay-seconds or an HTTP date; null when absent or unreadable. */
+/**
+ * The longest a view leaves its reads alone for a server's Retry-After: two to four of its intervals
+ * (Home polls every 30 s, a profile every 15 s), and no longer than the poll's own back-off.
+ */
+export const MAX_RETRY_AFTER_MS = 60_000;
+
+/**
+ * A Retry-After header in ms: whole delay-seconds (the core sends `retryAfterSeconds ?? 1` on its 429),
+ * at most MAX_RETRY_AFTER_MS. Anything else (absent, empty, negative, fractional, an HTTP date, or more
+ * digits than any server means) is no header: the poll's own back-off then applies.
+ */
 function retryAfterMs(response: Response): number | null {
   const value = response.headers.get("Retry-After")?.trim();
-  if (!value) return null;
-  if (/^\d+$/.test(value)) return Number(value) * 1000;
-  const at = Date.parse(value);
-  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+  if (!value || !/^\d{1,9}$/.test(value)) return null;
+  return Math.min(Number(value) * 1000, MAX_RETRY_AFTER_MS);
 }
 
 export async function boardPost<T = unknown>(path: string, body: unknown = {}, fetchImpl: typeof fetch = fetch): Promise<T> {

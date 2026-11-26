@@ -115,4 +115,16 @@ describe("usePoll", () => {
     await setVisibility("visible");
     expect(at).toEqual([5]);
   });
+
+  it("waits a minute at most, whatever the Retry-After it is given", async () => {
+    await show(true, { retryAfterMs: 86_400_000 });
+    await wait(61_000);
+    expect(at).toEqual([60]);
+  });
+
+  it("takes a Retry-After it cannot use as none", async () => {
+    await show(true, { retryAfterMs: Number.POSITIVE_INFINITY });
+    await wait(1_000);
+    expect(at).toEqual([1]);
+  });
 });

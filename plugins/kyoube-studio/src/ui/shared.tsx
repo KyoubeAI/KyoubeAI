@@ -3,6 +3,7 @@ import { useHostContext, useHostLocation, useHostNavigation, usePluginData, type
 import { characterFor } from "../characters.js";
 import type { AgentState } from "../model.js";
 import { Icon, type IconName } from "./icons.js";
+import { MAX_RETRY_AFTER_MS } from "./board-api.js";
 
 /** At most this many intervals between reads while they keep failing. */
 const MAX_BACKOFF_TICKS = 4;
@@ -11,7 +12,7 @@ const MAX_BACKOFF_TICKS = 4;
 export interface PollHealth {
   /** It failed. */
   failing?: boolean;
-  /** How long the server asked to be left alone after it failed (its Retry-After), when it said. */
+  /** How long the server asked to be left alone after it failed (its Retry-After), when it said: at most MAX_RETRY_AFTER_MS is waited, and a value that is not a finite, positive number is none. */
   retryAfterMs?: number | null;
 }
 
@@ -20,7 +21,8 @@ export interface PollHealth {
  * soon as it is shown again if a tick was skipped, counting the next interval from that read. A read
  * that failed is tried again at the next interval; while reads keep failing it waits two intervals,
  * then four, and every interval again once one succeeds, and never sooner than the server's
- * Retry-After. Another `resetKey` (the company, say) starts the count again.
+ * Retry-After, of which it waits a minute at most. Another `resetKey` (the company, say) starts the
+ * count again.
  */
 export function usePoll(tick: () => void, intervalMs: number, health: PollHealth = {}, resetKey = ""): void {
   const latest = useRef(tick);
@@ -30,8 +32,11 @@ export function usePoll(tick: () => void, intervalMs: number, health: PollHealth
   useEffect(() => {
     if (intervalMs <= 0) return;
     const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
-    // Too soon after a failed read for the server's Retry-After.
-    const asked = () => (last.current.failing && last.current.retryAfterMs ? last.current.retryAfterMs : 0);
+    // Too soon after a failed read for the server's Retry-After (bounded, so no answer stops the poll).
+    const asked = () => {
+      const ms = last.current.failing ? last.current.retryAfterMs ?? 0 : 0;
+      return Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_RETRY_AFTER_MS) : 0;
+    };
     let missed = false;
     // Intervals since the last read, intervals to wait between reads, failed reads in a row, and when the last read was made.
     let since = 0;
