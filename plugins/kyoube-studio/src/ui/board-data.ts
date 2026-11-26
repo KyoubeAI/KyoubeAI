@@ -57,7 +57,7 @@ export interface BoardSnapshot {
   approvals: ApprovalLike[];
   /** The core refused the approvals: a person whose visibility is restricted sees none. */
   approvalsHidden: boolean;
-  /** The open work read stopped at its limit and the core said more follow: counts drawn from it are the least there is. */
+  /** The open work read stopped at its limit (`cutShort`): counts drawn from it are the least there is. */
   openCapped: boolean;
   /**
    * Every task this person may see that changed after this time (ms) is in `issues`; null when every
@@ -82,6 +82,17 @@ async function boardPage<T>(path: string, fetchImpl: typeof fetch): Promise<{ ro
   if (!Array.isArray(rows)) throw new Error(`${path} did not answer a list`);
   const more = response.headers.get("X-Paperclip-Has-More");
   return { rows: rows as T[], more: more === "true" ? true : more === "false" ? false : null };
+}
+
+/**
+ * Whether a read of at most `limit` rows stopped short of every row: the core says more follow, or,
+ * for a person it filters row by row (who gets no word either way), the page came back full. Such a
+ * person's page that comes back short may still have been cut before the filter, since the core
+ * limits the whole company's list first (routes/issues.js:5913-5934): nothing tells, so it counts as
+ * whole. That is the limit every read for them had before (the snapshot read 500 of any status).
+ */
+function cutShort(page: { rows: unknown[]; more: boolean | null }, limit: number): boolean {
+  return page.more === true || (page.more === null && page.rows.length >= limit);
 }
 
 async function boardList<T>(path: string, fetchImpl: typeof fetch): Promise<T[]> {
@@ -134,7 +145,7 @@ async function readSnapshot(companyId: string, filtered: boolean, fetchImpl: typ
   ]);
   const recent = first.more === null && !filtered ? await recentPage(FILTERED_RECENT) : first;
   return {
-    snapshot: { issues: withoutRepeats(open.rows, recent.rows), approvals: approvals ?? [], approvalsHidden: approvals === null, openCapped: open.more === true, completeAfter: reach(recent) },
+    snapshot: { issues: withoutRepeats(open.rows, recent.rows), approvals: approvals ?? [], approvalsHidden: approvals === null, openCapped: cutShort(open, OPEN_LIMIT), completeAfter: reach(recent) },
     filtered: recent.more === null,
   };
 }
@@ -191,14 +202,14 @@ async function readSeenThrough(companyId: string, walk: SeenThroughWalk, fetchIm
   return newest.rows;
 }
 
-/** A read of tasks, and whether it stopped at its limit with the core saying more follow. */
+/** A read of tasks, and whether it stopped at its limit (`cutShort`). */
 export interface TaskPage { rows: IssueLike[]; capped: boolean }
 
 /** The tasks done in the seven days before `now`, newest change first, in the index view (see OPEN_WORK). */
 async function readWeek(companyId: string, now: number, fetchImpl: typeof fetch): Promise<TaskPage> {
   const since = encodeURIComponent(new Date(now - WEEK_MS).toISOString());
   const page = await boardPage<IssueLike>(`${issuesPath(companyId)}?status=done&updatedSince=${since}&sortField=updated&sortDir=desc&limit=${WEEK_LIMIT}&view=index`, fetchImpl);
-  return { rows: page.rows, capped: page.more === true };
+  return { rows: page.rows, capped: cutShort(page, WEEK_LIMIT) };
 }
 
 /**
@@ -355,7 +366,7 @@ export async function loadAgentTasks({ userId, companyId, agentId }: BoardKey & 
   const at = (opts.now ?? Date.now)();
   holdFor(userId);
   const page = await boardPage<IssueRow>(`${issuesPath(companyId)}?participantAgentId=${encodeURIComponent(agentId)}&sortField=updated&sortDir=desc&limit=${AGENT_LIMIT}&view=index`, opts.fetchImpl ?? fetch);
-  latestAgentTasks.keep(userId, agentKey(userId, companyId, agentId), at, { rows: page.rows, cutAt: page.more === true ? reach(page) : null });
+  latestAgentTasks.keep(userId, agentKey(userId, companyId, agentId), at, { rows: page.rows, cutAt: cutShort(page, AGENT_LIMIT) ? reach(page) : null });
   return page.rows;
 }
 

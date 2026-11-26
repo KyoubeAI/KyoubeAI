@@ -323,6 +323,19 @@ describe("Home", () => {
     await loadBoard();
     expect(render(StudioHome)).toContain("<em>3 things</em> need you.");
     _resetBoardData();
+    // For a person the core filters row by row it sends no word of more: a read that comes back full
+    // was cut where it stopped, as far as anyone can tell.
+    serveCore(blocked, () => true);
+    await loadBoard();
+    expect(render(StudioHome)).toContain("<em>1,000+ things</em> need you.");
+    _resetBoardData();
+    // One that comes back short may still have been cut before the filter (the newest 1,000 of the
+    // company's open tasks, of which this person may see every other one): nothing says so, and the
+    // count is what they can see among those, as it was with the read before (500 of any status).
+    serveCore(blocked, (issue) => Number(issue.id.split("-")[1]) % 2 === 0);
+    await loadBoard();
+    expect(render(StudioHome)).toContain("<em>500 things</em> need you.");
+    _resetBoardData();
     // 560 tasks done this week: the week read stops at 500 and says more follow.
     serveCore(busyCompany(700, ["a1", "m1"]));
     await loadBoard();
