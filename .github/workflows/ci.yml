@@ -66,6 +66,9 @@ jobs:
           # scripts/studio-live-check.mjs writes Home and Workspace screenshots here.
           STUDIO_SHOTS_DIR: ${{ runner.temp }}/studio-shots
           KYOUBE_SMOKE_LICENSE: ${{ secrets.KYOUBE_SMOKE_LICENSE }}
+          # A fork's pull request gets no secrets, so the smoke skips its licensed parts there. Everywhere
+          # else (a push, a pull request from a branch of this repository) a missing secret fails it.
+          KYOUBE_SMOKE_REQUIRE_LICENSE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
         run: bash scripts/smoke.sh
       - name: install.sh and update.sh end to end
         run: bash scripts/install-e2e.sh

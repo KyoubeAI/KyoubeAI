@@ -58,7 +58,7 @@ echo "==> smoke passed"'
   printf '%s\n' "${lines[@]}" | grep -Eqx ' +[1-9] s  first section'
   printf '%s\n' "${lines[@]}" | grep -Eqx ' +0 s  second section'
   printf '%s\n' "${lines[@]}" | grep -Eqx ' +[1-9] s  in all'
-  [[ "${lines[-1]}" == "smoke passed in "*" s"* ]]
+  [[ "${lines[-1]}" == "smoke passed in "*" s; skipped: none" ]]
 }
 
 @test "a run that stops in a section shows that section's time as where it stopped" {
@@ -68,7 +68,7 @@ exit 1'
   [ "$status" -eq 1 ]
   printf '%s\n' "${stderr_lines[@]}" | grep -Eqx ' +0 s  first section'
   printf '%s\n' "${stderr_lines[@]}" | grep -Eqx ' +0 s  the failing section \(stopped here\)'
-  [[ "${stderr_lines[-1]}" == 'smoke FAILED (exit 1) in "the failing section" after '*' s'* ]]
+  [[ "${stderr_lines[-1]}" == 'smoke FAILED (exit 1) in "the failing section" after '*' s; skipped before it: none' ]]
 }
 
 @test "a failing command at the top level: its line, the command, its status and the section; the EXIT trap runs once" {
@@ -196,4 +196,50 @@ wait_for_thing kyoube.apps "1.2.3"'
   [ "$status" -eq 1 ]
   report="$(failed_at 6)"
   [[ "$report" == *' (exit 1), in "plugins": wait_for_thing kyoube.apps "1.2.3"' ]]
+}
+
+@test "each skipped part says why when it is skipped, and the last line names them all" {
+  smoke_case 'step "licensing"
+skip "licensed path" "KYOUBE_SMOKE_LICENSE is not set" licensed
+step "browser"
+skip "brand-live-check" "KYOUBE_ALLOW_NO_CHROME=1 and no Chrome"
+step_done'
+  [ "$status" -eq 0 ]
+  printf '%s\n' "${lines[@]}" | grep -Fx '    licensed path SKIPPED: KYOUBE_SMOKE_LICENSE is not set'
+  printf '%s\n' "${lines[@]}" | grep -Fx '    brand-live-check SKIPPED: KYOUBE_ALLOW_NO_CHROME=1 and no Chrome'
+  [[ "${lines[-1]}" == "smoke passed in "*" s; skipped: licensed path, brand-live-check" ]]
+}
+
+@test "a failed run's last line names what it skipped before it stopped" {
+  smoke_case 'step "licensing"
+skip "licensed path" "KYOUBE_SMOKE_LICENSE is not set" licensed
+false'
+  [ "$status" -eq 1 ]
+  [[ "${stderr_lines[-1]}" == 'smoke FAILED (exit 1) in "licensing" after '*' s; skipped before it: licensed path' ]]
+}
+
+@test "KYOUBE_SMOKE_REQUIRE_LICENSE=1 fails a licensed part that would be skipped, and lets other skips through" {
+  export KYOUBE_SMOKE_REQUIRE_LICENSE=1 KYOUBE_SMOKE_LICENSE=set-but-not-used-here
+  smoke_case 'step "licensing"
+skip "brand-live-check" "KYOUBE_ALLOW_NO_CHROME=1 and no Chrome"
+skip "need-to-know" "KYOUBE_SMOKE_LICENSE is not set" licensed
+echo "not reached"'
+  [ "$status" -eq 1 ]
+  printf '%s\n' "${lines[@]}" | grep -Fx '    brand-live-check SKIPPED: KYOUBE_ALLOW_NO_CHROME=1 and no Chrome'
+  printf '%s\n' "${stderr_lines[@]}" | grep -Fx 'need-to-know would be skipped (KYOUBE_SMOKE_LICENSE is not set), but KYOUBE_SMOKE_REQUIRE_LICENSE=1 requires it to run'
+  [[ "$output" != *"not reached"* && "$output" != *"need-to-know SKIPPED"* ]]
+}
+
+@test "KYOUBE_SMOKE_REQUIRE_LICENSE=1 without KYOUBE_SMOKE_LICENSE stops before anything starts" {
+  export KYOUBE_SMOKE_REQUIRE_LICENSE=1
+  smoke_case 'echo "started"'
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"KYOUBE_SMOKE_REQUIRE_LICENSE=1 but KYOUBE_SMOKE_LICENSE is not set"* ]]
+  [[ "$output" != *started* ]]
+  [ -z "$(find "$WORK" -mindepth 1 -maxdepth 1 -type d)" ]
+}
+
+@test "CI requires the smoke's licence except on a fork's pull request, which gets no secrets" {
+  grep -Fx "          KYOUBE_SMOKE_REQUIRE_LICENSE: \${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}" "$ROOT/.github/workflows/ci.yml"
+  grep -Fx '          KYOUBE_SMOKE_LICENSE: ${{ secrets.KYOUBE_SMOKE_LICENSE }}' "$ROOT/.github/workflows/ci.yml"
 }

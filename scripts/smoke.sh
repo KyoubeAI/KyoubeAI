@@ -3,10 +3,15 @@
 # creates the first admin, installs the Kyoube plugins through `kyoube`, and
 # creates one agent per harness (stand-in pi, Hermes and agy CLIs in ~/.local/bin), and proves installs survive a restore. Requires docker compose v2, curl, jq.
 #
-# When it ends, the smoke prints how long each section took, and its last line says whether it passed.
-# A command that fails is named with its line and its section.
+# When it ends, the smoke prints how long each section took, and its last line says whether it passed
+# and names every part it skipped. A command that fails is named with its line and its section.
 # Settings:
-#   KEEP=1   leave the stack running afterwards; a failed run also keeps its scratch folder, and says where
+#   KEEP=1                          leave the stack running afterwards; a failed run also keeps its
+#                                   scratch folder, and says where
+#   KYOUBE_SMOKE_LICENSE=<key>      run the licensed parts (more than five users, need-to-know), which
+#                                   are skipped without it
+#   KYOUBE_SMOKE_REQUIRE_LICENSE=1  fail instead of skipping them (CI sets it except on a fork's pull
+#                                   request, which gets no secrets)
 
 # --- harness: begin. scripts/tests/smoke-harness.bats runs this block on its own, so nothing in it
 # may use what is defined below it.
@@ -17,16 +22,21 @@ PROJECT="${SMOKE_PROJECT:-kyoube-smoke}"
 ENV_FILE="$ROOT/scripts/smoke.env"
 BASE_URL="http://localhost:3199"
 KEEP="${KEEP:-0}"
+if [[ "${KYOUBE_SMOKE_REQUIRE_LICENSE:-0}" == "1" && -z "${KYOUBE_SMOKE_LICENSE:-}" ]]; then
+  echo "KYOUBE_SMOKE_REQUIRE_LICENSE=1 but KYOUBE_SMOKE_LICENSE is not set, so the licensed parts could not run (on CI: the repository secret is missing)" >&2
+  exit 1
+fi
 TMP="$(mktemp -d)"
 COOKIES="$TMP/cookies.txt"
 
 compose() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker-compose.yml" "$@"; }
 
 # step starts a section: it prints the section's header and records how long the one before it took.
-# The EXIT trap prints the times.
+# skip says that a part is skipped and why. The EXIT trap prints the times and names what was skipped.
 SECTION=""
 SECTION_STARTED=$SECONDS
 SECTION_TIMES=()
+SKIPPED=()
 step() { # title
   step_done
   SECTION="$1"
@@ -37,17 +47,27 @@ step_done() { # records the current section's time; with SECTION empty the run i
   if [[ -n "$SECTION" ]]; then SECTION_TIMES+=("$(printf '%4d s  %s' "$((SECONDS - SECTION_STARTED))" "$SECTION")"); fi
   SECTION=""
 }
-smoke_summary() { # exit-status seconds: the time of each section, then the result as the last line
-  local code="$1" ended="$2" row
+skip() { # part reason [licensed]: prints that the part is skipped, and why
+  if [[ "${3:-}" == licensed && "${KYOUBE_SMOKE_REQUIRE_LICENSE:-0}" == "1" ]]; then
+    echo "$1 would be skipped ($2), but KYOUBE_SMOKE_REQUIRE_LICENSE=1 requires it to run" >&2
+    exit 1
+  fi
+  SKIPPED+=("$1")
+  echo "    $1 SKIPPED: $2"
+}
+smoke_summary() { # exit-status seconds: the time of each section, then the result and the skipped parts as the last line
+  local code="$1" ended="$2" row skipped
   if [[ -n "$SECTION" ]]; then SECTION_TIMES+=("$(printf '%4d s  %s (stopped here)' "$((ended - SECTION_STARTED))" "$SECTION")"); fi
+  printf -v skipped '%s, ' "${SKIPPED[@]}"
+  skipped="${skipped%, }"
   {
     echo "--- time per section ---"
     for row in "${SECTION_TIMES[@]}"; do echo "$row"; done
     printf '%4d s  in all\n' "$ended"
     if [[ "$code" == 0 ]]; then
-      echo "smoke passed in $ended s"
+      echo "smoke passed in $ended s; skipped: ${skipped:-none}"
     else
-      echo "smoke FAILED (exit $code) in \"${SECTION:-the set-up}\" after $ended s"
+      echo "smoke FAILED (exit $code) in \"${SECTION:-the set-up}\" after $ended s; skipped before it: ${skipped:-none}"
     fi
   } >&"$((code == 0 ? 1 : 2))"
 }
@@ -164,7 +184,7 @@ BRAND_LIVE_RC=0
 node "$ROOT/scripts/brand-live-check.mjs" "$BASE_URL" || BRAND_LIVE_RC=$?
 if [[ "$BRAND_LIVE_RC" == "2" ]]; then
   [[ "${KYOUBE_ALLOW_NO_CHROME:-0}" == "1" ]]     || { echo "brand-live-check skipped for want of Chrome; install Chrome, set CHROME_PATH, or re-run with KYOUBE_ALLOW_NO_CHROME=1" >&2; exit 1; }
-  echo "    brand-live-check SKIPPED (KYOUBE_ALLOW_NO_CHROME=1)"
+  skip brand-live-check "KYOUBE_ALLOW_NO_CHROME=1 and no Chrome"
 elif [[ "$BRAND_LIVE_RC" != "0" ]]; then
   exit "$BRAND_LIVE_RC"
 fi
@@ -497,7 +517,7 @@ if [[ -n "${KYOUBE_SMOKE_LICENSE:-}" ]]; then
   compose exec -T app kyoube license clear >/dev/null
   echo "    licensed: 7 users allowed, the 8th account refused, a one-character change rejected"
 else
-  echo "    licensed path SKIPPED: KYOUBE_SMOKE_LICENSE is not set (a fork's PR, or a local run without the secret)"
+  skip "licensed path" "KYOUBE_SMOKE_LICENSE is not set (a fork's PR, or a local run without the secret)" licensed
 fi
 # Back to the one admin, so the rest of the smoke (and its backup and restore) is unchanged.
 for seat in "${SEATS[@]}"; do compose exec -T app kyoube users remove "$seat@kyoube.local" --yes >/dev/null; done
@@ -652,7 +672,7 @@ STUDIO_LIVE_RC=0
 node "$ROOT/scripts/studio-live-check.mjs" "$BASE_URL" smoke@kyoube.local smoke-password-123 "$COMPANY_PREFIX" "$TOKEN" || STUDIO_LIVE_RC=$?
 if [[ "$STUDIO_LIVE_RC" == "2" ]]; then
   [[ "${KYOUBE_ALLOW_NO_CHROME:-0}" == "1" ]] || { echo "studio-live-check skipped for want of Chrome; install Chrome, set CHROME_PATH, or re-run with KYOUBE_ALLOW_NO_CHROME=1" >&2; exit 1; }
-  echo "    studio-live-check SKIPPED (KYOUBE_ALLOW_NO_CHROME=1)"
+  skip studio-live-check "KYOUBE_ALLOW_NO_CHROME=1 and no Chrome"
 elif [[ "$STUDIO_LIVE_RC" != "0" ]]; then
   exit "$STUDIO_LIVE_RC"
 fi
@@ -665,7 +685,7 @@ ONBOARDING_LIVE_RC=0
 node "$ROOT/scripts/onboarding-live-check.mjs" "$BASE_URL" smoke@kyoube.local smoke-password-123 "$TOKEN" || ONBOARDING_LIVE_RC=$?
 if [[ "$ONBOARDING_LIVE_RC" == "2" ]]; then
   [[ "${KYOUBE_ALLOW_NO_CHROME:-0}" == "1" ]] || { echo "onboarding-live-check skipped for want of Chrome; install Chrome, set CHROME_PATH, or re-run with KYOUBE_ALLOW_NO_CHROME=1" >&2; exit 1; }
-  echo "    onboarding-live-check SKIPPED (KYOUBE_ALLOW_NO_CHROME=1)"
+  skip onboarding-live-check "KYOUBE_ALLOW_NO_CHROME=1 and no Chrome"
 elif [[ "$ONBOARDING_LIVE_RC" != "0" ]]; then
   exit "$ONBOARDING_LIVE_RC"
 fi
@@ -1190,7 +1210,7 @@ if [[ -z "${SMOKE_KEY:-}" ]]; then
   if [[ "$STATUS" != 502 ]] || ! jq -e '.code == "WORKER_ERROR" and (.message | contains("needs a KyoubeAI licence"))' "$TMP/groups-action.json" >/dev/null; then
     echo "an unlicensed switch to need-to-know was not refused for want of a licence: $STATUS $(cat "$TMP/groups-action.json")" >&2; exit 1
   fi
-  echo "    need-to-know SKIPPED: KYOUBE_SMOKE_LICENSE is not set; the switch is refused without a licence"
+  skip need-to-know "KYOUBE_SMOKE_LICENSE is not set; the switch is refused without a licence" licensed
 else
   # The licensing section took its key off again; the groups plugin keeps its licence answer for a minute.
   # The key is never printed: the output goes to a file that is never shown.
