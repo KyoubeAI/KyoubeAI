@@ -169,7 +169,8 @@ export class GroupService {
     if (found.rows.length !== appIds.length) throw new DataError("invalid", "apps must be this company's apps");
   }
 
-  private async assertManager(companyId: string, actor: DataActor): Promise<void> {
+  /** Who may manage groups, as list, save, remove and setVisibilityMode check first: a company owner or admin, by role, read fresh. */
+  async assertManager(companyId: string, actor: DataActor): Promise<void> {
     schemaNameFor(companyId);
     if (actor.kind !== "user" || !actor.id) throw new DataError("forbidden", "only company owners and admins manage groups");
     if (!isManagerRole(await this.deps.resolveUserRole(companyId, actor.id, true))) throw new DataError("forbidden", "only company owners and admins manage groups");

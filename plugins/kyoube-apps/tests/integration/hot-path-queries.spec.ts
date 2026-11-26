@@ -108,6 +108,7 @@ let counting: ReturnType<typeof countingPool>;
 let dir: string;
 let harness: ReturnType<typeof createTestHarness>;
 let commentReads = 0;
+let memberReads = 0;
 let taskId = "";
 const ticketIds: string[] = [];
 const report: Record<string, unknown> = {};
@@ -135,6 +136,12 @@ beforeAll(async () => {
     commentReads += 1;
     return listComments(...args);
   }) as typeof listComments;
+  // The same for the company's member listing, which every fresh role check and the people table read.
+  const listMembers = harness.ctx.access.members.list.bind(harness.ctx.access.members);
+  harness.ctx.access.members.list = (async (...args: Parameters<typeof listMembers>) => {
+    memberReads += 1;
+    return listMembers(...args);
+  }) as typeof listMembers;
   const plugin = createAppsPlugin({
     loadKyoubeConfig: async () => ({ home: "/kyoubeai", hermesHome: "/kyoubeai/.hermes", dataDatabaseUrl: db.url, publicUrl: "http://localhost:3100", paperclipApiUrl: "http://127.0.0.1:3100" }),
     migrationsDir: MIGRATIONS,
@@ -261,7 +268,9 @@ describe("what the Apps hot paths ask Postgres for", () => {
 
   it("groups.people_levels", async () => {
     let people: Array<{ userId: string }> = [];
+    const before = memberReads;
     const measured = await counting.measure(async () => { people = await harness.performAction("groups.people_levels", {}, asUser("owner-1")); });
+    const reads = memberReads - before;
     // What each person's level is and where it comes from, whatever the path computes it by.
     expect([...people].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual([
       { userId: "admin-1", role: "admin", level: "schema", source: "role: admin" },
@@ -280,15 +289,17 @@ describe("what the Apps hot paths ask Postgres for", () => {
       { userId: "owner-1", role: "owner", level: "schema", source: "role: owner" },
       { userId: "viewer-1", role: "viewer", level: "read", source: "role: viewer (groups cannot raise a viewer)" },
     ]);
-    report["groups.people_levels"] = { ...summary(measured), people: people.length };
+    report["groups.people_levels"] = { ...summary(measured), people: people.length, memberReads: reads };
   });
 
   it("groups.options", async () => {
     let options: { apps: unknown[] } = { apps: [] };
+    const before = memberReads;
     const measured = await counting.measure(async () => { options = await harness.performAction("groups.options", {}, asUser("owner-1")); });
+    const reads = memberReads - before;
     expect(options.apps).toHaveLength(APPS_WITH_CONNECTIONS + 1);
     await expect(harness.performAction("groups.options", {}, asUser("op-1"))).rejects.toThrow("only company owners and admins manage groups");
-    report["groups.options"] = summary(measured);
+    report["groups.options"] = { ...summary(measured), memberReads: reads };
   });
 
   it("decideRows over 50 rows", async () => {

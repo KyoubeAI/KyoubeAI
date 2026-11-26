@@ -525,7 +525,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       // What the pickers offer: company members, agents, live apps and projects. Same gate as the list.
       // Member rows carry ids and roles only (no name or email), so the pickers show ids.
       action("groups.options", async (c, a) => {
-        await groupService.list(c, a);
+        await groupService.assertManager(c, a);
         const [members, agents, appList, projects] = await Promise.all([
           ctx.access.members.list({ companyId: c }), ctx.agents.list({ companyId: c }), appService.list(c, a), ctx.projects.list({ companyId: c }),
         ]);
@@ -537,14 +537,16 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         };
       });
       // The Data access page's people table: each active member's effective level and where it comes from.
+      // Each level takes its group levels from the groups loaded here, the ones its source names,
+      // rather than reading that person's groups again.
       action("groups.people_levels", async (c, a) => {
         await dataService.assertAdmin(c, a);
         const members = (await ctx.access.members.list({ companyId: c })).filter((m) => m.principalType === "user" && m.status === "active");
         const all = await groupService.list(c, a);
         return Promise.all(members.map(async (m) => {
-          const level = await dataService.levelFor(c, { kind: "user", id: m.principalId, runId: null });
-          const levelled = all.groups.filter((g) => g.dataLevel && g.members.includes(m.principalId)).map((g) => g.name);
-          return { userId: m.principalId, role: m.membershipRole, level, source: levelSource(m.membershipRole, levelled) };
+          const levelled = all.groups.filter((g) => g.dataLevel && g.members.includes(m.principalId));
+          const level = await dataService.levelFor(c, { kind: "user", id: m.principalId, runId: null }, { groupLevels: levelled.map((g) => g.dataLevel!) });
+          return { userId: m.principalId, role: m.membershipRole, level, source: levelSource(m.membershipRole, levelled.map((g) => g.name)) };
         }));
       });
       // ---- managed skills ----

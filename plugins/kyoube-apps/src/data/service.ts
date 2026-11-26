@@ -155,8 +155,12 @@ export class DataService {
    * outside this plugin (API routes, tool handlers, UI actions) must narrow
    * the actor's `kind` to "user" | "agent" before it reaches this method or
    * any other `DataService` method.
+   *
+   * `opts.groupLevels` is for a caller that has just read the company's groups itself (the Data
+   * access people table): the data levels of this person's groups, taken from that read instead of
+   * a read of its own. It changes nothing else: whom groups apply to is decided here as always.
    */
-  async levelFor(companyId: string, actor: DataActor, opts: { fresh?: boolean } = {}): Promise<AccessLevel> {
+  async levelFor(companyId: string, actor: DataActor, opts: { fresh?: boolean; groupLevels?: GroupLevel[] } = {}): Promise<AccessLevel> {
     // Ruling P4-R17: resolving a level provisions nothing. Grants and settings live in
     // kyoube_meta, which the login role reads without a company schema existing (an absent row
     // reads as "none"), and company roles come from the host — so anyone at all could otherwise
@@ -173,7 +177,7 @@ export class DataService {
       // A viewer stays at `read` whatever their groups say: the core refuses a viewer's every write
       // before it reaches this plugin (ruling R19), so a group can lower an operator but never raise a viewer.
       if (base === "none" || isManagerRole(role) || isViewerRole(role) || !this.groupLevels) return base;
-      const levels = await this.groupLevels(companyId, actor.id);
+      const levels = opts.groupLevels ?? await this.groupLevels(companyId, actor.id);
       return levels.length > 0 ? highestLevel(levels) : base;
     }
     return getAgentLevel(this.pool, companyId, actor.id);
