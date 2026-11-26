@@ -23,10 +23,13 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 /** What the core holds now. */
 let issues: CoreIssue[] = [];
-/** How Home's week read is answered: from `issues`, not yet (it stays in flight), or with a failure. */
+/** How Home's further reads (the week's done tasks and the done tasks for its step) are answered: from `issues`, not yet (they stay in flight), or with a failure. */
 let week: "answer" | "pending" | "fail" = "answer";
 /** When set, the core filters the rows row by row for the person, keeping these (tests/fake-core.ts). */
 let visible: ((issue: CoreIssue) => boolean) | undefined;
+/** Every URL fetched, in order; and whether the snapshot's open-work read is held in flight. */
+let urls: string[] = [];
+let holdOpen = false;
 
 async function mount() {
   (globalThis as { __paperclipPluginBridge__?: unknown }).__paperclipPluginBridge__ = {
@@ -39,7 +42,9 @@ async function mount() {
   };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes("updatedSince=")) {
+    urls.push(url);
+    if (holdOpen && url.includes("status=backlog,")) return new Promise<Response>(() => {});
+    if (url.includes("?status=done&")) {
       if (week === "pending") return new Promise<Response>(() => {});
       if (week === "fail") return new Response(JSON.stringify({ error: "Database unavailable" }), { status: 500, headers: { "Content-Type": "application/json" } });
     }
@@ -65,10 +70,35 @@ afterEach(async () => {
   _resetBoardData();
   week = "answer";
   visible = undefined;
+  urls = [];
+  holdOpen = false;
   vi.useRealTimers();
 });
 
 describe("Home, in a browser, while its week is read", () => {
+  it("reads the week beside the snapshot on first load, not after it", async () => {
+    vi.useFakeTimers();
+    issues = [...busyCompany(600, ["a1", "m1"]), STALE];
+    holdOpen = true;
+    await mount();
+    await settle();
+    expect(urls.some((url) => url.includes("status=done&updatedSince="))).toBe(true);
+  });
+
+  it("does not read the week again when the last snapshot of the company held all of it", async () => {
+    vi.useFakeTimers();
+    issues = [...busyCompany(30, ["a1", "m1"]), STALE];
+    await mount();
+    await settle();
+    await act(async () => { root!.unmount(); });
+    urls = [];
+    root = createRoot(host!);
+    await act(async () => { root!.render(createElement(StudioHome as never, { context } as never)); });
+    await settle();
+    expect(urls.filter((url) => url.includes("updatedSince="))).toEqual([]);
+    expect(text()).toContain("your team finished 24 tasks this week");
+  });
+
   it("shows what needs you and the team at once on a busy company, while its week is still read", async () => {
     vi.useFakeTimers();
     issues = [...busyCompany(600, ["a1", "m1"]), STALE];

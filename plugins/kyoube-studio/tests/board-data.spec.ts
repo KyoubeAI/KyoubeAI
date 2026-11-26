@@ -8,7 +8,7 @@ const COMPANY = "c1";
 const AS_U1 = { userId: "u1", companyId: COMPANY };
 const AS_U2 = { userId: "u2", companyId: COMPANY };
 const OPEN = `/api/companies/${COMPANY}/issues?status=backlog,todo,in_progress,in_review,blocked&sortField=updated&sortDir=desc&limit=1000&view=index`;
-const RECENT = `/api/companies/${COMPANY}/issues?sortField=updated&sortDir=desc&limit=50`;
+const RECENT = `/api/companies/${COMPANY}/issues?sortField=updated&sortDir=desc&limit=50&view=index`;
 const APPROVALS = `/api/companies/${COMPANY}/approvals?status=pending`;
 
 const ISSUE = { id: "i1", identifier: "BAP-1", title: "Three posts", status: "in_progress", assigneeAgentId: "a1", hiddenAt: null, updatedAt: "2026-10-22T09:00:00.000Z" };

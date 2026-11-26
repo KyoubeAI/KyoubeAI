@@ -20,7 +20,7 @@ const context = { companyId: "c1", companyPrefix: "BAP", projectId: null, entity
 
 /** The snapshot's two task reads: every open task, and the newest 50 of any status. */
 const OPEN_URL = "/api/companies/c1/issues?status=backlog,todo,in_progress,in_review,blocked&sortField=updated&sortDir=desc&limit=1000&view=index";
-const RECENT_URL = "/api/companies/c1/issues?sortField=updated&sortDir=desc&limit=50";
+const RECENT_URL = "/api/companies/c1/issues?sortField=updated&sortDir=desc&limit=50&view=index";
 /** A profile's task read: what the agent is assigned or created. */
 const agentTasksUrl = (agentId: string) => `/api/companies/c1/issues?participantAgentId=${agentId}&sortField=updated&sortDir=desc&limit=1000&view=index`;
 const APPROVALS_URL = "/api/companies/c1/approvals?status=pending";

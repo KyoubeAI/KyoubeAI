@@ -5,7 +5,7 @@
  * the roster, Home and the profiles show a person whose visibility is
  * restricted only their share. The worker serves agents and access only.
  */
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { useHostContext } from "@paperclipai/plugin-sdk/ui";
 import { gettingStarted, LATEST_UPDATES, toMs, type ApprovalLike, type IssueLike } from "../model.js";
 import type { CommentLike, ProfileAgentLike } from "../profile.js";
@@ -17,12 +17,13 @@ export const SNAPSHOT_MS = 8_000;
 /**
  * The work not yet finished, read whole: what the cards and "Needs you" are drawn from, however long
  * ago it last changed. Newest change first, up to the core's largest page (ISSUE_LIST_MAX_LIMIT).
- * The core's index view lists the same rows with every field Studio reads (IssueLike), without the
- * description and run details it does not, in about half the time and bytes.
+ * The core's index view lists the same rows with every field Studio reads (IssueLike) and their
+ * `lastActivityAt` (services/issues.js:5608-5645, kept by toCompactIssue, routes/issues.js:1846-1848),
+ * without the description and run details Studio does not read, in about half the time and bytes.
  */
 const OPEN_WORK = "status=backlog,todo,in_progress,in_review,blocked&sortField=updated&sortDir=desc&limit=1000&view=index";
-/** The newest tasks of every status: Home's latest updates and the team page's finished tasks. Read in full: only the full view carries `lastActivityAt`, which `reach` needs. */
-const RECENT_LIMIT = 50;
+/** The newest tasks of every status, in the index view: Home's latest updates and the team page's finished tasks. */
+const RECENT = "sortField=updated&sortDir=desc&limit=50&view=index";
 /**
  * The newest tasks read instead for a person the core filters row by row (see `readSnapshot`): as many
  * as the snapshot read before (500), in the index view.
@@ -41,7 +42,7 @@ const SEEN_THROUGH_PAGE = 500;
 const AGENT_LIMIT = 1000;
 
 export interface BoardSnapshot {
-  /** Every open task, and the newest tasks of every status (RECENT_LIMIT, or FILTERED_RECENT). */
+  /** Every open task, and the newest tasks of every status (RECENT, or FILTERED_RECENT). */
   issues: IssueLike[];
   approvals: ApprovalLike[];
   /** The core refused the approvals: a person whose visibility is restricted sees none. */
@@ -113,7 +114,7 @@ async function readSnapshot(companyId: string, filtered: boolean, fetchImpl: typ
   const recentPage = (query: string) => boardPage<IssueRow>(`${issuesPath(companyId)}?${query}`, fetchImpl);
   const [open, first, approvals] = await Promise.all([
     boardPage<IssueRow>(`${issuesPath(companyId)}?${OPEN_WORK}`, fetchImpl),
-    recentPage(filtered ? FILTERED_RECENT : `sortField=updated&sortDir=desc&limit=${RECENT_LIMIT}`),
+    recentPage(filtered ? FILTERED_RECENT : RECENT),
     boardList<ApprovalLike>(`/api/companies/${encodeURIComponent(companyId)}/approvals?status=pending`, fetchImpl).catch((error: unknown) => {
       if (error instanceof BoardApiError && error.status === 403) return null;
       throw error;
@@ -157,14 +158,10 @@ async function readSeenThrough(companyId: string, once: boolean, fetchImpl: type
   }
 }
 
-/** Home's further reads, in the index view (see OPEN_WORK); `scanned` as `readSeenThrough`'s `once`. */
-async function readHomeHistory(companyId: string, needs: { week: boolean; seenThrough: boolean }, scanned: boolean, now: number, fetchImpl: typeof fetch): Promise<{ rows: IssueLike[]; ended: boolean }> {
+/** The tasks done in the seven days before `now`, newest change first, in the index view (see OPEN_WORK). */
+function readWeek(companyId: string, now: number, fetchImpl: typeof fetch): Promise<IssueLike[]> {
   const since = encodeURIComponent(new Date(now - WEEK_MS).toISOString());
-  const [week, people] = await Promise.all([
-    needs.week ? boardList<IssueLike>(`${issuesPath(companyId)}?status=done&updatedSince=${since}&sortField=updated&sortDir=desc&limit=${WEEK_LIMIT}&view=index`, fetchImpl) : [],
-    needs.seenThrough ? readSeenThrough(companyId, scanned, fetchImpl) : { rows: [], ended: false },
-  ]);
-  return { rows: withoutRepeats(week, people.rows), ended: people.ended };
+  return boardList<IssueLike>(`${issuesPath(companyId)}?status=done&updatedSince=${since}&sortField=updated&sortDir=desc&limit=${WEEK_LIMIT}&view=index`, fetchImpl);
 }
 
 /**
@@ -174,6 +171,7 @@ async function readHomeHistory(companyId: string, needs: { week: boolean; seenTh
  */
 const keyOf = (userId: string | null, id: string) => `${userId ?? ""}:${id}`;
 const homeKey = (userId: string | null, companyId: string) => keyOf(userId, `home:${companyId}`);
+const weekKey = (userId: string | null, companyId: string) => keyOf(userId, `week:${companyId}`);
 const agentKey = (userId: string | null, companyId: string, agentId: string) => keyOf(userId, `agent:${companyId}:${agentId}`);
 /** Each person's latest read of a company, reused for SNAPSHOT_MS. */
 const snapshots = new Map<string, { at: number; value: Promise<BoardSnapshot> }>();
@@ -194,8 +192,10 @@ function lastAnswers<T>() {
 }
 /** A company's snapshot (keyOf). */
 const latestSnapshots = lastAnswers<BoardSnapshot>();
-/** Home's further tasks (homeKey). */
-const latestHistory = lastAnswers<IssueLike[]>();
+/** The tasks done in Home's week (weekKey). */
+const latestWeek = lastAnswers<IssueLike[]>();
+/** The done tasks Home read for its "See it through" step (homeKey). */
+const latestSeenThrough = lastAnswers<IssueLike[]>();
 /** An agent's tasks (agentKey). */
 const latestAgentTasks = lastAnswers<IssueLike[]>();
 /** Each person's last comments on a task that loaded. */
@@ -224,7 +224,8 @@ function holdFor(userId: string | null): void {
 function forgetAll(): void {
   snapshots.clear();
   latestSnapshots.clear();
-  latestHistory.clear();
+  latestWeek.clear();
+  latestSeenThrough.clear();
   latestAgentTasks.clear();
   comments.clear();
   provenSeenThrough.clear();
@@ -260,23 +261,45 @@ export function loadBoardSnapshot({ userId, companyId }: BoardKey, opts: { fetch
 }
 
 /**
- * The tasks Home needs beyond `snapshot` (see `homeHistoryNeeds`), as the person sees them: none when
- * the snapshot holds them already. `stepsShown` says whether the getting-started strip may show; once
- * the snapshot or a read has shown the "See it through" step done, Home no longer looks for it.
+ * The tasks done in Home's week, as the person sees them. It needs no snapshot, so Home can read it
+ * beside one (`useHomeHistory`).
  */
-export async function loadHomeHistory({ userId, companyId }: BoardKey, snapshot: BoardSnapshot, opts: { fetchImpl?: typeof fetch; now?: () => number; stepsShown?: boolean } = {}): Promise<IssueLike[]> {
+export async function loadHomeWeek({ userId, companyId }: BoardKey, opts: { fetchImpl?: typeof fetch; now?: () => number } = {}): Promise<IssueLike[]> {
   const at = (opts.now ?? Date.now)();
   holdFor(userId);
-  const key = homeKey(userId, companyId);
-  const needs = homeHistoryNeeds(snapshot, at, (opts.stepsShown ?? true) && !provenSeenThrough.has(key));
-  const { rows, ended } = needs.week || needs.seenThrough ? await readHomeHistory(companyId, needs, seenThroughScanned.has(key), at, opts.fetchImpl ?? fetch) : { rows: NO_ISSUES, ended: false };
-  if (holder === userId && (seenThrough(snapshot.issues) || seenThrough(rows))) provenSeenThrough.add(key);
-  if (holder === userId && ended) seenThroughScanned.add(key);
-  latestHistory.keep(userId, key, at, rows);
+  const rows = await readWeek(companyId, at, opts.fetchImpl ?? fetch);
+  latestWeek.keep(userId, weekKey(userId, companyId), at, rows);
   return rows;
 }
 
-/** Whether the person has seen, on Home, a task they gave an agent finished (`loadHomeHistory`). */
+/**
+ * The done tasks Home reads for its "See it through" step (`readSeenThrough`), as the person sees them:
+ * none when `snapshot` shows the step done, the strip is hidden (`stepsShown` false) or the step was
+ * seen done before, after which Home no longer looks for it.
+ */
+export async function loadHomeSeenThrough({ userId, companyId }: BoardKey, snapshot: BoardSnapshot, opts: { fetchImpl?: typeof fetch; now?: () => number; stepsShown?: boolean } = {}): Promise<IssueLike[]> {
+  const at = (opts.now ?? Date.now)();
+  holdFor(userId);
+  const key = homeKey(userId, companyId);
+  const needed = homeHistoryNeeds(snapshot, at, (opts.stepsShown ?? true) && !provenSeenThrough.has(key)).seenThrough;
+  const { rows, ended } = needed ? await readSeenThrough(companyId, seenThroughScanned.has(key), opts.fetchImpl ?? fetch) : { rows: NO_ISSUES, ended: false };
+  if (holder === userId && (seenThrough(snapshot.issues) || seenThrough(rows))) provenSeenThrough.add(key);
+  if (holder === userId && ended) seenThroughScanned.add(key);
+  latestSeenThrough.keep(userId, key, at, rows);
+  return rows;
+}
+
+/**
+ * Both of Home's further reads as `snapshot` needs them (see `homeHistoryNeeds`), at once: the tasks it
+ * needs beyond the snapshot, none when the snapshot holds them already.
+ */
+export async function loadHomeHistory(key: BoardKey, snapshot: BoardSnapshot, opts: { fetchImpl?: typeof fetch; now?: () => number; stepsShown?: boolean } = {}): Promise<IssueLike[]> {
+  const needsWeek = homeHistoryNeeds(snapshot, (opts.now ?? Date.now)(), false).week;
+  const [week, people] = await Promise.all([needsWeek ? loadHomeWeek(key, opts) : NO_ISSUES, loadHomeSeenThrough(key, snapshot, opts)]);
+  return withoutRepeats(week, people);
+}
+
+/** Whether the person has seen, on Home, a task they gave an agent finished (`loadHomeSeenThrough`). */
 export function homeSeenThrough({ userId, companyId }: BoardKey): boolean {
   return holder === userId && provenSeenThrough.has(homeKey(userId, companyId));
 }
@@ -344,36 +367,52 @@ export function settledUpdates(snapshot: BoardSnapshot): boolean {
 }
 
 /**
- * The tasks Home adds to `board` (see `homeHistoryNeeds`), [] until they land, and which of the parts
- * they decide are known: the week's count (`week`) and the "See it through" step (`steps`), each
- * "loading" until the read lands and "failed" while it keeps failing with nothing kept. Read when the
- * need appears and on each poll while it lasts; the last answer is kept. `seenThrough` says the step
- * has been seen done (`homeSeenThrough`).
+ * Calls `read` when `key` changes or `wanted` turns true, and on each poll while `wanted`; says why the
+ * last read under `key` failed, while it keeps failing.
  */
-export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean, intervalMs: number): { issues: IssueLike[]; week: HistoryPart; steps: HistoryPart; seenThrough: boolean } {
-  const { userId, companyId } = useHostContext();
-  const key = homeKey(userId, companyId ?? "");
+function usePolledRead(key: string, wanted: boolean, read: () => Promise<unknown>, intervalMs: number): string | null {
   const [outcome, setOutcome] = useState<{ key: string; error: string | null }>({ key, error: null });
-  const proven = companyId ? homeSeenThrough({ userId, companyId }) : false;
-  const needs = board ? homeHistoryNeeds(board, Date.now(), stepsShown && !proven) : { week: false, seenThrough: false };
-  const needed = needs.week || needs.seenThrough;
   const load = () => {
-    if (!board || !companyId || !needed) return;
-    // On a failure the last answer stays (or Home says what it could not read); the next poll tries again.
-    loadHomeHistory({ userId, companyId }, board, { stepsShown }).then(
+    if (!wanted) return;
+    // On a failure the last answer stays (or the view says what it could not read); the next poll tries again.
+    read().then(
       () => setOutcome({ key, error: null }),
       (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
     );
   };
   const error = outcome.key === key ? outcome.error : null;
-  useEffect(load, [key, needs.week, needs.seenThrough]);
+  useEffect(load, [key, wanted]);
   usePoll(load, intervalMs, error !== null);
-  const landed = needed ? latestHistory.get(key) : NO_ISSUES;
-  const part: HistoryPart = landed ? "known" : error !== null ? "failed" : "loading";
+  return error;
+}
+
+/**
+ * The tasks Home adds to `board` (see `homeHistoryNeeds`), [] until they land, and which of the parts
+ * they decide are known: the week's count (`week`) and the "See it through" step (`steps`), each
+ * "loading" until its read lands and "failed" while it keeps failing with nothing kept. Each is read
+ * when its need appears and on each poll while it lasts; the last answer is kept. `seenThrough` says the
+ * step has been seen done (`homeSeenThrough`).
+ *
+ * The week needs no snapshot, so it is read beside it: whenever the last snapshot of the company kept
+ * here needed it (as when the roster read it first), and on a first load before any snapshot is in,
+ * when a busy company needs it and a quiet one's week is a short list.
+ */
+export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean, intervalMs: number): { issues: IssueLike[]; week: HistoryPart; steps: HistoryPart; seenThrough: boolean } {
+  const { userId, companyId } = useHostContext();
+  const home = homeKey(userId, companyId ?? "");
+  const week = weekKey(userId, companyId ?? "");
+  const proven = companyId ? homeSeenThrough({ userId, companyId }) : false;
+  const needs = board ? homeHistoryNeeds(board, Date.now(), stepsShown && !proven) : null;
+  const weekError = usePolledRead(week, Boolean(companyId) && (needs?.week ?? true), () => loadHomeWeek({ userId, companyId: companyId ?? "" }), intervalMs);
+  const stepsError = usePolledRead(home, Boolean(companyId) && board !== null && (needs?.seenThrough ?? false), () => loadHomeSeenThrough({ userId, companyId: companyId ?? "" }, board!, { stepsShown }), intervalMs);
+  const weekRows = needs?.week ? latestWeek.get(week) : NO_ISSUES;
+  const stepRows = needs?.seenThrough ? latestSeenThrough.get(home) : NO_ISSUES;
+  const issues = useMemo(() => (weekRows?.length || stepRows?.length ? withoutRepeats(weekRows ?? NO_ISSUES, stepRows ?? NO_ISSUES) : NO_ISSUES), [weekRows, stepRows]);
+  const part = (rows: IssueLike[] | null, error: string | null): HistoryPart => (rows ? "known" : error !== null ? "failed" : "loading");
   return {
-    issues: landed ?? NO_ISSUES,
-    week: needs.week ? part : "known",
-    steps: needs.seenThrough ? part : "known",
+    issues,
+    week: needs ? part(weekRows, weekError) : "loading",
+    steps: needs ? part(stepRows, stepsError) : "loading",
     seenThrough: proven,
   };
 }

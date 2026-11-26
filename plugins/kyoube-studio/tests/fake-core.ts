@@ -12,8 +12,9 @@ const ms = (value: Date | string | null | undefined) => (value == null ? 0 : val
  * `participantAgentId` (assigned to or created by the agent; the core also counts its comments and
  * activity), `updatedSince`, `includeAgentCreatedTasks=false`, `sortField=updated` with `sortDir`
  * (else priority first, then the latest change), `limit` (500 by default, at most 1000) and `offset`,
- * with the X-Paperclip-Has-More header, and `view=index` (the same rows, without `description` or
- * `lastActivityAt`). Hidden tasks are never listed. Returns null for another path.
+ * with the X-Paperclip-Has-More header, and `view=index` (the same rows and `lastActivityAt`, without
+ * `description`). Every row carries `lastActivityAt`, here its `updatedAt` (the fake keeps no comments).
+ * Hidden tasks are never listed. Returns null for another path.
  *
  * With `visible`, it answers a person the core filters row by row (one without company scope, as
  * KyoubeAI's need-to-know makes a restricted person): the page is cut from the whole company's list,
@@ -45,9 +46,10 @@ export function answerIssueList(url: string, issues: readonly CoreIssue[], visib
     });
   const index = q.get("view") === "index";
   const page = rows.slice(offset, offset + limit).filter((issue) => !visible || visible(issue)).map((issue) => {
-    if (!index) return { ...issue, lastActivityAt: issue.updatedAt ?? null };
-    const { description: _description, ...row } = issue as CoreIssue & { description?: string };
-    return row;
+    const row = { ...issue, lastActivityAt: issue.updatedAt ?? null };
+    if (!index) return row;
+    const { description: _description, ...compact } = row as typeof row & { description?: string };
+    return compact;
   });
   const pagination: Record<string, string> = visible ? {} : { "X-Paperclip-Has-More": String(rows.length > offset + limit), "X-Paperclip-Limit": String(limit) };
   return new Response(JSON.stringify(page), { status: 200, headers: { "Content-Type": "application/json", ...pagination } });
