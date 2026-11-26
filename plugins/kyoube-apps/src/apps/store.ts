@@ -6,6 +6,8 @@ import type { AppManifest } from "./manifest.js";
 export interface AppVersion { id: string; version: number; manifest: AppManifest; source: string; createdByKind: string; createdById: string | null; notes: string | null; createdAt: string }
 /** A version without its page source: what every runtime call but the page load itself needs. */
 export type AppVersionMeta = Omit<AppVersion, "source">;
+/** A published app's current version as the company-wide summaries read it (`listCurrentManifests`). */
+export interface CurrentManifest { appId: string; versionId: string; version: number; manifest: AppManifest; taskAgents: Record<string, string> | null }
 /** Which version a caller wants: a number, the published one, or the newest draft. */
 export type VersionRef = number | "current" | "latest";
 /** What a create or an update leaves behind: the version written, and the app row as it now stands. */
@@ -107,6 +109,24 @@ export class AppStore {
     return this.run(async () => {
       const result = await this.pool.query<Omit<VersionRow, "source">>(`SELECT ${VERSION_META_COLUMNS} FROM kyoube_meta.app_versions WHERE app_id = $1 AND version = $2`, [appId, version]);
       return result.rows[0] ? toVersionMeta(result.rows[0]) : null;
+    });
+  }
+
+  /**
+   * The current version of every published app in the company, from one read: its manifest and the
+   * template → agent mapping stored at publish, never its page source. No access rule here: the
+   * caller decides which of these apps its caller may see (`AppService.currentManifests`).
+   */
+  async listCurrentManifests(companyId: string): Promise<CurrentManifest[]> {
+    return this.run(async () => {
+      const result = await this.pool.query<{ app_id: string; id: string; version: number; manifest: AppManifest; task_agents: Record<string, string> | null }>(
+        `SELECT a.id AS app_id, v.id, v.version, v.manifest, v.task_agents
+           FROM kyoube_meta.apps a
+           JOIN kyoube_meta.app_versions v ON v.app_id = a.id AND v.version = a.current_version
+          WHERE a.company_id = $1 AND a.status = 'published'`,
+        [companyId],
+      );
+      return result.rows.map((row) => ({ appId: row.app_id, versionId: row.id, version: row.version, manifest: row.manifest, taskAgents: row.task_agents }));
     });
   }
 

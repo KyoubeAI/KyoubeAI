@@ -17,7 +17,7 @@ import type { ConnectionResponse, ConnectionService } from "../connections/servi
 import type { AppTask, TaskService } from "../tasks/service.js";
 import type { AppTaskStore } from "../tasks/store.js";
 import { assertAppSource, connectionChanges, connectionsChanged, decisionSetsChanged, taskTemplatesChanged, templateChanges, validateAppManifest, type AppManifest, type TaskInput } from "./manifest.js";
-import { AppStore, type AppRecord, type AppVersion, type AppVersionMeta } from "./store.js";
+import { AppStore, type AppRecord, type AppVersion, type AppVersionMeta, type CurrentManifest } from "./store.js";
 
 /** What a running app is told about itself, its viewer, and the tables it may touch. */
 export interface AppContext {
@@ -302,6 +302,22 @@ export class AppService {
     const record = await this.store.getVersion(app, wanted);
     if (record && !editor && record.version !== app.currentVersion) throw new DataError("not_found", `app "${slug}" has no version ${String(version)}`);
     return { app, version: record };
+  }
+
+  /**
+   * The current published version of each app `list` shows this caller, as `get(…, "current")`
+   * gives it but without the page source, read in one statement for all of them: for the summaries
+   * of what the company's apps declare (the connections an app list shows, the connections and
+   * task settings pages).
+   */
+  async currentManifests(companyId: string, actor: DataActor): Promise<Array<{ app: AppRecord; version: CurrentManifest }>> {
+    const published = (await this.list(companyId, actor)).filter((app) => app.status === "published" && app.currentVersion !== null);
+    if (published.length === 0) return [];
+    const current = new Map((await this.store.listCurrentManifests(companyId)).map((row) => [row.appId, row]));
+    return published.flatMap((app) => {
+      const version = current.get(app.id);
+      return version ? [{ app, version }] : [];
+    });
   }
 
   async create(companyId: string, actor: DataActor, rawManifest: unknown, rawSource: unknown, notes: string | null = null): Promise<{ app: AppRecord; version: AppVersion }> {

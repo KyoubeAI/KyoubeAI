@@ -22,13 +22,18 @@ const APP_ROWS = [
   { id: "app-2", company_id: COMPANY, slug: "secret", name: "Secret", description: null, icon: null, status: "published", current_version: 1, latest_version: 1, created_at: new Date(0), updated_at: new Date(0) },
 ];
 
+const TASK_AGENTS = { fix: "agent-1", gone: "agent-9", plain: "agent-2" };
+const TASKS = { fix: { agent: "Ada", title: "t", instructions: "i", table: "tickets", fields: ["body"], inputs: {}, writes: ["body"] }, gone: { agent: "Zed", title: "t", instructions: "i", table: null, fields: [], inputs: {}, writes: [] }, plain: { agent: "Bob", title: "t", instructions: "i", table: "tickets", fields: ["body"], inputs: {}, writes: [] } };
+const VERSION_MANIFEST = { connections: [{ name: "stripe", access: "read" }], tasks: TASKS };
+
 /** A pool that answers only the apps store's reads. */
 const pool = {
   query: async (sql: string, params: unknown[] = []) => {
-    if (sql.includes("SELECT task_agents")) return { rows: [{ task_agents: { fix: "agent-1", gone: "agent-9", plain: "agent-2" } }] };
+    if (sql.includes("SELECT task_agents")) return { rows: [{ task_agents: TASK_AGENTS }] };
+    // Every published app's current version, in one read (AppStore.listCurrentManifests).
+    if (sql.includes("JOIN kyoube_meta.app_versions")) return { rows: APP_ROWS.map((row) => ({ app_id: row.id, id: "v", version: 1, manifest: VERSION_MANIFEST, task_agents: TASK_AGENTS })) };
     if (sql.includes("FROM kyoube_meta.app_versions")) {
-      const tasks = { fix: { agent: "Ada", title: "t", instructions: "i", table: "tickets", fields: ["body"], inputs: {}, writes: ["body"] }, gone: { agent: "Zed", title: "t", instructions: "i", table: null, fields: [], inputs: {}, writes: [] }, plain: { agent: "Bob", title: "t", instructions: "i", table: "tickets", fields: ["body"], inputs: {}, writes: [] } };
-      return { rows: [{ id: "v", version: 1, manifest: { connections: [{ name: "stripe", access: "read" }], tasks }, source: "", created_by_kind: "user", created_by_id: null, notes: null, created_at: new Date(0) }] };
+      return { rows: [{ id: "v", version: 1, manifest: VERSION_MANIFEST, source: "", created_by_kind: "user", created_by_id: null, notes: null, created_at: new Date(0) }] };
     }
     if (sql.includes("FROM kyoube_meta.apps")) {
       const bySlug = params[1];

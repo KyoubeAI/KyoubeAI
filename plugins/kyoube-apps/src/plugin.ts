@@ -640,15 +640,8 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       action("apps.task_cancel", (c, a, p) => appService.runtimeTaskCancel(c, a, str(p, "slug"), str(p, "id")));
       // The connections each published app's current version declares, for the viewer's own app list.
       const declaredConnections = async (c: string, a: DataActor): Promise<Array<{ slug: string; name: string; connections: Array<{ name: string; access: string }> }>> => {
-        const list = await appService.list(c, a);
-        const rows = await Promise.all(list.filter((app) => app.status === "published" && app.currentVersion !== null).map(async (app) => {
-          try {
-            const { version } = await appService.get(c, a, app.slug, "current");
-            const declared = (version?.manifest.connections ?? []).map((entry) => ({ name: entry.name, access: entry.access }));
-            return { slug: app.slug, name: app.name, connections: declared };
-          } catch {
-            return { slug: app.slug, name: app.name, connections: [] };
-          }
+        const rows = (await appService.currentManifests(c, a)).map(({ app, version }) => ({
+          slug: app.slug, name: app.name, connections: (version.manifest.connections ?? []).map((entry) => ({ name: entry.name, access: entry.access })),
         }));
         return rows.filter((row) => row.connections.length > 0);
       };
@@ -670,13 +663,11 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       // version stored at publish (never re-resolved from the name) and whether that agent can take the work.
       action("tasks.overview", async (c, a) => {
         await assertConnectionsAdmin(c, a);
-        const list = await appService.list(c, a);
-        const rows = await Promise.all(list.filter((app) => app.status === "published" && app.currentVersion !== null).map(async (app) => {
+        const rows = await Promise.all((await appService.currentManifests(c, a)).map(async ({ app, version }) => {
           try {
-            const { version } = await appService.get(c, a, app.slug, "current");
-            const templates = Object.entries(version?.manifest.tasks ?? {});
-            if (!version || templates.length === 0) return null;
-            const stored = (await taskStore.getTaskAgents(version.id)) ?? {};
+            const templates = Object.entries(version.manifest.tasks ?? {});
+            if (templates.length === 0) return null;
+            const stored = version.taskAgents ?? {};
             // Each template answers on its own: one that can't be checked never drops the rest of the app.
             const out = await Promise.all(templates.map(async ([key, template]) => {
               const agentId = stored[key] ?? null;
