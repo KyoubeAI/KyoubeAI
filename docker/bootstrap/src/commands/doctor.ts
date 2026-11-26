@@ -822,7 +822,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
   const statuses = await probeHarnesses(config.home, systemProbe(harnessEnv));
   checks.push(...harnessChecks(statuses));
   if (inUse) checks.push(harnessesInUseCheck(statuses, inUse));
-  checks.push(await runnerDoctorCheck(config.home, env));
+  checks.push(await runnerDoctorCheck(config.home));
 
   const stateDir = path.posix.join(config.home, ".kyoube");
   checks.push(systemPackagesCheck(

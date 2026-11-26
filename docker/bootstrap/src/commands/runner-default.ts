@@ -19,7 +19,9 @@ import type { Check } from "./doctor.js";
  *
  * Once applied, a record under /kyoubeai/kyoube/ says so and the setting is never touched again: an
  * admin who turns the runner on under Adapters keeps it on. `KYOUBE_NATIVE_RUNNER=on` leaves the
- * file alone and writes no record. Nothing here can stop the server from starting.
+ * file alone and writes no such record; it is noted in a file of its own instead, for `kyoube doctor`
+ * (a Terminal shell does not have the container's environment), and that note goes at the first start
+ * without the switch, which then applies the default. Nothing here can stop the server from starting.
  */
 export const NATIVE_RUNNER_ADAPTER = "paperclip_runner";
 const NAME = "agent runner";
@@ -37,6 +39,14 @@ export function adapterSettingsPath(home: string): string {
 /** KyoubeAI's record that it applied the default, next to the layout record. */
 export function runnerRecordPath(home: string): string {
   return path.posix.join(home, "kyoube", "runner-default.json");
+}
+
+/**
+ * The note that the container last started with `KYOUBE_NATIVE_RUNNER=on`. It is not the record above:
+ * the default is still applied at the first start without the switch, which removes the note.
+ */
+export function runnerSwitchPath(home: string): string {
+  return path.posix.join(home, "kyoube", "runner-switch.json");
 }
 
 interface AdapterSettings {
@@ -141,9 +151,15 @@ async function present(file: string): Promise<boolean> {
 }
 
 export type RunnerDefaultOutcome =
-  | { status: "switch-on" }
-  | { status: "recorded" }
-  | { status: "applied"; added: boolean };
+  /** `warning`: the switch could not be noted for doctor. */
+  | { status: "switch-on"; warning?: string }
+  /** `warning`: the note of an earlier start's switch could not be removed. */
+  | { status: "recorded"; warning?: string }
+  | { status: "applied"; added: boolean; warning?: string };
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
  * Applies the default once. The settings are written before the record, so a failure between the two
@@ -151,7 +167,29 @@ export type RunnerDefaultOutcome =
  * when it cannot do its work; `runRunnerDefault` turns that into one line.
  */
 export async function applyRunnerDefault(home: string, env: NodeJS.ProcessEnv, now: Date, fs: RunnerFs = realFs): Promise<RunnerDefaultOutcome> {
-  if (nativeRunnerChosen(env)) return { status: "switch-on" };
+  const switchFile = runnerSwitchPath(home);
+  if (nativeRunnerChosen(env)) {
+    try {
+      if (!(await present(switchFile))) {
+        await writeAtomically(switchFile, `${JSON.stringify({ version: 1, nativeRunner: "on", at: now.toISOString() }, null, 2)}\n`, 0o600, fs);
+      }
+      return { status: "switch-on" };
+    } catch (error) {
+      return { status: "switch-on", warning: message(error) };
+    }
+  }
+  // The switch is gone: so is its note, and the default applies as on any start without it.
+  let warning: string | undefined;
+  try {
+    await rm(switchFile, { force: true });
+  } catch (error) {
+    warning = message(error);
+  }
+  const outcome = await applyDefault(home, now, fs);
+  return warning === undefined ? outcome : { ...outcome, warning };
+}
+
+async function applyDefault(home: string, now: Date, fs: RunnerFs): Promise<RunnerDefaultOutcome> {
   const recordFile = runnerRecordPath(home);
   if (await present(recordFile)) return { status: "recorded" };
   const file = adapterSettingsPath(home);
@@ -190,8 +228,13 @@ export async function runRunnerDefault(env: NodeJS.ProcessEnv, overrides: Partia
   try {
     const outcome = await applyRunnerDefault(await deps.home(), env, deps.now(), deps.fs);
     if (outcome.status === "switch-on") {
-      deps.log("kyoube: agent runner: KYOUBE_NATIVE_RUNNER=on, so KyoubeAI leaves the core's native runner as the core sets it");
-    } else if (outcome.status === "applied") {
+      deps.log(`kyoube: agent runner: KYOUBE_NATIVE_RUNNER=on, so KyoubeAI leaves the core's native runner as the core sets it${outcome.warning ? ` (could not note the switch for kyoube doctor (${outcome.warning}), so doctor may warn that the default is not applied)` : ""}`);
+      return 0;
+    }
+    if (outcome.warning) {
+      deps.log(`kyoube: agent runner: could not remove ${runnerSwitchPath(await deps.home())}, the note of an earlier start with KYOUBE_NATIVE_RUNNER=on (${outcome.warning}); kyoube doctor may report the switch as on`);
+    }
+    if (outcome.status === "applied") {
       deps.log(outcome.added
         ? "kyoube: agent runner: turned the core's native runner off (KyoubeAI's default): new Claude and Codex agents use the CLI adapters. An admin can turn it on under Adapters; KyoubeAI does not change it again"
         : "kyoube: agent runner: the core's native runner is already off; KyoubeAI's default is recorded as applied");
@@ -202,14 +245,20 @@ export async function runRunnerDefault(env: NodeJS.ProcessEnv, overrides: Partia
   return 0;
 }
 
-/** `kyoube doctor`'s line, read from the files alone, without the server. */
-export async function runnerDoctorCheck(home: string, env: NodeJS.ProcessEnv): Promise<Check> {
+/**
+ * `kyoube doctor`'s line, read from the files alone, without the server or the environment: the
+ * switch is read from the note the last start left, so a Terminal shell, whose environment is closed
+ * (plugins/kyoube-terminal/src/spawn-env.ts), says what `docker compose exec` says.
+ */
+export async function runnerDoctorCheck(home: string): Promise<Check> {
   const file = adapterSettingsPath(home);
   let off: boolean;
   let recorded: boolean;
+  let switchOn: boolean;
   try {
     off = (await readAdapterSettings(file))?.disabledTypes.includes(NATIVE_RUNNER_ADAPTER) ?? false;
     recorded = await present(runnerRecordPath(home));
+    switchOn = await present(runnerSwitchPath(home));
   } catch (error) {
     return {
       name: NAME, ok: true, warn: true,
@@ -217,7 +266,7 @@ export async function runnerDoctorCheck(home: string, env: NodeJS.ProcessEnv): P
     };
   }
   if (off) return { name: NAME, ok: true, detail: recorded ? "new agents use the CLI adapters (native runner off, KyoubeAI's default)" : "new agents use the CLI adapters (native runner off by an admin)" };
-  if (nativeRunnerChosen(env)) return { name: NAME, ok: true, detail: "native runner on (KYOUBE_NATIVE_RUNNER=on)" };
+  if (switchOn) return { name: NAME, ok: true, detail: "native runner on (KYOUBE_NATIVE_RUNNER=on)" };
   if (recorded) return { name: NAME, ok: true, detail: "native runner on (chosen by an admin under Adapters)" };
   return {
     name: NAME, ok: true, warn: true,

@@ -10,6 +10,7 @@ import {
   nativeRunnerChosen,
   runnerDoctorCheck,
   runnerRecordPath,
+  runnerSwitchPath,
   runRunnerDefault,
   type RunnerFs,
 } from "../src/commands/runner-default.js";
@@ -88,7 +89,7 @@ describe("the native runner default", () => {
     expect(lines).toEqual([]);
   });
 
-  it("with KYOUBE_NATIVE_RUNNER=on writes nothing and records nothing, so removing the switch later applies the default then", async () => {
+  it("with KYOUBE_NATIVE_RUNNER=on leaves the core's file alone and records no default, so removing the switch later applies the default then", async () => {
     expect(await run({ KYOUBE_NATIVE_RUNNER: " ON " })).toBe(0);
     expect(await exists(settings)).toBe(false);
     expect(await exists(record)).toBe(false);
@@ -97,6 +98,39 @@ describe("the native runner default", () => {
     lines = [];
     expect(await run({})).toBe(0);
     expect(JSON.parse(await readFile(settings, "utf8")).disabledTypes).toEqual(["paperclip_runner"]);
+  });
+
+  it("with KYOUBE_NATIVE_RUNNER=on notes the switch on the home volume, and takes the note away at the first start without it", async () => {
+    expect(await run({ KYOUBE_NATIVE_RUNNER: "on" })).toBe(0);
+    expect(JSON.parse(await readFile(runnerSwitchPath(home), "utf8"))).toEqual({ version: 1, nativeRunner: "on", at: NOW.toISOString() });
+    expect((await stat(runnerSwitchPath(home))).mode & 0o777).toBe(0o600);
+    // A second start with the switch keeps the note and says what it said before.
+    lines = [];
+    expect(await run({ KYOUBE_NATIVE_RUNNER: "on" })).toBe(0);
+    expect(lines).toHaveLength(1);
+    expect(await exists(runnerSwitchPath(home))).toBe(true);
+    lines = [];
+    expect(await run({})).toBe(0);
+    expect(await exists(runnerSwitchPath(home))).toBe(false);
+    expect(JSON.parse(await readFile(record, "utf8")).added).toBe(true);
+    expect(lines).toHaveLength(1);
+  });
+
+  it("when the switch cannot be noted, says so and still exits 0 without touching the core's file", async () => {
+    const fs: RunnerFs = {
+      mkdir: async () => undefined,
+      open: async (file, flags, mode) => {
+        if (flags === "w") throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: "EACCES" });
+        return open(file, flags, mode);
+      },
+      rename,
+    };
+    expect(await run({ KYOUBE_NATIVE_RUNNER: "on" }, fs)).toBe(0);
+    expect(await exists(settings)).toBe(false);
+    expect(await exists(runnerSwitchPath(home))).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("KYOUBE_NATIVE_RUNNER=on");
+    expect(lines[0]).toMatch(/could not note the switch for kyoube doctor \(EACCES/);
   });
 
   it("reads the switch the way the other settings are read: only on turns the default off", () => {
@@ -201,27 +235,41 @@ describe("the native runner default", () => {
 describe("kyoube doctor: agent runner", () => {
   it("says new agents use the CLI adapters when KyoubeAI's default is in place", async () => {
     await run();
-    expect(await runnerDoctorCheck(home, {})).toEqual({ name: "agent runner", ok: true, detail: "new agents use the CLI adapters (native runner off, KyoubeAI's default)" });
+    expect(await runnerDoctorCheck(home)).toEqual({ name: "agent runner", ok: true, detail: "new agents use the CLI adapters (native runner off, KyoubeAI's default)" });
   });
 
   it("says the native runner is on when an admin turned it on after the default", async () => {
     await run();
     await writeFile(settings, coreText({ disabledTypes: [] }));
-    expect(await runnerDoctorCheck(home, {})).toEqual({ name: "agent runner", ok: true, detail: "native runner on (chosen by an admin under Adapters)" });
+    expect(await runnerDoctorCheck(home)).toEqual({ name: "agent runner", ok: true, detail: "native runner on (chosen by an admin under Adapters)" });
   });
 
   it("says the native runner is on by KYOUBE_NATIVE_RUNNER=on", async () => {
     await run({ KYOUBE_NATIVE_RUNNER: "on" });
-    expect(await runnerDoctorCheck(home, { KYOUBE_NATIVE_RUNNER: "on" })).toEqual({ name: "agent runner", ok: true, detail: "native runner on (KYOUBE_NATIVE_RUNNER=on)" });
+    expect(await runnerDoctorCheck(home)).toEqual({ name: "agent runner", ok: true, detail: "native runner on (KYOUBE_NATIVE_RUNNER=on)" });
+  });
+
+  it("says the same from a shell that does not have the switch in its environment, as the Terminal's does not", async () => {
+    // The Terminal gives its shell a closed environment (plugins/kyoube-terminal/src/spawn-env.ts), so
+    // doctor run there sees no KYOUBE_NATIVE_RUNNER while `docker compose exec` sees the container's.
+    await run({ KYOUBE_NATIVE_RUNNER: "on" });
+    const fromTerminal = await runnerDoctorCheck(home);
+    expect(fromTerminal).toEqual({ name: "agent runner", ok: true, detail: "native runner on (KYOUBE_NATIVE_RUNNER=on)" });
+  });
+
+  it("after the switch is taken out, says the default is in place, from either shell", async () => {
+    await run({ KYOUBE_NATIVE_RUNNER: "on" });
+    await run({});
+    expect(await runnerDoctorCheck(home)).toEqual({ name: "agent runner", ok: true, detail: "new agents use the CLI adapters (native runner off, KyoubeAI's default)" });
   });
 
   it("says new agents use the CLI adapters when an admin turned the runner off themselves", async () => {
     await writeFile(settings, coreText({ disabledTypes: ["paperclip_runner"] }));
-    expect(await runnerDoctorCheck(home, { KYOUBE_NATIVE_RUNNER: "on" })).toEqual({ name: "agent runner", ok: true, detail: "new agents use the CLI adapters (native runner off by an admin)" });
+    expect(await runnerDoctorCheck(home)).toEqual({ name: "agent runner", ok: true, detail: "new agents use the CLI adapters (native runner off by an admin)" });
   });
 
   it("warns, with what to do, when the default should have been applied and is not", async () => {
-    const check = await runnerDoctorCheck(home, {});
+    const check = await runnerDoctorCheck(home);
     expect(check).toMatchObject({ name: "agent runner", ok: true, warn: true });
     expect(check.detail).toContain("KyoubeAI's default (native runner off) is not applied");
     expect(check.detail).toContain("docker compose restart app");
@@ -229,7 +277,7 @@ describe("kyoube doctor: agent runner", () => {
 
   it("warns when the core's file cannot be read", async () => {
     await writeFile(settings, "{ not json");
-    const check = await runnerDoctorCheck(home, {});
+    const check = await runnerDoctorCheck(home);
     expect(check).toMatchObject({ name: "agent runner", ok: true, warn: true });
     expect(check.detail).toContain("adapter-settings.json");
   });

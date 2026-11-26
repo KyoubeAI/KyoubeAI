@@ -448,8 +448,9 @@ with the core's own choice.
 - **Turn the native runner on** as an instance admin under Settings → Adapters
   (`/company/settings/instance/adapters`): it takes effect at once and stays on through restarts and
   updates. To keep KyoubeAI from turning it off at all, set `KYOUBE_NATIVE_RUNNER=on` in `.env`
-  before the first 1.19 start (for an update, before you run `./update.sh`); nothing is written then,
-  and taking the line out later applies the default at the next start.
+  before the first 1.19 start (for an update, before you run `./update.sh`); the core's file is left
+  alone then (each such start only notes the switch in `/kyoubeai/kyoube/runner-switch.json`, which
+  `kyoube doctor` reads), and taking the line out later applies the default at the next start.
 - **While it is off**, the harnesses that exist only on the runner are not offered (Kimi Code Runner,
   Copilot runtime, Muse, native Cursor Cloud and the Antigravity runner candidate), and an agent's
   **Upgrade runner** is refused. The core refuses creating a runner agent or switching an agent to the
