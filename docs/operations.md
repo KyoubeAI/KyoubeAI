@@ -454,12 +454,13 @@ on, and `kyoube doctor` warns until the file is fixed.
   `kyoube doctor` reads), and taking the line out later applies the default at the next start.
 - **While it is off**, the harnesses that exist only on the runner are not offered (Kimi Code Runner,
   Copilot runtime, Muse, native Cursor Cloud and the Antigravity runner candidate), and an agent's
-  **Upgrade runner** is refused. The core refuses creating a runner agent or switching an agent to the
-  runner; an agent already on it keeps its adapter.
+  **Upgrade runner** is refused. The core refuses a runner agent from the New agent dialog, the API
+  and a hire; a company import keeps an agent that is on the runner in the package, the experimental
+  Muse and Dot invitations still create one, and an agent already on it keeps its adapter.
 - **`kyoube doctor`** shows `agent runner`: `new agents use the CLI adapters (native runner off,
   KyoubeAI's default)`, `new agents use the CLI adapters (native runner off by an admin)`, `native
-  runner on (chosen by an admin under Adapters)` or `native runner on (KYOUBE_NATIVE_RUNNER=on)`. A WARN means the default should be in place and is not; it says what to
-  look at.
+  runner on (chosen by an admin under Adapters)` or `native runner on (KYOUBE_NATIVE_RUNNER=on)`. A
+  WARN means the default should be in place and is not; it says what to look at.
 
 ## Core settings you can change
 
