@@ -1,0 +1,231 @@
+import { writeFileSync } from "node:fs";
+import type { PoolClient, QueryConfig } from "pg";
+import { parse } from "pgsql-ast-parser";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SchemaService } from "../../src/data/schema-service.js";
+import { ALLOWED_SQL_FUNCTIONS } from "../../src/data/sql-functions.js";
+import { assertParsedReadOnlySelect, assertReadOnlySelect } from "../../src/data/sql-select.js";
+import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
+import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
+import { ADVERSARIAL, generateCorpus, ORDINARY } from "./sql-corpus.js";
+import { createTestDatabase } from "./setup.js";
+
+/**
+ * Layer one of sql_select's isolation (1.19.0), proved rather than argued: for every statement the
+ * validator accepts, Postgres itself is asked what that statement calls and reads, and the answer
+ * must hold nothing outside the validator's lists. A statement the validator refuses needs no
+ * answer.
+ *
+ * How Postgres is asked. The accepted text is put where the tool puts it (on its own lines inside
+ * `SELECT * FROM (\n…\n) AS kyoube_q`), under the same search_path and standard_conforming_strings,
+ * and sent through the extended protocol, as the tool sends it:
+ *   1. `PREPARE` it: Postgres lexes and parses it, refuses more than one command, and infers each
+ *      `$n`'s type the way it does for the tool's own unnamed statement. A refusal here is a refusal
+ *      at run time too, so the statement could not have run.
+ *   2. `CREATE FUNCTION pg_temp.kyoube_probe(<those types>) … BEGIN ATOMIC SELECT 1 FROM (…) …; END`:
+ *      Postgres analyses the body exactly as it analyses a query to run it (every name resolved,
+ *      every function, operator and cast chosen) and stores the result in `pg_proc.prosqlbody`,
+ *      without running any of it.
+ *   3. Read that tree: every function call (FUNCEXPR, aggregate, window function), every relation,
+ *      every operator, every type, by OID. Catalog dependencies (`pg_depend`) would not do: they
+ *      leave out built-in objects, which are exactly the ones at stake.
+ * The probe runs as the test's login role (which may see every schema, so it resolves more than a
+ * company role could), and in a transaction that is rolled back.
+ */
+const A = "6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a";
+const B = "6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b";
+/** The corpus's seed and size. Changing either changes the corpus; a failure names the statement. */
+const SEED = 20261125;
+const GENERATED = 3000;
+const TABLES = ["t"];
+
+/** Functions Postgres uses for SQL syntax the validator checks as its own node types, not as calls (`substring(x from y)`, `trim(…)`, `at time zone`, …). */
+const SQL_SYNTAX_FUNCTIONS = new Set(["extract", "date_part", "timezone", "overlay", "position", "substring", "btrim", "ltrim", "rtrim", "like_escape", "similar_to_escape", "overlaps"]);
+/** Fields of a stored query tree that hold a function's OID but follow from something checked otherwise (an operator's own function). */
+const OPERATOR_FUNCTION_FIELDS = new Set(["opfuncid", "hashfuncid", "negfuncid"]);
+/** Fields whose name contains func/fn but hold no OID. */
+const NOT_OIDS = new Set(["funcresulttype", "funcretset", "funcvariadic", "funcformat", "funccollid", "funcexpr", "funcordinality", "funccolcount", "funccolnames", "funccoltypes", "funccoltypmods", "funccolcollations", "funcparams"]);
+
+let db: Awaited<ReturnType<typeof createTestDatabase>>;
+let scope: CompanyScope;
+let other: CompanyScope;
+let probe: PoolClient;
+let castFunctions: Set<number>;
+let regTypes: Set<number>;
+let allowedRelations: Set<number>;
+const names = new Map<number, { schema: string; name: string }>();
+const operatorSchemas = new Map<number, string>();
+
+beforeAll(async () => {
+  db = await createTestDatabase();
+  resetCompanyCache();
+  await runMetaMigrations(db.pool, migrationsDirFrom(import.meta.url.replace("tests/integration/sql-differential.spec.ts", "src/db/migrate.ts")));
+  const schema = new SchemaService(db.pool);
+  scope = await ensureCompany(db.pool, A);
+  other = await ensureCompany(db.pool, B);
+  const fields = [{ name: "v", kind: "text" }, { name: "name", kind: "text" }, { name: "title", kind: "text" }, { name: "amount", kind: "decimal" }];
+  await schema.createTable(scope, { name: "t", fields }, { kind: "user", id: "u1" });
+  await schema.createTable(other, { name: "t", fields }, { kind: "user", id: "u1" });
+  probe = await db.pool.connect();
+  castFunctions = new Set((await probe.query<{ oid: number }>("SELECT DISTINCT castfunc::int AS oid FROM pg_cast WHERE castfunc <> 0")).rows.map((row) => row.oid));
+  regTypes = new Set((await probe.query<{ oid: number }>(
+    "SELECT t.oid::int AS oid FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND (t.typname ~ '^reg' OR t.typelem IN (SELECT oid FROM pg_type WHERE typname ~ '^reg' AND typnamespace = 'pg_catalog'::regnamespace))",
+  )).rows.map((row) => row.oid));
+  allowedRelations = new Set((await probe.query<{ oid: number }>(
+    "SELECT c.oid::int AS oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = ANY($2::text[])", [scope.schema, TABLES],
+  )).rows.map((row) => row.oid));
+}, 60_000);
+afterAll(async () => {
+  probe?.release();
+  await db.close();
+});
+
+/** One command per message, as the tool sends it. node-pg has the option; its type definitions do not. */
+const extended = (text: string): QueryConfig => ({ text, queryMode: "extended" }) as QueryConfig;
+
+interface Resolution {
+  /** Postgres would not take the statement at all (a syntax or analysis error, or more than one command). */
+  refused?: string;
+  /** What the statement reaches that is on none of the validator's lists. Empty is the only acceptable answer. */
+  outside: string[];
+}
+
+async function functionName(oid: number): Promise<{ schema: string; name: string }> {
+  let known = names.get(oid);
+  if (!known) {
+    const row = (await probe.query<{ schema: string; name: string }>("SELECT n.nspname AS schema, p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid = $1", [oid])).rows[0];
+    known = row ?? { schema: "?", name: `oid ${oid}` };
+    names.set(oid, known);
+  }
+  return known;
+}
+
+async function operatorSchema(oid: number): Promise<string> {
+  let known = operatorSchemas.get(oid);
+  if (known === undefined) {
+    known = (await probe.query<{ schema: string }>("SELECT oprnamespace::regnamespace::text AS schema FROM pg_operator WHERE oid = $1", [oid])).rows[0]?.schema ?? "?";
+    operatorSchemas.set(oid, known);
+  }
+  return known;
+}
+
+/** Asks Postgres what `statement` (as the validator returned it) calls and reads; see the header. */
+async function resolve(statement: string): Promise<Resolution> {
+  await probe.query("BEGIN");
+  try {
+    await probe.query("SET LOCAL standard_conforming_strings = on");
+    await probe.query(`SET LOCAL search_path TO "${scope.schema}", pg_temp`);
+    let types: string[];
+    try {
+      await probe.query(extended(`PREPARE kyoube_probe AS SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT 1001`));
+      types = (await probe.query<{ types: string[] }>("SELECT parameter_types::text[] AS types FROM pg_prepared_statements WHERE name = 'kyoube_probe'")).rows[0]!.types;
+    } catch (error) {
+      return { refused: (error as Error).message, outside: [] };
+    }
+    await probe.query("DEALLOCATE kyoube_probe");
+    await probe.query(extended(`CREATE FUNCTION pg_temp.kyoube_probe(${types.join(", ")}) RETURNS SETOF int LANGUAGE sql BEGIN ATOMIC SELECT 1 FROM (\n${statement}\n) AS kyoube_q; END`));
+    const tree = (await probe.query<{ body: string }>("SELECT prosqlbody::text AS body FROM pg_proc WHERE proname = 'kyoube_probe' AND pronamespace = pg_my_temp_schema()")).rows[0]!.body;
+    return { outside: await outsideLists(tree) };
+  } finally {
+    await probe.query("ROLLBACK");
+  }
+}
+
+async function outsideLists(tree: string): Promise<string[]> {
+  const outside: string[] = [];
+  const allowedFunction = async (oid: number, cast: boolean): Promise<void> => {
+    const { schema, name } = await functionName(oid);
+    if (schema !== "pg_catalog") outside.push(`function ${schema}.${name}`);
+    else if (cast ? !castFunctions.has(oid) : !(ALLOWED_SQL_FUNCTIONS.has(name) || SQL_SYNTAX_FUNCTIONS.has(name))) outside.push(`function ${name}`);
+  };
+  for (const match of tree.matchAll(/\{FUNCEXPR :funcid (\d+) :funcresulttype \d+ :funcretset \w+ :funcvariadic \w+ :funcformat (\d)/g)) {
+    // funcformat 1 and 2 are an explicit and an implicit cast: Postgres's own coercion, not a call the statement names.
+    await allowedFunction(Number(match[1]), match[2] === "1" || match[2] === "2");
+  }
+  for (const match of tree.matchAll(/:(aggfnoid|winfnoid) (\d+)/g)) await allowedFunction(Number(match[2]), false);
+  for (const match of tree.matchAll(/:(\w*(?:func|fn|handler)\w*) (\d+)/g)) {
+    const [, field, oid] = match;
+    if (field === "funcid" || field === "aggfnoid" || field === "winfnoid" || NOT_OIDS.has(field!) || OPERATOR_FUNCTION_FIELDS.has(field!) || oid === "0") continue;
+    outside.push(`${field} ${oid}`);
+  }
+  for (const match of tree.matchAll(/:relid (\d+)/g)) {
+    const oid = Number(match[1]);
+    if (oid !== 0 && !allowedRelations.has(oid)) {
+      const row = (await probe.query<{ name: string }>("SELECT c.oid::regclass::text AS name FROM pg_class c WHERE c.oid = $1", [oid])).rows[0];
+      outside.push(`relation ${row?.name ?? oid}`);
+    }
+  }
+  for (const match of tree.matchAll(/:opno (\d+)/g)) {
+    const schema = await operatorSchema(Number(match[1]));
+    if (schema !== "pg_catalog") outside.push(`operator ${match[1]} in ${schema}`);
+  }
+  for (const match of tree.matchAll(/:(\w*typ\w*) (\d+)/gi)) {
+    if (regTypes.has(Number(match[2]))) outside.push(`type ${match[2]} (${match[1]})`);
+  }
+  return [...new Set(outside)];
+}
+
+interface Verdict { sql: string; accepted: boolean; statement?: string; resolution?: Resolution }
+
+async function judge(sql: string, check: (sql: string) => string): Promise<Verdict> {
+  let statement: string;
+  try {
+    statement = check(sql);
+  } catch {
+    return { sql, accepted: false };
+  }
+  return { sql, accepted: true, statement, resolution: await resolve(statement) };
+}
+
+const validator = (sql: string): string => assertReadOnlySelect(sql, { allowedTables: TABLES });
+const parserOnly = (sql: string): string => assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
+const leaks = (verdicts: Verdict[]): Verdict[] => verdicts.filter((verdict) => verdict.accepted && (verdict.resolution?.outside.length ?? 0) > 0);
+const describeLeak = (verdict: Verdict): string => `${JSON.stringify(verdict.sql)} -> ${verdict.resolution!.outside.join(", ")}`;
+
+describe("sql_select's validator sees what Postgres sees (differential, real Postgres)", () => {
+  it("has an oracle that sees what the pre-1.19 validator missed", async () => {
+    const sql = ADVERSARIAL[0]!;
+    // The parser's tree holds neither call; Postgres resolves both.
+    expect(JSON.stringify(parse(sql))).not.toMatch(/set_config|query_to_xml/);
+    const before = await judge(sql, parserOnly);
+    expect(before.accepted).toBe(true);
+    expect(before.resolution!.outside).toEqual(expect.arrayContaining(["function set_config", "function query_to_xml"]));
+    expect(await judge(sql, validator)).toEqual({ sql, accepted: false });
+  });
+
+  it("accepts every ordinary statement, and each resolves to nothing outside the lists", async () => {
+    const verdicts = [];
+    for (const sql of ORDINARY) verdicts.push(await judge(sql, validator));
+    expect(verdicts.filter((verdict) => !verdict.accepted).map((verdict) => verdict.sql)).toEqual([]);
+    expect(verdicts.filter((verdict) => verdict.resolution?.refused).map((verdict) => `${verdict.sql}: ${verdict.resolution!.refused}`)).toEqual([]);
+    expect(leaks(verdicts).map(describeLeak)).toEqual([]);
+  });
+
+  it("lets no hand-written adversarial statement reach anything outside the lists", async () => {
+    const verdicts = [];
+    for (const sql of ADVERSARIAL) verdicts.push(await judge(sql.replaceAll("OTHER", other.schema), validator));
+    expect(leaks(verdicts).map(describeLeak)).toEqual([]);
+    // The pre-1.19 validator lets some of the same statements through to something outside.
+    const before = [];
+    for (const sql of ADVERSARIAL) before.push(await judge(sql.replaceAll("OTHER", other.schema), parserOnly));
+    expect(leaks(before).length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it(`lets no generated statement (seed ${SEED}, ${GENERATED} statements) reach anything outside the lists`, async () => {
+    const corpus = generateCorpus(SEED, GENERATED, other.schema);
+    const verdicts: Verdict[] = [];
+    const before: Verdict[] = [];
+    for (const sql of corpus) {
+      verdicts.push(await judge(sql, validator));
+      before.push(await judge(sql, parserOnly));
+    }
+    expect(leaks(verdicts).map(describeLeak)).toEqual([]);
+    // Not vacuous: a good share of the corpus is accepted and resolved by Postgres, and the same
+    // corpus does find the 1.18 hole when the lexical subset is not enforced.
+    const resolved = verdicts.filter((verdict) => verdict.accepted && !verdict.resolution?.refused).length;
+    expect(resolved).toBeGreaterThan(GENERATED / 10);
+    // KYOUBE_SQL_CORPUS_STATS=<file> writes the counts there, for a report.
+    if (process.env.KYOUBE_SQL_CORPUS_STATS) writeFileSync(process.env.KYOUBE_SQL_CORPUS_STATS, JSON.stringify({ generated: GENERATED, accepted: verdicts.filter((v) => v.accepted).length, resolved, refusedByPostgres: verdicts.filter((v) => v.resolution?.refused).length, parserOnlyAccepted: before.filter((v) => v.accepted).length, parserOnlyLeaks: leaks(before).length, parserOnlyLeakSample: leaks(before).slice(0, 5).map(describeLeak) }, null, 2));
+    expect(leaks(before).length).toBeGreaterThan(0);
+  }, 180_000);
+});

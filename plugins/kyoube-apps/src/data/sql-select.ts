@@ -14,6 +14,7 @@ import {
 } from "pgsql-ast-parser";
 import { DataError } from "./errors.js";
 import { ALLOWED_SQL_FUNCTIONS, REJECTED_CAST_TYPES, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
+import { assertLexicallySafe } from "./sql-lexical.js";
 
 const MAX_SQL_LENGTH = 20_000;
 const REFERENCE_HINT = "SQL may reference only this company's tables by bare name";
@@ -247,13 +248,33 @@ export interface ReadOnlySelectOptions {
   allowedTables: readonly string[];
 }
 
+function assertWithinLength(sql: string): void {
+  if (sql.length > MAX_SQL_LENGTH) throw new DataError("invalid", `sql is too long (max ${MAX_SQL_LENGTH} characters)`);
+}
+
 /**
  * Returns the parsed statement's own source text when `sql` is exactly one read-only SELECT that
  * references nothing but `options.allowedTables` (and its own CTEs), ignoring only trailing
- * whitespace, semicolons, and comments; throws DataError("invalid", ...) otherwise.
+ * whitespace and semicolons; throws DataError("invalid", ...) otherwise.
+ *
+ * The text must first be inside the lexical subset `assertLexicallySafe` accepts (no comments, no
+ * dollar quoting, no prefixed strings, …), so that the tree checked afterwards is the statement
+ * Postgres will run, not one this parser's lexer imagines (the pre-1.19 nested-comment hole).
  */
 export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
-  if (sql.length > MAX_SQL_LENGTH) throw new DataError("invalid", `sql is too long (max ${MAX_SQL_LENGTH} characters)`);
+  assertWithinLength(sql);
+  assertLexicallySafe(sql);
+  return assertParsedReadOnlySelect(sql, options);
+}
+
+/**
+ * The checks on the parser's tree alone, without the lexical subset: exactly the validator of every
+ * release before 1.19.0. Exported only for tests/integration/sql-differential.spec.ts, which shows
+ * that this half on its own is fooled and that the whole validator is not. Everything that runs a
+ * caller's statement calls `assertReadOnlySelect`, never this.
+ */
+export function assertParsedReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
+  assertWithinLength(sql);
   if (sql.trim().length === 0) throw new DataError("invalid", "sql must contain one SELECT statement");
   let parsed: { ast: Statement[]; comments: PGComment[] };
   try {

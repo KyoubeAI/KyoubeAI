@@ -30,9 +30,13 @@ describe("assertReadOnlySelect", () => {
     expect(() => check("with c as (select id from t for key share) select id from c")).toThrow("invalid");
     expect(() => check("select 1 union all select id from t for share")).toThrow("invalid");
   });
-  it("returns exactly the statement's own text, ignoring a trailing comment", () => {
-    expect(check("SELECT 1; -- comment")).toBe("SELECT 1");
-    expect(check("SELECT 1 /* x */")).toBe("SELECT 1");
+  it("returns exactly the statement's own text, ignoring trailing semicolons and white space", () => {
+    expect(check("SELECT 1; ")).toBe("SELECT 1");
+    expect(check("SELECT 1 ;;\n")).toBe("SELECT 1");
+  });
+  it("refuses a trailing comment, which 1.18 stripped (1.19.0: no comments in sql_select, sql-lexical.ts)", () => {
+    expect(() => check("SELECT 1; -- comment")).toThrow("comments are not accepted");
+    expect(() => check("SELECT 1 /* x */")).toThrow("comments are not accepted");
   });
   it("accepts a read-only WITH RECURSIVE", () => {
     const sql = "with recursive r(n) as (select 1 union all select n+1 from r where n < 3) select n from r";
@@ -53,10 +57,10 @@ describe("assertReadOnlySelect", () => {
   it("does not mistake a string literal's -- for a comment", () => {
     expect(check("select 'a--b'")).toBe("select 'a--b'");
   });
-  it("strips a trailing comment whether or not a semicolon precedes it", () => {
-    expect(check("select 1 -- c")).toBe("select 1");
-    expect(check("select 1; -- c")).toBe("select 1");
-    expect(check("select 1 /* c */;")).toBe("select 1");
+  it("refuses a trailing comment whether or not a semicolon precedes it", () => {
+    expect(() => check("select 1 -- c")).toThrow("comments are not accepted");
+    expect(() => check("select 1; -- c")).toThrow("comments are not accepted");
+    expect(() => check("select 1 /* c */;")).toThrow("comments are not accepted");
   });
   it("keeps a trailing implicit table or subquery alias that this parser's location tracking drops", () => {
     expect(check("select * from t s")).toBe("select * from t s");
@@ -68,9 +72,9 @@ describe("assertReadOnlySelect", () => {
     // gap as the table-alias case above (confirmed via the parsed AST before writing this test).
     expect(check("SELECT 1 garbage")).toBe("SELECT 1 garbage");
   });
-  it("recovers a dropped closing paren even past a join, up to a trailing comment", () => {
-    const sql = "select d.title from deals d join contacts c on c.id = d.contact where (d.amount > 1) -- top";
-    expect(check(sql)).toBe(sql.replace(/ -- top$/, ""));
+  it("recovers a dropped closing paren even past a join, up to trailing white space", () => {
+    const sql = "select d.title from deals d join contacts c on c.id = d.contact where (d.amount > 1)";
+    expect(check(`${sql} ;\n`)).toBe(sql);
   });
   it("rejects SQL text over the length cap", () => {
     const long = `select '${"x".repeat(20_000)}'`;

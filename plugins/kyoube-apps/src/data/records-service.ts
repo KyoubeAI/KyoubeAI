@@ -240,6 +240,9 @@ export class RecordsService {
     // swallow the closing parenthesis or the LIMIT that follows it.
     const wrapped = `SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT ${SQL_LIMIT + 1}`;
     return this.run(scope, async ({ client }) => {
+      // The validator reads a backslash in a plain string as an ordinary character, and Postgres
+      // does too only while this is on: pinned, whatever the server's or the role's default.
+      await client.query("SET LOCAL standard_conforming_strings = on");
       const result = await client.query(wrapped, params);
       const truncated = result.rows.length > SQL_LIMIT;
       const columns = result.fields.map((field) => field.name).filter((column) => !column.startsWith(TRASH_PREFIX));
