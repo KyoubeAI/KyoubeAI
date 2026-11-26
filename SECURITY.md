@@ -452,13 +452,14 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     changing, deleting or configuring a project. The gate asks the decision for the task or project first and answers a
     person's visibility denial with the core's own 404 (`Issue not found`, `Project not found`), on
     every method a route of the core answers there (`GET`, `HEAD`, `POST`, `PUT`, `PATCH` and
-    `DELETE`). Like every entry of the gate, it judges neither `OPTIONS`, which Express answers from
-    the path alone, nor a method no route of the core is registered for: those get the core's answer
-    whatever the id. It
+    `DELETE`). Like every entry of the gate that reads a row, it judges neither `OPTIONS`, which
+    Express answers from the path alone, nor a method no route of the core is registered for: those
+    get the core's answer whatever the id. It
     looks an id up however Postgres reads the UUID (upper case, in braces, with some or all of its
     hyphens left out or one after any group of four digits), since the core passes a ref it cannot
-    resolve on to its handlers and Postgres reads every such spelling as the same row; any other
-    spelling, which Postgres refuses, goes on to the core; identifiers and project shortnames are
+    resolve on to its handlers and Postgres reads every such spelling as the same row; a ref wrapped
+    in whitespace is trimmed and judged as the id it wraps; any other spelling, which Postgres
+    refuses, goes on to the core; identifiers and project shortnames are
     looked up as the core resolves them.
     The same gate stands in front of company-wide reads that check only company membership and show
     hidden tasks' content:
@@ -641,8 +642,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       (`POST /companies/:companyId/teams/catalog/:catalogId/preview` and `…/install`,
       `routes/teams-catalog.js`), whose import preview reads every project of the company and names
       the one a bundled team's project would collide with, its id and name, a hidden one's included.
-      The core checks only membership for the preview, and membership with `agents:create` for the
-      install. Only these are refused (the 403 for company-wide settings); the catalogue and the list
+      The core checks only that the person is a member who is not a viewer for the preview (a
+      `POST`), and membership with `agents:create` for the install. Only these are refused (the 403 for company-wide settings); the catalogue and the list
       of installed teams stay open;
     - agents' secret proposals, reads and writes (`/companies/:companyId/secret-proposals`,
       `routes/secrets.js`): the list, each with its justification, origin task and run, which the
@@ -732,7 +733,8 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   browse and scan, a skill test run's cancel and delete, the catalogue team preview and install, the
   observability export, the company export and the import into the path's company only for a change;
   and under a chat endpoint, one decision, a decision-queue item, a feedback trace or a feature
-  refused whole for every request (a secret's usage and an environment lease only for a read).
+  refused whole for each method the gate judges there, as listed above (a secret's usage and an
+  environment lease only for a read).
   It does so only where need-to-know may be on:
   - for a failed decision, when the company it was about is need-to-know or its policy cannot be
     read;
@@ -886,7 +888,9 @@ What is not covered:
   names may be hidden from them. They do not get approvals, which may name a task but are refused to them everywhere (above), the
   items that name no task and are addressed to nobody in particular (join requests, budget and
   agent-error alerts, decisions and failed runs of no task), a review the core marks stalled, a blocker holding up other tasks, the blocker named on a blocked task's request
-  to unblock it, or the Inbox history page. The core reads their whole feed for every Inbox request,
+  to unblock it, or the Inbox history page. Nor do they get the Inbox page's Decided and Expired
+  sections, which list the company's decisions through `GET /companies/:companyId/decisions`, refused
+  to them (above). The core reads their whole feed for every Inbox request,
   every open decision included (a page of anyone else's feed reads the latest 500), so how long the
   Inbox takes to load grows with the hidden items too.
 - **Residual: company-wide pages show an error state.** Activity, Approvals, Costs, Execution
@@ -1056,7 +1060,8 @@ What is not covered:
   (`services/decisions.js`, `boardCanActDirectly`), not where the task goes. With an assignee the
   core asks `tasks:assign` on the project, which need-to-know refuses. The person cannot read the
   task afterwards.
-- **Residual: a restricted person can confirm that a hidden task, project or decision exists.** One
+- **Residual: a restricted person can confirm that a hidden task, project, decision, feedback trace,
+  environment lease or run exists.** One
   who already holds its id (ids reach them in live events), or tries a task identifier, which is
   sequential, can tell it from a missing one, and learns nothing of it: the route gate answers the
   core's not-found before the route runs, so a request the core answers otherwise for any id (an
