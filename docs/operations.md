@@ -443,7 +443,8 @@ records that it did in `/kyoubeai/kyoube/runner-default.json`, and logs `kyoube:
 turned the core's native runner off …`. Once that record exists it never touches the setting again.
 Both files are on the home volume and come back with a restore. A settings file it cannot read is
 left as it is, with one `kyoube: agent runner: could not …` line in the log, and the server starts
-with the core's own choice.
+with the core's own choice: KyoubeAI could not apply its default; the core may treat every adapter as
+on, and `kyoube doctor` warns until the file is fixed.
 
 - **Turn the native runner on** as an instance admin under Settings → Adapters
   (`/company/settings/instance/adapters`): it takes effect at once and stays on through restarts and

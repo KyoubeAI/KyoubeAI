@@ -56,9 +56,10 @@ interface AdapterSettings {
 }
 
 /**
- * The core's file, or null when there is none. It throws for anything the core would not read as
- * written (it then treats every adapter as on), and for anything that is not a regular file: such a
- * file is left for a person to look at, never rewritten.
+ * The core's file, or null when there is none. It throws for anything KyoubeAI cannot read and write
+ * back as written (the core may then treat every adapter as on: it does for a file it cannot parse,
+ * while it follows a symbolic link and accepts a list with an entry that is not a string), and for
+ * anything that is not a regular file: such a file is left for a person to look at, never rewritten.
  */
 async function readAdapterSettings(file: string): Promise<AdapterSettings | null> {
   let handle;
@@ -274,7 +275,7 @@ export async function runnerDoctorCheck(home: string): Promise<Check> {
   } catch (error) {
     return {
       name: NAME, ok: true, warn: true,
-      detail: `cannot read the core's adapter settings (${error instanceof Error ? error.message : String(error)}); the core then treats every adapter as on, so new Claude and Codex agents may start on the native runner. Fix or remove ${file}, then docker compose restart app`,
+      detail: `cannot read the core's adapter settings (${error instanceof Error ? error.message : String(error)}), so KyoubeAI could not apply its default; the core may treat every adapter as on, and new Claude and Codex agents may then start on the native runner. Fix or remove ${file}, then docker compose restart app`,
     };
   }
   if (off) return { name: NAME, ok: true, detail: recorded ? "new agents use the CLI adapters (native runner off, KyoubeAI's default)" : "new agents use the CLI adapters (native runner off by an admin)" };

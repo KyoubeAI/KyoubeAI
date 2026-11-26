@@ -300,5 +300,21 @@ describe("kyoube doctor: agent runner", () => {
     const check = await runnerDoctorCheck(home);
     expect(check).toMatchObject({ name: "agent runner", ok: true, warn: true });
     expect(check.detail).toContain("adapter-settings.json");
+    expect(check.detail).toContain("KyoubeAI could not apply its default; the core may treat every adapter as on");
   });
+
+  // The core follows a symbolic link and accepts a list with an entry that is not a string
+  // (adapter-plugin-store.js readSettings), so for these it does not treat every adapter as on.
+  for (const [name, make] of [
+    ["a symbolic link", async () => { const target = path.join(home, "elsewhere.json"); await writeFile(target, coreText({ disabledTypes: ["paperclip_runner"] })); await symlink(target, settings); }],
+    ["a list with an entry that is not a string", async () => writeFile(settings, coreText({ disabledTypes: ["paperclip_runner", 7] }))],
+  ] as const) {
+    it(`for ${name}, warns that the core may treat every adapter as on, not that it does`, async () => {
+      await make();
+      const check = await runnerDoctorCheck(home);
+      expect(check).toMatchObject({ name: "agent runner", ok: true, warn: true });
+      expect(check.detail).toContain("KyoubeAI could not apply its default; the core may treat every adapter as on");
+      expect(check.detail).not.toContain("the core then treats every adapter as on");
+    });
+  }
 });
