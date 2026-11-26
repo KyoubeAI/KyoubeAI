@@ -358,7 +358,7 @@ function checkRouterForms(src, key) {
     if (call && (viaExpress || (before !== "." && importsRouter))) continue;
     const lineStart = src.lastIndexOf("\n", i) + 1;
     const lineEnd = src.indexOf("\n", i);
-    fail(`${at(i)}: a reference to Router the script does not read: ${src.slice(lineStart, lineEnd < 0 ? src.length : lineEnd).trim().slice(0, 120)}; it reads only \`Router\` imported from express as itself, \`Router(\` and \`express.Router(\``);
+    fail(`${at(i)}: a reference to Router the script does not read: ${src.slice(lineStart, lineEnd < 0 ? src.length : lineEnd).trim().slice(0, 120).replace(/;$/, "")}; it reads only \`Router\` imported from express as itself, \`Router(\` and \`express.Router(\``);
   }
 }
 

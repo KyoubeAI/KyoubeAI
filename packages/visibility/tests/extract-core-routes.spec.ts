@@ -184,7 +184,7 @@ describe("extract-core-routes", () => {
   it("fails on any reference to Router but `Router` imported from express as itself, a call `Router(` and a call `express.Router(`, comments and strings aside", async () => {
     const sub = (text: string) => core({ "server/dist/services/sub.js": text });
     const cases: Array<[string, RegExp]> = [
-      ['import express from "express";\nconst R3 = express.Router;\nexport const sub = R3();\nsub.get("/hidden", (req, res) => res.end());\n', /services\/sub\.js:2: a reference to Router the script does not read: const R3 = express\.Router;/],
+      ['import express from "express";\nconst R3 = express.Router;\nexport const sub = R3();\nsub.get("/hidden", (req, res) => res.end());\n', /services\/sub\.js:2: a reference to Router the script does not read: const R3 = express\.Router; it reads only/],
       ['import express from "express";\nconst e = express;\nexport const sub = e.Router();\n', /services\/sub\.js:3: a reference to Router the script does not read/],
       ['import express from "express";\nexport const sub = express["Router"]();\n', /services\/sub\.js:2: the string "Router", a property of express the script does not read/],
       ['import { Router } from "express";\nconst Make = Router;\nexport const sub = Make();\n', /services\/sub\.js:2: a reference to Router the script does not read/],
