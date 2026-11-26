@@ -393,7 +393,8 @@ per-person **Classic workspace** preference (Settings → Experimental) **once, 
 that person**: everyone at the upgrade, and anyone created later. It writes only that preference, for
 people not already on Classic, straight into the core's database (the core's API changes only the
 signed-in person's own setting), and logs `kyoube: layout: put N people on the Classic layout` when it
-changes someone and nothing otherwise.
+changes someone, `kyoube: layout: still waiting for the core's layout setting …` once if that setting
+has not appeared after ten minutes, and nothing otherwise.
 
 - **A person's own choice stands.** Whoever it has handled is listed in
   `/kyoubeai/kyoube/layout-defaults.json` on the home volume (in the volume backup); they are never

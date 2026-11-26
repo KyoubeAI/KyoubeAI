@@ -341,6 +341,29 @@ grep -q 'installed 0, upgraded 0, skipped 7' "$TMP/ensure-stored.log" \
   || { echo "expected 'installed 0, upgraded 0, skipped 7' in the summary:" >&2; cat "$TMP/ensure-stored.log" >&2; exit 1; }
 sed 's/^/    /' "$TMP/ensure-stored.log"
 
+echo "==> the first admin is put on the Classic layout once, within 90 s of signing up (kyoube layout)"
+# Core 2026.1117 opens people on its Coordinator workspace, which has no place for the Studio sidebar.
+# `kyoube layout --watch` (docker/bootstrap/src/commands/layout.ts) sets each person's Classic
+# preference once, one pass a minute, straight in the core's table, and records them. A core that
+# renamed user_workspace_preferences.classic_workspace_enabled would leave that loop waiting and
+# everyone on Coordinator with every other check green, so this reads the row and the record itself.
+OWNER_ID="$(compose exec -T db psql -U kyoubeai -d kyoubeai -Atc "select id from \"user\" where email = 'smoke@kyoube.local'" | tr -d '\r')"
+[[ -n "$OWNER_ID" ]] || { echo "the core's database has no user row for smoke@kyoube.local" >&2; exit 1; }
+for i in $(seq 1 90); do
+  compose exec -T app cat /kyoubeai/kyoube/layout-defaults.json >"$TMP/layout-defaults.json" 2>/dev/null || true
+  jq -e --arg id "$OWNER_ID" '.handled[$id] != null' "$TMP/layout-defaults.json" >/dev/null 2>&1 && break
+  sleep 1
+  [[ $i -eq 90 ]] && { echo "the owner $OWNER_ID is not in /kyoubeai/kyoube/layout-defaults.json: $(cat "$TMP/layout-defaults.json" 2>/dev/null)" >&2; compose logs --no-color app 2>/dev/null | grep 'kyoube: layout' >&2; exit 1; }
+done
+OWNER_HANDLED="$(jq -r --arg id "$OWNER_ID" '.handled[$id]' "$TMP/layout-defaults.json")"
+[[ "$OWNER_HANDLED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || { echo "the layout record's time for the owner is not a timestamp: '$OWNER_HANDLED'" >&2; exit 1; }
+# classic, coordinator, and the seconds from the sign-up to the pass that handled the owner.
+LAYOUT_ROW="$(compose exec -T db psql -U kyoubeai -d kyoubeai -Atc "select p.classic_workspace_enabled, p.coordinator_workspace_enabled, floor(extract(epoch from ('$OWNER_HANDLED'::timestamptz - u.created_at)))::int from \"user\" u join user_workspace_preferences p on p.user_id = u.id where u.id = '$OWNER_ID'" | tr -d '\r')"
+[[ "$LAYOUT_ROW" =~ ^t\|f\|(-?[0-9]+)$ ]] || { echo "the owner's layout row is not on Classic (classic|coordinator|seconds): '${LAYOUT_ROW:-<no row>}'" >&2; exit 1; }
+LAYOUT_AFTER="${BASH_REMATCH[1]}"
+(( LAYOUT_AFTER >= 0 && LAYOUT_AFTER <= 90 )) || { echo "the layout pass handled the owner ${LAYOUT_AFTER} s after the sign-up, not within 90 s" >&2; exit 1; }
+echo "    the owner is on Classic and in layout-defaults.json, handled ${LAYOUT_AFTER} s after signing up"
+
 echo "==> licensing: five users free, the sixth refused, removing a user frees a seat, a key raises the limit"
 # Every sign-up comes from a fresh cookie jar, so the admin's session in
 # $COOKIES stays as it is.

@@ -1,7 +1,7 @@
 import { coreDatabaseUrl } from "../license/core-db.js";
 import { openLayoutDb, type LayoutDb } from "../layout/core-db.js";
 import { readRecord, resolveRecordPath, writeRecord, type LayoutRecord, type RecordFs } from "../layout/record.js";
-import { kyoubeDir } from "./license.js";
+import { kyoubeDir, WAIT_NOTICE_PASSES } from "./license.js";
 
 export const LAYOUT_INTERVAL_MS = 60_000;
 const USAGE = "usage: kyoube layout --once | --watch";
@@ -70,10 +70,15 @@ function changedLine(changed: number): string {
   return `kyoube: layout: put ${changed} ${changed === 1 ? "person" : "people"} on the Classic layout (their own choice stands from now on)`;
 }
 
+/** What `--watch` says once when the core's layout column has not appeared after ten minutes of passes. */
+export const LAYOUT_WAIT_NOTICE =
+  "kyoube: layout: still waiting for the core's layout setting (\"user\" and user_workspace_preferences.classic_workspace_enabled); nobody is being put on the Classic layout";
+
 /**
  * Puts each person on the Classic layout once, the first time it sees them (docs/operations.md).
- * `--watch` runs one pass a minute; the entrypoint starts it. It logs a line when it changes someone
- * and when something fails (once per distinct message), and nothing otherwise.
+ * `--watch` runs one pass a minute; the entrypoint starts it. It logs a line when it changes someone,
+ * when something fails (once per distinct message) and once when the core's layout column is still
+ * missing after ten minutes, and nothing otherwise.
  */
 export async function runLayout(
   flags: Record<string, string | true>,
@@ -93,12 +98,23 @@ export async function runLayout(
   if (flags.watch === true) {
     let lastError: string | null = null;
     let lastWarning: string | null = null;
+    let waitingPasses = 0;
     for (let pass = 1; deps.maxPasses === undefined || pass <= deps.maxPasses; pass += 1) {
       try {
         const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now(), deps.recordFs);
-        if (result.status === "done" && result.changed > 0) deps.log(changedLine(result.changed));
-        if (result.status === "done" && result.warning && result.warning !== lastWarning) deps.log(`kyoube: layout: ${result.warning}`);
-        if (result.status === "done" && result.warning) lastWarning = result.warning;
+        if (result.status === "waiting") {
+          // Quiet at first (a first start polls before the core's migrations finish); once, if it never ends,
+          // as when a later core renames the column.
+          waitingPasses += 1;
+          if (waitingPasses === WAIT_NOTICE_PASSES) deps.log(LAYOUT_WAIT_NOTICE);
+        } else {
+          waitingPasses = 0;
+          if (result.changed > 0) deps.log(changedLine(result.changed));
+          if (result.warning && result.warning !== lastWarning) deps.log(`kyoube: layout: ${result.warning}`);
+          // A pass that wrote the record and synced it cleanly ends the warning: the next one is news again.
+          if (result.warning) lastWarning = result.warning;
+          else if (result.recorded > 0) lastWarning = null;
+        }
         lastError = null;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

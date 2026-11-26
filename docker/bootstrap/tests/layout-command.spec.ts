@@ -266,6 +266,79 @@ describe("kyoube layout", () => {
     expect(core.transactions).toBe(3);
   });
 
+  it("says once, after ten minutes of waiting, that it is still waiting for the core's layout column, and nothing more while it waits", async () => {
+    // A later core that renames the column would otherwise leave the loop waiting for ever, silently.
+    const core = new FakeCore(["a"]);
+    core.ready = false;
+    let passes = 0;
+    // One pass a minute: 11 passes in, ten minutes of waiting have gone by.
+    await runLayout({ watch: true }, {}, deps(core, { maxPasses: 30, sleep: async () => { passes += 1; if (passes === 25) core.ready = true; } }));
+    expect(lines).toEqual([
+      expect.stringContaining("still waiting for the core's layout setting"),
+      "kyoube: layout: put 1 person on the Classic layout (their own choice stands from now on)",
+    ]);
+    expect(lines[0]).toContain("user_workspace_preferences.classic_workspace_enabled");
+    expect(lines[0]).toContain("nobody is being put on the Classic layout");
+  });
+
+  it("says nothing when the core's tables arrive within ten minutes", async () => {
+    const core = new FakeCore(["a"]);
+    core.ready = false;
+    let passes = 0;
+    await runLayout({ watch: true }, {}, deps(core, { maxPasses: 12, sleep: async () => { passes += 1; if (passes === 9) core.ready = true; } }));
+    expect(lines).toEqual(["kyoube: layout: put 1 person on the Classic layout (their own choice stands from now on)"]);
+  });
+
+  it("says the directory-sync warning again after a pass that recorded someone cleanly", async () => {
+    const core = new FakeCore(["a"]);
+    const real = await import("node:fs/promises");
+    let pass = 0;
+    // The directory sync fails on passes 1 and 3, and works on pass 2; each pass records a new person.
+    const fs = {
+      mkdir: real.mkdir,
+      rename: real.rename,
+      open: async (target: string, flags: string, mode?: number) => {
+        const handle = await real.open(target, flags, mode);
+        return {
+          writeFile: (data: string) => handle.writeFile(data),
+          sync: async () => {
+            if (!target.endsWith(".tmp") && pass !== 2) throw Object.assign(new Error("ENOTSUP: not supported"), { code: "ENOTSUP" });
+            await handle.sync();
+          },
+          close: () => handle.close(),
+        };
+      },
+    };
+    const dirFn = async () => { pass += 1; return dir; };
+    await runLayout({ watch: true }, {}, deps(core, { dir: dirFn, recordFs: fs, maxPasses: 3, sleep: async () => { core.users.push(`n${core.users.length}`); } }));
+    expect(lines.filter((l) => l.includes("could not be synced"))).toHaveLength(2);
+    expect(lines.filter((l) => l.includes("put "))).toHaveLength(3);
+  });
+
+  it("--once logs the directory-sync warning, still moves the person and exits 0", async () => {
+    const core = new FakeCore(["a"]);
+    const real = await import("node:fs/promises");
+    const fs = {
+      mkdir: real.mkdir,
+      rename: real.rename,
+      open: async (target: string, flags: string, mode?: number) => {
+        const handle = await real.open(target, flags, mode);
+        return {
+          writeFile: (data: string) => handle.writeFile(data),
+          sync: async () => { if (!target.endsWith(".tmp")) throw Object.assign(new Error("ENOTSUP: not supported"), { code: "ENOTSUP" }); await handle.sync(); },
+          close: () => handle.close(),
+        };
+      },
+    };
+    expect(await runLayout({ once: true }, {}, deps(core, { recordFs: fs }))).toBe(0);
+    expect(lines).toEqual([
+      "kyoube: layout: the layout record is written but could not be synced to disk on this file system (ENOTSUP: not supported)",
+      "kyoube: layout: put 1 person on the Classic layout (their own choice stands from now on)",
+    ]);
+    expect(core.rows.get("a")?.classic).toBe(true);
+    expect(await recorded()).toEqual(["a"]);
+  });
+
   it("logs a failure once however many passes repeat it, and recovers", async () => {
     const core = new FakeCore(["a"]);
     core.failSetClassic = true;
