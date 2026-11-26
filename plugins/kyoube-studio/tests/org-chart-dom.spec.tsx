@@ -54,4 +54,19 @@ describe("OrgChart, in a browser", () => {
     await show({ selectedId: INDUSTRIAL[0]!.id });
     expect(cards.renders).toBeGreaterThan(0);
   });
+
+  it("draws an agent's card again when what it is doing changes", async () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await show();
+    const card = () => host!.querySelector('[data-org-card="ana"]')!;
+    expect(card().textContent).not.toContain("Drafting the launch post");
+    const before = card().textContent;
+    // The next poll: Lead Ana took a task, and nothing else changed.
+    await show({ agents: INDUSTRIAL.map((agent) => (agent.id === "ana" ? { ...agent, state: "working", detail: "Drafting the launch post" } : agent)) });
+    expect(card().textContent).toContain("Drafting the launch post");
+    expect(card().textContent).not.toBe(before);
+    expect(host!.querySelector('[data-org-card="bo"]')!.textContent).not.toContain("Drafting the launch post");
+  });
 });
