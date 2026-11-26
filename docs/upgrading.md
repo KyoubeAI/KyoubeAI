@@ -596,7 +596,8 @@ bash scripts/bump-core.sh 2026.914.1
 
 That rewrites every pin in one go — `ARG KYOUBE_CORE_VERSION` in `docker/Dockerfile`,
 `KYOUBE_CORE_VERSION` in `.env.example` and `scripts/smoke.env`, the default in `docker-compose.yml`,
-and the `@paperclipai/plugin-sdk` dependency of every plugin — then reinstalls and runs
+`CORE_VERSION` in `docker/core-patches/patches.mjs` and the `@paperclipai/plugin-sdk` dependency of
+every plugin — then reinstalls and runs
 `scripts/check-pins.sh`, which fails if any of them disagree.
 
 Then, in order:
@@ -666,7 +667,33 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   3. Read the handler of every route added, and of every route in a file that changed, and give it one class with evidence (file and line in the core's `server/dist`); a `decision` names the covered action it asks.
   4. Leave `gate` to the test: a route a `ROUTE_GATE_PATHS` entry judges (its path naming the ref the kind reads) must be `gate`, and nothing else may be.
   5. Close each `finding` (a gate entry or a `visibility-*` patch, failing test first) or make it a `residual` quoting a full clause of `SECURITY.md`'s Visibility section; the spec pins `OPEN_FINDINGS` empty, so no finding may stay.
-  6. Delete the old fixtures and run `pnpm --filter @kyoube/visibility test`.
+  6. Change the one test that names `core-routes-<old>.json` itself (the method test in `core-routes.spec.ts`) to the new file, delete the old fixtures and run `pnpm --filter @kyoube/visibility test`.
+- **The visibility suite fails for `core-actions-<version>.json` or `core-search-scores-<version>.json`**,
+  which it also reads for the pinned version. Write the first with
+  `packages/visibility/scripts/extract-core-actions.mjs` (its header has the commands) and judge every
+  action name `tests/decide.spec.ts` reports; record the second by hand from the sources that header
+  names (`taskSearchScore` in `server/dist/services/task-search.js`, `COMPANY_SEARCH_MAX_TOKENS` in
+  `packages/shared/dist/validators/search.js`). Delete the old ones.
+- **The other fixtures that carry the core version in their name still pass on the old core.**
+  `packages/visibility/tests/fixtures/core-attention-<version>.js` and the eighteen `*-<version>.*`
+  fixtures in `docker/core-patches/tests/fixtures` are read by their literal names, so after a bump
+  their tests still run on the old core's code. Copy each again from the new image, rename it, change
+  the name (and the offsets, lines or sha256 the test records) in the test that reads it, run the
+  suite, and delete the old one. The comment above each read says which of three kinds it is:
+  - a whole file, byte for byte (`docker run --rm --entrypoint cat ghcr.io/paperclipai/paperclip:<version> /app/<path>`):
+    `core-attention`, `visibility-attention-routes`, `visibility-import-routes`, `live-event-delivery`,
+    `local-ai-browser-login`, `login-runner-lifecycle`, `setup-token-parse`, `setup-token-runner`,
+    `onboarding-wizard` (a UI chunk, whose hashed name the test records) and every file under
+    `mcp-<version>/`, at its path under `/app`;
+  - a range of lines (`sed -n '<from>,<to>p'`): `visibility-authorization-board`, from
+    `server/dist/services/authorization.js`, and `visibility-live-events-ws`, from
+    `server/dist/realtime/live-events-ws.js`;
+  - a byte slice (`dd … skip=<offset> count=<length>`, the command in the test's comment, which also
+    checks each slice's sha256): the five `company-delete-*`, and `new-task-dialog` and `issues-api`
+    from the main UI bundle.
+
+  The `*-upstream-*` fixtures are the core's files with upstream pull requests applied, not a core
+  version, and stay as they are.
 - **A capability was renamed or removed upstream.** The plugin install fails outright. Fix the
   manifest in `plugins/*/src/manifest.ts`.
 - **The plugin host changed a bridge or route shape.** Usually surfaces as a plugin that installs
