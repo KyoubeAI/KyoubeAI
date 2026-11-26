@@ -1174,6 +1174,72 @@ else
   as_op GET "/api/companies/$COMPANY_ID/approvals"
   [[ "$HTTP_STATUS" == 403 ]] || { echo "the restricted operator read the company's approvals: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 
+  # The Inbox filter (visibility-attention-filter) and four company-wide routes of the route gate
+  # (ROUTE_GATE_PATHS in docker/core-patches/patches.mjs; answers in packages/visibility
+  # src/route-gate.ts), each beside what the owner gets, and one positive control. CI's licensed run
+  # is the first place these run, so each is checked on its own and every failure is listed before
+  # the smoke stops.
+  NTK_FAILS=()
+  # A task in review assigned to a person is an Inbox item of kind `review` for everyone who may read
+  # it (services/attention.js); one in each project, both assigned to the admin.
+  INBOX_IDS=()
+  for INBOX in "inbox-secret:$P_SEC" "inbox-public:$P_PUB"; do
+    STATUS="$(curl -sS -o "$TMP/inbox-task.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+      -X POST "$BASE_URL/api/companies/$COMPANY_ID/issues" \
+      --data "$(jq -cn --arg t "${INBOX%%:*}" --arg p "${INBOX#*:}" --arg u "$ADMIN_USER_ID" '{title: $t, projectId: $p, status: "in_review", assigneeUserId: $u}')")"
+    if [[ "$STATUS" =~ ^2 ]] && jq -e '.status == "in_review"' "$TMP/inbox-task.json" >/dev/null; then
+      INBOX_IDS+=("$(jq -r '.id' "$TMP/inbox-task.json")")
+    else
+      NTK_FAILS+=("the admin could not make ${INBOX%%:*} a task in review assigned to them: $STATUS $(cat "$TMP/inbox-task.json")")
+    fi
+  done
+  if [[ ${#INBOX_IDS[@]} -eq 2 ]]; then
+    INBOX_SECRET_ID="${INBOX_IDS[0]}"
+    INBOX_PUBLIC_ID="${INBOX_IDS[1]}"
+    STATUS="$(curl -sS -o "$TMP/inbox-owner.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/attention")"
+    { [[ "$STATUS" == 200 ]] && jq -e --arg s "$INBOX_SECRET_ID" --arg p "$INBOX_PUBLIC_ID" \
+      '[.items[] | select(.sourceKind == "review") | .subject.id] | index($s) != null and index($p) != null' "$TMP/inbox-owner.json" >/dev/null; } \
+      || NTK_FAILS+=("the owner's Inbox does not hold the review items of inbox-secret and inbox-public: $STATUS $(cat "$TMP/inbox-owner.json")")
+    as_op GET "/api/companies/$COMPANY_ID/attention"
+    { [[ "$HTTP_STATUS" == 200 ]] && jq -e --arg s "$INBOX_SECRET_ID" --arg p "$INBOX_PUBLIC_ID" \
+      '([.items[] | select(.sourceKind == "review") | .subject.id] | index($p) != null) and (tostring | contains($s) | not)' "$TMP/op.json" >/dev/null; } \
+      || NTK_FAILS+=("the restricted operator's Inbox does not hold inbox-public's review item, or names inbox-secret: $HTTP_STATUS $(cat "$TMP/op.json")")
+    STATUS="$(curl -sS -o "$TMP/inbox-summary-owner.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/attention/summary")"
+    { [[ "$STATUS" == 200 ]] && jq -e '.countsBySourceKind.review >= 2' "$TMP/inbox-summary-owner.json" >/dev/null; } \
+      || NTK_FAILS+=("the owner's Inbox summary does not count both review items: $STATUS $(cat "$TMP/inbox-summary-owner.json")")
+    as_op GET "/api/companies/$COMPANY_ID/attention/summary"
+    { [[ "$HTTP_STATUS" == 200 ]] && jq -e '.countsBySourceKind.review == 1' "$TMP/op.json" >/dev/null; } \
+      || NTK_FAILS+=("the restricted operator's Inbox summary does not count exactly one review item (inbox-public): $HTTP_STATUS $(cat "$TMP/op.json")")
+    # Out of the Inbox again, so the rest of the smoke runs as before.
+    for INBOX_ID in "${INBOX_IDS[@]}"; do
+      STATUS="$(curl -sS -o "$TMP/inbox-delete.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/issues/$INBOX_ID")"
+      [[ "$STATUS" =~ ^2 ]] || NTK_FAILS+=("the admin could not delete the Inbox task $INBOX_ID again: $STATUS $(cat "$TMP/inbox-delete.json")")
+    done
+  fi
+  # The company's routines and decisions (`company`, reads) and the company export (`company_write`,
+  # writes): 403 with the kind's answer, where the owner's reads answer 200.
+  NTK_SCOPE="Company scope is outside this actor's authorization boundary"
+  NTK_WRITE="Company-wide settings are outside this actor's authorization boundary"
+  for ROUTE in routines decisions; do
+    STATUS="$(curl -sS -o "$TMP/ntk-owner-$ROUTE.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/$ROUTE")"
+    [[ "$STATUS" == 200 ]] || NTK_FAILS+=("the owner's GET /api/companies/:id/$ROUTE answered $STATUS, not 200: $(cat "$TMP/ntk-owner-$ROUTE.json")")
+    as_op GET "/api/companies/$COMPANY_ID/$ROUTE"
+    { [[ "$HTTP_STATUS" == 403 ]] && jq -e --arg e "$NTK_SCOPE" '.error == $e' "$TMP/op.json" >/dev/null; } \
+      || NTK_FAILS+=("the restricted operator's GET /api/companies/:id/$ROUTE answered $HTTP_STATUS, not 403 '$NTK_SCOPE': $(cat "$TMP/op.json")")
+  done
+  as_op POST "/api/companies/$COMPANY_ID/exports" '{}'
+  { [[ "$HTTP_STATUS" == 403 ]] && jq -e --arg e "$NTK_WRITE" '.error == $e' "$TMP/op.json" >/dev/null; } \
+    || NTK_FAILS+=("the restricted operator's POST /api/companies/:id/exports answered $HTTP_STATUS, not 403 '$NTK_WRITE': $(cat "$TMP/op.json")")
+  # The positive control: a task the operator created still opens for them.
+  as_op GET "/api/issues/$OP_OWN_ID"
+  { [[ "$HTTP_STATUS" == 200 ]] && jq -e '.title == "op-own"' "$TMP/op.json" >/dev/null; } \
+    || NTK_FAILS+=("the restricted operator cannot open op-own, the task they created: $HTTP_STATUS $(cat "$TMP/op.json")")
+  if [[ ${#NTK_FAILS[@]} -gt 0 ]]; then
+    printf '%s\n' "${#NTK_FAILS[@]} need-to-know check(s) failed:" "${NTK_FAILS[@]}" >&2
+    exit 1
+  fi
+  echo "    need-to-know: the operator's Inbox and its summary leave inbox-secret out and keep inbox-public; routines, decisions 403 and the export 403; op-own opens"
+
   # Live events: the admin's socket names a new task in the hidden project. The operator's carries
   # nothing about it (from core 2026.1023.0 the core's own privacy check drops it) and, for a visible
   # task, only the type and ids the screen needs to refresh. From 1023 the core sends no task titles
@@ -1482,6 +1548,48 @@ compose exec -T app kyoube doctor >"$TMP/doctor-mcp.log" || true
 grep -Eq "^ok +assistant connections +on at $MCP_URL, 37 KyoubeAI tools — Claude Code: claude mcp add --transport http kyoubeai $MCP_URL\$" "$TMP/doctor-mcp.log" \
   || { echo "doctor does not report assistant connections on, with the Claude Code command:" >&2; grep 'assistant connections' "$TMP/doctor-mcp.log" >&2; exit 1; }
 echo "    /mcp/paperclip is 404; doctor: $(grep -E '^ok +assistant connections' "$TMP/doctor-mcp.log" | sed 's/^ok *assistant connections *//')"
+
+echo "==> deleting a company: an operator is refused, the owner deletes it"
+# The core lets any member but a viewer delete a whole company. The standing core patch
+# company-delete-owner-only (docker/core-patches/patches.mjs, SECURITY.md) refuses everyone but an
+# instance admin who is a member and a holder of users:manage_permissions (by default the owners)
+# with a 403 company_delete_admin_required, before anything is removed. It needs no licence. The
+# operator joins a company of their own for this, as in the visibility section.
+DEL_COMPANY_ID="$(board_new /api/companies '{"name":"Smoke Delete Co"}')"
+# The Apps worker imports its three skills into a new company (company.created); the delete waits for
+# that, so it cannot race the import.
+for i in $(seq 1 60); do
+  curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$DEL_COMPANY_ID/skills" >"$TMP/del-skills.json" 2>/dev/null || true
+  jq -e 'map(.key) | (index("plugin/kyoube-apps/kyoube-data") != null) and (index("plugin/kyoube-apps/kyoube-apps") != null) and (index("plugin/kyoube-apps/kyoube-decisions") != null)' "$TMP/del-skills.json" >/dev/null 2>&1 && break
+  sleep 1
+  [[ $i -eq 60 ]] && { echo "the Kyoube skills never appeared in Smoke Delete Co: $(jq -c 'map(.key)' "$TMP/del-skills.json" 2>/dev/null || cat "$TMP/del-skills.json")" >&2; exit 1; }
+done
+DEL_INVITE_TOKEN="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/companies/$DEL_COMPANY_ID/invites" \
+  --data '{"humanRole":"operator","allowedJoinTypes":"human"}' | jq -r '.token')"
+[[ -n "$DEL_INVITE_TOKEN" && "$DEL_INVITE_TOKEN" != "null" ]] || { echo "could not invite the operator to Smoke Delete Co" >&2; exit 1; }
+as_op POST "/api/invites/$DEL_INVITE_TOKEN/accept" '{"requestType":"human"}'
+[[ "$HTTP_STATUS" =~ ^2 ]] || { echo "the operator could not accept the invite to Smoke Delete Co: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
+DEL_JOIN_ID="$(jq -r '.id' "$TMP/op.json")"
+if [[ "$(jq -r '.status' "$TMP/op.json")" == "pending_approval" ]]; then
+  curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST \
+    "$BASE_URL/api/companies/$DEL_COMPANY_ID/join-requests/$DEL_JOIN_ID/approve" --data '{}' >/dev/null
+fi
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$DEL_COMPANY_ID/members" \
+  | jq -e --arg op "$OP_ID" '[(.members // .)[] | select(.principalType == "user" and .principalId == $op and .membershipRole == "operator" and .status == "active")] | length == 1' >/dev/null \
+  || { echo "the operator is not an active operator of Smoke Delete Co" >&2; exit 1; }
+as_op DELETE "/api/companies/$DEL_COMPANY_ID"
+if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "company_delete_admin_required"' "$TMP/op.json" >/dev/null; then
+  echo "the operator's DELETE of a company was not refused with company_delete_admin_required: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1
+fi
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies" | jq -e --arg id "$DEL_COMPANY_ID" 'map(.id) | index($id) != null' >/dev/null \
+  || { echo "Smoke Delete Co is no longer listed after the operator's refused DELETE" >&2; exit 1; }
+STATUS="$(curl -sS -o "$TMP/company-delete.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/companies/$DEL_COMPANY_ID")"
+if [[ "$STATUS" != 200 ]] || ! jq -e '.ok == true' "$TMP/company-delete.json" >/dev/null; then
+  echo "the owner's DELETE of Smoke Delete Co failed: $STATUS $(cat "$TMP/company-delete.json")" >&2; exit 1
+fi
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies" | jq -e --arg id "$DEL_COMPANY_ID" 'map(.id) | index($id) == null' >/dev/null \
+  || { echo "Smoke Delete Co is still listed after the owner's DELETE" >&2; exit 1; }
+echo "    the operator's DELETE answers 403 company_delete_admin_required and the company stays; the owner's removes it"
 
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null
