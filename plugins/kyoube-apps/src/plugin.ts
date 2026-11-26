@@ -36,6 +36,7 @@ import { GroupStore } from "./groups/store.js";
 import { isManagerRole, levelSource } from "./groups/levels.js";
 import { fileLicenceGate, type LicenceGate } from "./groups/licence.js";
 import { VisibilityWriter } from "./groups/visibility-writer.js";
+import { startDataIndexes, type DataIndexLog, type DataIndexRun } from "./db/data-indexes.js";
 import { runMetaMigrations } from "./db/migrate.js";
 import { createPool as defaultCreatePool } from "./db/pool.js";
 import type { KyoubeRuntimeConfig } from "./kyoube-config.js";
@@ -48,6 +49,8 @@ export interface AppsPluginDeps {
   migrationsDir: string;
   createPool?: (url: string) => Pool;
   migrate?: (pool: Pool, dir: string) => Promise<unknown>;
+  /** Test seam: the start-up build of the indexes older tables lack (default startDataIndexes). */
+  startDataIndexes?: (pool: Pool, log: DataIndexLog) => Promise<DataIndexRun>;
   createService?: (deps: DataServiceDeps) => DataService;
   createAppService?: (deps: AppServiceDeps) => AppService;
   createDecisionService?: (deps: DecisionServiceDeps) => DecisionService;
@@ -188,6 +191,8 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
     return connectionService;
   };
   let logger: PluginLogger | null = null;
+  // The start-up index build (src/db/data-indexes.ts), stopped before the pool is closed.
+  let dataIndexes: DataIndexRun | null = null;
   // The skill import the `skills.install` route runs; lives here for the same
   // reason the services do (`onApiRequest` runs outside `setup`).
   let installSkillsForCompany: ((companyId: string) => Promise<unknown>) | null = null;
@@ -742,6 +747,9 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       ctx.jobs.register(VISIBILITY_JOB_KEY, () => asBackgroundWork(() => writeVisibility()));
 
       await writeVisibility();
+      // Tables made before the plugin indexed them itself get their indexes now, in the background;
+      // a start with none missing costs two reads. Never fails the start (see startDataIndexes).
+      dataIndexes = await (deps.startDataIndexes ?? startDataIndexes)(dbPool, { info: (message, meta) => ctx.logger.info(message, meta), warn: (message, meta) => ctx.logger.warn(message, meta) });
       ctx.logger.info(`${PLUGIN_ID} worker ready`);
     },
 
@@ -820,8 +828,11 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
 
     async onShutdown() {
       try {
+        // First: a build in progress holds a connection of its own, which `end()` would wait for.
+        await dataIndexes?.stop();
         await pool?.end();
       } finally {
+        dataIndexes = null;
         // Cleared even when `end()` rejects: a dying pool must never stay
         // reachable through `onApiRequest`/`onHealth`.
         pool = null;

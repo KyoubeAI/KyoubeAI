@@ -667,6 +667,32 @@ describe("kyoube.apps plugin wiring", () => {
     expect(await plugin.definition.onHealth?.()).toMatchObject({ status: "degraded" });
   });
 
+  it("starts the index build once the migrations have run, logs it as the plugin, and stops it before closing the pool", async () => {
+    const order: string[] = [];
+    let given: unknown = null;
+    const fakePool = { query: async () => ({ rows: [] }), end: async () => void order.push("pool closed") };
+    const plugin = createAppsPlugin({
+      loadKyoubeConfig: async () => KYOUBE_CONFIG,
+      migrationsDir: "/nowhere",
+      visibilityDir: VISIBILITY_DIR,
+      createPool: () => fakePool as never,
+      migrate: async () => { order.push("migrated"); return []; },
+      startDataIndexes: async (pool, log) => {
+        given = pool;
+        order.push("indexes started");
+        log.info("building data indexes", { indexes: 2 });
+        return { planned: 2, done: new Promise(() => {}), stop: async () => void order.push("indexes stopped") };
+      },
+      createService: () => createStubService().service,
+    });
+    const harness = createScopedHarness({ manifest });
+    await harness.host.outside(() => plugin.definition.setup(harness.ctx));
+    expect(given).toBe(fakePool);
+    expect(harness.logs.filter((entry) => entry.message === "building data indexes").map((entry) => [entry.level, entry.meta])).toEqual([["info", { indexes: 2 }]]);
+    await plugin.definition.onShutdown?.();
+    expect(order).toEqual(["migrated", "indexes started", "indexes stopped", "pool closed"]);
+  });
+
   it("logs mutations to the activity feed without leaking row values", async () => {
     const { harness, serviceDeps } = await setup();
     const event: MutationEvent = { companyId: COMPANY, actor: { kind: "agent", id: "agent-1", runId: "run-1" }, operation: "insert", table: "contacts", summary: "inserted 2 row(s) into contacts" };

@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient } from "../db/company-scope.js";
+import { dataIndexStatement } from "../db/data-indexes.js";
 import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError } from "./errors.js";
 import { aiColumnChoices, choicesConstraint, choicesConstraintName, columnDefinition, isAiColumn, normalizeAiColumn, normalizeChoices, normalizeFieldSpec, type FieldSpec } from "./field-kinds.js";
@@ -199,14 +201,19 @@ export class SchemaService {
       if (field.kind === "relation") await this.tableRow(scope, field.options.relationTable!);
     }
     const definitions = [SYSTEM_DDL, ...fields.map((field) => columnDefinition(field, name))].join(", ");
+    // Made here rather than by the column default, so the plugin's indexes (named after it) are
+    // made with the table, in the same transaction, by the role that owns it.
+    const tableId = randomUUID();
     await this.run(scope, async ({ client, asOwner }) => {
       await client.query(`CREATE TABLE ${quoteIdent(name)} (${definitions})`);
+      await client.query(dataIndexStatement(tableId, name, "created_at"));
+      if (fields.some(isAiColumn)) await client.query(dataIndexStatement(tableId, name, "updated_at_id"));
       await asOwner();
-      const inserted = await client.query<{ id: string }>(
-        "INSERT INTO kyoube_meta.tables (company_id, name, display_name, description, created_by_kind, created_by_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-        [scope.companyId, name, input.displayName?.trim() || titleCase(name), input.description ?? null, createdBy.kind, createdBy.id],
+      await client.query(
+        "INSERT INTO kyoube_meta.tables (id, company_id, name, display_name, description, created_by_kind, created_by_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [tableId, scope.companyId, name, input.displayName?.trim() || titleCase(name), input.description ?? null, createdBy.kind, createdBy.id],
       );
-      await this.insertFieldRows(client, inserted.rows[0]!.id, fields, 0);
+      await this.insertFieldRows(client, tableId, fields, 0);
       return { name, fields: fields.map((field) => field.name) };
     }, audit);
     return this.getTable(scope, name);
@@ -221,6 +228,8 @@ export class SchemaService {
     const row = await this.tableRow(scope, info.name);
     await this.run(scope, async ({ client, asOwner }) => {
       await client.query(`ALTER TABLE ${quoteIdent(info.name)} ADD COLUMN ${columnDefinition(field, info.name)}`);
+      // The fill job reads an AI column's table in (updated_at, id) order (RecordsService.scanForAi).
+      if (isAiColumn(field)) await client.query(dataIndexStatement(row.id, info.name, "updated_at_id"));
       await asOwner();
       // The next position must come from the actual max in kyoube_meta.fields, not
       // info.fields.length: a prior soft/hard removal can leave gaps (or the two

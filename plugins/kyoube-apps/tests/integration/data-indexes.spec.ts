@@ -1,0 +1,276 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
+import { SchemaService } from "../../src/data/schema-service.js";
+import { ensureCompany, resetCompanyCache, withCompany, type CompanyScope } from "../../src/db/company-scope.js";
+import { dataIndexName, startDataIndexes, type DataIndexLog } from "../../src/db/data-indexes.js";
+import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
+import { createTestDatabase } from "./setup.js";
+
+const C = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+const GONE = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+const by = { kind: "user", id: "u1" };
+const refund = { type: "check", statement: "The ticket asks for a refund." };
+const aiField = (name: string) => ({ name, kind: "boolean", options: { decision: { question: refund, sourceFields: ["body"] } } });
+let db: Awaited<ReturnType<typeof createTestDatabase>>;
+let scope: CompanyScope;
+let schema: SchemaService;
+
+beforeAll(async () => {
+  db = await createTestDatabase();
+  resetCompanyCache();
+  await runMetaMigrations(db.pool, migrationsDirFrom(import.meta.url.replace("tests/integration/data-indexes.spec.ts", "src/db/migrate.ts")));
+  scope = await ensureCompany(db.pool, C);
+  schema = new SchemaService(db.pool);
+});
+afterAll(async () => { await db.close(); });
+
+interface IndexRow { name: string; table: string; valid: boolean; definition: string }
+
+/** Every index in a company's schema, from the catalog. */
+async function indexesOf(schemaName: string): Promise<IndexRow[]> {
+  return (await db.pool.query<IndexRow>(
+    `SELECT c.relname AS name, t.relname AS table, i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS definition
+       FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1 ORDER BY c.relname`, [schemaName])).rows;
+}
+
+async function tableId(name: string, companyScope = scope): Promise<string> {
+  return schema.tableId(companyScope, name);
+}
+
+/** The plugin's own indexes of one table: kind → valid, from the catalog. */
+async function ownIndexes(table: string, companyScope = scope): Promise<Record<string, { valid: boolean; definition: string }>> {
+  const id = await tableId(table, companyScope);
+  const out: Record<string, { valid: boolean; definition: string }> = {};
+  for (const row of await indexesOf(companyScope.schema)) {
+    for (const kind of ["created_at", "updated_at_id"] as const) {
+      if (row.name === dataIndexName(id, kind)) out[kind] = { valid: row.valid, definition: row.definition.replace(/^.* USING /, "USING ") };
+    }
+  }
+  return out;
+}
+
+/** An instance upgraded from before these indexes: the table has none of the plugin's own. */
+async function dropOwnIndexes(companyScope = scope): Promise<void> {
+  await withCompany(db.pool, companyScope, async ({ client }) => {
+    for (const row of await indexesOf(companyScope.schema)) {
+      if (row.name.startsWith("_kyoube_")) await client.query(`DROP INDEX "${row.name}"`);
+    }
+  });
+}
+
+function recordingLog(): DataIndexLog & { lines: Array<{ level: string; message: string; meta?: Record<string, unknown> }> } {
+  const lines: Array<{ level: string; message: string; meta?: Record<string, unknown> }> = [];
+  return { lines, info: (message, meta) => void lines.push({ level: "info", message, meta }), warn: (message, meta) => void lines.push({ level: "warn", message, meta }) };
+}
+
+/** A pool whose lent clients record every statement they run, after `before` (if given) has run. */
+function recordingPool(pool: Pool, before?: (sql: string) => Promise<void>): { pool: Pool; statements: string[] } {
+  const statements: string[] = [];
+  const wrapped = new Proxy(pool, {
+    get(target, key, receiver) {
+      if (key === "connect") {
+        return async () => {
+          const client = await target.connect();
+          const query = client.query.bind(client);
+          (client as { query: unknown }).query = async (text: unknown, ...rest: unknown[]) => {
+            const sql = typeof text === "string" ? text : (text as { text: string }).text;
+            statements.push(sql);
+            if (before) await before(sql);
+            return (query as (...args: unknown[]) => unknown)(text, ...rest);
+          };
+          return client;
+        };
+      }
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { pool: wrapped, statements };
+}
+
+describe("the plugin's indexes on company tables", () => {
+  it("are made with a new table: created_at always, and (updated_at, id) when it has an AI column", async () => {
+    await schema.createTable(scope, { name: "plain", fields: [{ name: "body", kind: "text" }] }, by);
+    await schema.createTable(scope, { name: "triaged", fields: [{ name: "body", kind: "text" }, aiField("refund")] }, by);
+    expect(await ownIndexes("plain")).toEqual({ created_at: { valid: true, definition: "USING btree (created_at)" } });
+    expect(await ownIndexes("triaged")).toEqual({
+      created_at: { valid: true, definition: "USING btree (created_at)" },
+      updated_at_id: { valid: true, definition: "USING btree (updated_at, id)" },
+    });
+  });
+
+  it("gain (updated_at, id) with their first AI column, once", async () => {
+    await schema.createTable(scope, { name: "tickets", fields: [{ name: "body", kind: "long_text" }] }, by);
+    await schema.addField(scope, "tickets", { name: "note", kind: "text" });
+    expect(Object.keys(await ownIndexes("tickets"))).toEqual(["created_at"]);
+    await schema.addField(scope, "tickets", aiField("refund"));
+    await schema.addField(scope, "tickets", aiField("urgent"));
+    expect(await ownIndexes("tickets")).toEqual({
+      created_at: { valid: true, definition: "USING btree (created_at)" },
+      updated_at_id: { valid: true, definition: "USING btree (updated_at, id)" },
+    });
+  });
+
+  it("are named from the table's id, fit Postgres' 63 bytes and can meet no name a person can give", async () => {
+    const long = "t".repeat(63);
+    await schema.createTable(scope, { name: long, fields: [{ name: "body", kind: "text" }, aiField("refund")] }, by);
+    const id = await tableId(long);
+    for (const kind of ["created_at", "updated_at_id"] as const) {
+      const name = dataIndexName(id, kind);
+      expect(name).toBe(`_kyoube_${id.replace(/-/g, "")}_${kind}`);
+      expect(Buffer.byteLength(name)).toBeLessThanOrEqual(63);
+    }
+    // A person's own index on the same column has its own name, beside the plugin's.
+    expect(await schema.createIndex(scope, "plain", ["created_at"], false)).toEqual({ name: "plain_created_at_idx" });
+    expect((await indexesOf(scope.schema)).filter((row) => row.table === "plain").map((row) => row.name).sort())
+      .toEqual([dataIndexName(await tableId("plain"), "created_at"), "plain_created_at_idx", "plain_pkey"].sort());
+  });
+
+  it("follow a renamed table, and a table made again under a trashed one's name gets its own", async () => {
+    const before = await ownIndexes("plain");
+    await schema.renameTable(scope, "plain", "plain_renamed");
+    expect(await ownIndexes("plain_renamed")).toEqual(before);
+    await schema.dropTable(scope, "triaged", false);
+    await schema.createTable(scope, { name: "triaged", fields: [{ name: "body", kind: "text" }, aiField("refund")] }, by);
+    expect(Object.keys(await ownIndexes("triaged"))).toEqual(["created_at", "updated_at_id"]);
+  });
+});
+
+describe("the start-up backfill", () => {
+  it("builds what an upgraded instance lacks, concurrently and one table per statement, rebuilds an invalid one, and then has nothing to do", async () => {
+    await dropOwnIndexes();
+    // A build that failed half-way, leaving an INVALID index of the plugin's name behind (a unique
+    // build over two rows made in one statement, which share their created_at).
+    await withCompany(db.pool, scope, async ({ client }) => {
+      await client.query(`INSERT INTO "tickets" ("body") SELECT 'Row ' || i FROM generate_series(1, 2) AS i`);
+    });
+    const ticketsIndex = dataIndexName(await tableId("tickets"), "created_at");
+    const client = await db.pool.connect();
+    try {
+      await client.query(`SET ROLE "${scope.role}"`);
+      await expect(client.query(`CREATE UNIQUE INDEX CONCURRENTLY "${ticketsIndex}" ON "${scope.schema}"."tickets" ("created_at")`)).rejects.toThrow();
+    } finally {
+      client.release(true);
+    }
+    expect((await indexesOf(scope.schema)).find((row) => row.name === ticketsIndex)).toMatchObject({ valid: false });
+
+    const recording = recordingPool(db.pool);
+    const log = recordingLog();
+    const run = await startDataIndexes(recording.pool, log);
+    // plain_renamed, tickets, triaged, t×63: created_at each; tickets, triaged, t×63: (updated_at, id).
+    expect(run.planned).toBe(7);
+    expect(await run.done).toMatchObject({ built: 6, rebuilt: 1, failed: 0, gone: 0, stopped: false, skipped: false });
+    for (const table of ["plain_renamed", "tickets", "triaged", "t".repeat(63)]) {
+      expect(Object.values(await ownIndexes(table)).every((index) => index.valid), table).toBe(true);
+    }
+    expect(await ownIndexes("plain_renamed")).toEqual({ created_at: { valid: true, definition: "USING btree (created_at)" } });
+    expect(await ownIndexes("tickets")).toEqual({
+      created_at: { valid: true, definition: "USING btree (created_at)" },
+      updated_at_id: { valid: true, definition: "USING btree (updated_at, id)" },
+    });
+    const builds = recording.statements.filter((sql) => /^(CREATE|DROP) INDEX/.test(sql));
+    expect(builds).toHaveLength(8);
+    for (const sql of builds) expect(sql).toMatch(/^(CREATE INDEX CONCURRENTLY IF NOT EXISTS "_kyoube_[0-9a-f]{32}_(created_at|updated_at_id)" ON "c_[0-9a-f]{32}"\."[a-z_]+" \(|DROP INDEX CONCURRENTLY IF EXISTS "c_[0-9a-f]{32}"\."_kyoube_[0-9a-f]{32}_created_at"$)/);
+    expect(log.lines.filter((line) => line.level === "warn")).toEqual([]);
+
+    const again = await startDataIndexes(db.pool, recordingLog());
+    expect(again.planned).toBe(0);
+    expect(await again.done).toMatchObject({ built: 0, rebuilt: 0, failed: 0 });
+  });
+
+  it("goes on past a table or a company schema that is gone, and logs them", async () => {
+    const gone = await ensureCompany(db.pool, GONE);
+    await schema.createTable(gone, { name: "lost", fields: [{ name: "body", kind: "text" }] }, by);
+    await schema.createTable(scope, { name: "vanishing", fields: [{ name: "body", kind: "text" }] }, by);
+    await dropOwnIndexes(gone);
+    await dropOwnIndexes();
+    // Dropped behind the plugin's back: the kyoube_meta rows still say they are there.
+    await withCompany(db.pool, gone, async ({ client }) => { await client.query(`DROP SCHEMA "${gone.schema}" CASCADE`); });
+    await withCompany(db.pool, scope, async ({ client }) => { await client.query('DROP TABLE "vanishing"'); });
+    const log = recordingLog();
+    const run = await startDataIndexes(db.pool, log);
+    const report = await run.done;
+    expect(report).toMatchObject({ gone: 2, failed: 0, stopped: false });
+    expect(report.built).toBe(run.planned - 2);
+    expect(log.lines.filter((line) => line.message.startsWith("data index skipped")).map((line) => line.meta?.table).sort()).toEqual(["lost", "vanishing"]);
+    for (const table of ["plain_renamed", "tickets", "triaged"]) expect(Object.values(await ownIndexes(table)).every((index) => index.valid), table).toBe(true);
+    await withCompany(db.pool, scope, async ({ asOwner, client }) => {
+      await asOwner();
+      await client.query("DELETE FROM kyoube_meta.tables WHERE name = 'vanishing' OR company_id = $1", [GONE]);
+    });
+  });
+
+  it("takes its index off a table that took the planned one's name while the list was built, and builds it on the renamed one next time", async () => {
+    await schema.createTable(scope, { name: "swapme", fields: [{ name: "body", kind: "text" }] }, by);
+    const planned = await tableId("swapme");
+    await dropOwnIndexes();
+    let swapped = false;
+    const recording = recordingPool(db.pool, async (sql) => {
+      if (swapped || !sql.startsWith("CREATE INDEX CONCURRENTLY") || !sql.includes('."swapme"')) return;
+      swapped = true;
+      // Between the list and the build: renamed, and a new table made under the old name.
+      await schema.renameTable(scope, "swapme", "swapped");
+      await schema.createTable(scope, { name: "swapme", fields: [{ name: "body", kind: "text" }] }, by);
+    });
+    const log = recordingLog();
+    const run = await startDataIndexes(recording.pool, log);
+    const report = await run.done;
+    expect(swapped).toBe(true);
+    expect(report).toMatchObject({ gone: 1, failed: 0, built: run.planned - 1 });
+    expect(log.lines.filter((line) => line.message === "data index skipped: its table was replaced while it was built").map((line) => line.meta?.table)).toEqual(["swapme"]);
+    const name = dataIndexName(planned, "created_at");
+    expect((await indexesOf(scope.schema)).filter((row) => row.name === name)).toEqual([]);
+    expect(Object.keys(await ownIndexes("swapme"))).toEqual(["created_at"]);
+    expect(await (await startDataIndexes(db.pool, recordingLog())).done).toMatchObject({ built: 1, gone: 0, failed: 0 });
+    expect(await ownIndexes("swapped")).toEqual({ created_at: { valid: true, definition: "USING btree (created_at)" } });
+  });
+
+  it("leaves the work to the worker already doing it", async () => {
+    await dropOwnIndexes();
+    const holder = await db.pool.connect();
+    try {
+      await holder.query("SELECT pg_advisory_lock(7245902)");
+      const log = recordingLog();
+      const run = await startDataIndexes(db.pool, log);
+      expect(run.planned).toBe(0);
+      expect(await run.done).toMatchObject({ skipped: true, built: 0 });
+      expect(log.lines.map((line) => line.message)).toEqual(["data indexes are being checked by another worker"]);
+      expect(await ownIndexes("tickets")).toEqual({});
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock(7245902)");
+      holder.release();
+    }
+  });
+
+  it("stops between builds and lets go of its connection, and the next start finishes the work", async () => {
+    const log = recordingLog();
+    const run = await startDataIndexes(db.pool, log);
+    expect(run.planned).toBeGreaterThan(1);
+    await run.stop();
+    const report = await run.done;
+    expect(report.stopped).toBe(true);
+    expect(report.built + report.rebuilt).toBeLessThan(run.planned);
+    // A build cut off by the stop finishes (or fails) on the server, holding the lock until it does.
+    let next = await startDataIndexes(db.pool, recordingLog());
+    for (let attempt = 0; attempt < 50 && (await next.done).skipped; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      next = await startDataIndexes(db.pool, recordingLog());
+    }
+    expect(await next.done).toMatchObject({ skipped: false, failed: 0 });
+    for (const table of ["plain_renamed", "tickets", "triaged", "t".repeat(63)]) {
+      expect(Object.keys(await ownIndexes(table)).length, table).toBeGreaterThan(0);
+      expect(Object.values(await ownIndexes(table)).every((index) => index.valid), table).toBe(true);
+    }
+  });
+
+  it("never fails the plugin's start: a database it cannot reach is logged and left for the next start", async () => {
+    const log = recordingLog();
+    const down = async () => { throw new Error("database down"); };
+    const run = await startDataIndexes({ query: down, connect: down } as unknown as Pool, log);
+    expect(run.planned).toBe(0);
+    expect(await run.done).toMatchObject({ skipped: true, built: 0 });
+    await run.stop();
+    expect(log.lines).toEqual([{ level: "warn", message: "data indexes not checked; they are checked again at the next start", meta: { error: "Error: database down" } }]);
+  });
+});
