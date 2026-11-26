@@ -49,6 +49,18 @@ function assertAiSources(column: FieldSpec, fields: FieldSpec[], tableName: stri
   }
 }
 
+/** A table as callers see it, from its row and its field rows in position order. */
+function toTableInfo(row: TableRow, fields: FieldRow[]): TableInfo {
+  return {
+    name: row.name,
+    displayName: row.display_name,
+    description: row.description,
+    fields: fields.map((field) => ({ name: field.name, displayName: field.display_name, description: field.description, kind: field.kind, required: field.required, options: field.options ?? {}, position: field.position })),
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  };
+}
+
 function sameChoices(a: string[] | undefined, b: string[] | undefined): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
@@ -106,12 +118,24 @@ export class SchemaService {
     return map;
   }
 
+  /** The company's active tables, then the fields of all of them in one read, whatever their number. */
   async listTables(scope: CompanyScope): Promise<TableInfo[]> {
     const rows = await this.pool.query<TableRow>(
       "SELECT id, name, display_name, description, created_at, updated_at FROM kyoube_meta.tables WHERE company_id = $1 AND status = 'active' ORDER BY name",
       [scope.companyId],
     );
-    return Promise.all(rows.rows.map((row) => this.hydrate(row)));
+    if (rows.rows.length === 0) return [];
+    const fields = await this.pool.query<FieldRow & { table_id: string }>(
+      "SELECT table_id, name, display_name, description, kind, required, options, position FROM kyoube_meta.fields WHERE table_id = ANY($1::uuid[]) ORDER BY position, name",
+      [rows.rows.map((row) => row.id)],
+    );
+    const byTable = new Map<string, FieldRow[]>();
+    for (const field of fields.rows) {
+      const list = byTable.get(field.table_id);
+      if (list) list.push(field);
+      else byTable.set(field.table_id, [field]);
+    }
+    return rows.rows.map((row) => toTableInfo(row, byTable.get(row.id) ?? []));
   }
 
   /**
@@ -470,14 +494,7 @@ export class SchemaService {
       "SELECT name, display_name, description, kind, required, options, position FROM kyoube_meta.fields WHERE table_id = $1 ORDER BY position, name",
       [row.id],
     );
-    return {
-      name: row.name,
-      displayName: row.display_name,
-      description: row.description,
-      fields: fields.rows.map((field) => ({ name: field.name, displayName: field.display_name, description: field.description, kind: field.kind, required: field.required, options: field.options ?? {}, position: field.position })),
-      createdAt: row.created_at.toISOString(),
-      updatedAt: row.updated_at.toISOString(),
-    };
+    return toTableInfo(row, fields.rows);
   }
 
   private async insertFieldRows(client: PoolClient, tableId: string, fields: FieldSpec[], startPosition: number): Promise<void> {

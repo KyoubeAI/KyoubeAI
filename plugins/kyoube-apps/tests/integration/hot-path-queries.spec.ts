@@ -241,15 +241,22 @@ describe("what the Apps hot paths ask Postgres for", () => {
     const owner = asUser("owner-1", C2);
     const counts: Record<number, Measurement> = {};
     let made = 0;
+    let tables: Array<{ name: string }> = [];
     for (const target of [1, 4, 12]) {
       for (; made < target; made += 1) {
-        await harness.performAction("data.create_table", { name: `t_${String(made).padStart(2, "0")}`, fields: [{ name: "a", kind: "text" }, { name: "b", kind: "integer" }] }, owner);
+        // Tables of different shapes, and the first one widened later, so each table's fields come back in its own order.
+        const extra = Array.from({ length: made % 3 }, (_, k) => ({ name: `x${k}`, kind: "integer" }));
+        await harness.performAction("data.create_table", { name: `t_${String(made).padStart(2, "0")}`, fields: [{ name: "b", kind: "text" }, { name: "a", kind: "integer" }, ...extra] }, owner);
+        if (made === 2) await harness.performAction("data.add_field", { table: "t_00", field: { name: "late", kind: "boolean" } }, owner);
       }
-      let tables: unknown[] = [];
       counts[target] = await counting.measure(async () => { tables = await harness.getData("data.tables", { companyId: C2, userId: "owner-1" }); });
       expect(tables).toHaveLength(target);
     }
+    // Each table as the list gives it is the table as reading it alone gives it.
+    expect(tables).toEqual(await Promise.all(tables.map((table) => harness.getData("data.table", { companyId: C2, userId: "owner-1", table: table.name }))));
     report["data.tables"] = Object.fromEntries(Object.entries(counts).map(([tables, measured]) => [tables, summary(measured)]));
+    // Budget: the tables, then all their fields, whatever the number of tables.
+    expect(Object.fromEntries(Object.entries(counts).map(([tables, measured]) => [tables, measured.queries]))).toEqual({ 1: 2, 4: 2, 12: 2 });
   });
 
   it("groups.people_levels", async () => {
