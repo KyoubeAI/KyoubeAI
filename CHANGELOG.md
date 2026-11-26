@@ -101,9 +101,11 @@ and what need-to-know hides.
   dependency and build folders go an hour after the task tree finishes. A project's own folder is
   never touched. `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=7` in `.env` keeps the old timing
   ([docs/operations.md](docs/operations.md#cleaning-up-finished-tasks-workspaces)).
-- **Permissions to review (from the core).** Migration 0423 gives existing active agents
-  `agents:read`, so they can read other agents' configuration, skills and instructions; remove it
-  from any agent that should not. Every person, viewers included, holds `commentary:view` (Audit →
+- **Permissions to review (from the core).** Migration 0423 gives `agents:read` to the existing
+  agents that are active members, past setup and approval, not terminated and on the standard trust
+  preset (not the core's built-in agents, nor one under a low-trust review, a trust boundary or a
+  scoped `agents:configure` or `agents:suggest-changes` grant), so they can read other agents'
+  configuration, skills and instructions; remove it from any agent that should not. Every person, viewers included, holds `commentary:view` (Audit →
   Commentary), except an operator or viewer whom a need-to-know company restricts, who is refused it
   ([docs/groups.md](docs/groups.md#visibility)). On 1.18 the core let a CEO agent create agents
   whatever its **Can create new agents** switch said; 1.19 honours the switch for a CEO once it is

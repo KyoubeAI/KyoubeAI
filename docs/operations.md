@@ -456,8 +456,8 @@ with the core's own choice.
   **Upgrade runner** is refused. The core refuses creating a runner agent or switching an agent to the
   runner; an agent already on it keeps its adapter.
 - **`kyoube doctor`** shows `agent runner`: `new agents use the CLI adapters (native runner off,
-  KyoubeAI's default)`, `native runner on (chosen by an admin under Adapters)` or `native runner on
-  (KYOUBE_NATIVE_RUNNER=on)`. A WARN means the default should be in place and is not; it says what to
+  KyoubeAI's default)`, `new agents use the CLI adapters (native runner off by an admin)`, `native
+  runner on (chosen by an admin under Adapters)` or `native runner on (KYOUBE_NATIVE_RUNNER=on)`. A WARN means the default should be in place and is not; it says what to
   look at.
 
 ## Core settings you can change

@@ -214,8 +214,11 @@ to a `json` field is stored.
     connectors (Gmail, Google Drive, Google Calendar and the like), which the switch does not cover.
     That such a connection runs on 1.19 as it did on 1.18 was not tried.
 - **Permissions to review, from the core.**
-  - Migration `0423` gives existing active agents `agents:read`, so they can read other agents'
-    configuration, skills and instructions. Remove it from any agent that should not.
+  - Migration `0423` gives `agents:read` to the existing agents that are active members, past setup
+    and approval, not terminated and on the standard trust preset (not the core's built-in agents,
+    nor one under a low-trust review, a trust boundary or a scoped `agents:configure` or
+    `agents:suggest-changes` grant), so they can read other agents' configuration, skills and
+    instructions. Remove it from any agent that should not.
   - Every person, viewers included, now holds `commentary:view` and can open Audit → Commentary,
     except an operator or viewer whom a need-to-know company restricts, who is refused it
     ([Visibility](groups.md#visibility)).

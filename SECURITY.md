@@ -1450,7 +1450,8 @@ core's board API with the signed-in person's session, the same calls the core's 
 core answers only what that person may see, so its visibility rules apply (see Groups,
 "Visibility"): in a need-to-know company a restricted person sees their share of the roster and Home,
 and no approvals. The worker serves the rest through the host-scoped `getData` bridge only: the
-company's agents (name, title, icon, status, last run, error reason), its projects (a count), its
+company's agents (name, title, icon, role, manager, capabilities text, status and lifecycle state,
+last run, error reason, and monthly budget and spend), its projects (a count), its
 members' roles, and an agent's harness and skill names (the skill keys from its adapter configuration;
 no other configuration value leaves the worker). Agents are visible to every member, as in the core's
 own team list. Studio has no agent tools, no jobs, no outbound network and no database credential. Its
