@@ -53,11 +53,12 @@ function harness(overrides: Partial<DecisionServiceDeps> = {}, fetchImpl?: Fetch
     [ROW_A]: { id: ROW_A, subject: "Card charged twice", body: "Please refund", owner: ROW_B, meta: { x: 1 } },
     [ROW_B]: { id: ROW_B, subject: "App crashes", body: "On launch", owner: null, meta: null },
   };
+  // Ids ending in "cccc…" are missing rows; any other id is a generic ticket, so the
+  // concurrency test below really reaches the provider for every row.
+  const get = (id: string) => rows[id] ?? (id.endsWith("cccccccccccc") ? null : { id, subject: "Generic", body: "x", owner: null, meta: null });
   const data = {
     levelFor: async (_c: string, actor: DataActor) => (actor.id === "nobody" ? "none" : "write"),
-    // Ids ending in "cccc…" are missing rows; any other id is a generic ticket, so the
-    // concurrency test below really reaches the provider for every row.
-    get: async (_c: string, _a: DataActor, _t: string, id: string) => rows[id] ?? (id.endsWith("cccccccccccc") ? null : { id, subject: "Generic", body: "x", owner: null, meta: null }),
+    getMany: async (_c: string, _a: DataActor, _t: string, ids: string[]) => new Map(ids.flatMap((id) => { const row = get(id); return row ? [[id, row] as const] : []; })),
     describeTable: async () => ({ name: "tickets", displayName: "Tickets", description: null, createdAt: "", updatedAt: "", fields: [
       { name: "subject", kind: "text", position: 0 }, { name: "body", kind: "long_text", position: 1 },
       { name: "owner", kind: "relation", position: 2 }, { name: "meta", kind: "json", position: 3 },

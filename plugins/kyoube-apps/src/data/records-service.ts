@@ -5,7 +5,7 @@ import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError, type MapPgErrorOptions } from "./errors.js";
 import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
 import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
-import { quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.js";
+import { assertRowId, quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
 import { sharedSqlParsePool, type SqlParsePool } from "./sql-parse-pool.js";
 import { parameterBytesOf, validateOffLoop, type ValidatedSelect } from "./sql-select.js";
@@ -150,10 +150,24 @@ export class RecordsService {
 
   async get(scope: CompanyScope, table: string, id: string): Promise<Row | null> {
     const info = await this.schema.getTable(scope, table);
-    if (!UUID_RE.test(id)) throw new DataError("invalid", "id must be a uuid");
+    assertRowId(id);
     return this.run(scope, async ({ client }) => {
       const result = await client.query(`SELECT ${selectList(info)} FROM ${quoteIdent(info.name)} WHERE "id" = $1`, [id]);
       return result.rows[0] ? normalizeRow(result.rows[0]) : null;
+    }, { readOnly: true });
+  }
+
+  /**
+   * Several rows by id, each as `get` reads it, in one statement. Keyed by the row's id as Postgres
+   * writes a uuid (lower case); an id with no row has no entry. Every id must be a uuid.
+   */
+  async getMany(scope: CompanyScope, table: string, ids: string[]): Promise<Map<string, Row>> {
+    const info = await this.schema.getTable(scope, table);
+    for (const id of ids) assertRowId(id);
+    if (ids.length === 0) return new Map();
+    return this.run(scope, async ({ client }) => {
+      const result = await client.query(`SELECT ${selectList(info)} FROM ${quoteIdent(info.name)} WHERE "id" = ANY($1::uuid[])`, [ids]);
+      return new Map(result.rows.map((row: Row) => [String(row.id), normalizeRow(row)]));
     }, { readOnly: true });
   }
 

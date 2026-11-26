@@ -5,6 +5,7 @@ import { z } from "zod";
 import { withMeta } from "../data/audit.js";
 import { DataError } from "../data/errors.js";
 import { assertLevel, type DataActor } from "../data/permissions.js";
+import { assertRowId, UUID_RE } from "../data/identifiers.js";
 import type { DataService } from "../data/service.js";
 import { callSystemOne, REQUEST_DEADLINE_MS, type FetchLike } from "./client.js";
 import {
@@ -21,7 +22,7 @@ export interface DecisionActivity { companyId: string; actor: DataActor; surface
 
 export interface DecisionServiceDeps {
   pool: Pool;
-  data: Pick<DataService, "levelFor" | "get" | "describeTable" | "assertAdmin">;
+  data: Pick<DataService, "levelFor" | "getMany" | "describeTable" | "assertAdmin">;
   providers: Pick<ProviderResolver, "resolve" | "settings">;
   fetch: FetchLike;
   onActivity?(event: DecisionActivity): Promise<void>;
@@ -145,6 +146,12 @@ export class DecisionService {
       fields = table.fields.filter((field) => field.kind !== "relation" && field.kind !== "json").map((field) => field.name);
     }
     const started = this.now();
+    // Every row the call names, in one read as the caller. A failed read is each row's error, and
+    // an id that is no uuid is that row's own, as reading the rows one at a time answered them.
+    const wellFormed = ids.filter((id) => UUID_RE.test(id));
+    const read: Map<string, Record<string, unknown>> | { failed: unknown } = wellFormed.length === 0
+      ? new Map()
+      : await this.deps.data.getMany(companyId, actor, input.table, wellFormed).catch((error: unknown) => ({ failed: error }));
     const results: RowDecision[] = new Array(ids.length);
     await runPool(ids, ROW_CONCURRENCY, async (rowId, index) => {
       const elapsed = this.now() - started;
@@ -153,7 +160,9 @@ export class DecisionService {
         return;
       }
       try {
-        const row = await this.deps.data.get(companyId, actor, input.table, rowId);
+        if (!(read instanceof Map)) throw read.failed;
+        assertRowId(rowId);
+        const row = read.get(rowId.toLowerCase());
         if (!row) throw new DataError("not_found", `row ${rowId} was not found`);
         const state = Object.fromEntries(fields.map((name) => [name, row[name] ?? null]));
         const deadlineMs = Math.min(REQUEST_DEADLINE_MS, CALL_DEADLINE_MS - elapsed);

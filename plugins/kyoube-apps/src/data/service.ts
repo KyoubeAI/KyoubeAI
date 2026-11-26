@@ -328,6 +328,12 @@ export class DataService {
     return this.records.get(scope, table, id);
   }
 
+  /** `get` for several rows at once, under the same check (RecordsService.getMany). */
+  async getMany(companyId: string, actor: DataActor, table: string, ids: string[]): Promise<Map<string, Row>> {
+    const scope = await this.authorize(companyId, actor, "read", "read a row");
+    return this.records.getMany(scope, table, ids);
+  }
+
   async query(companyId: string, actor: DataActor, table: string, spec: QuerySpec): Promise<{ rows: Row[]; limit: number; offset: number }> {
     const scope = await this.authorize(companyId, actor, "read", "query rows");
     return this.records.query(scope, table, spec);

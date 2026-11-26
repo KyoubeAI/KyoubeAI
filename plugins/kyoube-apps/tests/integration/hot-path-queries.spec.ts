@@ -322,5 +322,16 @@ describe("what the Apps hot paths ask Postgres for", () => {
     expect(results).toHaveLength(50);
     expect(results.every((entry) => "result" in entry)).toBe(true);
     report["decideRows(50)"] = summary(measured);
+
+    // Each row answers for itself, however the rows are read: an id in capitals finds its row, a
+    // missing row and an id that is no uuid are that row's own error.
+    const missing = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const mixed = await decisions.decideRows(C, agent, "agents", { table: "tickets", ids: [ticketIds[0]!, ticketIds[1]!.toUpperCase(), missing, "not-a-uuid"] }, { refund: { type: "check", statement: "Asks for a refund." } }, { quiet: true });
+    expect(mixed.results.map((entry) => ("result" in entry ? { rowId: entry.rowId, answered: true } : entry))).toEqual([
+      { rowId: ticketIds[0], answered: true },
+      { rowId: ticketIds[1]!.toUpperCase(), answered: true },
+      { rowId: missing, error: { code: "not_found", message: `not_found: row ${missing} was not found` } },
+      { rowId: "not-a-uuid", error: { code: "invalid", message: "invalid: id must be a uuid" } },
+    ]);
   });
 });
