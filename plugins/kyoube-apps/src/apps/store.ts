@@ -4,6 +4,8 @@ import { DataError, mapPgError } from "../data/errors.js";
 import type { AppManifest } from "./manifest.js";
 
 export interface AppVersion { id: string; version: number; manifest: AppManifest; source: string; createdByKind: string; createdById: string | null; notes: string | null; createdAt: string }
+/** A version without its page source: what every runtime call but the page load itself needs. */
+export type AppVersionMeta = Omit<AppVersion, "source">;
 /** Which version a caller wants: a number, the published one, or the newest draft. */
 export type VersionRef = number | "current" | "latest";
 /** What a create or an update leaves behind: the version written, and the app row as it now stands. */
@@ -15,12 +17,17 @@ interface VersionRow { id: string; version: number; manifest: AppManifest; sourc
 
 const APP_COLUMNS = "id, company_id, slug, name, description, icon, status, current_version, latest_version, created_at, updated_at";
 const VERSION_COLUMNS = "id, version, manifest, source, created_by_kind, created_by_id, notes, created_at";
+/** VERSION_COLUMNS without `source`, which can be up to 2 MiB. */
+const VERSION_META_COLUMNS = "id, version, manifest, created_by_kind, created_by_id, notes, created_at";
 
 function toApp(row: AppRow): AppRecord {
   return { id: row.id, companyId: row.company_id, slug: row.slug, name: row.name, description: row.description, icon: row.icon, status: row.status, currentVersion: row.current_version, latestVersion: row.latest_version, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString() };
 }
 function toVersion(row: VersionRow): AppVersion {
   return { id: row.id, version: row.version, manifest: row.manifest, source: row.source, createdByKind: row.created_by_kind, createdById: row.created_by_id, notes: row.notes, createdAt: row.created_at.toISOString() };
+}
+function toVersionMeta(row: Omit<VersionRow, "source">): AppVersionMeta {
+  return { id: row.id, version: row.version, manifest: row.manifest, createdByKind: row.created_by_kind, createdById: row.created_by_id, notes: row.notes, createdAt: row.created_at.toISOString() };
 }
 
 export class AppStore {
@@ -88,6 +95,18 @@ export class AppStore {
     return this.run(async () => {
       const result = await this.pool.query<VersionRow>(`SELECT ${VERSION_COLUMNS} FROM kyoube_meta.app_versions WHERE app_id = $1 AND version = $2`, [resolved.id, number]);
       return result.rows[0] ? toVersion(result.rows[0]) : null;
+    });
+  }
+
+  /**
+   * One numbered version of the app with this id, without its page source: every runtime call but
+   * the page load reads only the manifest, and the source can be up to 2 MiB.
+   */
+  async getVersionMeta(appId: string, version: number): Promise<AppVersionMeta | null> {
+    if (version <= 0) return null;
+    return this.run(async () => {
+      const result = await this.pool.query<Omit<VersionRow, "source">>(`SELECT ${VERSION_META_COLUMNS} FROM kyoube_meta.app_versions WHERE app_id = $1 AND version = $2`, [appId, version]);
+      return result.rows[0] ? toVersionMeta(result.rows[0]) : null;
     });
   }
 

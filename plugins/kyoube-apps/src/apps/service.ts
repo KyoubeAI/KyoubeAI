@@ -17,7 +17,7 @@ import type { ConnectionResponse, ConnectionService } from "../connections/servi
 import type { AppTask, TaskService } from "../tasks/service.js";
 import type { AppTaskStore } from "../tasks/store.js";
 import { assertAppSource, connectionChanges, connectionsChanged, decisionSetsChanged, taskTemplatesChanged, templateChanges, validateAppManifest, type AppManifest, type TaskInput } from "./manifest.js";
-import { AppStore, type AppRecord, type AppVersion } from "./store.js";
+import { AppStore, type AppRecord, type AppVersion, type AppVersionMeta } from "./store.js";
 
 /** What a running app is told about itself, its viewer, and the tables it may touch. */
 export interface AppContext {
@@ -367,7 +367,7 @@ export class AppService {
 
   /** The published page a viewer runs, plus the context handed to it. */
   async runtime(companyId: string, actor: DataActor, slug: string, viewerName: string): Promise<{ context: AppContext; source: string }> {
-    const { app, version, level } = await this.open(companyId, actor, slug);
+    const { app, version, level } = await this.open(companyId, actor, slug, true);
     const sets = Object.keys(version.manifest.decisions ?? {});
     let available = false;
     if (sets.length > 0 && this.decisions) {
@@ -844,10 +844,19 @@ export class AppService {
     return this.tasks;
   }
 
-  private async open(companyId: string, actor: DataActor, slug: string): Promise<{ app: AppRecord; version: AppVersion; level: AccessLevel }> {
+  /**
+   * The published version comes without its page source unless `withSource` asks for it: only the
+   * page load (`runtime`) shows the page, and every other runtime call reads the manifest alone.
+   */
+  private async open(companyId: string, actor: DataActor, slug: string): Promise<{ app: AppRecord; version: AppVersionMeta; level: AccessLevel }>;
+  private async open(companyId: string, actor: DataActor, slug: string, withSource: true): Promise<{ app: AppRecord; version: AppVersion; level: AccessLevel }>;
+  private async open(companyId: string, actor: DataActor, slug: string, withSource = false): Promise<{ app: AppRecord; version: AppVersionMeta; level: AccessLevel }> {
     const level = await this.authorize(companyId, actor, "read", "open an app");
     const app = await this.store.get(companyId, slug);
-    const version = app?.status === "published" ? await this.store.getVersion(app, "current") : null;
+    let version: AppVersionMeta | null = null;
+    if (app?.status === "published") {
+      version = withSource ? await this.store.getVersion(app, "current") : app.currentVersion === null ? null : await this.store.getVersionMeta(app.id, app.currentVersion);
+    }
     if (!app || !version) throw new DataError("not_found", `app "${slug}" is not published`);
     await this.assertAppAccess(companyId, actor, app);
     return { app, version, level };
