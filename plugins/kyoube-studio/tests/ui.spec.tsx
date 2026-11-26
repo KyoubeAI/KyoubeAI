@@ -317,6 +317,12 @@ describe("Home", () => {
     await loadBoard();
     expect(render(StudioHome)).toContain("<em>1,000+ things</em> need you.");
     _resetBoardData();
+    // 1,100 open tasks, three of them blocked: the read still stops at 1,000, but three is all it found
+    // need you, and a count short of the cap is shown as it is.
+    serveCore(busyCompany(1_100, ["a1", "m1"]).map((row, i) => ({ ...row, status: i < 3 ? "blocked" : "todo", completedAt: null })));
+    await loadBoard();
+    expect(render(StudioHome)).toContain("<em>3 things</em> need you.");
+    _resetBoardData();
     // 560 tasks done this week: the week read stops at 500 and says more follow.
     serveCore(busyCompany(700, ["a1", "m1"]));
     await loadBoard();

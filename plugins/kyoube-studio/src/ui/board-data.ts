@@ -21,7 +21,9 @@ export const SNAPSHOT_MS = 8_000;
  * `lastActivityAt` (services/issues.js:5608-5645, kept by toCompactIssue, routes/issues.js:1846-1848),
  * without the description and run details Studio does not read, in about half the time and bytes.
  */
-const OPEN_WORK = "status=backlog,todo,in_progress,in_review,blocked&sortField=updated&sortDir=desc&limit=1000&view=index";
+/** The most open tasks a snapshot reads (the core's largest page). */
+export const OPEN_LIMIT = 1000;
+const OPEN_WORK = `status=backlog,todo,in_progress,in_review,blocked&sortField=updated&sortDir=desc&limit=${OPEN_LIMIT}&view=index`;
 /** The newest tasks of every status, in the index view: Home's latest updates and the team page's finished tasks. */
 const RECENT = "sortField=updated&sortDir=desc&limit=50&view=index";
 /**

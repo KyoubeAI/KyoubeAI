@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { PluginWidgetProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext } from "@paperclipai/plugin-sdk/ui";
 import { buildHome, type NeedItem, type NeedKind, type UpdateItem } from "../model.js";
-import { settledUpdates, useHomeHistory, useTeamData, type HistoryPart } from "./board-data.js";
+import { OPEN_LIMIT, settledUpdates, useHomeHistory, useTeamData, type HistoryPart } from "./board-data.js";
 import { Icon, type IconName } from "./icons.js";
 import { memberDetail } from "./nav.js";
 import { Avatar, useCompanyNavigation } from "./shared.js";
@@ -24,7 +24,7 @@ function readDismissed(companyId: string | null): boolean {
   try { return typeof localStorage !== "undefined" && localStorage.getItem(dismissKey(companyId)) === "1"; } catch { return false; }
 }
 
-/** "3 things need you." / "Nothing needs you right now."; "1,000+ things" when the open work read was `capped`. */
+/** "3 things need you." / "Nothing needs you right now."; "1,000+ things" when the count is the least there is (`capped`). */
 export function headline(needsTotal: number, capped = false): { lead: string; count: string | null; tail: string } {
   if (needsTotal === 0) return { lead: "Nothing needs you", count: null, tail: " right now." };
   return { lead: "", count: plural(needsTotal, "thing", "things", capped), tail: " need you." };
@@ -62,7 +62,9 @@ export function StudioHome(_props: PluginWidgetProps) {
     );
   }
 
-  const title = headline(data.needsTotal, source.board.openCapped);
+  // A count short of what the open read can hold is shown as it is, even when that read stopped at its
+  // limit: the newest 1,000 open tasks are what Home sees (the read before saw 500 of any status).
+  const title = headline(data.needsTotal, source.board.openCapped && data.needsTotal >= OPEN_LIMIT);
   const steps = data.steps;
   const stepThree: HistoryPart = steps.seenThrough ? "known" : history.steps;
   const updates: HistoryPart = settledUpdates(source.board) ? "known"
