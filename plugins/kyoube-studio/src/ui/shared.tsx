@@ -4,17 +4,48 @@ import { characterFor } from "../characters.js";
 import type { AgentState } from "../model.js";
 import { Icon, type IconName } from "./icons.js";
 
-/** Calls `tick` every `intervalMs` (never at 0 or less), skipping while the tab is hidden. */
-export function usePoll(tick: () => void, intervalMs: number): void {
+/** At most this many intervals between reads while they keep failing. */
+const MAX_BACKOFF_TICKS = 4;
+
+/**
+ * Calls `tick` every `intervalMs` (never at 0 or less), skipping while the tab is hidden, and once
+ * as soon as it is shown again if a tick was skipped. While `failing` (the last read failed), it
+ * waits two intervals, then four, between reads, and every interval again once one succeeds.
+ */
+export function usePoll(tick: () => void, intervalMs: number, failing = false): void {
   const latest = useRef(tick);
   latest.current = tick;
+  const failed = useRef(failing);
+  failed.current = failing;
   useEffect(() => {
     if (intervalMs <= 0) return;
+    const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+    let missed = false;
+    // Intervals since the last read, intervals to wait between reads, and failed reads in a row.
+    let since = 0;
+    let wait = 1;
+    let streak = 0;
+    const read = () => { since = 0; latest.current(); };
     const id = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      latest.current();
+      if (hidden()) { missed = true; return; }
+      since += 1;
+      // One interval after a read its answer is in: wait longer after a failure, as before after a success.
+      if (since === 1) {
+        streak = failed.current ? streak + 1 : 0;
+        wait = streak === 0 ? 1 : Math.min(2 ** streak, MAX_BACKOFF_TICKS);
+      }
+      if (since >= wait) read();
     }, intervalMs);
-    return () => clearInterval(id);
+    const shown = () => {
+      if (hidden() || !missed) return;
+      missed = false;
+      read();
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearInterval(id);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", shown);
+    };
   }, [intervalMs]);
 }
 
@@ -33,7 +64,7 @@ export function usePolledData<T>(key: string, params: Record<string, unknown>, i
   if (result.data) last.current.data = result.data;
   const refresh = useRef(result.refresh);
   refresh.current = result.refresh;
-  usePoll(() => refresh.current(), intervalMs);
+  usePoll(() => refresh.current(), intervalMs, result.error != null);
   const kept = last.current.data;
   return { data: result.data ?? kept, loading: result.loading && kept === null, error: result.error, refresh: () => refresh.current() };
 }

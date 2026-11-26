@@ -169,7 +169,7 @@ function keep(userId: string | null, key: string, at: number, data: unknown): vo
   if (holder === userId && (latest.get(key)?.at ?? -Infinity) <= at) latest.set(key, { at, data });
 }
 
-const landed = <T>(key: string): T | null => (latest.get(key)?.data as T | undefined) ?? null;
+const kept = <T>(key: string): T | null => (latest.get(key)?.data as T | undefined) ?? null;
 
 /** Whose view of which company a snapshot is. */
 export interface BoardKey { userId: string | null; companyId: string }
@@ -248,11 +248,12 @@ export function useBoardSnapshot(companyId: string, intervalMs: number): { data:
       (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
     );
   };
+  const error = outcome.key === key ? outcome.error : null;
   useEffect(() => load(false), [key]);
-  usePoll(() => load(false), intervalMs);
+  usePoll(() => load(false), intervalMs, error !== null);
   return {
-    data: companyId ? landed<BoardSnapshot>(key) : null,
-    error: outcome.key === key ? outcome.error : null,
+    data: companyId ? kept<BoardSnapshot>(key) : null,
+    error,
     refresh: () => load(true),
   };
 }
@@ -277,12 +278,13 @@ export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean,
       (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
     );
   };
+  const error = outcome.key === key ? outcome.error : null;
   useEffect(load, [key, needs.week, needs.seenThrough]);
-  usePoll(load, intervalMs);
+  usePoll(load, intervalMs, error !== null);
   return {
-    issues: !board ? null : needed ? landed<IssueLike[]>(key) : NO_ISSUES,
+    issues: !board ? null : needed ? kept<IssueLike[]>(key) : NO_ISSUES,
     seenThrough: proven,
-    error: outcome.key === key ? outcome.error : null,
+    error,
   };
 }
 
@@ -298,11 +300,12 @@ export function useAgentTasks(agentId: string | null, intervalMs: number): { dat
       (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
     );
   };
+  const error = outcome.key === key ? outcome.error : null;
   useEffect(load, [key]);
-  usePoll(load, intervalMs);
+  usePoll(load, intervalMs, error !== null);
   return {
-    data: companyId && agentId ? landed<IssueLike[]>(key) : null,
-    error: outcome.key === key ? outcome.error : null,
+    data: companyId && agentId ? kept<IssueLike[]>(key) : null,
+    error,
     refresh: load,
   };
 }
@@ -311,13 +314,14 @@ export function useAgentTasks(agentId: string | null, intervalMs: number): { dat
 export function useIssueComments(issueId: string | null, intervalMs: number): CommentLike[] {
   const { userId } = useHostContext();
   const [, landed] = useReducer((count: number) => count + 1, 0);
+  const [failing, setFailing] = useState(false);
   const load = () => {
     if (!issueId) return;
-    // On a failure the last answer stays; the next poll tries again.
-    loadIssueComments({ userId, issueId }).then(() => landed(), () => {});
+    // On a failure the last answer stays; a later poll tries again.
+    loadIssueComments({ userId, issueId }).then(() => { setFailing(false); landed(); }, () => setFailing(true));
   };
   useEffect(load, [userId, issueId]);
-  usePoll(load, intervalMs);
+  usePoll(load, intervalMs, failing);
   return (issueId && comments.get(keyOf(userId, issueId))) || NO_COMMENTS;
 }
 
