@@ -3,10 +3,10 @@ import type { PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import type { AskLevel } from "../ask-levels.js";
 import { buildProfile, coreAgentHref, type AgentProfile, type ProfileAgentLike, type ProfileTask } from "../profile.js";
-import { useIssueComments, useTeamData } from "./board-data.js";
+import { useAgentTasks, useIssueComments } from "./board-data.js";
 import { AssignForm, DutySwitch } from "./agent-actions.js";
 import { Icon } from "./icons.js";
-import { Avatar, usePolledData } from "./shared.js";
+import { Avatar, useCompanyParams, usePolledData } from "./shared.js";
 import { ensureStyles } from "./styles.js";
 import { timeAgo } from "./time.js";
 import { TeamOrg } from "./TeamOrg.js";
@@ -266,18 +266,24 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
   const navigation = useHostNavigation();
   const params = useMemo(() => ({ companyId: host.companyId, agentRef, userId: host.userId }), [host.companyId, agentRef, host.userId]);
   const result = usePolledData<AgentRead>("agent", params, PROFILE_POLL_MS);
-  const source = useTeamData(PROFILE_POLL_MS);
+  const team = usePolledData<{ agents: ProfileAgentLike[] }>("agents", useCompanyParams(), PROFILE_POLL_MS);
   const [assigning, setAssigning] = useState(false);
   const data = result.data;
   // Only ever render the agent that was asked for (a poll can still be answering for the previous one).
   const asked = data && data.found && (data.agent.urlKey === agentRef || data.agent.id === agentRef) ? data : null;
   // The company's agents, with this one as its own read has it (a new hire may not be in the list yet).
+  const teamAgents = team.data?.agents ?? null;
   const agents = useMemo(() => {
-    if (!asked || !source.agents) return null;
-    const listed = source.agents.some((row) => row.id === asked.agent.id);
-    return listed ? source.agents.map((row) => (row.id === asked.agent.id ? asked.agent : row)) : [...source.agents, asked.agent];
-  }, [asked, source.agents]);
-  const issues = source.board?.issues ?? null;
+    if (!asked || !teamAgents) return null;
+    const listed = teamAgents.some((row) => row.id === asked.agent.id);
+    return listed ? teamAgents.map((row) => (row.id === asked.agent.id ? asked.agent : row)) : [...teamAgents, asked.agent];
+  }, [asked, teamAgents]);
+  // Its own tasks, and those it created, read whole: the profile needs no other task. Read as soon
+  // as either the agent's read or the team list says which agent the address names.
+  const agentId = asked?.agent.id ?? teamAgents?.find((row) => row.urlKey === agentRef || row.id === agentRef)?.id ?? null;
+  const tasks = useAgentTasks(agentId, PROFILE_POLL_MS);
+  const issues = tasks.data;
+  const loadError = team.error?.message ?? tasks.error;
   // The task it is working on, worked out from the tasks alone, says whose comments to read.
   const currentTaskId = useMemo(() => {
     if (!agents || !issues) return null;
@@ -293,7 +299,7 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
       <div className="ks-profile" data-kyoube-page="team">
         {data && !data.found ? (
           <div className="ks-panel ks-none">This agent does not exist or has been removed. <a {...navigation.linkProps("/team")}>See the team</a> or <a {...navigation.linkProps(`${coreAgentHref({ id: agentRef, urlKey: agentRef }, "overview")}?classic=1`)}>try the core's own page for it</a></div>
-        ) : (result.error && !result.loading) || source.error ? (
+        ) : (result.error && !result.loading) || loadError ? (
           <div className="ks-panel ks-none" role="status">Couldn’t load this agent. Retrying…</div>
         ) : (
           <div className="ks-prof"><span className="ks-skeleton ks-skeleton-avatar" /><div className="ks-prof-name"><span className="ks-skeleton" style={{ width: 280, height: 34 }} /><span className="ks-skeleton" style={{ width: 360 }} /></div></div>
@@ -314,8 +320,8 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
     { label: "Runs", to: profile.links.runs, current: false },
     { label: "Settings", to: profile.links.settings, current: false },
   ];
-  // After a change, read the agent and its tasks again (the tasks fresh, past the short cache).
-  const reload = () => { result.refresh(); source.refresh(); };
+  // After a change, read the agent and its tasks again.
+  const reload = () => { result.refresh(); team.refresh(); tasks.refresh(); };
   // A new task (or cancelling) closes the Assign form; a change on the duty switch or the permissions leaves it as it is.
   const refresh = () => { setAssigning(false); reload(); };
 

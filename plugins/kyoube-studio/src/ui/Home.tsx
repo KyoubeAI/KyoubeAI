@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { PluginWidgetProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext } from "@paperclipai/plugin-sdk/ui";
 import { buildHome, type NeedItem, type NeedKind, type UpdateItem } from "../model.js";
-import { useTeamData } from "./board-data.js";
+import { useHomeHistory, useTeamData } from "./board-data.js";
 import { Icon, type IconName } from "./icons.js";
 import { memberDetail } from "./nav.js";
 import { Avatar, useCompanyNavigation } from "./shared.js";
@@ -40,17 +40,22 @@ export function StudioHome(_props: PluginWidgetProps) {
   const navigation = useCompanyNavigation();
   const source = useTeamData(HOME_POLL_MS);
   const [dismissed, setDismissed] = useState(() => readDismissed(host.companyId));
+  // The week's done tasks and people's finished ones that lie before the snapshot's recent page.
+  const history = useHomeHistory(source.board, !dismissed, HOME_POLL_MS);
   // What needs you and the week, from the tasks and approvals the signed-in person may see.
-  const data = useMemo(
-    () => (source.agents && source.board ? buildHome(source.agents, source.board.issues, source.board.approvals, Date.now()) : null),
-    [source.agents, source.board],
-  );
+  const data = useMemo(() => {
+    if (!source.agents || !source.board || !history.issues) return null;
+    const known = new Set(source.board.issues.map((issue) => issue.id));
+    const issues = history.issues.length > 0 ? [...source.board.issues, ...history.issues.filter((issue) => !known.has(issue.id))] : source.board.issues;
+    const home = buildHome(source.agents, issues, source.board.approvals, Date.now());
+    return history.seenThrough && !home.steps.seenThrough ? { ...home, steps: { ...home.steps, seenThrough: true } } : home;
+  }, [source.agents, source.board, history.issues, history.seenThrough]);
   const now = new Date();
 
   if (!data) {
     return (
       <div className="ks-home" data-kyoube-studio="home">
-        <div className="ks-hello"><div><h2>{greeting(now)}.</h2><p>{longDate(now)}{source.error ? " · couldn’t load your team’s news yet, retrying…" : ""}</p></div></div>
+        <div className="ks-hello"><div><h2>{greeting(now)}.</h2><p>{longDate(now)}{source.error || history.error ? " · couldn’t load your team’s news yet, retrying…" : ""}</p></div></div>
       </div>
     );
   }

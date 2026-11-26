@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ApprovalLike, IssueLike, TeamMember } from "../src/model.js";
 import type { CommentLike, ProfileAgentLike } from "../src/profile.js";
 import { AgentProfilePage, StudioBuildLabel, StudioFooter, StudioHome, StudioRoutinesLink, StudioTeam, WorkspacePage } from "../src/ui/index.js";
-import { _resetBoardData, loadBoardSnapshot, loadIssueComments } from "../src/ui/board-data.js";
+import { _resetBoardData, loadAgentTasks, loadBoardSnapshot, loadHomeHistory, loadIssueComments } from "../src/ui/board-data.js";
 import { askLevelStep, parseTeamPath } from "../src/ui/Profile.js";
 import { headline } from "../src/ui/Home.js";
 import { AssignForm, DutySwitch, fileSize } from "../src/ui/agent-actions.js";
@@ -13,11 +13,16 @@ import { TeamOrg, toOrgAgent } from "../src/ui/TeamOrg.js";
 import { isActivePath } from "../src/ui/shared.js";
 import { ensureStyles, STUDIO_CSS } from "../src/ui/styles.js";
 import { greeting, timeAgo } from "../src/ui/time.js";
+import { answerIssueList, busyCompany, type CoreIssue } from "./fake-core.js";
 
 type BridgeGlobal = typeof globalThis & { __paperclipPluginBridge__?: { sdkUi?: Record<string, unknown> } };
 const context = { companyId: "c1", companyPrefix: "BAP", projectId: null, entityId: null, entityType: null, userId: "u1" };
 
-const ISSUES_URL = "/api/companies/c1/issues?limit=500";
+/** The snapshot's two task reads: every open task, and the newest 50 of any status. */
+const OPEN_URL = "/api/companies/c1/issues?status=backlog,todo,in_progress,in_review,blocked&sortField=updated&sortDir=desc&limit=1000&view=index";
+const RECENT_URL = "/api/companies/c1/issues?sortField=updated&sortDir=desc&limit=50";
+/** A profile's task read: what the agent is assigned or created. */
+const agentTasksUrl = (agentId: string) => `/api/companies/c1/issues?participantAgentId=${agentId}&sortField=updated&sortDir=desc&limit=1000&view=index`;
 const APPROVALS_URL = "/api/companies/c1/approvals?status=pending";
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -28,14 +33,15 @@ const EMPTY_BOARD: Board = { issues: [], approvals: [] };
 const realFetch = globalThis.fetch;
 let fetchCalls: Array<{ url: string; init: RequestInit | undefined }> = [];
 
-/** The browser's `fetch`, answering the three board routes Studio reads from `board`. */
+/** The browser's `fetch`, answering the board routes Studio reads from `board` (the issue list as the core does, tests/fake-core.ts). */
 function stubFetch(board: Board) {
   fetchCalls = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     fetchCalls.push({ url, init });
     const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-    if (url === ISSUES_URL) return answer(200, board.issues);
+    const list = answerIssueList(url, board.issues);
+    if (list) return list;
     if (url === APPROVALS_URL) return board.approvals === "forbidden" ? answer(403, { error: "Forbidden" }) : answer(200, board.approvals);
     const comments = url.match(/^\/api\/issues\/([^/]+)\/comments$/);
     if (comments) return answer(200, board.comments?.[decodeURIComponent(comments[1]!)] ?? []);
@@ -63,7 +69,28 @@ afterEach(() => {
 });
 
 /** What the views' effects do in the browser: read the company's tasks and approvals as the person (static rendering runs no effects). */
-const loadBoard = (userId = context.userId) => loadBoardSnapshot({ userId, companyId: context.companyId });
+const loadBoard = async (userId = context.userId) => {
+  const key = { userId, companyId: context.companyId };
+  const snapshot = await loadBoardSnapshot(key);
+  // Home's further reads, which it makes only when the snapshot does not hold what it shows.
+  await loadHomeHistory(key, snapshot);
+  return snapshot;
+};
+
+const DAY_MIN = 24 * 60;
+/** The browser's `fetch`, answering the issue list as core 2026.1117.0 does from `issues` (tests/fake-core.ts), and no approvals. */
+function serveCore(issues: CoreIssue[]) {
+  fetchCalls = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    fetchCalls.push({ url, init });
+    const list = answerIssueList(url, issues);
+    if (list) return list;
+    return new Response(JSON.stringify(url === APPROVALS_URL ? [] : { error: "Not found" }), { status: url === APPROVALS_URL ? 200 : 404, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+}
+/** The markup of one labelled panel. */
+const panel = (html: string, label: string) => html.match(new RegExp(`<section[^>]*aria-label="${label}"[\\s\\S]*?</section>`))?.[0] ?? "";
 
 const render = (component: unknown, props: Record<string, unknown> = { context }) => renderToStaticMarkup(createElement(component as never, props as never));
 /** The opening tag of the button with this label, so its attributes can be checked one at a time. */
@@ -133,7 +160,7 @@ describe("sidebar", () => {
     expect(html).toContain('<span data-state="waiting">Waiting on you · BAP-39</span>');
     expect(html).toContain('<span data-state="idle">Idle</span>');
     expect(html).toContain("Team · 3");
-    expect(fetchCalls.map((call) => call.url)).toEqual([ISSUES_URL, APPROVALS_URL]);
+    expect(fetchCalls.map((call) => call.url)).toEqual([OPEN_URL, RECENT_URL, APPROVALS_URL]);
     expect(fetchCalls.every((call) => call.init?.credentials === "include")).toBe(true);
   });
 
@@ -205,7 +232,7 @@ describe("Home", () => {
     expect(html).toContain("Approvals are not shown to you.");
     expect(html).not.toContain("New pricing page");
     expect(html).toContain("<em>2 things</em> need you.");
-    expect(fetchCalls.map((call) => call.url)).toEqual([ISSUES_URL, APPROVALS_URL]);
+    expect(fetchCalls.map((call) => call.url)).toEqual([OPEN_URL, RECENT_URL, APPROVALS_URL]);
   });
 
   it("never shows one person's tasks or approvals to the next person who signs in on the tab", async () => {
@@ -222,7 +249,7 @@ describe("Home", () => {
     const home = render(StudioHome);
     for (const text of unseen) expect(home).not.toContain(text);
     expect(home).toContain("Approvals are not shown to you.");
-    expect(fetchCalls.map((call) => call.url)).toEqual([ISSUES_URL, APPROVALS_URL]);
+    expect(fetchCalls.map((call) => call.url)).toEqual([OPEN_URL, RECENT_URL, APPROVALS_URL]);
     // Their read dropped the first person's answers from memory too.
     installBridge({ agents: agents([WRITER, MANAGER]) }, "/BAP/dashboard", BOARD);
     expect(render(StudioHome)).not.toContain("Three posts for the launch");
@@ -255,6 +282,16 @@ describe("Home", () => {
     const html = render(StudioHome);
     expect(html).toContain("need you.");
     expect(html).not.toContain("Getting started");
+  });
+
+  it("still shows a long-untouched blocked task under Needs you after 600 other tasks were touched", async () => {
+    const stale: CoreIssue = { id: "i-stale", identifier: "BAP-7", title: "Waiting on the bank details", status: "blocked", assigneeAgentId: "m1", hiddenAt: null, createdAt: minutesAgo(90 * DAY_MIN), updatedAt: minutesAgo(60 * DAY_MIN) };
+    installBridge({ agents: agents([WRITER, MANAGER]) }, "/BAP/dashboard");
+    serveCore([...busyCompany(600, ["a1", "m1"]), stale]);
+    await loadBoard();
+    const needs = panel(render(StudioHome), "Needs you");
+    expect(needs).toContain("Waiting on the bank details");
+    expect(needs).toContain("Unblock");
   });
 
   it("renders a greeting while the first answer loads", () => {
@@ -317,6 +354,8 @@ describe("agent profile", () => {
   /** The worker's `agent` read: the agent and, when the host would say, its access. */
   const read = (agent: ProfileAgentLike = WRITER, access: Record<string, unknown> | null = null) => ({ found: true, agent, access });
   const installProfile = (agentRead: unknown = read(), pathname = PROFILE_PATH) => installBridge({ agents: agents([WRITER, MANAGER]), agent: agentRead }, pathname, BOARD);
+  /** What the profile's effects read: the agent's own tasks, as the person. */
+  const loadProfile = (userId = context.userId, agentId = WRITER.id) => loadAgentTasks({ userId, companyId: context.companyId, agentId });
 
   it("parses the team path", () => {
     expect(parseTeamPath("/BAP/team")).toEqual({ ref: null, view: "overview" });
@@ -328,7 +367,7 @@ describe("agent profile", () => {
     installProfile();
     // Until its tasks are in, the page shows its placeholder rather than an agent with no work.
     expect(render(AgentProfilePage)).not.toContain("<h1>");
-    await loadBoard();
+    await loadProfile();
     await loadIssueComments({ userId: context.userId, issueId: "i45" });
     const html = render(AgentProfilePage);
     expect(html).toContain("Working now");
@@ -337,14 +376,14 @@ describe("agent profile", () => {
     expect(html).toContain("Drafted post 1 of 3");
     expect(html).toContain("Writing post 2");
     expect(html).not.toContain("Looks good");
-    expect(fetchCalls.map((call) => call.url)).toEqual([ISSUES_URL, APPROVALS_URL, "/api/issues/i45/comments"]);
+    expect(fetchCalls.map((call) => call.url)).toEqual([agentTasksUrl(WRITER.id), "/api/issues/i45/comments"]);
     expect(fetchCalls.every((call) => call.init?.credentials === "include")).toBe(true);
   });
 
   it("shows a running agent as working, never idle, when none of its tasks is visible to the viewer, and hints at no task", async () => {
     const hidden = ISSUES.map((issue) => (issue.id === "i45" || issue.id === "i41" ? { ...issue, hiddenAt: minutesAgo(1) } : issue));
     installBridge({ agents: agents([WRITER, MANAGER]), agent: read() }, PROFILE_PATH, { ...BOARD, issues: hidden });
-    await loadBoard();
+    await loadProfile();
     const html = render(AgentProfilePage);
     expect(html).toContain("Working now");
     expect(html).not.toContain("Idle");
@@ -355,11 +394,11 @@ describe("agent profile", () => {
 
   it("never shows one person's notes on a task to the next person who signs in on the tab", async () => {
     installProfile();
-    await loadBoard("u1");
+    await loadProfile("u1");
     await loadIssueComments({ userId: "u1", issueId: "i45" });
     expect(render(AgentProfilePage)).toContain("Writing post 2");
     installBridge({ agents: agents([WRITER, MANAGER]), agent: read() }, PROFILE_PATH, BOARD, { ...context, userId: "u2" });
-    await loadBoard("u2");
+    await loadProfile("u2");
     const html = render(AgentProfilePage);
     expect(html).toContain("Working now");
     expect(html).not.toContain("Writing post 2");
@@ -368,7 +407,7 @@ describe("agent profile", () => {
 
   it("renders Concept C: character, name, reports-to, harness, duty switch, tabs and overview", async () => {
     installProfile();
-    await loadBoard();
+    await loadProfile();
     const html = render(AgentProfilePage);
     expect(html).toContain('data-kyoube-page="team"');
     expect(html).toContain("<h1>Ambassador Content Agent</h1>");
@@ -389,7 +428,7 @@ describe("agent profile", () => {
 
   it("has a Can change agents switch: off without the grant, on with it, and locked for anyone but an owner or admin", async () => {
     installProfile();
-    await loadBoard();
+    await loadProfile();
     expect(render(AgentProfilePage)).not.toContain("Can change agents");
     installProfile(read(WRITER, { canChangeAgents: false, canManage: true }));
     const off = render(AgentProfilePage);
@@ -404,7 +443,7 @@ describe("agent profile", () => {
 
   it("has a Can ask other agents control with three levels, locked for anyone but an owner or admin", async () => {
     installProfile(read(WRITER, { canChangeAgents: false, canManage: true, askLevel: "line" }));
-    await loadBoard();
+    await loadProfile();
     const html = render(AgentProfilePage);
     expect(html).toContain('role="radiogroup" aria-label="Can ask other agents"');
     expect(html).toMatch(/role="radio" aria-checked="false"[^>]*>No agents</);
@@ -424,7 +463,7 @@ describe("agent profile", () => {
 
   it("locks the ask control for a pending agent, even for an owner or admin, and says why", async () => {
     installProfile(read({ ...WRITER, status: "pending_approval" }, { canChangeAgents: false, canManage: true, askLevel: "line" }));
-    await loadBoard();
+    await loadProfile();
     const html = render(AgentProfilePage);
     expect(html.match(/role="radio"[^>]*disabled=""/g)).toHaveLength(3);
     expect(html).toContain('title="Available once the agent is approved"');
@@ -448,7 +487,7 @@ describe("agent profile", () => {
 
   it("leaves the ask control out for a built-in agent or an older worker", async () => {
     installProfile(read(WRITER, { canChangeAgents: false, canManage: true, askLevel: null }));
-    await loadBoard();
+    await loadProfile();
     expect(render(AgentProfilePage)).not.toContain("Can ask other agents");
     installProfile(read(WRITER, { canChangeAgents: false, canManage: true }));
     expect(render(AgentProfilePage)).not.toContain("Can ask other agents");
@@ -456,7 +495,7 @@ describe("agent profile", () => {
 
   it("shows the task lists on the Tasks tab", async () => {
     installProfile(read(), `${PROFILE_PATH}/tasks`);
-    await loadBoard();
+    await loadProfile();
     const html = render(AgentProfilePage);
     expect(html).toContain("Waiting on you");
     expect(html).toContain("Approve LinkedIn post");
@@ -465,7 +504,7 @@ describe("agent profile", () => {
 
   it("shows an off-duty switch for a paused agent and never renders another agent's data", async () => {
     installProfile(read({ ...WRITER, status: "paused" }));
-    await loadBoard();
+    await loadProfile();
     expect(render(AgentProfilePage)).toContain('role="switch" aria-checked="false"');
     installProfile(read(), "/BAP/team/someone-else");
     expect(render(AgentProfilePage)).not.toContain("Ambassador Content Agent");
@@ -473,10 +512,10 @@ describe("agent profile", () => {
 
   it("shows the switch on duty while the core is still resuming the agent, and off while it is pausing it", async () => {
     installProfile(read({ ...WRITER, status: "paused", lifecycleState: "resuming" }));
-    await loadBoard();
+    await loadProfile();
     expect(render(AgentProfilePage)).toContain('role="switch" aria-checked="true"');
     installProfile(read({ ...WRITER, status: "paused", lifecycleState: "pausing" }));
-    await loadBoard();
+    await loadProfile();
     expect(render(AgentProfilePage)).toContain('role="switch" aria-checked="false"');
   });
 
@@ -486,13 +525,13 @@ describe("agent profile", () => {
     const NEWCOMER: ProfileAgentLike = { id: "n1", name: "New Hire", urlKey: "new-hire", title: null, icon: null, status: "paused", adapterType: "claude_local", lastHeartbeatAt: null };
     const at = (agent: ProfileAgentLike) => installBridge({ agents: agents([WRITER, MANAGER, agent]), agent: read(agent) }, "/BAP/team/new-hire", BOARD);
     at({ ...NEWCOMER, lifecycleState: "verifying" });
-    await loadBoard();
+    await loadProfile(context.userId, NEWCOMER.id);
     let html = render(AgentProfilePage);
     expect(html).toContain('role="switch" aria-checked="true"');
     expect(html).toContain("Checking its AI connection");
     expect(html).not.toContain("Switch it on duty");
     at({ ...NEWCOMER, lifecycleState: "verifying", lifecycleError: "The lifecycle step failed. Retry the operation." });
-    await loadBoard();
+    await loadProfile(context.userId, NEWCOMER.id);
     html = render(AgentProfilePage);
     expect(html).toContain("Waiting for its AI connection");
     expect(html).toContain("checks again every minute");
