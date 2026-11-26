@@ -51,9 +51,11 @@ describe("board data", () => {
 
   it("says how far back the recent page holds every task when more follow it, or when the core does not say", async () => {
     const older = { ...ISSUE, id: "i0", status: "done", updatedAt: "2026-10-20T09:00:00.000Z", lastActivityAt: "2026-10-21T09:00:00.000Z" };
+    // Without the header, the core filtered the rows for this person: the newest 500 are read instead.
+    const filtered = `/api/companies/${COMPANY}/issues?sortField=updated&sortDir=desc&limit=500&view=index`;
     for (const more of [true, undefined]) {
       _resetBoardData();
-      const board = fakeFetch({ [OPEN]: { body: [ISSUE] }, [RECENT]: { body: [ISSUE, older], more }, [APPROVALS]: { body: [] } });
+      const board = fakeFetch({ [OPEN]: { body: [ISSUE] }, [RECENT]: { body: more ? [ISSUE, older] : [] }, [filtered]: { body: [ISSUE, older] }, [APPROVALS]: { body: [] } });
       const snapshot = await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl });
       expect(snapshot.issues.map((row) => row.id)).toEqual(["i1", "i0"]);
       // The core sorts by the latest activity on a task, which can be after its own last change.
@@ -108,14 +110,17 @@ describe("board data", () => {
   });
 });
 
-/** A `fetch` answering the issue list from `issues` as core 2026.1117.0 does, and no approvals; records every URL. */
-function core(issues: CoreIssue[]) {
+/**
+ * A `fetch` answering the issue list from `issues` as core 2026.1117.0 does, and no approvals; records
+ * every URL. With `visible`, as it answers a person it filters row by row (tests/fake-core.ts).
+ */
+function core(issues: CoreIssue[], visible?: (issue: CoreIssue) => boolean) {
   const urls: string[] = [];
   const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
     expect(init?.credentials).toBe("include");
-    return answerIssueList(url, issues) ?? new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+    return answerIssueList(url, issues, visible) ?? new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   return { impl, urls };
 }
@@ -123,8 +128,8 @@ function core(issues: CoreIssue[]) {
 const DAY = 24 * 60 * 60 * 1000;
 const AGENTS = [{ id: "a1", name: "Writer", status: "idle" }, { id: "a2", name: "Manager", status: "idle" }];
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString();
-const home = async (issues: CoreIssue[], stepsShown = true) => {
-  const board = core(issues);
+const home = async (issues: CoreIssue[], stepsShown = true, visible?: (issue: CoreIssue) => boolean) => {
+  const board = core(issues, visible);
   const snapshot = await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl });
   const extra = await loadHomeHistory(AS_U1, snapshot, { fetchImpl: board.impl, stepsShown });
   const known = new Set(snapshot.issues.map((row) => row.id));
@@ -188,6 +193,64 @@ describe("what the views read in a busy company", () => {
     const recent: BoardSnapshot = { ...complete, completeAfter: Date.now() - DAY };
     expect(homeHistoryNeeds(recent, Date.now(), true)).toEqual({ week: true, seenThrough: true });
     expect(homeHistoryNeeds({ ...recent, completeAfter: Date.now() - 8 * DAY }, Date.now(), false)).toEqual({ week: false, seenThrough: false });
+  });
+
+  describe("for a person the core filters row by row", () => {
+    /**
+     * A need-to-know company of 116 tasks agents made and touched in the last two days, `othersGiven`
+     * tasks another person gave agents and saw done, and Pat's four: open and quiet, done 9 and 9.5
+     * days ago, and cancelled 3 days ago. Pat may see only her own.
+     */
+    const patsCompany = (othersGiven: number): CoreIssue[] => {
+      const at = (ms: number) => new Date(Date.now() - ms).toISOString();
+      const rows: CoreIssue[] = [];
+      for (let i = 0; i < 116; i++) {
+        const status = i % 10 < 7 ? "done" : "todo";
+        rows.push({ id: `b${i}`, identifier: `C-${i}`, title: `Busy ${i}`, status, assigneeAgentId: i % 2 ? "a1" : "a2", createdByAgentId: "a1", originKind: "manual", hiddenAt: null, createdAt: at((i + 1) * 20 * 60_000), updatedAt: at((i + 1) * 20 * 60_000), completedAt: status === "done" ? at((i + 1) * 20 * 60_000) : null });
+      }
+      for (let i = 0; i < othersGiven; i++) {
+        rows.push({ id: `o${i}`, identifier: `O-${i}`, title: `Other's ${i}`, status: "done", assigneeAgentId: "a1", createdByUserId: "u-other", originKind: "manual", hiddenAt: null, createdAt: at(2 * DAY + i * 60_000), updatedAt: at(2 * DAY + i * 60_000), completedAt: at(2 * DAY + i * 60_000) });
+      }
+      rows.push(
+        { id: "p1", identifier: "C-901", title: "Pat: open, quiet", status: "todo", assigneeAgentId: "a1", createdByUserId: "u-pat", originKind: "manual", hiddenAt: null, createdAt: daysAgo(25), updatedAt: daysAgo(20) },
+        { id: "p2", identifier: "C-902", title: "Pat: done 9 days ago", status: "done", assigneeAgentId: "a1", createdByUserId: "u-pat", originKind: "manual", hiddenAt: null, createdAt: daysAgo(12), updatedAt: daysAgo(9), completedAt: daysAgo(9) },
+        { id: "p3", identifier: "C-903", title: "Pat: done 9.5 days ago", status: "done", assigneeAgentId: "a2", createdByUserId: "u-pat", originKind: "manual", hiddenAt: null, createdAt: daysAgo(12), updatedAt: daysAgo(9.5), completedAt: daysAgo(9.5) },
+        { id: "p4", identifier: "C-904", title: "Pat: cancelled 3 days ago", status: "cancelled", assigneeAgentId: "a2", createdByUserId: "u-pat", originKind: "manual", hiddenAt: null, createdAt: daysAgo(5), updatedAt: daysAgo(3) },
+      );
+      return rows;
+    };
+    const pats = (issue: CoreIssue) => issue.createdByUserId === "u-pat";
+
+    it("shows all four of Pat's tasks under the latest updates and her step done, as the newest 500 did", async () => {
+      for (const othersGiven of [0, 60]) {
+        for (const stepsShown of [true, false]) {
+          _resetBoardData();
+          const { view } = await home(patsCompany(othersGiven), stepsShown, pats);
+          expect(view.updates.map((update) => update.identifier).sort(), `${othersGiven} others, strip ${stepsShown ? "shown" : "hidden"}`).toEqual(["C-901", "C-902", "C-903", "C-904"]);
+          expect(view.steps.seenThrough).toBe(true);
+          expect(view.doneThisWeek).toBe(0);
+        }
+      }
+    });
+
+    it("reads the newest 500 once the core does not say whether more follow, and keeps reading them for that person until it does", async () => {
+      const FILTERED = `/api/companies/${COMPANY}/issues?sortField=updated&sortDir=desc&limit=500&view=index`;
+      const answers: Answers = { [OPEN]: { body: [ISSUE] }, [RECENT]: { body: [] }, [FILTERED]: { body: [ISSUE] }, [APPROVALS]: { status: 403, body: { error: "Forbidden" } } };
+      const board = fakeFetch(answers);
+      await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl });
+      expect(board.urls()).toEqual([OPEN, RECENT, APPROVALS, FILTERED]);
+      // The next read goes straight to the 500, and the next person's starts again from 50.
+      await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl, fresh: true });
+      expect(board.urls().slice(4)).toEqual([OPEN, FILTERED, APPROVALS]);
+      await loadBoardSnapshot(AS_U2, { fetchImpl: board.impl });
+      expect(board.urls().slice(7)).toEqual([OPEN, RECENT, APPROVALS, FILTERED]);
+      // Once the core says again (the person may now see the whole company), back to 50.
+      answers[FILTERED] = { body: [ISSUE], more: true };
+      await loadBoardSnapshot(AS_U2, { fetchImpl: board.impl, fresh: true });
+      answers[RECENT] = { body: [ISSUE], more: false };
+      expect((await loadBoardSnapshot(AS_U2, { fetchImpl: board.impl, fresh: true })).completeAfter).toBeNull();
+      expect(board.urls().slice(11)).toEqual([OPEN, FILTERED, APPROVALS, OPEN, RECENT, APPROVALS]);
+    });
   });
 
   it("reads an agent's own tasks and those it created for its profile, as the person, and forgets them for the next person", async () => {

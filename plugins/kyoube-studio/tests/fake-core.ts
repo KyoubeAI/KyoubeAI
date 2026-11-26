@@ -14,8 +14,13 @@ const ms = (value: Date | string | null | undefined) => (value == null ? 0 : val
  * (else priority first, then the latest change), `limit` (500 by default, at most 1000) and `offset`,
  * with the X-Paperclip-Has-More header, and `view=index` (the same rows, without `description` or
  * `lastActivityAt`). Hidden tasks are never listed. Returns null for another path.
+ *
+ * With `visible`, it answers a person the core filters row by row (one without company scope, as
+ * KyoubeAI's need-to-know makes a restricted person): the page is cut from the whole company's list,
+ * then only the rows `visible` passes are kept, and no pagination header is sent
+ * (`prepareIssueListForActor`, routes/issues.js:5907-5934 in 2026.1117.0).
  */
-export function answerIssueList(url: string, issues: readonly CoreIssue[]): Response | null {
+export function answerIssueList(url: string, issues: readonly CoreIssue[], visible?: (issue: CoreIssue) => boolean): Response | null {
   const parsed = new URL(url, "http://core.test");
   if (!/^\/api\/companies\/[^/]+\/issues$/.test(parsed.pathname)) return null;
   const q = parsed.searchParams;
@@ -39,15 +44,13 @@ export function answerIssueList(url: string, issues: readonly CoreIssue[]): Resp
       return (PRIORITY[a.priority ?? "medium"] ?? 4) - (PRIORITY[b.priority ?? "medium"] ?? 4) || byUpdated;
     });
   const index = q.get("view") === "index";
-  const page = rows.slice(offset, offset + limit).map((issue) => {
+  const page = rows.slice(offset, offset + limit).filter((issue) => !visible || visible(issue)).map((issue) => {
     if (!index) return { ...issue, lastActivityAt: issue.updatedAt ?? null };
     const { description: _description, ...row } = issue as CoreIssue & { description?: string };
     return row;
   });
-  return new Response(JSON.stringify(page), {
-    status: 200,
-    headers: { "Content-Type": "application/json", "X-Paperclip-Has-More": String(rows.length > offset + limit), "X-Paperclip-Limit": String(limit) },
-  });
+  const pagination: Record<string, string> = visible ? {} : { "X-Paperclip-Has-More": String(rows.length > offset + limit), "X-Paperclip-Limit": String(limit) };
+  return new Response(JSON.stringify(page), { status: 200, headers: { "Content-Type": "application/json", ...pagination } });
 }
 
 /** `count` tasks touched in the last few hours, newest first, assigned in turn to `agentIds`: mostly done, some open, none waiting on a person. */

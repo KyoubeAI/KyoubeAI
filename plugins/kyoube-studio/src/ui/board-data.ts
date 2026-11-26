@@ -23,6 +23,11 @@ export const SNAPSHOT_MS = 8_000;
 const OPEN_WORK = "status=backlog,todo,in_progress,in_review,blocked&sortField=updated&sortDir=desc&limit=1000&view=index";
 /** The newest tasks of every status: Home's latest updates and the team page's finished tasks. Read in full: only the full view carries `lastActivityAt`, which `reach` needs. */
 const RECENT_LIMIT = 50;
+/**
+ * The newest tasks read instead for a person the core filters row by row (see `readSnapshot`): as many
+ * as the snapshot read before (500), in the index view.
+ */
+const FILTERED_RECENT = "sortField=updated&sortDir=desc&limit=500&view=index";
 /** The seven days Home counts finished tasks over. */
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 /** Done tasks Home reads for its week when the recent page does not reach back that far (what a snapshot held before). */
@@ -33,7 +38,7 @@ const SEEN_THROUGH_LIMIT = 50;
 const AGENT_LIMIT = 1000;
 
 export interface BoardSnapshot {
-  /** Every open task, and the newest tasks of every status (RECENT_LIMIT). */
+  /** Every open task, and the newest tasks of every status (RECENT_LIMIT, or FILTERED_RECENT). */
   issues: IssueLike[];
   approvals: ApprovalLike[];
   /** The core refused the approvals: a person whose visibility is restricted sees none. */
@@ -90,16 +95,32 @@ function reach(page: { rows: IssueRow[]; more: boolean | null }): number | null 
   return times.length > 0 ? Math.min(...times) : Infinity;
 }
 
-async function readSnapshot(companyId: string, fetchImpl: typeof fetch): Promise<BoardSnapshot> {
-  const [open, recent, approvals] = await Promise.all([
+/**
+ * One company's snapshot, and whether the core filtered its rows for this person. `filtered` says the
+ * last read found it so: the newest 500 are then read at once, not after the 50.
+ *
+ * The core sends X-Paperclip-Has-More on every page, the last one included, to a person who may see
+ * the whole company (core 2026.1117.0, routes/issues.js:1881-1890, 5913-5931 and 6360-6362). For anyone
+ * else (KyoubeAI's need-to-know refuses a restricted person `company_scope:read`) it cuts the page from
+ * the whole company's list and then drops the tasks they may not see, and sends no header: the newest
+ * 50 can hold none of theirs. So a recent page without the header is read again at 500, as the
+ * snapshot was before, and so is one whose header a proxy dropped.
+ */
+async function readSnapshot(companyId: string, filtered: boolean, fetchImpl: typeof fetch): Promise<{ snapshot: BoardSnapshot; filtered: boolean }> {
+  const recentPage = (query: string) => boardPage<IssueRow>(`${issuesPath(companyId)}?${query}`, fetchImpl);
+  const [open, first, approvals] = await Promise.all([
     boardPage<IssueRow>(`${issuesPath(companyId)}?${OPEN_WORK}`, fetchImpl),
-    boardPage<IssueRow>(`${issuesPath(companyId)}?sortField=updated&sortDir=desc&limit=${RECENT_LIMIT}`, fetchImpl),
+    recentPage(filtered ? FILTERED_RECENT : `sortField=updated&sortDir=desc&limit=${RECENT_LIMIT}`),
     boardList<ApprovalLike>(`/api/companies/${encodeURIComponent(companyId)}/approvals?status=pending`, fetchImpl).catch((error: unknown) => {
       if (error instanceof BoardApiError && error.status === 403) return null;
       throw error;
     }),
   ]);
-  return { issues: withoutRepeats(open.rows, recent.rows), approvals: approvals ?? [], approvalsHidden: approvals === null, completeAfter: reach(recent) };
+  const recent = first.more === null && !filtered ? await recentPage(FILTERED_RECENT) : first;
+  return {
+    snapshot: { issues: withoutRepeats(open.rows, recent.rows), approvals: approvals ?? [], approvalsHidden: approvals === null, completeAfter: reach(recent) },
+    filtered: recent.more === null,
+  };
 }
 
 /** Whether a task a person gave an agent has been finished (the model's "See it through" step). */
@@ -149,6 +170,8 @@ const NO_ISSUES: IssueLike[] = [];
  * through" step stays done, and Home stops looking for one.
  */
 const provenSeenThrough = new Set<string>();
+/** The companies (keyOf) whose last snapshot found the core filtering the person's tasks row by row (`readSnapshot`). */
+const rowFiltered = new Set<string>();
 /** Whose reads the memory holds (undefined: no one's yet). */
 let holder: string | null | undefined;
 
@@ -159,6 +182,7 @@ function holdFor(userId: string | null): void {
   latest.clear();
   comments.clear();
   provenSeenThrough.clear();
+  rowFiltered.clear();
   holder = userId;
 }
 
@@ -182,7 +206,13 @@ export function loadBoardSnapshot({ userId, companyId }: BoardKey, opts: { fetch
   const cached = snapshots.get(key);
   if (!opts.fresh && cached && now() - cached.at < SNAPSHOT_MS) return cached.value;
   const at = now();
-  const value = readSnapshot(companyId, opts.fetchImpl ?? fetch);
+  const value = readSnapshot(companyId, rowFiltered.has(key), opts.fetchImpl ?? fetch).then(({ snapshot, filtered }) => {
+    if (holder === userId) {
+      if (filtered) rowFiltered.add(key);
+      else rowFiltered.delete(key);
+    }
+    return snapshot;
+  });
   snapshots.set(key, { at, value });
   value.then(
     (data) => keep(userId, key, at, data),
@@ -345,5 +375,6 @@ export function _resetBoardData(): void {
   latest.clear();
   comments.clear();
   provenSeenThrough.clear();
+  rowFiltered.clear();
   holder = undefined;
 }

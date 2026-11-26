@@ -78,13 +78,16 @@ const loadBoard = async (userId = context.userId) => {
 };
 
 const DAY_MIN = 24 * 60;
-/** The browser's `fetch`, answering the issue list as core 2026.1117.0 does from `issues` (tests/fake-core.ts), and no approvals. */
-function serveCore(issues: CoreIssue[]) {
+/**
+ * The browser's `fetch`, answering the issue list as core 2026.1117.0 does from `issues`, and no
+ * approvals; with `visible`, as it answers a person it filters row by row (tests/fake-core.ts).
+ */
+function serveCore(issues: CoreIssue[], visible?: (issue: CoreIssue) => boolean) {
   fetchCalls = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     fetchCalls.push({ url, init });
-    const list = answerIssueList(url, issues);
+    const list = answerIssueList(url, issues, visible);
     if (list) return list;
     return new Response(JSON.stringify(url === APPROVALS_URL ? [] : { error: "Not found" }), { status: url === APPROVALS_URL ? 200 : 404, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
@@ -292,6 +295,18 @@ describe("Home", () => {
     const needs = panel(render(StudioHome), "Needs you");
     expect(needs).toContain("Waiting on the bank details");
     expect(needs).toContain("Unblock");
+  });
+
+  it("shows a person the core filters row by row their quiet tasks under the latest updates, behind 120 busy ones they may not see", async () => {
+    const mine = (id: string, status: string, days: number): CoreIssue => ({ id, identifier: id.toUpperCase(), title: `Mine ${id}`, status, assigneeAgentId: "a1", createdByUserId: "u1", hiddenAt: null, createdAt: minutesAgo((days + 2) * DAY_MIN), updatedAt: minutesAgo(days * DAY_MIN), completedAt: status === "done" ? minutesAgo(days * DAY_MIN) : null });
+    installBridge({ agents: agents([WRITER, MANAGER]) }, "/BAP/dashboard");
+    serveCore([...busyCompany(120, ["a1", "m1"]), mine("p-2", "done", 9), mine("p-3", "cancelled", 3)], (issue) => issue.createdByUserId === "u1");
+    await loadBoard();
+    const html = render(StudioHome);
+    expect(panel(html, "Latest updates")).toContain("Done: P-2");
+    expect(panel(html, "Latest updates")).toContain("Cancelled: P-3");
+    // Every getting-started step is done, "See it through" by P-2, so the strip is gone.
+    expect(html).not.toContain('aria-label="Getting started"');
   });
 
   it("renders a greeting while the first answer loads", () => {
