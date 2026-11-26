@@ -67,8 +67,11 @@ export function StudioHome(_props: PluginWidgetProps) {
   const title = headline(data.needsTotal, source.board.openCapped && data.needsTotal >= OPEN_LIMIT);
   const steps = data.steps;
   const stepThree: HistoryPart = steps.seenThrough ? "known" : history.steps;
+  // When the snapshot cannot decide the latest updates, the week's done tasks do; the step's done tasks
+  // add only older ones that could rank among the newest, so the updates wait for them while they are
+  // read, but a failed step read leaves the updates drawn from what is known and fails only step 3.
   const updates: HistoryPart = settledUpdates(source.board) ? "known"
-    : history.week === "failed" || history.steps === "failed" ? "failed"
+    : history.week === "failed" ? "failed"
     : history.week === "loading" || history.steps === "loading" ? "loading"
     : "known";
   const showSteps = !dismissed && !(steps.hireAgent && steps.giveTask && steps.seenThrough);

@@ -32,8 +32,9 @@ let visible: ((issue: CoreIssue) => boolean) | undefined;
 /** Every URL fetched, in order; and whether the snapshot's open-work read is held in flight. */
 let urls: string[] = [];
 let holdOpen = false;
-/** When set, the step's reads of done tasks (not the week's) wait for it before they answer. */
+/** When set, the step's reads of done tasks (not the week's) wait for it before they answer; or they fail. */
 let stepGate: Promise<void> | null = null;
+let stepFails = false;
 
 async function mount() {
   (globalThis as { __paperclipPluginBridge__?: unknown }).__paperclipPluginBridge__ = {
@@ -53,6 +54,7 @@ async function mount() {
       if (week === "fail") return new Response(JSON.stringify({ error: "Database unavailable" }), { status: 500, headers: { "Content-Type": "application/json" } });
     }
     if (url.includes("?status=done&sortField=") && stepGate) await stepGate;
+    if (url.includes("?status=done&sortField=") && stepFails) return new Response(JSON.stringify({ error: "Database unavailable" }), { status: 500, headers: { "Content-Type": "application/json" } });
     return answerIssueList(url, issues, visible) ?? new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   host = document.createElement("div");
@@ -78,6 +80,7 @@ afterEach(async () => {
   urls = [];
   holdOpen = false;
   stepGate = null;
+  stepFails = false;
   weekGate = gate();
   vi.useRealTimers();
 });
@@ -218,6 +221,19 @@ describe("Home, in a browser, while its week is read", () => {
     held.open();
     await settle();
     expect(urls).toHaveLength(2);
+  });
+
+  it("shows the latest updates from what it has when only the step's read fails, and says only the step could not be checked", async () => {
+    vi.useFakeTimers();
+    // A person who may see three tasks agents made in a busy company, and one blocked: too few for the snapshot to decide the latest updates.
+    const theirs = (id: string, hours: number): CoreIssue => ({ id, identifier: id.toUpperCase(), title: `Theirs ${id}`, status: "done", assigneeAgentId: "a1", createdByAgentId: "m1", hiddenAt: null, createdAt: new Date(Date.now() - (hours + 1) * 3_600_000).toISOString(), updatedAt: new Date(Date.now() - hours * 3_600_000).toISOString(), completedAt: new Date(Date.now() - hours * 3_600_000).toISOString() });
+    issues = [...busyCompany(600, ["a1", "m1"]), theirs("p-1", 1), theirs("p-2", 2), theirs("p-3", 3), STALE];
+    visible = (issue) => issue.id.startsWith("p-") || issue.id === STALE.id;
+    stepFails = true;
+    await mount();
+    await settle();
+    expect(host!.querySelector('[aria-label="Latest updates"]')?.textContent).toContain("Done: P-1");
+    expect(host!.querySelector('[aria-label="Getting started"]')?.textContent).toContain("Couldn’t check yet, retrying…");
   });
 
   it("says the week could not be counted when its read fails, and still shows what needs you", async () => {
