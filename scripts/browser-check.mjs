@@ -31,7 +31,9 @@
  *
  * Exit codes: 0 when every shape passes *or* no Chrome is installed (it prints
  * `SKIPPED: no Chrome found` and returns 0 — a developer without Chrome is not
- * a broken build), 1 when a shape fails or the browser cannot be driven.
+ * a broken build), 1 when a shape fails or the browser cannot be driven, 2 when
+ * no Chrome is installed and CI=true (a CI runner that lost its Chrome must not
+ * pass by skipping).
  */
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -178,6 +180,11 @@ async function webRtcProblems(chrome, dir) {
 async function main() {
   const chrome = findChrome();
   if (!chrome) {
+    // A CI runner ships Chrome, so a check that cannot find it there has stopped checking: fail.
+    if (/^(1|true)$/i.test(process.env.CI ?? "")) {
+      console.log("FAIL: no Chrome found on a CI runner (CI=true); the app-policy browser check cannot run (set CHROME_PATH)");
+      return 2;
+    }
     console.log("SKIPPED: no Chrome found (set CHROME_PATH to run the app-policy browser check)");
     return 0;
   }

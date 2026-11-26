@@ -32,7 +32,8 @@
  * Shapes: the upstream plugin page (content-sized host) and a definite-height
  * container (constrained host). No network. Exit codes as browser-check.mjs:
  * 0 when every shape passes *or* no Chrome is installed (`SKIPPED`), 1 when a
- * shape fails or the browser cannot be driven.
+ * shape fails or the browser cannot be driven, 2 when no Chrome is installed
+ * and CI=true.
  */
 import esbuild from "esbuild";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -201,6 +202,11 @@ function problemsFor(verdict) {
 async function main() {
   const chrome = findChrome();
   if (!chrome) {
+    // A CI runner ships Chrome, so a check that cannot find it there has stopped checking: fail.
+    if (/^(1|true)$/i.test(process.env.CI ?? "")) {
+      console.log("FAIL: no Chrome found on a CI runner (CI=true); the terminal fit check cannot run (set CHROME_PATH)");
+      return 2;
+    }
     console.log("SKIPPED: no Chrome found (set CHROME_PATH to run the terminal fit check)");
     return 0;
   }

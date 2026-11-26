@@ -34,16 +34,17 @@ jobs:
       - run: shellcheck -x install.sh update.sh scripts/lib/host.sh scripts/install-e2e.sh scripts/backup.sh scripts/restore.sh scripts/smoke.sh && shellcheck -s sh docker/entrypoint.sh docker/kyoube docker/system/apt-record docker/system/apt-restore docker/system/kyoube-profile.sh docker/check-start-path.sh
       # Ruling P4-R22: the unit suite checks the string buildSrcdoc produces;
       # this loads every one of those shapes in the Chrome the ubuntu runner
-      # ships and asks the browser's own DOM where the policy ended up. It
-      # prints SKIPPED and passes where no Chrome is installed.
+      # ships and asks the browser's own DOM where the policy ended up. Off CI
+      # it prints SKIPPED and passes where no Chrome is installed; here (CI=true)
+      # a runner without Chrome fails this step and the two below.
       - run: node scripts/browser-check.mjs
       # The Terminal page's box under xterm's fit addon: the plugin's stylesheet,
       # xterm and the fit addon in the DOM chain upstream's plugin page provides.
-      # Layout, so only a browser can say; SKIPPED where no Chrome is installed.
+      # Layout, so only a browser can say.
       - run: node scripts/terminal-fit-check.mjs
       # The Apps page's frame in upstream's layout chain, desktop and mobile: it
       # has to fill the room under it without leaving `main` (or the page)
-      # anything to scroll. Layout again, so a browser; SKIPPED without Chrome.
+      # anything to scroll. Layout again, so a browser.
       - run: node scripts/app-frame-check.mjs
       - run: pnpm --filter @kyoube/plugin-apps test:integration
       - run: pnpm build
