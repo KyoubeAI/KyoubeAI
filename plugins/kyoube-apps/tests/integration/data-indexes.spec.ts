@@ -207,6 +207,37 @@ describe("the start-up backfill", () => {
     });
   });
 
+  it("goes on past a build the database refuses, and stops at once when its connection fails", async () => {
+    await dropOwnIndexes();
+    const creates = (statements: string[]) => statements.filter((sql) => sql.startsWith("CREATE INDEX CONCURRENTLY"));
+    // A refusal from the database (a SQLSTATE of its own) fails that one build.
+    const refused = Object.assign(new pg.DatabaseError("permission denied for table tickets", 0, "error"), { code: "42501" });
+    let first = true;
+    const refusing = recordingConnect(async (sql) => {
+      if (first && sql.startsWith("CREATE INDEX CONCURRENTLY")) {
+        first = false;
+        throw refused;
+      }
+    });
+    const refusedRun = await startDataIndexes(db.pool, recordingLog(), { connect: refusing.connect });
+    expect(refusedRun.planned).toBeGreaterThan(2);
+    expect(await refusedRun.done).toMatchObject({ built: refusedRun.planned - 1, failed: 1 });
+    expect(creates(refusing.statements)).toHaveLength(refusedRun.planned);
+
+    // A connection that fails carries a code too (ECONNRESET), but no SQLSTATE: every build after it would fail.
+    await dropOwnIndexes();
+    const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    const resetting = recordingConnect(async (sql) => {
+      if (sql.startsWith("CREATE INDEX CONCURRENTLY")) throw reset;
+    });
+    const log = recordingLog();
+    const resetRun = await startDataIndexes(db.pool, log, { connect: resetting.connect });
+    expect(resetRun.planned).toBeGreaterThan(2);
+    expect(await resetRun.done).toMatchObject({ built: 0, failed: 1 });
+    expect(creates(resetting.statements)).toHaveLength(1);
+    expect(log.lines.filter((line) => line.level === "warn").map((line) => [line.message, line.meta?.error])).toEqual([["data index not built; it is tried again at the next start", "Error: read ECONNRESET"]]);
+  });
+
   it("takes its index off a table that took the planned one's name while the list was built, and builds it on the renamed one next time", async () => {
     await schema.createTable(scope, { name: "swapme", fields: [{ name: "body", kind: "text" }] }, by);
     const planned = await tableId("swapme");

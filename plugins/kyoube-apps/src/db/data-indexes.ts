@@ -137,12 +137,25 @@ async function plan(db: Queryable): Promise<Build[]> {
   return builds;
 }
 
-const sqlState = (error: unknown): string | null => {
-  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
-  return typeof code === "string" ? code : null;
-};
 /** The table (42P01), its schema (3F000) or its company role (42704, at SET ROLE) is not there. */
 const GONE_STATES = new Set(["42P01", "3F000", "42704"]);
+/**
+ * SQLSTATE classes after which no later build can do better: a connection exception (08), the
+ * server short of disk, memory or connections (53), an operator's cancel or shutdown (57), a system
+ * error (58) and an internal one (XX).
+ */
+const STOP_CLASSES = new Set(["08", "53", "57", "58", "XX"]);
+
+/**
+ * What a failed build means for the run. Only an error the database sent (`pg.DatabaseError`) has a
+ * SQLSTATE; anything else (`ECONNRESET`, a connection ended) is the connection failing, after which
+ * every build would fail too, so the run stops at once, whatever `code` the error carries.
+ */
+function afterFailure(error: unknown): "gone" | "next" | "stop" {
+  if (!(error instanceof pg.DatabaseError) || typeof error.code !== "string") return "stop";
+  if (GONE_STATES.has(error.code)) return "gone";
+  return STOP_CLASSES.has(error.code.slice(0, 2)) ? "stop" : "next";
+}
 
 const finished = (report: Partial<DataIndexReport>): DataIndexReport => ({ built: 0, rebuilt: 0, failed: 0, gone: 0, stopped: false, skipped: false, ...report });
 const idle = (report: Partial<DataIndexReport>): DataIndexRun => ({ planned: 0, done: Promise.resolve(finished(report)), stop: async () => {} });
@@ -249,16 +262,15 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
           report.stopped = true;
           break;
         }
-        const state = sqlState(error);
-        if (state && GONE_STATES.has(state)) {
+        const next = afterFailure(error);
+        if (next === "gone") {
           report.gone += 1;
           log.info("data index skipped: its table is gone", meta);
           continue;
         }
         report.failed += 1;
         log.warn("data index not built; it is tried again at the next start", { ...meta, error: String(error) });
-        // No SQLSTATE: the connection itself failed, and every build after this one would too.
-        if (!state) break;
+        if (next === "stop") break;
       }
     }
     letGo();
