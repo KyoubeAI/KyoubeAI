@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IssueLike } from "../src/model.js";
-import { agentSkills, buildProfile, coreAgentHref, noteText, profileHref, skillLabel, type AgentProfile, type ProfileAgentLike } from "../src/profile.js";
+import { agentSkills, buildProfile, coreAgentHref, noteText, profileHref, skillLabel, withNotes, type AgentProfile, type ProfileAgentLike } from "../src/profile.js";
 
 const NOW = Date.parse("2026-09-24T09:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -41,6 +41,12 @@ function profileOf(ref: string, withComments = comments): AgentProfile {
 }
 
 describe("buildProfile", () => {
+  it("withNotes adds the comments to a profile built without them, as building it with them does", () => {
+    for (const ref of ["writer", "mgr", "mkt"]) {
+      for (const rows of [comments, [], comments.slice(0, 2)]) expect(withNotes(profileOf(ref, []), rows)).toEqual(profileOf(ref, rows));
+    }
+  });
+
   it("finds an agent by URL key or id, never a terminated one", () => {
     expect(profileOf("ambassador-content-agent").agent.id).toBe("writer");
     expect(profileOf("writer").agent.urlKey).toBe("ambassador-content-agent");

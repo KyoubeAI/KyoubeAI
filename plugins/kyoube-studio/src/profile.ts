@@ -4,7 +4,7 @@
  * page passes in the agent's comments on its current task.
  */
 import type { AskLevel } from "./ask-levels.js";
-import { summarizeTeam, toMs, type AgentLike, type AgentState, type IssueLike } from "./model.js";
+import { memberFor, toMs, type AgentLike, type AgentState, type IssueLike } from "./model.js";
 
 export interface ProfileAgentLike extends AgentLike {
   role?: string | null;
@@ -161,6 +161,21 @@ export function noteText(body: string, max = 140): string {
   return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
 }
 
+/** An agent's own latest notes among `comments` (on the task it is working on), oldest first: at most three. */
+function profileNotes(agentId: string, comments: CommentLike[]): Array<{ text: string; at: string | null }> {
+  return comments
+    .filter((c) => c.authorAgentId === agentId)
+    .sort((a, b) => (toMs(a.createdAt) ?? 0) - (toMs(b.createdAt) ?? 0))
+    .slice(-3)
+    .map((c) => ({ text: noteText(c.body), at: iso(c.createdAt) }))
+    .filter((n) => n.text.length > 0);
+}
+
+/** `profile` with `comments` as its current task's notes (`profileNotes`): what `buildProfile` gives with those comments. */
+export function withNotes(profile: AgentProfile, comments: CommentLike[]): AgentProfile {
+  return profile.current ? { ...profile, current: { ...profile.current, notes: profileNotes(profile.agent.id, comments) } } : profile;
+}
+
 export function buildProfile(
   ref: string,
   agents: ProfileAgentLike[],
@@ -171,7 +186,7 @@ export function buildProfile(
   const agent = agents.find((a) => a.status !== "terminated" && (a.urlKey === ref || a.id === ref));
   if (!agent) return { found: false };
 
-  const member = summarizeTeam(agents, issues).members.find((m) => m.id === agent.id)!;
+  const member = memberFor(agent, issues);
   const byId = new Map(agents.map((a) => [a.id, a]));
   const mine = issues
     .filter((issue) => issue.hiddenAt == null && issue.assigneeAgentId === agent.id)
@@ -183,14 +198,7 @@ export function buildProfile(
   const done = mine.filter((i) => i.status === "done");
 
   const currentIssue = member.state === "working" ? (mine.find((i) => i.executionRunId) ?? active[0] ?? null) : null;
-  const notes = currentIssue
-    ? comments
-      .filter((c) => c.authorAgentId === agent.id)
-      .sort((a, b) => (toMs(a.createdAt) ?? 0) - (toMs(b.createdAt) ?? 0))
-      .slice(-3)
-      .map((c) => ({ text: noteText(c.body), at: iso(c.createdAt) }))
-      .filter((n) => n.text.length > 0)
-    : [];
+  const notes = currentIssue ? profileNotes(agent.id, comments) : [];
 
   // Who it works with: its manager, its reports, and the agents that hand it
   // work or take work from it (from who created the tasks). One line each.

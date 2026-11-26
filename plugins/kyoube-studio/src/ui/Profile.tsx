@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginData, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import type { AskLevel } from "../ask-levels.js";
-import { buildProfile, coreAgentHref, type AgentProfile, type ProfileAgentLike, type ProfileTask } from "../profile.js";
+import { buildProfile, coreAgentHref, withNotes, type AgentProfile, type ProfileAgentLike, type ProfileTask } from "../profile.js";
 import { useAgentTasks, useIssueComments } from "./board-data.js";
 import { AssignForm, DutySwitch } from "./agent-actions.js";
 import { Icon } from "./icons.js";
@@ -288,15 +288,12 @@ function Profile({ agentRef, view }: { agentRef: string; view: "overview" | "tas
   // Its own tasks, and those it created, read whole: the profile needs no other task.
   const tasks = useAgentTasks(asked?.agent.id ?? null, PROFILE_POLL_MS);
   const issues = tasks.data;
-  // The task it is working on, worked out from the tasks alone, says whose comments to read.
-  const currentTaskId = useMemo(() => {
-    if (!agents || !issues) return null;
-    const first = buildProfile(agentRef, agents, issues, [], Date.now());
-    return first.found ? first.current?.task.id ?? null : null;
-  }, [agentRef, agents, issues]);
-  const comments = useIssueComments(currentTaskId, PROFILE_POLL_MS);
-  const built = useMemo(() => (agents && issues ? buildProfile(agentRef, agents, issues, comments, Date.now()) : null), [agentRef, agents, issues, comments]);
-  const profile: AgentProfile | null = asked && built?.found ? built : null;
+  // Built once per change of the agents or its tasks; the task it is working on says whose comments
+  // to read, and they only add that task's notes.
+  const built = useMemo(() => (agents && issues ? buildProfile(agentRef, agents, issues, [], Date.now()) : null), [agentRef, agents, issues]);
+  const found = asked && built?.found ? built : null;
+  const comments = useIssueComments(found?.current?.task.id ?? null, PROFILE_POLL_MS);
+  const profile: AgentProfile | null = useMemo(() => (found ? withNotes(found, comments) : null), [found, comments]);
 
   if (!profile) {
     return (

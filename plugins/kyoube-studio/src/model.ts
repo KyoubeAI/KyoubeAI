@@ -168,61 +168,68 @@ function taskRef(issue: IssueLike): TaskRef {
 
 const STATE_RANK: Record<AgentState, number> = { working: 0, attention: 1, waiting: 2, paused: 3, idle: 4 };
 
+/** One agent's card, from its own visible tasks, newest change first. */
+function memberOf(agent: AgentLike, mine: IssueLike[]): TeamMember {
+  const running = mine.find((issue) => issue.executionRunId) ?? mine.find((issue) => issue.status === "in_progress") ?? null;
+  const waitingOn = mine.find((issue) => issue.status === "in_review" || issue.status === "blocked") ?? null;
+  let state: AgentState;
+  let task: IssueLike | null = null;
+  let detail: string;
+  if (agent.status === "running") {
+    state = "working";
+    task = running;
+    detail = task ? task.title : "Working";
+  } else if (agent.status === "error") {
+    state = "attention";
+    detail = "Needs attention";
+  } else if (waitingOn) {
+    state = "waiting";
+    task = waitingOn;
+    detail = `Waiting on you${waitingOn.identifier ? ` · ${waitingOn.identifier}` : ""}`;
+  } else if (agent.lifecycleState === "resuming") {
+    state = "idle";
+    detail = "Coming back on duty";
+  } else if (agent.lifecycleState === "preparing" || agent.lifecycleState === "verifying") {
+    const checking = agent.lifecycleState === "verifying";
+    state = agent.lifecycleError ? "attention" : "idle";
+    detail = agent.lifecycleError
+      ? checking ? "Waiting for its AI connection" : "Could not get ready"
+      : checking ? "Checking its AI connection" : "Getting ready";
+  } else if (agent.status === "paused") {
+    state = "paused";
+    detail = "Paused";
+  } else if (agent.status === "pending_approval") {
+    state = "paused";
+    detail = "Awaiting approval";
+  } else {
+    state = "idle";
+    task = running;
+    detail = running ? `Next: ${running.title}` : "Idle";
+  }
+  return {
+    id: agent.id,
+    name: agent.name,
+    title: agent.title ?? null,
+    icon: agent.icon ?? null,
+    href: agentHref(agent),
+    state,
+    detail,
+    lastActiveAt: toIso(agent.lastHeartbeatAt),
+    task: task ? taskRef(task) : null,
+    reportsTo: agent.reportsTo ?? null,
+  };
+}
+
+/** One agent's card as the team summary has it, from the tasks among `issues` assigned to it. */
+export function memberFor(agent: AgentLike, issues: IssueLike[]): TeamMember {
+  return memberOf(agent, newestFirst(visibleIssues(issues.filter((issue) => issue.assigneeAgentId === agent.id))));
+}
+
 /** Who is doing what, most active first. Terminated agents are left out. */
 export function summarizeTeam(agents: AgentLike[], issues: IssueLike[]): TeamSnapshot {
   const live = agents.filter((agent) => agent.status !== "terminated");
   const tasks = newestFirst(visibleIssues(issues));
-  const members = live.map((agent): TeamMember => {
-    const mine = tasks.filter((issue) => issue.assigneeAgentId === agent.id);
-    const running = mine.find((issue) => issue.executionRunId) ?? mine.find((issue) => issue.status === "in_progress") ?? null;
-    const waitingOn = mine.find((issue) => issue.status === "in_review" || issue.status === "blocked") ?? null;
-    let state: AgentState;
-    let task: IssueLike | null = null;
-    let detail: string;
-    if (agent.status === "running") {
-      state = "working";
-      task = running;
-      detail = task ? task.title : "Working";
-    } else if (agent.status === "error") {
-      state = "attention";
-      detail = "Needs attention";
-    } else if (waitingOn) {
-      state = "waiting";
-      task = waitingOn;
-      detail = `Waiting on you${waitingOn.identifier ? ` · ${waitingOn.identifier}` : ""}`;
-    } else if (agent.lifecycleState === "resuming") {
-      state = "idle";
-      detail = "Coming back on duty";
-    } else if (agent.lifecycleState === "preparing" || agent.lifecycleState === "verifying") {
-      const checking = agent.lifecycleState === "verifying";
-      state = agent.lifecycleError ? "attention" : "idle";
-      detail = agent.lifecycleError
-        ? checking ? "Waiting for its AI connection" : "Could not get ready"
-        : checking ? "Checking its AI connection" : "Getting ready";
-    } else if (agent.status === "paused") {
-      state = "paused";
-      detail = "Paused";
-    } else if (agent.status === "pending_approval") {
-      state = "paused";
-      detail = "Awaiting approval";
-    } else {
-      state = "idle";
-      task = running;
-      detail = running ? `Next: ${running.title}` : "Idle";
-    }
-    return {
-      id: agent.id,
-      name: agent.name,
-      title: agent.title ?? null,
-      icon: agent.icon ?? null,
-      href: agentHref(agent),
-      state,
-      detail,
-      lastActiveAt: toIso(agent.lastHeartbeatAt),
-      task: task ? taskRef(task) : null,
-      reportsTo: agent.reportsTo ?? null,
-    };
-  });
+  const members = live.map((agent) => memberOf(agent, tasks.filter((issue) => issue.assigneeAgentId === agent.id)));
   members.sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state] || (toMs(b.lastActiveAt) ?? 0) - (toMs(a.lastActiveAt) ?? 0) || a.name.localeCompare(b.name));
   return {
     total: members.length,

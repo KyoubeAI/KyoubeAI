@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awaitingSetup, buildHome, doneSince, gettingStarted, latestUpdates, needsYou, summarizeTeam, type AgentLike, type ApprovalLike, type IssueLike } from "../src/model.js";
+import { awaitingSetup, buildHome, doneSince, gettingStarted, latestUpdates, memberFor, needsYou, summarizeTeam, type AgentLike, type ApprovalLike, type IssueLike } from "../src/model.js";
 
 const NOW = Date.parse("2026-09-24T09:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -97,6 +97,15 @@ describe("summarizeTeam", () => {
     const mgr = team.members.find((m) => m.id === "a-mgr")!;
     expect(mgr.state).toBe("idle");
     expect(mgr.lastActiveAt).toBe(ago(600));
+  });
+
+  it("memberFor gives one agent the card the team summary gives it, from its tasks alone", () => {
+    // Two tasks of one agent changed at the same moment: the order among them must not move.
+    const tied: IssueLike[] = [...issues, { id: "i9", identifier: "BAP-52", title: "Tied", status: "in_progress", assigneeAgentId: "a-mgr", updatedAt: ago(7) }, { id: "i10", identifier: "BAP-53", title: "Tied too", status: "in_progress", assigneeAgentId: "a-mgr", updatedAt: ago(7) }];
+    for (const rows of [issues, tied, []]) {
+      const members = summarizeTeam(agents, rows).members;
+      for (const agent of agents.filter((a) => a.status !== "terminated")) expect(memberFor(agent, rows)).toEqual(members.find((m) => m.id === agent.id));
+    }
   });
 });
 
