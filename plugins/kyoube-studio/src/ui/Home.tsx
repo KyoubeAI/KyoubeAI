@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { PluginWidgetProps } from "@paperclipai/plugin-sdk/ui";
 import { useHostContext } from "@paperclipai/plugin-sdk/ui";
 import { buildHome, type NeedItem, type NeedKind, type UpdateItem } from "../model.js";
-import { useHomeHistory, useTeamData } from "./board-data.js";
+import { settledUpdates, useHomeHistory, useTeamData, type HistoryPart } from "./board-data.js";
 import { Icon, type IconName } from "./icons.js";
 import { memberDetail } from "./nav.js";
 import { Avatar, useCompanyNavigation } from "./shared.js";
@@ -42,9 +42,11 @@ export function StudioHome(_props: PluginWidgetProps) {
   const [dismissed, setDismissed] = useState(() => readDismissed(host.companyId));
   // The week's done tasks and people's finished ones that lie before the snapshot's recent page.
   const history = useHomeHistory(source.board, !dismissed, HOME_POLL_MS);
-  // What needs you and the week, from the tasks and approvals the signed-in person may see.
+  // What needs you and the week, from the tasks and approvals the signed-in person may see. What needs
+  // you and the team come from the snapshot alone; until the further reads land, the parts they decide
+  // (the week's count, the "See it through" step, the latest updates) say so instead.
   const data = useMemo(() => {
-    if (!source.agents || !source.board || !history.issues) return null;
+    if (!source.agents || !source.board) return null;
     const known = new Set(source.board.issues.map((issue) => issue.id));
     const issues = history.issues.length > 0 ? [...source.board.issues, ...history.issues.filter((issue) => !known.has(issue.id))] : source.board.issues;
     const home = buildHome(source.agents, issues, source.board.approvals, Date.now());
@@ -52,16 +54,21 @@ export function StudioHome(_props: PluginWidgetProps) {
   }, [source.agents, source.board, history.issues, history.seenThrough]);
   const now = new Date();
 
-  if (!data) {
+  if (!data || !source.board) {
     return (
       <div className="ks-home" data-kyoube-studio="home">
-        <div className="ks-hello"><div><h2>{greeting(now)}.</h2><p>{longDate(now)}{source.error || history.error ? " · couldn’t load your team’s news yet, retrying…" : ""}</p></div></div>
+        <div className="ks-hello"><div><h2>{greeting(now)}.</h2><p>{longDate(now)}{source.error ? " · couldn’t load your team’s news yet, retrying…" : ""}</p></div></div>
       </div>
     );
   }
 
   const title = headline(data.needsTotal);
   const steps = data.steps;
+  const stepThree: HistoryPart = steps.seenThrough ? "known" : history.steps;
+  const updates: HistoryPart = settledUpdates(source.board) ? "known"
+    : history.week === "failed" || history.steps === "failed" ? "failed"
+    : history.week === "loading" || history.steps === "loading" ? "loading"
+    : "known";
   const showSteps = !dismissed && !(steps.hireAgent && steps.giveTask && steps.seenThrough);
   const dismiss = () => {
     setDismissed(true);
@@ -74,7 +81,11 @@ export function StudioHome(_props: PluginWidgetProps) {
       <div className="ks-hello">
         <div>
           <h2>{greeting(now)}. {title.lead}{title.count ? <em>{title.count}</em> : null}{title.tail}</h2>
-          <p>{longDate(now)} · your team finished <b>{plural(data.doneThisWeek, "task")}</b> this week</p>
+          {history.week === "known" ? (
+            <p>{longDate(now)} · your team finished <b>{plural(data.doneThisWeek, "task")}</b> this week</p>
+          ) : (
+            <p>{longDate(now)} · {history.week === "failed" ? "couldn’t count what your team finished this week, retrying…" : "counting what your team finished this week…"}</p>
+          )}
         </div>
       </div>
 
@@ -93,7 +104,7 @@ export function StudioHome(_props: PluginWidgetProps) {
           <span className="ks-arrow" aria-hidden="true"><Icon name="arrow" size={18} /></span>
           <a {...navigation.linkProps("/issues")} className="ks-step" data-done={steps.seenThrough}>
             <span className="ks-check" data-done={steps.seenThrough}>{steps.seenThrough ? <Icon name="check" size={12} /> : "3"}</span>
-            <span className="ks-step-text"><b>See it through</b><span>It finishes the task and asks you only when it needs you</span></span>
+            <span className="ks-step-text"><b>See it through</b><span>{stepThree === "loading" ? "Checking…" : stepThree === "failed" ? "Couldn’t check yet, retrying…" : "It finishes the task and asks you only when it needs you"}</span></span>
             {team.length > 0 ? (
               <span className="ks-stack" aria-hidden="true">
                 {team.slice(0, 3).map((member) => <Avatar key={member.id} icon={member.icon} name={member.name} size={30} />)}
@@ -139,7 +150,12 @@ export function StudioHome(_props: PluginWidgetProps) {
         </section>
       </div>
 
-      {data.updates.length > 0 ? (
+      {updates !== "known" ? (
+        <section className="ks-panel ks-updates" aria-label="Latest updates">
+          <div className="ks-panel-head" style={{ padding: "0 0 12px", border: 0 }}><b>Latest updates</b><a {...navigation.linkProps("/issues")}>All tasks</a></div>
+          <div className="ks-none" role="status">{updates === "failed" ? "Couldn’t load the latest updates, retrying…" : "Loading the latest updates…"}</div>
+        </section>
+      ) : data.updates.length > 0 ? (
         <section className="ks-panel ks-updates" aria-label="Latest updates">
           <div className="ks-panel-head" style={{ padding: "0 0 12px", border: 0 }}><b>Latest updates</b><a {...navigation.linkProps("/issues")}>All tasks</a></div>
           <div className="ks-track">

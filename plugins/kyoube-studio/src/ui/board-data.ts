@@ -7,7 +7,7 @@
  */
 import { useEffect, useReducer, useState } from "react";
 import { useHostContext } from "@paperclipai/plugin-sdk/ui";
-import { gettingStarted, toMs, type ApprovalLike, type IssueLike } from "../model.js";
+import { gettingStarted, LATEST_UPDATES, toMs, type ApprovalLike, type IssueLike } from "../model.js";
 import type { CommentLike, ProfileAgentLike } from "../profile.js";
 import { BoardApiError, readBoardResponse } from "./board-api.js";
 import { useCompanyParams, usePoll, usePolledData } from "./shared.js";
@@ -326,12 +326,31 @@ export function useBoardSnapshot(companyId: string, intervalMs: number): { data:
   };
 }
 
+/** Whether a part of Home that the further reads decide is known, still loading, or could not be read. */
+export type HistoryPart = "known" | "loading" | "failed";
+
 /**
- * The tasks Home adds to `board` (see `homeHistoryNeeds`): [] when it needs none, null while they
- * load. Read when the need appears and on each poll while it lasts; the last answer is kept.
- * `seenThrough` says the "See it through" step has been seen done (`homeSeenThrough`).
+ * Whether `snapshot` alone decides Home's latest updates: its LATEST_UPDATES newest changes are all
+ * after `completeAfter`, and a task it does not hold changed at or before then, so none can rank above them.
  */
-export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean, intervalMs: number): { issues: IssueLike[] | null; seenThrough: boolean; error: string | null } {
+export function settledUpdates(snapshot: BoardSnapshot): boolean {
+  if (snapshot.completeAfter === null) return true;
+  const times = snapshot.issues
+    .filter((row) => row.hiddenAt == null)
+    .map((row) => toMs(row.updatedAt))
+    .filter((ms): ms is number => ms !== null)
+    .sort((a, b) => b - a);
+  return times.length >= LATEST_UPDATES && times[LATEST_UPDATES - 1]! > snapshot.completeAfter;
+}
+
+/**
+ * The tasks Home adds to `board` (see `homeHistoryNeeds`), [] until they land, and which of the parts
+ * they decide are known: the week's count (`week`) and the "See it through" step (`steps`), each
+ * "loading" until the read lands and "failed" while it keeps failing with nothing kept. Read when the
+ * need appears and on each poll while it lasts; the last answer is kept. `seenThrough` says the step
+ * has been seen done (`homeSeenThrough`).
+ */
+export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean, intervalMs: number): { issues: IssueLike[]; week: HistoryPart; steps: HistoryPart; seenThrough: boolean } {
   const { userId, companyId } = useHostContext();
   const key = homeKey(userId, companyId ?? "");
   const [outcome, setOutcome] = useState<{ key: string; error: string | null }>({ key, error: null });
@@ -340,7 +359,7 @@ export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean,
   const needed = needs.week || needs.seenThrough;
   const load = () => {
     if (!board || !companyId || !needed) return;
-    // On a failure the last answer stays (or Home keeps waiting, saying so); the next poll tries again.
+    // On a failure the last answer stays (or Home says what it could not read); the next poll tries again.
     loadHomeHistory({ userId, companyId }, board, { stepsShown }).then(
       () => setOutcome({ key, error: null }),
       (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
@@ -349,10 +368,13 @@ export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean,
   const error = outcome.key === key ? outcome.error : null;
   useEffect(load, [key, needs.week, needs.seenThrough]);
   usePoll(load, intervalMs, error !== null);
+  const landed = needed ? latestHistory.get(key) : NO_ISSUES;
+  const part: HistoryPart = landed ? "known" : error !== null ? "failed" : "loading";
   return {
-    issues: !board ? null : needed ? latestHistory.get(key) : NO_ISSUES,
+    issues: landed ?? NO_ISSUES,
+    week: needs.week ? part : "known",
+    steps: needs.seenThrough ? part : "known",
     seenThrough: proven,
-    error,
   };
 }
 

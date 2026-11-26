@@ -310,8 +310,11 @@ const UPDATE_LABELS: Record<string, { label: string; tone: UpdateItem["tone"] }>
   cancelled: { label: "Cancelled", tone: "rose" },
 };
 
+/** How many of the latest task changes Home lists. */
+export const LATEST_UPDATES = 5;
+
 /** The latest task changes, newest first. */
-export function latestUpdates(agents: AgentLike[], issues: IssueLike[], limit = 5): UpdateItem[] {
+export function latestUpdates(agents: AgentLike[], issues: IssueLike[], limit = LATEST_UPDATES): UpdateItem[] {
   const names = new Map(agents.map((agent) => [agent.id, agent.name]));
   return newestFirst(visibleIssues(issues))
     .filter((issue) => toMs(issue.updatedAt) != null)
