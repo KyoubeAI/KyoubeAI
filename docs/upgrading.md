@@ -164,8 +164,8 @@ to a `json` field is stored.
   loop off; turning it on later applies once to everyone not yet recorded.
 - **New agents stay on the CLI adapters.** Before the first 1.19 start the container turns the core's
   native agent runner (`paperclip_runner`) off once, so a new Claude or Codex agent is created on
-  `claude_local` or `codex_local`, as on 1.18, and not on the runner, which does not start in this
-  image yet. Existing agents are untouched either way. An instance admin can turn the runner on under
+  `claude_local` or `codex_local`, as on 1.18, and not on the runner, which did not start in this
+  image when tried (arm64). Existing agents are untouched either way. An instance admin can turn the runner on under
   Settings → Adapters, and it stays on; `KYOUBE_NATIVE_RUNNER=on` in `.env` before you update leaves
   it as the core sets it ([operations.md](operations.md#new-agents-use-the-cli-adapters)).
 - **Native agents report through the core.** An agent on the core's native runner finishes with

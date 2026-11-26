@@ -270,6 +270,6 @@ export async function runnerDoctorCheck(home: string): Promise<Check> {
   if (recorded) return { name: NAME, ok: true, detail: "native runner on (chosen by an admin under Adapters)" };
   return {
     name: NAME, ok: true, warn: true,
-    detail: "KyoubeAI's default (native runner off) is not applied, so new Claude and Codex agents may start on the native runner, which cannot start in this image yet. Read the `kyoube: agent runner` line in docker compose logs app, fix what it names, then docker compose restart app (or turn the runner off under Adapters)",
+    detail: "KyoubeAI's default (native runner off) is not applied, so new Claude and Codex agents may start on the native runner, which did not start in this image when tried (arm64). Read the `kyoube: agent runner` line in docker compose logs app, fix what it names, then docker compose restart app (or turn the runner off under Adapters)",
   };
 }

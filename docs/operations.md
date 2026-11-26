@@ -429,8 +429,8 @@ while that adapter is on. KyoubeAI turns the adapter off once, so new Claude and
 created on `claude_local` and `codex_local`, the CLI adapters its onboarding, subscription sign-in,
 Terminal page and working rules are built around:
 
-- **A runner agent does not start in this image yet.** It fails its verification before any sign-in
-  is checked (`acpx_runtime_unavailable`), as it does in the upstream image.
+- **A runner agent did not start when tried (arm64).** It failed its verification before any sign-in
+  was checked (`acpx_runtime_unavailable`), as it did in the upstream image; x64 was not tried.
 - **The Terminal's sign-in does not reach it.** Signing `claude` or `codex` in on the Terminal page
   signs in the CLI, which a runner agent does not use.
 - **Otherwise the core picks by a race at start.** It gives its platform check one second when the

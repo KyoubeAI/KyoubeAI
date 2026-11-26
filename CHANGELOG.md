@@ -124,8 +124,8 @@ and what need-to-know hides.
   container turns the core's native agent runner (`paperclip_runner`) off once, in the core's own
   `adapter-settings.json`, and records that it did; an instance admin can turn it on under Settings →
   Adapters, and `KYOUBE_NATIVE_RUNNER=on` keeps KyoubeAI from turning it off. Without this the core
-  picked the runner or the CLI by a one-second race at start, and a runner agent does not start in
-  this image yet ([docs/operations.md](docs/operations.md#new-agents-use-the-cli-adapters)).
+  picked the runner or the CLI by a one-second race at start, and a runner agent did not start in
+  this image when tried (arm64) ([docs/operations.md](docs/operations.md#new-agents-use-the-cli-adapters)).
 - **Native agents report through the core (from the core).** An agent on the core's native runner
   finishes with `paperclip_finish` and reports a blocker with `paperclip_block`; the core refuses a
   status change it makes itself (`409 native_run_status_reported_by_finish`). The working-rules block
