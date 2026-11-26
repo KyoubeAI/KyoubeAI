@@ -2,8 +2,14 @@
 # End-to-end smoke test: builds the image, starts the stack on port 3199,
 # creates the first admin, installs the Kyoube plugins through `kyoube`, and
 # creates one agent per harness (stand-in pi, Hermes and agy CLIs in ~/.local/bin), and proves installs survive a restore. Requires docker compose v2, curl, jq.
+#
+# When it ends, the smoke prints how long each section took, and its last line says whether it passed.
+# Settings:
+#   KEEP=1   leave the stack running afterwards
 set -euo pipefail
 
+# --- harness: begin. scripts/tests/smoke-harness.bats runs this block on its own, so nothing in it
+# may use what is defined below it.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="${SMOKE_PROJECT:-kyoube-smoke}"
 ENV_FILE="$ROOT/scripts/smoke.env"
@@ -14,8 +20,38 @@ COOKIES="$TMP/cookies.txt"
 
 compose() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$ROOT/docker-compose.yml" "$@"; }
 
+# step starts a section: it prints the section's header and records how long the one before it took.
+# The EXIT trap prints the times.
+SECTION=""
+SECTION_STARTED=$SECONDS
+SECTION_TIMES=()
+step() { # title
+  step_done
+  SECTION="$1"
+  SECTION_STARTED=$SECONDS
+  echo "==> $1"
+}
+step_done() { # records the current section's time; with SECTION empty the run is past its last section
+  if [[ -n "$SECTION" ]]; then SECTION_TIMES+=("$(printf '%4d s  %s' "$((SECONDS - SECTION_STARTED))" "$SECTION")"); fi
+  SECTION=""
+}
+smoke_summary() { # exit-status seconds: the time of each section, then the result as the last line
+  local code="$1" ended="$2" row
+  if [[ -n "$SECTION" ]]; then SECTION_TIMES+=("$(printf '%4d s  %s (stopped here)' "$((ended - SECTION_STARTED))" "$SECTION")"); fi
+  {
+    echo "--- time per section ---"
+    for row in "${SECTION_TIMES[@]}"; do echo "$row"; done
+    printf '%4d s  in all\n' "$ended"
+    if [[ "$code" == 0 ]]; then
+      echo "smoke passed in $ended s"
+    else
+      echo "smoke FAILED (exit $code) in \"${SECTION:-the set-up}\" after $ended s"
+    fi
+  } >&"$((code == 0 ? 1 : 2))"
+}
+
 cleanup() {
-  local code=$?
+  local code=$? ended=$SECONDS
   if [[ $code -ne 0 ]]; then
     echo "--- smoke failed (exit $code); last app logs ---" >&2
     compose logs --tail 200 app >&2 || true
@@ -25,8 +61,10 @@ cleanup() {
   # `down -v` (which only knows the volumes the compose file declares) leaves it.
   if [[ "$KEEP" != "1" ]]; then docker volume rm -f "${PROJECT}_paperclip-home" >/dev/null 2>&1 || true; fi
   rm -rf "$TMP"
+  smoke_summary "$code" "$ended"
 }
 trap cleanup EXIT
+# --- harness: end
 
 post_json() { # url body -> prints body, stores status in HTTP_STATUS
   local url="$1" body="$2"
@@ -35,10 +73,10 @@ post_json() { # url body -> prints body, stores status in HTTP_STATUS
   cat "$TMP/resp.json"
 }
 
-echo "==> build + up"
+step "build + up"
 compose up -d --build
 
-echo "==> wait for health"
+step "wait for health"
 for i in $(seq 1 180); do
   if curl -fsS "$BASE_URL/api/health" >/dev/null 2>&1; then break; fi
   sleep 1
@@ -46,7 +84,7 @@ for i in $(seq 1 180); do
 done
 curl -fsS "$BASE_URL/api/health" | jq -e '.deploymentMode == "authenticated"' >/dev/null
 
-echo "==> the served UI is branded"
+step "the served UI is branded"
 # The rebrand ran at image build (docker/rebrand); this proves the server serves
 # its output: title, PWA manifest, the renamed loading icon, and no stale name.
 curl -fsS "$BASE_URL/" >"$TMP/index.html"
@@ -111,7 +149,7 @@ elif [[ "$BRAND_LIVE_RC" != "0" ]]; then
 fi
 echo "    title, manifest, loading icon, bundle text and the sign-in page are branded"
 
-echo "==> the app installs as a standalone PWA with KyoubeAI's push handlers"
+step "the app installs as a standalone PWA with KyoubeAI's push handlers"
 # docker/pwa ran at image build; this proves the server serves its output.
 curl -fsS "$BASE_URL/site.webmanifest" | jq -e '.display == "standalone"' >/dev/null \
   || { echo "site.webmanifest is not standalone" >&2; exit 1; }
@@ -124,7 +162,7 @@ if [[ "$PUSH_SW_STATUS" != "200 "*javascript* ]] || ! grep -q 'addEventListener(
   echo "/kyoube-push-sw.js is not served as JavaScript ($PUSH_SW_STATUS)" >&2; exit 1
 fi
 
-echo "==> the served UI carries the Studio theme"
+step "the served UI carries the Studio theme"
 # docker/theme ran at image build before the rebrand: the stylesheet is linked
 # after the core's under a re-hashed name, the boot flag is inlined, the fonts
 # are served, and the display-text renames are in the bundle.
@@ -143,7 +181,7 @@ grep -q '{label:"Connectors",href:"/apps"}' "${UI_CHUNKS[@]}" || { echo "the cor
 ! grep -q '{label:"Apps",href:"/apps"}' "${UI_CHUNKS[@]}" || { echo "a core breadcrumb still calls the Connectors area Apps:" >&2; grep -l '{label:"Apps",href:"/apps"}' "${UI_CHUNKS[@]}" | head -5 >&2; exit 1; }
 echo "    $THEME_CSS is linked after the core stylesheet; fonts, dark default and renames are in place"
 
-echo "==> every Tailwind class the plugin UIs use has a rule in the core's stylesheet"
+step "every Tailwind class the plugin UIs use has a rule in the core's stylesheet"
 # The plugins ship no Tailwind: a class the core's build has no rule for does nothing, silently. The bundles
 # are the ones the image ships, the stylesheet the one it serves (scripts/plugin-css-check.mjs).
 mkdir -p "$TMP/plugin-ui"
@@ -156,7 +194,7 @@ done
 compose exec -T app sh -c 'cat /app/ui/dist/assets/index-*.css' >"$TMP/core.css"
 node "$ROOT/scripts/plugin-css-check.mjs" "$TMP/core.css" --plugins "$TMP/plugin-ui" || { echo "a plugin UI uses a class the core's stylesheet has no rule for (listed above)" >&2; exit 1; }
 
-echo "==> home and database names"
+step "home and database names"
 # shellcheck disable=SC2016  # expanded by the shell inside the container
 APP_HOME="$(compose exec -T app sh -c 'echo "$HOME:$PAPERCLIP_HOME:$HERMES_HOME"; getent passwd node | cut -d: -f6; test -e /paperclip && echo LEGACY_PATH_PRESENT || echo no-legacy-path' | tr -d '\r')"
 [[ "$APP_HOME" == $'/kyoubeai:/kyoubeai:/kyoubeai/.hermes\n/kyoubeai\nno-legacy-path' ]] \
@@ -169,17 +207,17 @@ grep -qx kyoubeai <<<"$DBS" || { echo "no kyoubeai database: $DBS" >&2; exit 1; 
 docker volume ls --format '{{.Name}}' | grep -qx "${PROJECT}_kyoubeai-home" || { echo "volume ${PROJECT}_kyoubeai-home missing" >&2; exit 1; }
 echo "    HOME=/kyoubeai, database kyoubeai, volume ${PROJECT}_kyoubeai-home"
 
-echo "==> sign up first admin and claim the instance"
+step "sign up first admin and claim the instance"
 post_json "$BASE_URL/api/auth/sign-up/email" '{"name":"Smoke Admin","email":"smoke@kyoube.local","password":"smoke-password-123"}' >/dev/null
 [[ "$HTTP_STATUS" =~ ^2 ]] || { echo "sign-up failed: $HTTP_STATUS $(cat "$TMP/resp.json")" >&2; exit 1; }
 post_json "$BASE_URL/api/bootstrap/claim" '{}' | jq -e '.claimed == true' >/dev/null
 curl -fsS "$BASE_URL/api/health" | jq -e '.bootstrapStatus == "ready"' >/dev/null
 
-echo "==> create a board API key"
+step "create a board API key"
 TOKEN="$(post_json "$BASE_URL/api/board-api-keys" '{"name":"kyoube-smoke"}' | jq -r '.token')"
 [[ -n "$TOKEN" && "$TOKEN" != "null" ]] || { echo "no board token" >&2; exit 1; }
 
-echo "==> the plugin catalogue is branded"
+step "the plugin catalogue is branded"
 # Settings → Plugins lists the example plugins from their package.json /
 # manifest.ts descriptions, which live under packages/plugins (source, not
 # dist) — the one surface the acceptance pass found unbranded.
@@ -271,7 +309,7 @@ LICENSE_SHIPPED="$(jq -r .version "$ROOT/plugins/kyoube-license/package.json")"
 NOTIFY_SHIPPED="$(jq -r .version "$ROOT/plugins/kyoube-notify/package.json")"
 [[ "$NOTIFY_SHIPPED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected kyoube.notify version '$NOTIFY_SHIPPED' in package.json" >&2; exit 1; }
 
-echo "==> install plugins via kyoube ensure-plugins"
+step "install plugins via kyoube ensure-plugins"
 # Seven plugins ship in the image (/opt/kyoube/plugins/{terminal,apps,files,studio,agent-rules,license,notify}),
 # so the first pass installs all seven — `installed 7`, nothing upgraded or
 # skipped.
@@ -288,7 +326,7 @@ wait_for_plugin kyoube.license "$LICENSE_SHIPPED"
 wait_for_plugin kyoube.notify "$NOTIFY_SHIPPED"
 echo "    kyoube.terminal, kyoube.apps ${APPS_SHIPPED}, kyoube.files ${FILES_SHIPPED}, kyoube.studio ${STUDIO_SHIPPED}, kyoube.agent-rules ${AGENT_RULES_SHIPPED}, kyoube.license ${LICENSE_SHIPPED} and kyoube.notify ${NOTIFY_SHIPPED} are installed and ready"
 
-echo "==> kyoube setup (real browser-approval onboarding)"
+step "kyoube setup (real browser-approval onboarding)"
 # Run setup detached inside the container; it prints an approval URL and then
 # polls until a signed-in instance admin approves the challenge.
 compose exec -T app sh -c \
@@ -324,7 +362,7 @@ grep -q 'installed 0, upgraded 0, skipped 7' "$TMP/setup.log" \
 grep -q 'no company exists yet' "$TMP/setup.log" \
   || { echo "expected setup to report that no company exists yet:" >&2; cat "$TMP/setup.log" >&2; exit 1; }
 
-echo "==> the stored board key is usable without --api-key"
+step "the stored board key is usable without --api-key"
 KEY_STAT="$(compose exec -T app sh -c 'stat -c "%a %U" /kyoubeai/kyoube/board-key.json')"
 KEY_STAT="$(echo "$KEY_STAT" | tr -d '\r')"
 [[ "$KEY_STAT" == "600 node" ]] || { echo "board-key.json is '$KEY_STAT', expected '600 node'" >&2; exit 1; }
@@ -349,7 +387,7 @@ grep -q 'installed 0, upgraded 0, skipped 7' "$TMP/ensure-stored.log" \
   || { echo "expected 'installed 0, upgraded 0, skipped 7' in the summary:" >&2; cat "$TMP/ensure-stored.log" >&2; exit 1; }
 sed 's/^/    /' "$TMP/ensure-stored.log"
 
-echo "==> the first admin is put on the Classic layout once, within 90 s of signing up (kyoube layout)"
+step "the first admin is put on the Classic layout once, within 90 s of signing up (kyoube layout)"
 # Core 2026.1117 opens people on its Coordinator workspace, which has no place for the Studio sidebar.
 # `kyoube layout --watch` (docker/bootstrap/src/commands/layout.ts) sets each person's Classic
 # preference once, one pass a minute, straight in the core's table, and records them. A core that
@@ -372,7 +410,7 @@ LAYOUT_AFTER="${BASH_REMATCH[1]}"
 (( LAYOUT_AFTER >= 0 && LAYOUT_AFTER <= 90 )) || { echo "the layout pass handled the owner ${LAYOUT_AFTER} s after the sign-up, not within 90 s" >&2; exit 1; }
 echo "    the owner is on Classic and in layout-defaults.json, handled ${LAYOUT_AFTER} s after signing up"
 
-echo "==> licensing: five users free, the sixth refused, removing a user frees a seat, a key raises the limit"
+step "licensing: five users free, the sixth refused, removing a user frees a seat, a key raises the limit"
 # Every sign-up comes from a fresh cookie jar, so the admin's session in
 # $COOKIES stays as it is.
 signup() { # name email [cookie-jar] -> prints the HTTP status; the body lands in $TMP/signup.json
@@ -446,7 +484,7 @@ compose exec -T app kyoube users list | tee "$TMP/users.log"
 grep -q '^1 of 5 users$' "$TMP/users.log" || { echo "expected 1 of 5 users after the licensing checks:" >&2; cat "$TMP/users.log" >&2; exit 1; }
 echo "    5 free, the 6th refused with SEAT_LIMIT_REACHED, a removal frees a seat, doctor WARNs at the limit"
 
-echo "==> the entrypoint plugin watcher finishes and exits"
+step "the entrypoint plugin watcher finishes and exits"
 # Until a board key exists the watcher retries on a 60s cycle; once it succeeds
 # runEnsurePlugins returns 0 and the process exits. Waiting for that here both
 # asserts the entrypoint path works end to end and removes a 60s window in
@@ -504,7 +542,7 @@ BUMP2="${SHIPPED%.*}.$(( ${SHIPPED##*.} + 2 ))"
 escape_dots() { printf '%s' "$1" | sed 's/\./\\./g'; }
 SHIPPED_RE="$(escape_dots "$SHIPPED")"; BUMP1_RE="$(escape_dots "$BUMP1")"; BUMP2_RE="$(escape_dots "$BUMP2")"
 
-echo "==> rehearse a plugin version bump (upgrade route)"
+step "rehearse a plugin version bump (upgrade route)"
 edit_manifest "sed -i 's/${SHIPPED_RE}/${BUMP1}/' $MANIFEST && grep -q '${BUMP1_RE}' $MANIFEST"
 compose exec -T app kyoube ensure-plugins --api-key "$TOKEN"
 assert_plugin "$BUMP1"
@@ -515,13 +553,13 @@ echo "    kyoube.terminal upgraded in place to $BUMP1"
 # and only diverts to the approval path for genuinely added entries, so
 # re-adding any of the five kyoube.terminal already declares would quietly take
 # the plain upgrade route and stop exercising the uninstall+reinstall fallback.
-echo "==> rehearse a capability escalation (uninstall + reinstall fallback)"
+step "rehearse a capability escalation (uninstall + reinstall fallback)"
 edit_manifest "sed -i 's/${BUMP1_RE}/${BUMP2}/; s/\"ui\.page\.register\",/\"plugin.state.read\", \"ui.page.register\",/' $MANIFEST && grep -q 'plugin.state.read' $MANIFEST"
 compose exec -T app kyoube ensure-plugins --api-key "$TOKEN"
 assert_plugin "$BUMP2" plugin.state.read
 echo "    kyoube.terminal reinstalled at $BUMP2 with the new capability"
 
-echo "==> the bundled Antigravity adapter is loaded by the core at startup"
+step "the bundled Antigravity adapter is loaded by the core at startup"
 # kyoube write-config seeds /kyoubeai/adapter-plugins.json before the core
 # starts, so the core's own startup load picks it up (not only the API install
 # the ensure-plugins pass makes later).
@@ -532,7 +570,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/adapters" \
   || { echo "GET /api/adapters does not list antigravity_local from the bundle" >&2; exit 1; }
 echo "    antigravity_local registered from /opt/kyoube/adapters/antigravity"
 
-echo "==> create a company and one agent per harness"
+step "create a company and one agent per harness"
 COMPANY_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -X POST "$BASE_URL/api/companies" --data '{"name":"Smoke Co"}' | jq -r '.id')"
 [[ -n "$COMPANY_ID" && "$COMPANY_ID" != "null" ]] || { echo "company create failed" >&2; exit 1; }
@@ -545,7 +583,7 @@ for ADAPTER in claude_local pi_local hermes_local antigravity_local; do
   echo "    created agent for $ADAPTER"
 done
 
-echo "==> new Claude agents get the CLI adapter: KyoubeAI turns the core's native runner off"
+step "new Claude agents get the CLI adapter: KyoubeAI turns the core's native runner off"
 # The regression test for the boot race. Core 2026.1117.0 creates a new Claude or Codex agent on its
 # native runner (paperclip_runner) when its one-second platform probe at start succeeded, and on the
 # CLI adapter when it did not (server/dist/lib/agent-runner-platform.js), so the same create gave
@@ -560,7 +598,7 @@ jq -e '.adapterType == "claude_local"' "$TMP/agent-claude_local.json" >/dev/null
 compose exec -T app test -f /kyoubeai/kyoube/runner-default.json || { echo "the runner default's record /kyoubeai/kyoube/runner-default.json is missing" >&2; exit 1; }
 echo "    paperclip_runner is disabled, the default is recorded, and a plain claude_local create came back claude_local"
 
-echo "==> the agent Test route still refuses an agent of another company"
+step "the agent Test route still refuses an agent of another company"
 # Core 2026.1001 changed the agent Test route (upstream 9335b7d, which KyoubeAI
 # carried as a core patch before) only after the route has found the agent: an
 # agent of another company is still refused (404 "Agent not found" from the
@@ -582,7 +620,7 @@ for TEST_TYPE in claude_local codex_local; do
 done
 echo "    an agent of another company is still refused ($STATUS)"
 
-echo "==> the Studio design renders, signed in, and falls back without its plugin"
+step "the Studio design renders, signed in, and falls back without its plugin"
 # docker/theme proved its hooks exist in the bundle at build time; this asks a
 # real browser whether the design lands on this core: dark by default, the
 # Studio sidebar and Home in place, the Workspace page, and the stock sidebar
@@ -598,7 +636,7 @@ elif [[ "$STUDIO_LIVE_RC" != "0" ]]; then
   exit "$STUDIO_LIVE_RC"
 fi
 
-echo "==> the first-run wizard can skip the harness sign-in"
+step "the first-run wizard can skip the harness sign-in"
 # docker/core-patches adds "Skip for now" under an error on the wizard's
 # Connect step. This stack has no harness signed in, so Connect fails and the
 # skip must still hire the agent. The check creates its own agentless company.
@@ -611,7 +649,7 @@ elif [[ "$ONBOARDING_LIVE_RC" != "0" ]]; then
   exit "$ONBOARDING_LIVE_RC"
 fi
 
-echo "==> the worker installs the Kyoube skills into the new company by itself (company.created)"
+step "the worker installs the Kyoube skills into the new company by itself (company.created)"
 # The company was created after `kyoube setup`, so nothing but the worker's
 # event subscription can have put the skills there. The import is asynchronous.
 # Matched by key, which is the same on every install; the slug is not (core 2026.1117.0 names a new
@@ -624,7 +662,7 @@ for i in $(seq 1 60); do
 done
 echo "    plugin/kyoube-apps/kyoube-data and plugin/kyoube-apps/kyoube-apps are in the company's skill library"
 
-echo "==> terminal: the UI bundle is served and the sidebar gate answers"
+step "terminal: the UI bundle is served and the sidebar gate answers"
 # Upstream serves plugin UI bundles from `GET /_plugins/:pluginId/ui/*` — mounted
 # at the app root (server/src/app.ts), NOT under /api, whose catch-all would 404
 # it. `index.js` is the entry named by `entrypoints.ui`; the frontend slot host
@@ -659,7 +697,7 @@ jq -e '.data.allowed == true' "$TMP/can-open.json" >/dev/null \
   || { echo "terminal.can_open did not allow the admin: $(cat "$TMP/can-open.json")" >&2; exit 1; }
 echo "    terminal.can_open allowed=true role=$(jq -r '.data.role' "$TMP/can-open.json") for the admin"
 
-echo "==> terminal: open, run a command, read its output back, close"
+step "terminal: open, run a command, read its output back, close"
 bridge() { # action-key body-json
   curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -X POST "$BASE_URL/api/plugins/kyoube.terminal/actions/$1" --data "$2"
@@ -710,7 +748,7 @@ jq -e '.data.events == [] and .data.session.alive == true' "$TMP/wait-idle.json"
 bridge terminal.close "{\"companyId\":\"$COMPANY_ID\",\"params\":{\"sessionId\":\"$SESSION_ID\"}}" >/dev/null
 echo "    terminal round-trip ok (shell evaluated the command, not just echoed it)"
 
-echo "==> the activity log records the session but never its content"
+step "the activity log records the session but never its content"
 # `ctx.activity.log({ message })` lands in activity_log.action with
 # actorType=plugin (server/src/services/plugin-host-services.ts), and
 # GET /api/companies/:companyId/activity returns those rows to a board key.
@@ -724,7 +762,7 @@ jq -e --arg mark "$MARK" 'tostring | contains($mark) | not' "$TMP/activity.json"
   || { echo "the activity log leaked terminal content ('$MARK')" >&2; exit 1; }
 echo "    open/close audited, keystrokes and output are not"
 
-echo "==> data: plugin ready, create a table, insert, query, sql"
+step "data: plugin ready, create a table, insert, query, sql"
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins" \
   | jq -e 'map(select(.pluginKey == "kyoube.apps")) | length == 1 and .[0].status == "ready"' >/dev/null
 # Upstream dispatches these from `router.use("/plugins/:pluginId/api", …)` in
@@ -827,7 +865,7 @@ jq -e '[.[] | select(.name | startswith("kyoube.apps:"))] | length == 29' "$TMP/
 jq -e 'map(.name) | index("kyoube.apps:data_sql_select") != null and index("kyoube.apps:data_insert") != null and index("kyoube.apps:apps_create") != null and index("kyoube.apps:apps_publish") != null and index("kyoube.apps:decisions_decide") != null and index("kyoube.apps:data_list_review") != null and index("kyoube.apps:connections_list") != null and index("kyoube.apps:connections_call") != null' "$TMP/tools.json" >/dev/null
 echo "    29 kyoube.apps:data_*/apps_*/decisions_*/connections_* tools registered with the host tool dispatcher"
 
-echo "==> the activity log summarises the data mutations but never the rows"
+step "the activity log summarises the data mutations but never the rows"
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/activity?limit=200" \
   >"$TMP/data-activity.json"
 jq -e 'map(select((.action // "") == "Kyoube data: inserted 2 row(s) into smoke_contacts")) | length >= 1' \
@@ -847,7 +885,7 @@ AUDIT_ROWS="$(compose exec -T db psql -U kyoubeai -d kyoube -Atc 'select count(*
   || { echo "expected >= 4 rows in kyoube_meta.audit, got '${AUDIT_ROWS:-<none>}'" >&2; exit 1; }
 echo "    activity summarised without row contents, kyoube_meta.audit has $AUDIT_ROWS rows"
 
-echo "==> apps: create, publish, runtime, data proxy"
+step "apps: create, publish, runtime, data proxy"
 APP_SOURCE='<!doctype html><html><body><h1>smoke-app</h1><script>kyoube.ready().then(c=>console.log(c.app.slug))</script></body></html>'
 api_post "/apps" "$(jq -cn --arg c "$COMPANY_ID" --arg s "$APP_SOURCE" '{companyId:$c, manifest:{name:"Smoke App", slug:"smoke-app", tables:[{name:"smoke_contacts", access:"readwrite"}]}, source:$s}')" \
   | jq -e '.app.status == "draft"' >/dev/null
@@ -875,7 +913,7 @@ jq -e '.code == "WORKER_ERROR" and (.message | contains("forbidden"))' "$TMP/app
   || { echo "expected a WORKER_ERROR with a 'forbidden' message, got: $(cat "$TMP/apps-undeclared.json")" >&2; exit 1; }
 echo "    apps round-trip ok"
 
-echo "==> decisions: off by default, provider config with a secret, budget kept on a failed call"
+step "decisions: off by default, provider config with a secret, budget kept on a failed call"
 api_get "/decisions/status" | jq -e '.available == false and .enabled == false and .configured == false' >/dev/null
 STATUS="$(curl -sS -o "$TMP/decide-off.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -X POST "$API/decisions/decide" --data "{\"companyId\":\"$COMPANY_ID\",\"state\":\"hello\",\"questions\":{\"q\":{\"type\":\"check\",\"statement\":\"It says hello.\"}}}")"
@@ -917,7 +955,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID
   | jq -e --arg key "$DECISIONS_KEY" 'tostring | contains($key) | not' >/dev/null || { echo "the activity log leaked the decisions key" >&2; exit 1; }
 echo "    decisions: config, secret, switch and budget release ok"
 
-echo "==> decisions in apps: declared sets, a person confirms them at publish, the runtime reports them"
+step "decisions in apps: declared sets, a person confirms them at publish, the runtime reports them"
 TRIAGE_SOURCE='<!doctype html><html><body><script>kyoube.ready().then(c=>console.log(c.decisions.sets))</script></body></html>'
 TRIAGE_MANIFEST='{"name":"Smoke Triage","slug":"smoke-triage","tables":[{"name":"smoke_contacts"}],"decisions":{"triage":{"table":"smoke_contacts","fields":["name","stage"],"questions":{"customer":{"type":"check","statement":"This contact is a customer."}}}}}'
 api_post "/apps" "$(jq -cn --arg c "$COMPANY_ID" --arg s "$TRIAGE_SOURCE" --argjson m "$TRIAGE_MANIFEST" '{companyId:$c, manifest:$m, source:$s}')" \
@@ -948,7 +986,7 @@ else
 fi
 echo "    decisions in apps: publish confirmation, runtime context and app decide ok"
 
-echo "==> AI columns: off until switched on, sources checked, fill runs without spending budget on failures"
+step "AI columns: off until switched on, sources checked, fill runs without spending budget on failures"
 api_post "/tables" "{\"companyId\":\"$COMPANY_ID\",\"name\":\"smoke_tickets\",\"fields\":[{\"name\":\"subject\",\"kind\":\"text\"}]}" >/dev/null
 api_post "/tables/smoke_tickets/rows" "{\"companyId\":\"$COMPANY_ID\",\"rows\":[{\"subject\":\"Please refund my order\"},{\"subject\":\"Thanks for the quick fix\"}]}" >/dev/null
 AI_FIELD='{"name":"refund","kind":"boolean","options":{"decision":{"question":{"type":"check","statement":"The ticket asks for a refund."},"sourceFields":["subject"]}}}'
@@ -993,7 +1031,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID
   | jq -e 'tostring | test("Please refund my order") | not' >/dev/null || { echo "the activity log leaked an AI column's source value" >&2; exit 1; }
 echo "    AI columns: switch, source check, background fill and budget ok"
 
-echo "==> files: a project's folder is browsable and editable from the action bridge"
+step "files: a project's folder is browsable and editable from the action bridge"
 # kyoube.files adds a Files tab to the project page. It has no board-API routes
 # of its own — everything is a UI action, host-authenticated like `apps.*`
 # above — so this drives the same bridge the tab does. The project has no
@@ -1043,7 +1081,7 @@ jq -e 'tostring | contains("smoke plan") | not' "$TMP/files-activity.json" >/dev
   || { echo "the activity log leaked file content ('smoke plan')" >&2; exit 1; }
 echo "    files round-trip ok at $FILES_ROOT"
 
-echo "==> visibility: a need-to-know company shows a restricted operator only their projects and tasks"
+step "visibility: a need-to-know company shows a restricted operator only their projects and tasks"
 # In a need-to-know company (docs/groups.md) the core's own authorization shows an operator the
 # projects their groups list and the tasks they are involved in, with every task beneath one, and
 # no company-wide page. The admin works through the board key; the operator through a session of
@@ -1409,7 +1447,7 @@ JS
   compose exec -T app kyoube license clear >/dev/null
 fi
 
-echo "==> assistant connections (MCP): sign in as a person, the directory rules, the table tools, files and app tasks"
+step "assistant connections (MCP): sign in as a person, the directory rules, the table tools, files and app tasks"
 # The core's OAuth MCP server, served at /mcp/kyoubeai with kyoubeai_* tools (docs/mcp.md). An
 # assistant signs in as a person with the device grant: it registers, asks for a code, the person
 # approves the code in their browser session (the consent route), and the assistant takes the token.
@@ -1600,7 +1638,7 @@ grep -Eq "^ok +assistant connections +on at $MCP_URL, 37 KyoubeAI tools — Clau
   || { echo "doctor does not report assistant connections on, with the Claude Code command:" >&2; grep 'assistant connections' "$TMP/doctor-mcp.log" >&2; exit 1; }
 echo "    /mcp/paperclip is 404; doctor: $(grep -E '^ok +assistant connections' "$TMP/doctor-mcp.log" | sed 's/^ok *assistant connections *//')"
 
-echo "==> deleting a company: an operator is refused, the owner deletes it"
+step "deleting a company: an operator is refused, the owner deletes it"
 # The core lets any member but a viewer delete a whole company. The standing core patch
 # company-delete-owner-only (docker/core-patches/patches.mjs, SECURITY.md) refuses everyone but an
 # instance admin who is a member and a holder of users:manage_permissions (by default the owners)
@@ -1645,7 +1683,7 @@ echo "    the operator's DELETE answers 403 company_delete_admin_required and th
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null
 
-echo "==> feedback votes stay on the instance, whatever is stored"
+step "feedback votes stay on the instance, whatever is stored"
 # The core uploads a vote on an agent's output, with the agent's run log and session transcript, to
 # its vendor once sharing is allowed. The standing core patches feedback-share-off-*
 # (docker/core-patches/patches.mjs, SECURITY.md) keep every vote local. Here the stored preference
@@ -1710,7 +1748,7 @@ fb_psql "update instance_settings set general = general - 'feedbackDataSharingPr
 compose exec -T -u node app sh -c 'f="$(dirname "$PAPERCLIP_CONFIG")/.env"; if [ -e /tmp/kyoube-feedback.env ]; then mv /tmp/kyoube-feedback.env "$f"; else rm -f "$f"; fi; for p in /proc/[0-9]*; do if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "receiver 3[9]124"; then kill "${p#/proc/}"; fi; done'
 echo "    with \"allowed\" stored: the API vote stays local_only, the queued trace fails unsent, the receiver got nothing in 12s; doctor warns"
 
-echo "==> agent rules: the rules block, protected managers, people-only cards and escalation"
+step "agent rules: the rules block, protected managers, people-only cards and escalation"
 # The entrypoint starts `kyoube agent-rules --watch`; it must be running.
 # shellcheck disable=SC2016  # expanded by the shell inside the container
 RULES_WATCH="$(compose exec -T app sh -c 'for p in /proc/[0-9]*; do tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "agent-rules --w[a]tch" && echo running; done' | tr -d '\r\n ' || true)"
@@ -1794,7 +1832,7 @@ UP_ID="$(jq -r '.id' "$TMP/resp.json")"
 as_agent "$R_KEY" POST "/api/companies/$COMPANY_ID/issues" "{\"title\":\"smoke: to a peer\",\"assigneeAgentId\":\"$P_ID\"}"
 [[ "$HTTP_STATUS" =~ ^2 ]] || { echo "a handoff to an agent without reports was refused: $HTTP_STATUS $(cat "$TMP/resp.json")" >&2; exit 1; }
 
-echo "==> push: subscribe a test device, send a test, and opt in to failures"
+step "push: subscribe a test device, send a test, and opt in to failures"
 # kyoube.notify accepts this one non-push-service endpoint only while the file below
 # names it (kyoube doctor fails a public instance that has it). The receiver runs
 # inside the container on 127.0.0.1.
@@ -1906,7 +1944,7 @@ as_agent "$M_KEY" POST "/api/companies/$COMPANY_ID/issues" "{\"title\":\"smoke: 
 [[ "$HTTP_STATUS" =~ ^2 ]] || { echo "a manager could not assign to its own report: $HTTP_STATUS $(cat "$TMP/resp.json")" >&2; exit 1; }
 echo "    only a person answers the card; the person's decision moves the task up; the manager still assigns down"
 
-echo "==> agent questions: a report asks its manager; refusals outside its line, at no agents, and past the limits"
+step "agent questions: a report asks its manager; refusals outside its line, at no agents, and past the limits"
 # A asks questions from inside its own run, as an agent would: the core checks
 # a card against the run that creates it. A runs the core's `process` adapter
 # with ask.mjs, which reads its plan from ask-plan.json, so no model is needed.
@@ -2109,7 +2147,7 @@ if grep -q 'kyoube:working-rules' "$TMP/agents-md-off.txt"; then echo "off left 
 compose exec -T app kyoube agent-rules --once >/dev/null
 echo "    off takes the rules back out; a pass puts them back"
 
-echo "==> guardrail: an agent's risky call waits on a people-only card and runs once when a person allows it"
+step "guardrail: an agent's risky call waits on a people-only card and runs once when a person allows it"
 # The provider set up in the decisions step is unreachable unless KYOUBE_SMOKE_DECISIONS_KEY is set.
 # Either way the drop below is held: the check cannot run, or the task says not to change any data.
 apps_bridge decisions.set_settings "{\"companyId\":\"$COMPANY_ID\",\"params\":{\"guardrail\":true}}" | jq -e '.data.guardrail == true' >/dev/null
@@ -2163,7 +2201,7 @@ apps_bridge decisions.set_settings "{\"companyId\":\"$COMPANY_ID\",\"params\":{\
 apps_bridge data.set_agent_grant "{\"companyId\":\"$COMPANY_ID\",\"params\":{\"agentId\":\"$M_ID\",\"level\":\"none\"}}" >/dev/null
 echo "    held without a person, the agent cannot answer the card, a person allows it once"
 
-echo "==> installs land on the home volume: stand-in harnesses, npm -g, sudo apt"
+step "installs land on the home volume: stand-in harnesses, npm -g, sudo apt"
 # The image ships no pi, Hermes or agy. Stand-ins in ~/.local/bin let the agents
 # created above resolve their harness (doctor checks that below), and the
 # restore further down proves they, npm globals and kept apt packages come back.
@@ -2186,7 +2224,7 @@ compose exec -T app sh -c 'ls /kyoubeai/.cache/apt/archives/tree_*.deb >/dev/nul
 [[ "$(compose exec -T -u node app sh -c 'command -v semver' | tr -d '\r')" == /kyoubeai/.local/bin/semver ]] \
   || { echo "npm install -g did not land in /kyoubeai/.local/bin" >&2; exit 1; }
 
-echo "==> a terminal session finds what was installed in ~/.local/bin"
+step "a terminal session finds what was installed in ~/.local/bin"
 PATH_MARK="kyoube-path-$RANDOM"
 PATH_EXPECTED="$PATH_MARK:/kyoubeai/.local/bin/semver"
 PATH_SESSION="$(bridge terminal.open "{\"companyId\":\"$COMPANY_ID\",\"params\":{\"cols\":100,\"rows\":30}}" | jq -r '.data.sessionId')"
@@ -2204,7 +2242,7 @@ bridge terminal.close "{\"companyId\":\"$COMPANY_ID\",\"params\":{\"sessionId\":
 [[ -n "$PATH_SEEN" ]] || { echo "a terminal shell did not resolve semver to /kyoubeai/.local/bin; output:" >&2; cat "$TMP/path-output.txt" >&2; exit 1; }
 echo "    ~/.local/bin is first in a Terminal login shell"
 
-echo "==> disaster recovery: back up, destroy the stack, restore it, and prove the restore"
+step "disaster recovery: back up, destroy the stack, restore it, and prove the restore"
 # Ruling P4-R5: the round trip is never rehearsed against the default compose
 # project — that is the operator's own stack and data. scripts/backup.sh and
 # scripts/restore.sh take their target from COMPOSE_PROJECT_NAME and
@@ -2239,7 +2277,7 @@ grep -q "kyoube_c_$COMPANY_HEX" "$BACKUP_PATH/roles.sql" \
   || { echo "roles.sql does not carry the smoke company's role kyoube_c_$COMPANY_HEX:" >&2; cat "$BACKUP_PATH/roles.sql" >&2; exit 1; }
 echo "    backup at $BACKUP_PATH ($(wc -c <"$BACKUP_PATH/kyoubeai-home.tgz" | tr -d ' ') bytes of home volume, roles.sql carries kyoube_c_$COMPANY_HEX)"
 
-echo "==> simulating total loss: down -v destroys pgdata and kyoubeai-home"
+step "simulating total loss: down -v destroys pgdata and kyoubeai-home"
 compose down -v --remove-orphans
 compose up -d
 DB_CID="$(compose ps -aq db | tr -d '\r' | head -1)"
@@ -2273,7 +2311,7 @@ echo "    stack rebuilt from empty volumes; the pre-disaster board token now get
 # (planPluginInstalls compares versions for difference, not for newer).
 edit_manifest "sed -i 's/${SHIPPED_RE}/${BUMP2}/; s/\"ui\.page\.register\",/\"plugin.state.read\", \"ui.page.register\",/' $MANIFEST && grep -q '${BUMP2_RE}' $MANIFEST && grep -q 'plugin.state.read' $MANIFEST"
 
-echo "==> restore"
+step "restore"
 RESTORE_AT="$(now_utc)"
 COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_ENV_FILES="$ENV_FILE" \
   bash "$ROOT/scripts/restore.sh" "$BACKUP_PATH"
@@ -2286,7 +2324,7 @@ STATUS="$(curl -sS -o "$TMP/post-restore-plugins.json" -w '%{http_code}' -H "Aut
   || { echo "the pre-disaster board token did not work after the restore: $STATUS $(cat "$TMP/post-restore-plugins.json")" >&2; exit 1; }
 KEY_STAT="$(compose exec -T app sh -c 'stat -c "%a %U" /kyoubeai/kyoube/board-key.json' | tr -d '\r')"
 [[ "$KEY_STAT" == "600 node" ]] || { echo "restored board-key.json is '$KEY_STAT', expected '600 node'" >&2; exit 1; }
-echo "==> installs came back with the restore: ~/.local/bin on the server's PATH, kept apt packages reinstalled"
+step "installs came back with the restore: ~/.local/bin on the server's PATH, kept apt packages reinstalled"
 server_env() { # the running server process's environment, one VAR=value per line
   # As node: root in the container lacks CAP_SYS_PTRACE, so it cannot read another user's /proc/<pid>/environ.
   # shellcheck disable=SC2016  # expanded by the shell inside the container
@@ -2309,7 +2347,7 @@ CONTAINER_HOST="$(server_env | sed -n 's/^HOSTNAME=//p')"
 [[ -n "$TRUSTED" && "$TRUSTED" == "$CONTAINER_HOST" ]] || { echo "trusted runtime host is '$TRUSTED', expected the container hostname '$CONTAINER_HOST'" >&2; exit 1; }
 echo "    pi, hermes and semver on the server's PATH; tree reinstalled; trusted runtime host = $TRUSTED"
 
-echo "==> a Claude subscription signs in from the browser: the server runs claude setup-token and takes the pasted code"
+step "a Claude subscription signs in from the browser: the server runs claude setup-token and takes the pasted code"
 # Since core 2026.1023 the server runs `claude setup-token` itself (local-ai-browser-login), shows its
 # sign-in link in Connections and types the code the person pastes back. A stand-in claude on the
 # server's PATH prints the screen upstream's own test uses (local-ai-browser-login.test) and checks
@@ -2362,7 +2400,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/companies/$
 compose exec -T -u node app rm -f "$STUB_BIN"
 echo "    the sign-in link reached Connections, the pasted code reached claude, and its one-year token was saved"
 
-echo "==> Test works on a harness switch that is not saved yet"
+step "Test works on a harness switch that is not saved yet"
 CLAUDE_AGENT_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/agents" | jq -r '.[] | select(.name == "smoke-claude_local") | .id')"
 [[ -n "$CLAUDE_AGENT_ID" ]] || { echo "the smoke-claude_local agent is gone" >&2; exit 1; }
 STATUS="$(curl -sS -o "$TMP/switch-test.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST \
@@ -2423,7 +2461,7 @@ SCHEMA_OWNER="$(compose exec -T db psql -U kyoubeai -d kyoube -Atc \
 echo "    data, apps, terminal and audit restored; c_$COMPANY_HEX is owned by $SCHEMA_OWNER and still accepts DDL"
 echo "backup/restore round-trip ok"
 
-echo "==> kyoube doctor"
+step "kyoube doctor"
 # The restored stack's own loop must have made a pass before doctor reads its state.
 wait_agent_rules_pass "$RESTORE_AT"
 # No KYOUBE_BOARD_API_KEY override: `kyoube setup` stored a real key above, so
@@ -2473,7 +2511,7 @@ for i in $(seq 1 60); do
 done
 echo "    ensure-plugins installed the Kyoube skills into the pre-existing company at container start"
 
-echo "==> migration rehearsal: turn the stack into the 0.1.x layout, then migrate it"
+step "migration rehearsal: turn the stack into the 0.1.x layout, then migrate it"
 # A 0.1.x install has the role/database `paperclip`, its home on
 # <project>_paperclip-home and PAPERCLIP_* keys in .env. A real 0.1.x image is a
 # cold build away, so the rehearsal makes that layout out of the running stack —
@@ -2535,7 +2573,7 @@ done
 compose exec -T app sh -c 'test ! -e /paperclip' || { echo "/paperclip still exists after the marker was removed" >&2; exit 1; }
 echo "    0.1.x layout migrated: role/database renamed, home copied with the marker, link present, then gone with the marker"
 
-echo "==> restore a 0.1.x-named backup"
+step "restore a 0.1.x-named backup"
 # scripts/restore.sh has a second entry path: a backup directory written by a
 # 0.1.x checkout, whose core dump and home archive carry the old names. Nothing
 # else exercises it. A real 0.1.x backup is a cold build away, so this renames
@@ -2578,4 +2616,5 @@ done
 compose exec -T app sh -c 'test ! -e /paperclip' || { echo "/paperclip survived the marker removal" >&2; exit 1; }
 echo "    restore.sh read a 0.1.x-named backup, wrote the marker, and the link came and went with it"
 
+step_done
 echo "==> smoke passed"
