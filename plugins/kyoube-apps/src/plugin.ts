@@ -828,7 +828,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
 
     async onShutdown() {
       try {
-        // First: a build in progress holds a connection of its own, which `end()` would wait for.
+        // First: a build in progress has a connection of its own, outside the pool, closed here.
         await dataIndexes?.stop();
         await pool?.end();
       } finally {

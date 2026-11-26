@@ -1,3 +1,4 @@
+import pg from "pg";
 import type { Pool, PoolClient } from "pg";
 import { quoteIdent } from "../data/identifiers.js";
 
@@ -60,6 +61,29 @@ export interface DataIndexRun {
   done: Promise<DataIndexReport>;
   /** Ends the run between builds, lets go of its connection, and waits for `done`. */
   stop(): Promise<void>;
+}
+
+export interface DataIndexOptions {
+  /** Test seam: opens the connection the builds run on (default `ownConnection`). */
+  connect?: () => Promise<pg.Client>;
+}
+
+/**
+ * A connection of the builds' own, with the pool's settings (its URL and application name) but
+ * outside it: a build can wait or run for as long as it needs without holding one of the
+ * connections the plugin's calls are served from.
+ */
+async function ownConnection(pool: Pool): Promise<pg.Client> {
+  const client = new pg.Client(pool.options);
+  // A connection that drops fails the query in flight; without a listener its error event would throw.
+  client.on("error", () => {});
+  try {
+    await client.connect();
+  } catch (error) {
+    await client.end().catch(() => {});
+    throw error;
+  }
+  return client;
 }
 
 /** Held for the whole run by the one worker doing it; the migrations hold 7245901. */
@@ -131,31 +155,31 @@ const idle = (report: Partial<DataIndexReport>): DataIndexRun => ({ planned: 0, 
  *
  * Each index is its own `CREATE INDEX CONCURRENTLY`, one table per statement, so writers are never
  * blocked; that is also why this is not a migration, since the migration runner wraps every file in
- * a transaction, where a concurrent build cannot run. It runs on a connection of its own, as the
- * company's role (the table's owner), with no statement timeout and a one-minute lock timeout, while
- * holding an advisory lock so two workers never build at once (the second one skips; the list is
- * read again under the lock, so a build the first one finished is never redone).
+ * a transaction, where a concurrent build cannot run. It runs on a connection of its own, outside
+ * the pool (`ownConnection`), so a long first build never holds one of the connections the plugin's
+ * calls are served from. It builds as the company's role (the table's owner), with no statement
+ * timeout and a one-minute lock timeout, while holding an advisory lock so two workers never build
+ * at once (the second one skips; the list is read again under the lock, so a build the first one
+ * finished is never redone).
  *
  * An index only makes reads faster, so nothing here may stop the plugin from starting: a database
  * it cannot read, a build that fails and a table dropped meanwhile are logged and left for the next
  * start. The returned promise settles once the work is planned; the builds go on in `done`.
  */
-export async function startDataIndexes(pool: Pool, log: DataIndexLog): Promise<DataIndexRun> {
-  let client: PoolClient | null = null;
+export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: DataIndexOptions = {}): Promise<DataIndexRun> {
+  let client: pg.Client | null = null;
   let released = false;
   const letGo = () => {
     if (client && !released) {
       released = true;
-      // Destroyed, never put back: its session settings and role must not reach another caller,
-      // and closing it is what ends the advisory lock.
-      client.release(true);
+      // Closing it is what ends the advisory lock; a build in flight is cut off on this side.
+      void client.end().catch(() => {});
     }
   };
   let builds: Build[];
   try {
     if ((await plan(pool)).length === 0) return idle({});
-    client = await pool.connect();
-    // Lent clients have no error listener; a dropped connection fails the query in flight instead.
+    client = await (options.connect ?? (() => ownConnection(pool)))();
     client.on("error", () => {});
     await client.query("SET statement_timeout = 0");
     await client.query("SET lock_timeout = '1min'");

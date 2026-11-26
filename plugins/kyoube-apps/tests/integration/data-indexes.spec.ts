@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { SchemaService } from "../../src/data/schema-service.js";
@@ -64,29 +65,34 @@ function recordingLog(): DataIndexLog & { lines: Array<{ level: string; message:
   return { lines, info: (message, meta) => void lines.push({ level: "info", message, meta }), warn: (message, meta) => void lines.push({ level: "warn", message, meta }) };
 }
 
-/** A pool whose lent clients record every statement they run, after `before` (if given) has run. */
-function recordingPool(pool: Pool, before?: (sql: string) => Promise<void>): { pool: Pool; statements: string[] } {
+/** The build connection's opener, giving connections that record every statement they run, after `before` (if given) has run. */
+function recordingConnect(before?: (sql: string, client: pg.Client) => Promise<void>): { connect: () => Promise<pg.Client>; statements: string[] } {
   const statements: string[] = [];
-  const wrapped = new Proxy(pool, {
-    get(target, key, receiver) {
-      if (key === "connect") {
-        return async () => {
-          const client = await target.connect();
-          const query = client.query.bind(client);
-          (client as { query: unknown }).query = async (text: unknown, ...rest: unknown[]) => {
-            const sql = typeof text === "string" ? text : (text as { text: string }).text;
-            statements.push(sql);
-            if (before) await before(sql);
-            return (query as (...args: unknown[]) => unknown)(text, ...rest);
-          };
-          return client;
-        };
-      }
-      const value = Reflect.get(target, key, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
+  return {
+    statements,
+    async connect() {
+      const client = new pg.Client({ connectionString: db.url });
+      await client.connect();
+      const query = client.query.bind(client);
+      (client as { query: unknown }).query = async (text: unknown, ...rest: unknown[]) => {
+        const sql = typeof text === "string" ? text : (text as { text: string }).text;
+        statements.push(sql);
+        if (before) await before(sql, client);
+        return (query as (...args: unknown[]) => unknown)(text, ...rest);
+      };
+      return client;
     },
-  });
-  return { pool: wrapped, statements };
+  };
+}
+
+/** Resolves once a session runs `CREATE INDEX CONCURRENTLY` and waits on a lock. */
+async function buildWaiting(): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const waiting = await db.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE query LIKE 'CREATE INDEX CONCURRENTLY%' AND wait_event_type = 'Lock'");
+    if (waiting.rows[0]!.n > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("no index build waited on a lock");
 }
 
 describe("the plugin's indexes on company tables", () => {
@@ -155,9 +161,9 @@ describe("the start-up backfill", () => {
     }
     expect((await indexesOf(scope.schema)).find((row) => row.name === ticketsIndex)).toMatchObject({ valid: false });
 
-    const recording = recordingPool(db.pool);
+    const recording = recordingConnect();
     const log = recordingLog();
-    const run = await startDataIndexes(recording.pool, log);
+    const run = await startDataIndexes(db.pool, log, { connect: recording.connect });
     // plain_renamed, tickets, triaged, t×63: created_at each; tickets, triaged, t×63: (updated_at, id).
     expect(run.planned).toBe(7);
     expect(await run.done).toMatchObject({ built: 6, rebuilt: 1, failed: 0, gone: 0, stopped: false, skipped: false });
@@ -206,7 +212,7 @@ describe("the start-up backfill", () => {
     const planned = await tableId("swapme");
     await dropOwnIndexes();
     let swapped = false;
-    const recording = recordingPool(db.pool, async (sql) => {
+    const recording = recordingConnect(async (sql) => {
       if (swapped || !sql.startsWith("CREATE INDEX CONCURRENTLY") || !sql.includes('."swapme"')) return;
       swapped = true;
       // Between the list and the build: renamed, and a new table made under the old name.
@@ -214,7 +220,7 @@ describe("the start-up backfill", () => {
       await schema.createTable(scope, { name: "swapme", fields: [{ name: "body", kind: "text" }] }, by);
     });
     const log = recordingLog();
-    const run = await startDataIndexes(recording.pool, log);
+    const run = await startDataIndexes(db.pool, log, { connect: recording.connect });
     const report = await run.done;
     expect(swapped).toBe(true);
     expect(report).toMatchObject({ gone: 1, failed: 0, built: run.planned - 1 });
@@ -224,6 +230,29 @@ describe("the start-up backfill", () => {
     expect(Object.keys(await ownIndexes("swapme"))).toEqual(["created_at"]);
     expect(await (await startDataIndexes(db.pool, recordingLog())).done).toMatchObject({ built: 1, gone: 0, failed: 0 });
     expect(await ownIndexes("swapped")).toEqual({ created_at: { valid: true, definition: "USING btree (created_at)" } });
+  });
+
+  it("builds on a connection of its own, so the pool it is given stays free while a build waits", async () => {
+    await dropOwnIndexes();
+    const pool = new pg.Pool({ connectionString: db.url, max: 1 });
+    const holder = new pg.Client({ connectionString: db.url });
+    await holder.connect();
+    try {
+      // A writer's open transaction on tickets: a concurrent build waits for it to end.
+      await holder.query(`SET ROLE "${scope.role}"`);
+      await holder.query("BEGIN");
+      await holder.query(`LOCK TABLE "${scope.schema}"."tickets" IN ROW EXCLUSIVE MODE`);
+      const run = await startDataIndexes(pool, recordingLog());
+      expect(run.planned).toBeGreaterThan(1);
+      await buildWaiting();
+      const free = await Promise.race([pool.query("SELECT 1 AS one").then(() => "free"), new Promise((resolve) => setTimeout(() => resolve("taken"), 5000))]);
+      expect(free).toBe("free");
+      await holder.query("COMMIT");
+      expect(await run.done).toMatchObject({ built: run.planned, failed: 0 });
+    } finally {
+      await holder.end();
+      await pool.end();
+    }
   });
 
   it("leaves the work to the worker already doing it", async () => {
