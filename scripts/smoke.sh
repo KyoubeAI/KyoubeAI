@@ -510,8 +510,24 @@ for ADAPTER in claude_local pi_local hermes_local antigravity_local; do
     -X POST "$BASE_URL/api/companies/$COMPANY_ID/agents" \
     --data "{\"name\":\"smoke-$ADAPTER\",\"adapterType\":\"$ADAPTER\",\"adapterConfig\":{\"cwd\":\"/kyoubeai/workspaces/smoke\"}}")"
   [[ "$STATUS" =~ ^2 ]] || { echo "agent create for $ADAPTER failed: $STATUS $(cat "$TMP/agent.json")" >&2; exit 1; }
+  cp "$TMP/agent.json" "$TMP/agent-$ADAPTER.json"
   echo "    created agent for $ADAPTER"
 done
+
+echo "==> new Claude agents get the CLI adapter: KyoubeAI turns the core's native runner off"
+# The regression test for the boot race. Core 2026.1117.0 creates a new Claude or Codex agent on its
+# native runner (paperclip_runner) when its one-second platform probe at start succeeded, and on the
+# CLI adapter when it did not (server/dist/lib/agent-runner-platform.js), so the same create gave
+# either type from one start to the next. A runner agent cannot pass its verification in this image.
+# docker/bootstrap/src/commands/runner-default.ts turns the runner adapter off once, before the
+# server starts, so the plain claude_local create above must have come back claude_local.
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/adapters" >"$TMP/adapters.json"
+jq -e '[.[] | select(.type == "paperclip_runner")] | length == 1 and .[0].disabled == true' "$TMP/adapters.json" >/dev/null \
+  || { echo "GET /api/adapters does not show paperclip_runner disabled: $(jq -c '[.[] | select(.type == "paperclip_runner")]' "$TMP/adapters.json")" >&2; compose logs --no-color app 2>/dev/null | grep 'kyoube: agent runner' >&2; exit 1; }
+jq -e '.adapterType == "claude_local"' "$TMP/agent-claude_local.json" >/dev/null \
+  || { echo "a plain claude_local create came back $(jq -r '.adapterType' "$TMP/agent-claude_local.json"), not claude_local" >&2; exit 1; }
+compose exec -T app test -f /kyoubeai/kyoube/runner-default.json || { echo "the runner default's record /kyoubeai/kyoube/runner-default.json is missing" >&2; exit 1; }
+echo "    paperclip_runner is disabled, the default is recorded, and a plain claude_local create came back claude_local"
 
 echo "==> the agent Test route still refuses an agent of another company"
 # Core 2026.1001 changed the agent Test route (upstream 9335b7d, which KyoubeAI
@@ -567,13 +583,15 @@ fi
 echo "==> the worker installs the Kyoube skills into the new company by itself (company.created)"
 # The company was created after `kyoube setup`, so nothing but the worker's
 # event subscription can have put the skills there. The import is asynchronous.
+# Matched by key, which is the same on every install; the slug is not (core 2026.1117.0 names a new
+# company's copy plugin-apps-kyoube-data, an upgraded instance keeps kyoube-data).
 for i in $(seq 1 60); do
   curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/skills" >"$TMP/skills.json" 2>/dev/null || true
-  if jq -e 'map(.slug) | (index("kyoube-data") != null) and (index("kyoube-apps") != null)' "$TMP/skills.json" >/dev/null 2>&1; then break; fi
+  if jq -e 'map(.key) | (index("plugin/kyoube-apps/kyoube-data") != null) and (index("plugin/kyoube-apps/kyoube-apps") != null)' "$TMP/skills.json" >/dev/null 2>&1; then break; fi
   sleep 1
-  [[ $i -eq 60 ]] && { echo "the Kyoube skills never appeared in the company's skill library: $(cat "$TMP/skills.json")" >&2; exit 1; }
+  [[ $i -eq 60 ]] && { echo "the Kyoube skills never appeared in the company's skill library: $(jq -c 'map({key, slug})' "$TMP/skills.json" 2>/dev/null || cat "$TMP/skills.json")" >&2; exit 1; }
 done
-echo "    kyoube-data and kyoube-apps are in the company's skill library"
+echo "    plugin/kyoube-apps/kyoube-data and plugin/kyoube-apps/kyoube-apps are in the company's skill library"
 
 echo "==> terminal: the UI bundle is served and the sidebar gate answers"
 # Upstream serves plugin UI bundles from `GET /_plugins/:pluginId/ui/*` — mounted
@@ -2182,6 +2200,8 @@ grep -Eq '^ok +harnesses in use .*pi_local \(1\)' "$TMP/doctor.log" || { echo "d
 grep -Eq '^ok +pi cli +pi 0\.0\.0-smoke — yours \(/kyoubeai/\.local/bin/pi\)' "$TMP/doctor.log" || { echo "doctor did not list the stand-in pi as yours" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +claude cli .*core image \(/usr/local/bin/claude\)' "$TMP/doctor.log" || { echo "doctor did not list the core image's claude" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +system packages +1 kept: tree' "$TMP/doctor.log" || { echo "doctor did not report the kept tree package" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
+# The runner default came back with the home volume, record included.
+grep -Eq "^ok +agent runner +new agents use the CLI adapters \(native runner off, KyoubeAI's default\)" "$TMP/doctor.log" || { echo "doctor did not report the native runner off by KyoubeAI's default after the restore:" >&2; grep 'agent runner' "$TMP/doctor.log" >&2; exit 1; }
 # Every restored company: the smoke's own, and the one onboarding-live-check created.
 COMPANY_COUNT="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies" | jq 'length')"
 grep -Eq "^ok +skills .* ${COMPANY_COUNT}/${COMPANY_COUNT} companies" "$TMP/doctor.log" \
