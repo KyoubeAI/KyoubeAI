@@ -339,7 +339,10 @@ main div:has(> div > [data-kyoube-page]) > div:first-child:has(> a[href$="/dashb
    anchors.mjs fail the build on a core that changes what the h1 or the name
    hold). The order change is visual only: the DOM, and so the tab order, stays
    role, harness link, name; the same look cannot be had without moving the
-   name, which sits in another element than the h1. */
+   name, which sits in another element than the h1. The column's third child,
+   when there is one, is the core's lifecycle status (AgentLifecycleStatus,
+   shown while the agent is set up or verified, or when its status cannot be
+   refreshed): :nth-child(n+3) gives it a row of its own under the label. */
 :root[data-kyoube-shell="studio"] .agent-settings-content > header > div:has(> div + div > [aria-hidden="true"]:nth-last-child(2)) {
   display: flex;
   flex-wrap: wrap;
