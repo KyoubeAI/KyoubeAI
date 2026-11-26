@@ -165,10 +165,13 @@ to a `json` field is stored.
 - **New agents stay on the CLI adapters.** Before the first 1.19 start the container turns the core's
   native agent runner (`paperclip_runner`) off once, so a new Claude or Codex agent (and on x64 a Pi,
   OpenCode or Grok one) is created on its CLI adapter (`claude_local`, `codex_local` and the like), as
-  on 1.18, and not on the runner, which did not start in this
-  image when tried (arm64). Existing agents are untouched either way. An instance admin can turn the runner on under
-  Settings → Adapters, and it stays on; `KYOUBE_NATIVE_RUNNER=on` in `.env` before you update leaves
-  it as the core sets it ([operations.md](operations.md#new-agents-use-the-cli-adapters)).
+  on 1.18, and not on the runner, which did not start in this image when tried (arm64). Existing
+  agents are untouched either way. An instance admin can turn the runner on under Settings →
+  Adapters, and it stays on; `KYOUBE_NATIVE_RUNNER=on` in `.env` before you update leaves it as the
+  core sets it ([operations.md](operations.md#new-agents-use-the-cli-adapters)). If you create agents
+  on the native runner on 1.18, set it before you update, or turn the runner on under Adapters
+  afterwards; agents already on the runner keep it either way, and the core does not look at the
+  setting when it runs one (read in the core's code, not tried).
 - **Native agents report through the core.** An agent on the core's native runner finishes with
   `paperclip_finish` and reports a blocker with `paperclip_block`, and the core sets the task's
   status; it refuses a status change the agent makes itself. The v3 rules and app tasks say so. A

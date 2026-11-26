@@ -453,6 +453,11 @@ on, and `kyoube doctor` warns until the file is fixed.
   before the first 1.19 start (for an update, before you run `./update.sh`); the core's file is left
   alone then (each such start only notes the switch in `/kyoubeai/kyoube/runner-switch.json`, which
   `kyoube doctor` reads), and taking the line out later applies the default at the next start.
+- **If you create agents on the native runner on 1.18** (core 2026.1023.0 offers it), set
+  `KYOUBE_NATIVE_RUNNER=on` before you update, or turn the runner on under Adapters afterwards.
+  Agents already on the runner keep it either way, and the core does not look at the setting when it
+  runs one (`getServerAdapter` in `server/dist/adapters/registry.js`; read in the core's code, not
+  tried).
 - **While it is off**, the harnesses that exist only on the runner are not offered (Kimi Code Runner,
   Copilot runtime, Muse, native Cursor Cloud and the Antigravity runner candidate), and an agent's
   **Upgrade runner** is refused. The core refuses a runner agent from the New agent dialog, the API
