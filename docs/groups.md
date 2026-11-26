@@ -460,10 +460,11 @@ Agent restrictions use the core's own mechanism, written by the agent rules loop
   which owners, admins and, from KyoubeAI 1.15, operators hold.
 
 Work-object visibility needs ten standing core patches, the `visibility-*` entries in
-`docker/core-patches/patches.mjs`. Four, `visibility-board-decide`, `visibility-live-events`,
-`visibility-search-scope` and `visibility-search-filter`, call KyoubeAI's decision module
-(`/opt/kyoube/visibility/decide.mjs`) in the board branch of the core's authorization decision, in its
-live-events socket and in its company search. Three, `visibility-create-check`,
+`docker/core-patches/patches.mjs`. Three, `visibility-board-decide`, `visibility-live-events` and
+`visibility-search-filter`, call KyoubeAI's decision module (`/opt/kyoube/visibility/decide.mjs`) in
+the board branch of the core's authorization decision, in its live-events socket and in its company
+search; `visibility-search-scope` calls nothing, and lets that search run for a person refused company
+scope on visibility grounds, so the filter can cut the answer down. Three, `visibility-create-check`,
 `visibility-create-child-check` and `visibility-create-plan-check`, make the core's task, subtask and
 plan routes ask the same decision when a person creates a task without naming an assignee, which the
 core otherwise does not check. One, `visibility-route-gate`, puts the decision in front of every route
@@ -475,10 +476,9 @@ One, `visibility-import-check`, makes the company import ask the same decision a
 imports into, which the core checks only for membership.
 The core's own private tasks hide a single task or project from everyone not named on it, but the
 core has no rule that hides by group, so without these patches everyone in a company sees all of its
-open tasks and projects. On core 2026.1023.0 the live-events patch filters what the core's
-own privacy check already lets through, and the search filter runs after the core's own private-task
-filter. The build fails if a core release moves the code one
-of them anchors on.
+open tasks and projects. On core 2026.1117.0, as on 2026.1023.0, the live-events patch filters what
+the core's own privacy check already lets through, and the search filter runs after the core's own
+private-task filter. The build fails if a core release moves the code one of them anchors on.
 
 Chat needs one standing core patch, `groups-chat-open-assign-check` and
 `groups-chat-message-assign-check` in `docker/core-patches/patches.mjs`. It adds the core's own

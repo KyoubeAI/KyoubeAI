@@ -823,15 +823,21 @@ export const PATCHES = [
   },
   // ── Work-object visibility: need-to-know companies (standing: never deleted) ──
   // docs/groups.md, "Visibility". The core shows every task and project in a
-  // company to every member. Eight entries. The first four call KyoubeAI code
-  // (packages/visibility, shipped as /opt/kyoube/visibility/decide.mjs) in the
+  // company to every member. Ten entries. Five call KyoubeAI code
+  // (packages/visibility, shipped as /opt/kyoube/visibility/decide.mjs): in the
   // board branch of the core's authorization decision, in its live-events
-  // socket and in its company search, so in a need-to-know company a restricted
+  // socket, in its company search (`visibility-search-filter`), in its Inbox
+  // (`visibility-attention-filter`) and in front of its API routes
+  // (`visibility-route-gate`), so in a need-to-know company a restricted
   // operator or viewer sees only the work they are involved in or whose project
-  // is on their list. The three `visibility-create-*` entries make the core ask
-  // that decision when a person creates a task without naming an assignee, which
-  // it otherwise skips, so a restricted person cannot file work under a hidden
-  // task or into a project not on their list. `visibility-route-gate` puts the
+  // is on their list. `visibility-search-scope` imports nothing: it lets the
+  // company search run for a person the decision refuses company scope to on
+  // visibility grounds, so the filter can cut the answer down. Four make the
+  // core ask its (patched) decision where it asks none: the three
+  // `visibility-create-*` entries when a person creates a task without naming an
+  // assignee, so a restricted person cannot file work under a hidden task or
+  // into a project not on their list, and `visibility-import-check` when a
+  // person imports into an existing company. `visibility-route-gate` puts the
   // same decision in front of every board route addressed by a task or project
   // id or identifier, many of which check only company membership. The module's
   // functions never reject. A module that can't load refuses every covered
@@ -1254,7 +1260,7 @@ export const PATCHES = [
     title: "MCP connector: /mcp/kyoubeai announces itself as kyoubeai",
     standing: "KyoubeAI MCP connector",
     files: ["server/dist/routes/public-mcp.js"],
-    // The two serverInfo names in publicMcpIngressRoutes (2026.1023.0): the JSON-RPC answers'
+    // The two serverInfo names in publicMcpIngressRoutes (2026.1117.0): the JSON-RPC answers'
     // `io.modelcontextprotocol/serverInfo` _meta and the MCP SDK Server that answers initialize. Lower
     // case, so the rebrand leaves them. The same routes serve the Dot runner's /mcp/runner, where
     // `agentConnection` is true; that one keeps the core's name.
@@ -1318,7 +1324,7 @@ export const PATCHES = [
     title: "MCP connector: the executor runs KyoubeAI's table, app and file tools",
     standing: "KyoubeAI MCP connector",
     files: ["server/dist/services/public-mcp/capabilities.js"],
-    // The executor's capability lookup (2026.1023.0). A name the core does not know is looked up in
+    // The executor's capability lookup (2026.1117.0). A name the core does not know is looked up in
     // the bridge, only on the /mcp/kyoubeai connection: app.js builds a second executor for the Dot
     // runner's /mcp/runner, whose OAuth resource differs. `principal` (the authenticated connection),
     // `oauth` (the executor's parameter), `z` and McpCapabilityError (the file's imports) are in
@@ -1345,8 +1351,8 @@ export const PATCHES = [
     title: "MCP connector: tools/list adds KyoubeAI's table, app and file tools, with titles, and drops the generic API tools",
     standing: "KyoubeAI MCP connector",
     files: ["server/dist/routes/public-mcp.js"],
-    // The endpoint's listTools, in publicMcpIngressRoutes (2026.1023.0). The core tools, without the
-    // two generic API tools, each with its own title if it has one (none do in 2026.1023.0) or else the
+    // The endpoint's listTools, in publicMcpIngressRoutes (2026.1117.0). The core tools, without the
+    // two generic API tools, each with its own title if it has one (none do in 2026.1117.0) or else the
     // bridge's, and an idempotentHint that holds only for reads; then,
     // on the person's connection (not the Dot runner's agent connection), KyoubeAI's tools from the
     // bridge; then the extension's tools as before. A bridge that cannot be loaded is logged and the

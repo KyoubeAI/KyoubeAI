@@ -856,8 +856,8 @@ What is not covered:
   artifacts) is not found by a restricted person's search, however well it matches. When more than
   101 work products match, hidden ones among them can push a visible work product out of that read,
   and its file can then show up as an attachment of its own, because the core drops an attachment
-  that duplicates a work product only for the work products it reads. In core 2026.1023.0's search
-  code these are the only ways hidden matches change a restricted person's answer, and both need more
+  that duplicates a work product only for the work products it reads. In core 2026.1117.0's search
+  code, as in 2026.1023.0's, these are the only ways hidden matches change a restricted person's answer, and both need more
   matches of one kind than its cap. A restricted person's search also returns no typo-tolerant
   ("fuzzy") task matches: the core looks for those only when no task matches the query as typed,
   hidden tasks and their comments and documents included, so returning them would tell the person

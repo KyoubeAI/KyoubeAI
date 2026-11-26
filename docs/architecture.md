@@ -100,8 +100,10 @@ change, at worker start and from the `write-visibility` job every five minutes. 
 builds into the decision module `/opt/kyoube/visibility/decide.mjs`, which the ten standing core
 patches `visibility-*` apply: five call it directly (the authorization decision, live events, the
 search filter, the route gate and the Inbox filter), four ask the core's patched decision where the
-core asks none (task creation and company import), and one sets how search reads its candidates. It reads the files with a two-second check, and the Files and notify plugins read them through
-the same package.
+core asks none (task creation and company import), and one, which calls nothing, lets the company
+search run for a person refused company scope on visibility grounds, so the filter can cut it down.
+It reads the files with a two-second check, and the Files and notify plugins read them through the
+same package.
 
 ## Request paths
 
