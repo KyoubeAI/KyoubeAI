@@ -468,10 +468,21 @@ export class TaskService {
    *
    * A done task's text is kept, for at most RESULT_MEMO_MS after it was read and for the
    * RESULT_MEMO_SIZE done tasks read most recently, keyed by company, issue, agent and the issue's
-   * `updatedAt` exactly as the host gave it: the core moves `updatedAt` whenever a comment on the
-   * issue is added, removed or replaced by its deletion notice, so a changed reply is a new key.
-   * One change does not move it (the core's permanent deletion of an agent removes that agent's
-   * comments and leaves the issue's `updatedAt` as it was), which the time limit bounds. A task in
+   * `updatedAt` exactly as the host gave it. In core 2026.1117.0 the issue service's add, remove
+   * and delete of a comment each move `updatedAt`, so a new or changed reply is a new key. The
+   * core's fast replies insert an agent comment without moving it, but refuse a done or cancelled
+   * issue under the same row lock, so they never add to a task kept here.
+   *
+   * What a kept text can still show for up to RESULT_MEMO_MS after it stopped being true, to the
+   * people who may read the task:
+   * - a reply removed by the core's permanent deletion of an agent, which deletes that agent's
+   *   comments and leaves the issue's `updatedAt` as it was;
+   * - what the host does to a body each time it reads it: the instance setting "censor username in
+   *   logs" (a text kept before an admin turns it on still shows the server's username and home
+   *   path, and one kept before it is turned off still shows them censored), and the rewrite of a
+   *   legacy "transcript withheld" reply from its run's stored result;
+   * - a second change of the issue in the same millisecond as the one before it.
+   * This plugin cannot see that setting or those runs, so the time limit is the bound. A task in
    * review can still change and is read every time; so is a done task with no reply yet.
    */
   private async resultFor(row: AppTaskRow, issue: TaskIssue, status: "done" | "needs_review"): Promise<string | null> {
