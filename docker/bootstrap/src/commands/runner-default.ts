@@ -155,7 +155,8 @@ export type RunnerDefaultOutcome =
   | { status: "switch-on"; warning?: string }
   /** `warning`: the note of an earlier start's switch could not be removed. */
   | { status: "recorded"; warning?: string }
-  | { status: "applied"; added: boolean; warning?: string };
+  /** `recordError`: the setting is in place, but the record that it was applied could not be written. */
+  | { status: "applied"; added: boolean; warning?: string; recordError?: string };
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -163,8 +164,9 @@ function message(error: unknown): string {
 
 /**
  * Applies the default once. The settings are written before the record, so a failure between the two
- * leaves the runner off and unrecorded, and the next start records it without adding it twice. Throws
- * when it cannot do its work; `runRunnerDefault` turns that into one line.
+ * leaves the runner off and unrecorded (`recordError`), and the next start records it without adding it
+ * twice. Throws when it cannot read or write the core's settings; `runRunnerDefault` turns that into one
+ * line.
  */
 export async function applyRunnerDefault(home: string, env: NodeJS.ProcessEnv, now: Date, fs: RunnerFs = realFs): Promise<RunnerDefaultOutcome> {
   const switchFile = runnerSwitchPath(home);
@@ -202,7 +204,11 @@ async function applyDefault(home: string, now: Date, fs: RunnerFs): Promise<Runn
     await writeAtomically(file, JSON.stringify(next, null, 2), current?.mode ?? 0o644, fs);
   }
   const record = { version: 1, appliedAt: now.toISOString(), adapterType: NATIVE_RUNNER_ADAPTER, added };
-  await writeAtomically(recordFile, `${JSON.stringify(record, null, 2)}\n`, 0o600, fs);
+  try {
+    await writeAtomically(recordFile, `${JSON.stringify(record, null, 2)}\n`, 0o600, fs);
+  } catch (error) {
+    return { status: "applied", added, recordError: message(error) };
+  }
   return { status: "applied", added };
 }
 
@@ -234,7 +240,13 @@ export async function runRunnerDefault(env: NodeJS.ProcessEnv, overrides: Partia
     if (outcome.warning) {
       deps.log(`kyoube: agent runner: could not remove ${runnerSwitchPath(await deps.home())}, the note of an earlier start with KYOUBE_NATIVE_RUNNER=on (${outcome.warning}); kyoube doctor may report the switch as on`);
     }
-    if (outcome.status === "applied") {
+    if (outcome.status === "applied" && outcome.recordError !== undefined) {
+      // Until the record exists, doctor reads the setting as an admin's, and the next start applies the
+      // default again, over an admin who turned the runner on in between.
+      deps.log(`kyoube: agent runner: ${outcome.added
+        ? "turned the core's native runner off (KyoubeAI's default), but could not record it"
+        : "the core's native runner is already off, but KyoubeAI could not record its default as applied"} (${outcome.recordError}). Until it is recorded, \`kyoube doctor\` reports the runner as off by an admin, and each start turns it off again if an admin has turned it on; fix what the error names, then docker compose restart app`);
+    } else if (outcome.status === "applied") {
       deps.log(outcome.added
         ? "kyoube: agent runner: turned the core's native runner off (KyoubeAI's default): new Claude and Codex agents use the CLI adapters. An admin can turn it on under Adapters; KyoubeAI does not change it again"
         : "kyoube: agent runner: the core's native runner is already off; KyoubeAI's default is recorded as applied");

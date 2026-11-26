@@ -214,10 +214,30 @@ describe("the native runner default", () => {
     };
     expect(await run({}, fs)).toBe(0);
     expect(await exists(record)).toBe(false);
+    // The runner is off; the line says so, and that it is not recorded, not that it could not be turned off.
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("turned the core's native runner off (KyoubeAI's default), but could not record it (disk full)");
+    expect(lines[0]).not.toContain("could not turn");
     failRecord = false;
     expect(await run({}, fs)).toBe(0);
     expect(JSON.parse(await readFile(settings, "utf8")).disabledTypes).toEqual(["paperclip_runner"]);
     expect(JSON.parse(await readFile(record, "utf8")).added).toBe(false);
+  });
+
+  it("when the runner was already off and only the record cannot be written, says that", async () => {
+    await writeFile(settings, coreText({ disabledTypes: ["paperclip_runner"] }));
+    const fs: RunnerFs = {
+      mkdir: async () => undefined,
+      open: async (file, flags, mode) => {
+        if (flags === "w" && file.startsWith(`${record}.`)) throw new Error("disk full");
+        return open(file, flags, mode);
+      },
+      rename,
+    };
+    expect(await run({}, fs)).toBe(0);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("the core's native runner is already off, but KyoubeAI could not record its default as applied (disk full)");
+    expect(await applyRunnerDefault(home, {}, NOW, fs)).toEqual({ status: "applied", added: false, recordError: "disk full" });
   });
 
   it("says when the home cannot be found, and still exits 0", async () => {
