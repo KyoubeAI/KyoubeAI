@@ -146,8 +146,9 @@ export class DecisionService {
       fields = table.fields.filter((field) => field.kind !== "relation" && field.kind !== "json").map((field) => field.name);
     }
     const started = this.now();
-    // Every row the call names, in one read as the caller. A failed read is each row's error, and
-    // an id that is no uuid is that row's own, as reading the rows one at a time answered them.
+    // Every row the call names, in one read as the caller. A failed read is each well-formed row's
+    // error; an id that is no uuid answers `invalid` whatever happens to the read, as reading the
+    // rows one at a time answered them.
     const wellFormed = ids.filter((id) => UUID_RE.test(id));
     const read: Map<string, Record<string, unknown>> | { failed: unknown } = wellFormed.length === 0
       ? new Map()
@@ -160,8 +161,8 @@ export class DecisionService {
         return;
       }
       try {
-        if (!(read instanceof Map)) throw read.failed;
         assertRowId(rowId);
+        if (!(read instanceof Map)) throw read.failed;
         const row = read.get(rowId.toLowerCase());
         if (!row) throw new DataError("not_found", `row ${rowId} was not found`);
         const state = Object.fromEntries(fields.map((name) => [name, row[name] ?? null]));

@@ -37,7 +37,7 @@ function ok(answers: Record<string, unknown>): FetchResponse {
 }
 const good = { queue: { choice: "billing", confidence: 0.95 }, refund: { noul: 0.97 } };
 
-function harness(overrides: Partial<DecisionServiceDeps> = {}, fetchImpl?: FetchLike) {
+function harness(overrides: Partial<DecisionServiceDeps> = {}, fetchImpl?: FetchLike, dataOverrides: Record<string, unknown> = {}) {
   const activity: DecisionActivity[] = [];
   const fetches: string[] = [];
   let inFlight = 0;
@@ -70,7 +70,7 @@ function harness(overrides: Partial<DecisionServiceDeps> = {}, fetchImpl?: Fetch
     resolve: async () => ({ provider: "typesafe", baseUrl: "https://api.typesafe.ai", model: "jev-1.13.0", apiKey: "k" }),
   };
   const service = new DecisionService({
-    pool: db.pool, data: data as never, providers, fetch, sleep: async () => {},
+    pool: db.pool, data: { ...data, ...dataOverrides } as never, providers, fetch, sleep: async () => {},
     onActivity: async (event) => void activity.push(event), ...overrides,
   });
   return { service, activity, fetches, maxInFlight: () => maxInFlight };
@@ -225,6 +225,26 @@ describe("decideRows", () => {
     await service.decideRows(C, AGENT, "agents", { table: "tickets", ids: [ROW_A], fields: ["subject"] }, { refund });
     expect(JSON.parse(fetches[0]!).state).toEqual({ subject: "Card charged twice" });
     expect(await codeOf(service.decideRows(C, AGENT, "agents", { table: "tickets", ids: [ROW_A], fields: ["nope"] }, { refund }))).toBe("invalid");
+  });
+
+  it("a failed read of the rows is each row's error, and an id that is no uuid still answers invalid", async () => {
+    const missing = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const ids = [ROW_A, "not-a-uuid", missing];
+    const denied = harness({}, undefined, { getMany: async () => { throw new DataError("forbidden", "reading tickets requires read access (you have none)"); } });
+    expect((await denied.service.decideRows(C, AGENT, "agents", { table: "tickets", ids }, { refund })).results).toEqual([
+      { rowId: ROW_A, error: { code: "forbidden", message: "forbidden: reading tickets requires read access (you have none)" } },
+      { rowId: "not-a-uuid", error: { code: "invalid", message: "invalid: id must be a uuid" } },
+      { rowId: missing, error: { code: "forbidden", message: "forbidden: reading tickets requires read access (you have none)" } },
+    ]);
+    expect(denied.fetches).toEqual([]);
+    const logs: string[] = [];
+    const broken = harness({ log: (message, meta) => void logs.push(`${message}: ${String(meta.error)}`) }, undefined, { getMany: async () => { throw new Error("connection reset"); } });
+    expect((await broken.service.decideRows(C, AGENT, "agents", { table: "tickets", ids }, { refund })).results).toEqual([
+      { rowId: ROW_A, error: { code: "error", message: "error: internal error" } },
+      { rowId: "not-a-uuid", error: { code: "invalid", message: "invalid: id must be a uuid" } },
+      { rowId: missing, error: { code: "error", message: "error: internal error" } },
+    ]);
+    expect(logs).toEqual(["row decision failed: Error: connection reset", "row decision failed: Error: connection reset"]);
   });
 
   it("runs at most eight rows at a time and takes at most 50", async () => {
