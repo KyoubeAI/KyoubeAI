@@ -50,6 +50,11 @@ export interface DataIndexReport {
   gone: number;
   /** The run was stopped (the worker is shutting down) before it got through its list. */
   stopped: boolean;
+  /**
+   * A build waited past the lock timeout, for a writer or for an older snapshot (a long
+   * transaction anywhere in the database), and the rest of the list was left for the next start.
+   */
+  timedOut: boolean;
   /** Nothing was checked: another worker holds the work, or the database could not be read. */
   skipped: boolean;
 }
@@ -66,6 +71,8 @@ export interface DataIndexRun {
 export interface DataIndexOptions {
   /** Test seam: opens the connection the builds run on (default `ownConnection`). */
   connect?: () => Promise<pg.Client>;
+  /** Test seam: how long a build waits for a lock or an older snapshot (default one minute). */
+  lockTimeout?: string;
 }
 
 /**
@@ -151,13 +158,29 @@ const STOP_CLASSES = new Set(["08", "53", "57", "58", "XX"]);
  * SQLSTATE; anything else (`ECONNRESET`, a connection ended) is the connection failing, after which
  * every build would fail too, so the run stops at once, whatever `code` the error carries.
  */
-function afterFailure(error: unknown): "gone" | "next" | "stop" {
+function afterFailure(error: unknown): "gone" | "next" | "stop" | "timeout" {
   if (!(error instanceof pg.DatabaseError) || typeof error.code !== "string") return "stop";
   if (GONE_STATES.has(error.code)) return "gone";
+  // lock_not_available: what keeps one build waiting (a long transaction, say) keeps the next waiting too.
+  if (error.code === "55P03") return "timeout";
   return STOP_CLASSES.has(error.code.slice(0, 2)) ? "stop" : "next";
 }
 
-const finished = (report: Partial<DataIndexReport>): DataIndexReport => ({ built: 0, rebuilt: 0, failed: 0, gone: 0, stopped: false, skipped: false, ...report });
+/**
+ * A concurrent build that fails part-way leaves its index behind, INVALID, and every write to the
+ * table keeps it up until it is dropped; it is dropped now rather than at the next start, if the
+ * connection can still do it (a drop that fails leaves it for that start, which drops and rebuilds it).
+ */
+async function dropIfInvalid(session: pg.Client, schema: string, index: string): Promise<void> {
+  try {
+    const left = await session.query<{ valid: boolean }>("SELECT i.indisvalid AS valid FROM pg_index i WHERE i.indexrelid = to_regclass($1)", [`${quoteIdent(schema)}.${quoteIdent(index)}`]);
+    if (left.rows[0] && !left.rows[0].valid) await session.query(`DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(schema)}.${quoteIdent(index)}`);
+  } catch {
+    // Best effort, as above.
+  }
+}
+
+const finished = (report: Partial<DataIndexReport>): DataIndexReport => ({ built: 0, rebuilt: 0, failed: 0, gone: 0, stopped: false, timedOut: false, skipped: false, ...report });
 const idle = (report: Partial<DataIndexReport>): DataIndexRun => ({ planned: 0, done: Promise.resolve(finished(report)), stop: async () => {} });
 
 /**
@@ -177,7 +200,11 @@ const idle = (report: Partial<DataIndexReport>): DataIndexRun => ({ planned: 0, 
  *
  * An index only makes reads faster, so nothing here may stop the plugin from starting: a database
  * it cannot read, a build that fails and a table dropped meanwhile are logged and left for the next
- * start. The returned promise settles once the work is planned; the builds go on in `done`.
+ * start. A failed build's INVALID index is dropped at once (`dropIfInvalid`). The lock timeout also
+ * bounds a build's wait for older snapshots, which any long transaction holds (a `pg_dump` running
+ * over a restart): a build that waits past it ends the run, as a failing connection does, since every
+ * build after it would wait or fail the same way. The returned promise settles once the work is
+ * planned; the builds go on in `done`.
  */
 export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: DataIndexOptions = {}): Promise<DataIndexRun> {
   let client: pg.Client | null = null;
@@ -195,7 +222,7 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
     client = await (options.connect ?? (() => ownConnection(pool)))();
     client.on("error", () => {});
     await client.query("SET statement_timeout = 0");
-    await client.query("SET lock_timeout = '1min'");
+    await client.query("SELECT set_config('lock_timeout', $1, false)", [options.lockTimeout ?? "1min"]);
     const locked = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock($1) AS locked", [LOCK]);
     if (!locked.rows[0]?.locked) {
       letGo();
@@ -270,7 +297,9 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
         }
         report.failed += 1;
         log.warn("data index not built; it is tried again at the next start", { ...meta, error: String(error) });
-        if (next === "stop") break;
+        await dropIfInvalid(session, build.schema, build.index);
+        if (next === "timeout") report.timedOut = true;
+        if (next !== "next") break;
       }
     }
     letGo();

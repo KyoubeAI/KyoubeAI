@@ -238,6 +238,33 @@ describe("the start-up backfill", () => {
     expect(log.lines.filter((line) => line.level === "warn").map((line) => [line.message, line.meta?.error])).toEqual([["data index not built; it is tried again at the next start", "Error: read ECONNRESET"]]);
   });
 
+  it("drops what a build left when it waited past its lock timeout, and leaves the other builds for the next start", async () => {
+    await dropOwnIndexes();
+    const holder = new pg.Client({ connectionString: db.url });
+    await holder.connect();
+    try {
+      // A long transaction anywhere in the database (a pg_dump, say): a concurrent build waits for its snapshot to go.
+      await holder.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await holder.query("SELECT 1");
+      const recording = recordingConnect();
+      const log = recordingLog();
+      const run = await startDataIndexes(db.pool, log, { connect: recording.connect, lockTimeout: "200ms" });
+      expect(run.planned).toBeGreaterThan(2);
+      expect(await run.done).toMatchObject({ built: 0, failed: 1, timedOut: true });
+      expect(recording.statements.filter((sql) => sql.startsWith("CREATE INDEX CONCURRENTLY"))).toHaveLength(1);
+      // Not left INVALID, for every write to the table to keep up until the next start.
+      expect((await indexesOf(scope.schema)).filter((row) => row.name.startsWith("_kyoube_"))).toEqual([]);
+      expect(log.lines.filter((line) => line.level === "warn").map((line) => [line.message, line.meta?.error])).toEqual([
+        ["data index not built; it is tried again at the next start", "error: canceling statement due to lock timeout"],
+      ]);
+    } finally {
+      await holder.query("COMMIT");
+      await holder.end();
+    }
+    const next = await startDataIndexes(db.pool, recordingLog());
+    expect(await next.done).toMatchObject({ built: next.planned, failed: 0, timedOut: false });
+  });
+
   it("takes its index off a table that took the planned one's name while the list was built, and builds it on the renamed one next time", async () => {
     await schema.createTable(scope, { name: "swapme", fields: [{ name: "body", kind: "text" }] }, by);
     const planned = await tableId("swapme");
