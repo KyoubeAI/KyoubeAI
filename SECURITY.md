@@ -800,7 +800,10 @@ What is not covered:
 
 - **Residual: a few write routes addressed by an attachment or work-product id check only company
   membership.** `DELETE /attachments/:id` and `PATCH`/`DELETE /work-products/:id` are not addressed by
-  a task, so the gate does not see them. Those ids are UUIDs that only the hidden task's own pages
+  a task, and the gate has no entry for them. Both rows name their task (`issue_attachments.issue_id`,
+  `issue_work_products.issue_id`), so a row kind of the gate (`ROW_TASK` in
+  `packages/visibility/src/route-gate.ts`, as for an environment lease) could judge them by it; this is
+  a known gap, not closed in 1.19.0. Those ids are UUIDs that only the hidden task's own pages
   show. Reading an attachment's content goes through the decision.
 - **Residual: a tool action request is acted on by its id.** Approving, declining or making a trust
   rule from a tool action request still checks only membership, so a person who holds the id of a
