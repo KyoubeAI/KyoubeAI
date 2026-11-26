@@ -48,7 +48,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Cdp, Page, launchChrome } from "./lib/cdp.mjs";
+import { Page, withBrowser } from "./lib/cdp.mjs";
 import { findChrome } from "./lib/headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -309,36 +309,32 @@ async function main() {
   console.log(`app-frame-check: ${chrome}`);
   const bundle = await bundleFrameSizing();
   const dir = await mkdtemp(path.join(tmpdir(), "kyoube-frame-check-"));
-  let browser;
-  let cdp;
   let failures = 0;
   try {
-    browser = await launchChrome(chrome, { windowSize: DESKTOP_WINDOW });
-    cdp = await Cdp.connect(browser.wsUrl);
-    const page = await Page.open(cdp);
-    for (const [index, shape] of SHAPES.entries()) {
-      const file = path.join(dir, `shape-${index}.html`);
-      await writeFile(file, pageFor(shape, bundle), "utf8");
-      let problems;
-      let verdict;
-      try {
-        verdict = await readVerdict(page, file, shape.windowSize ?? DESKTOP_WINDOW);
-        problems = problemsFor(verdict, shape);
-      } catch (error) {
-        problems = [error instanceof Error ? error.message : String(error)];
+    await withBrowser(chrome, { windowSize: DESKTOP_WINDOW }, async (cdp) => {
+      const page = await Page.open(cdp);
+      for (const [index, shape] of SHAPES.entries()) {
+        const file = path.join(dir, `shape-${index}.html`);
+        await writeFile(file, pageFor(shape, bundle), "utf8");
+        let problems;
+        let verdict;
+        try {
+          verdict = await readVerdict(page, file, shape.windowSize ?? DESKTOP_WINDOW);
+          problems = problemsFor(verdict, shape);
+        } catch (error) {
+          problems = [error instanceof Error ? error.message : String(error)];
+        }
+        const sized = verdict?.fitted ? ` (${px(verdict.before)} → ${px(verdict.fitted.frame.height)}${verdict.afterGrow ? ` → ${px(verdict.afterGrow.frame.height)}` : ""})` : "";
+        if (problems.length === 0) {
+          console.log(`  ok    ${shape.name}${sized}`);
+        } else {
+          failures += 1;
+          console.log(`  FAIL  ${shape.name}${sized}`);
+          for (const problem of problems) console.log(`          ${problem}`);
+        }
       }
-      const sized = verdict?.fitted ? ` (${px(verdict.before)} → ${px(verdict.fitted.frame.height)}${verdict.afterGrow ? ` → ${px(verdict.afterGrow.frame.height)}` : ""})` : "";
-      if (problems.length === 0) {
-        console.log(`  ok    ${shape.name}${sized}`);
-      } else {
-        failures += 1;
-        console.log(`  FAIL  ${shape.name}${sized}`);
-        for (const problem of problems) console.log(`          ${problem}`);
-      }
-    }
+    });
   } finally {
-    cdp?.close();
-    await browser?.close();
     await rm(dir, { recursive: true, force: true });
   }
   console.log(failures === 0

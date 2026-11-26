@@ -35,7 +35,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Cdp, Page, launchChrome, signIn } from "./lib/cdp.mjs";
+import { Page, signIn, withBrowser } from "./lib/cdp.mjs";
 import { findChrome } from "./lib/headless-chrome.mjs";
 import { teamTrial } from "./lib/team-trial.mjs";
 
@@ -43,6 +43,9 @@ const [baseArg, email, password, prefix, boardToken] = process.argv.slice(2);
 const base = (baseArg ?? "").replace(/\/+$/, "");
 const shotsDir = process.env.STUDIO_SHOTS_DIR || null;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Pages open with no settle after the load event: a read that a waitForFunction gates needs none. A
+// goto whose next read no wait gates passes this, the 1.5 s every goto used to wait.
+const SETTLED = { settleMs: 1500 };
 
 /** Runs in the page: everything the checks below need to know about the sidebar and Home. */
 const INSPECT = `(() => {
@@ -171,302 +174,299 @@ async function main() {
     return 2;
   }
   const problems = [];
-  const { wsUrl, close } = await launchChrome(chrome);
-  const cdp = await Cdp.connect(wsUrl);
   try {
-    const page = await Page.open(cdp, { width: 1440, height: 900 });
-    const cookie = await signIn(base, email, password);
-    await page.setCookie({ ...cookie, url: base });
-    if (shotsDir) await mkdir(shotsDir, { recursive: true });
+    await withBrowser(chrome, async (cdp) => {
+      const page = await Page.open(cdp, { width: 1440, height: 900, settleMs: 0 });
+      const cookie = await signIn(base, email, password);
+      await page.setCookie({ ...cookie, url: base });
+      if (shotsDir) await mkdir(shotsDir, { recursive: true });
 
-    // Home in the default theme, with nothing stored: KyoubeAI opens dark.
-    await page.goto(`${base}/${prefix}/dashboard`);
-    await page.waitForFunction(`!!document.querySelector('[data-kyoube-studio="team"] .ks-row') && !!document.querySelector('[data-kyoube-studio="home"] .ks-panel')`, { timeoutMs: 30_000 });
-    await sleep(800);
-    const facts = await page.evaluate(INSPECT);
-    expectAll("home (default theme)", facts, {
-      dark: true,
-      themeLinked: true,
-      radius: "0.625rem",
-      accent: (v) => typeof v === "string" && v.length > 0,
-      teamShown: true,
-      teamRows: (n) => n >= 1,
-      orgShown: false,
-      stockAgentsShown: false,
-      coreRoutinesShown: false,
-      studioRoutinesShown: true,
-      buildBeforeData: (v) => v === true || !facts.dataShown,
-      workspaceShown: true,
-      homeLabel: "Home",
-      searchBorder: "1px",
-      newTaskFilled: true,
-      homeShown: true,
-      homeAboveMetrics: true,
-    }, problems);
-    if (shotsDir) await writeFile(path.join(shotsDir, "home-dark.png"), await page.screenshot());
+      // Home in the default theme, with nothing stored: KyoubeAI opens dark.
+      await page.goto(`${base}/${prefix}/dashboard`);
+      await page.waitForFunction(`!!document.querySelector('[data-kyoube-studio="team"] .ks-row') && !!document.querySelector('[data-kyoube-studio="home"] .ks-panel')`, { timeoutMs: 30_000 });
+      await sleep(800);
+      const facts = await page.evaluate(INSPECT);
+      expectAll("home (default theme)", facts, {
+        dark: true,
+        themeLinked: true,
+        radius: "0.625rem",
+        accent: (v) => typeof v === "string" && v.length > 0,
+        teamShown: true,
+        teamRows: (n) => n >= 1,
+        orgShown: false,
+        stockAgentsShown: false,
+        coreRoutinesShown: false,
+        studioRoutinesShown: true,
+        buildBeforeData: (v) => v === true || !facts.dataShown,
+        workspaceShown: true,
+        homeLabel: "Home",
+        searchBorder: "1px",
+        newTaskFilled: true,
+        homeShown: true,
+        homeAboveMetrics: true,
+      }, problems);
+      if (shotsDir) await writeFile(path.join(shotsDir, "home-dark.png"), await page.screenshot());
 
-    // The theme toggle's stored choice still wins over the dark default.
-    await page.evaluate(`localStorage.setItem("paperclip.theme", "light")`);
-    await page.goto(`${base}/${prefix}/dashboard`);
-    await page.waitForFunction(`!!document.querySelector('[data-kyoube-studio="home"] .ks-panel')`, { timeoutMs: 30_000 });
-    if (await page.evaluate(`document.documentElement.classList.contains("dark")`)) problems.push("a stored light theme did not win over the dark default");
-    if (shotsDir) await writeFile(path.join(shotsDir, "home-light.png"), await page.screenshot());
+      // The theme toggle's stored choice still wins over the dark default.
+      await page.evaluate(`localStorage.setItem("paperclip.theme", "light")`);
+      await page.goto(`${base}/${prefix}/dashboard`, SETTLED);
+      await page.waitForFunction(`!!document.querySelector('[data-kyoube-studio="home"] .ks-panel')`, { timeoutMs: 30_000 });
+      if (await page.evaluate(`document.documentElement.classList.contains("dark")`)) problems.push("a stored light theme did not win over the dark default");
+      if (shotsDir) await writeFile(path.join(shotsDir, "home-light.png"), await page.screenshot());
 
-    // The Workspace page: a card for everything the sidebar hides, titled by the page, no Back link.
-    await page.goto(`${base}/${prefix}/workspace`);
-    await page.waitForFunction(`document.querySelectorAll('[data-kyoube-page="workspace"] .ks-card').length > 0`, { timeoutMs: 30_000 });
-    const workspace = await page.evaluate(`(() => {
-      const cards = [...document.querySelectorAll('[data-kyoube-page="workspace"] .ks-card')].map((a) => a.getAttribute("href"));
-      const back = [...document.querySelectorAll("main a")].find((a) => a.textContent.trim() === "Back");
-      return { cards, backShown: !!back && back.getClientRects().length > 0, title: document.title };
-    })()`);
-    for (const route of ["/agents/all", "/activity/timeline", "/activity/costs", "/activity", "/company/settings", "/apps", "/skills", "/artifacts"]) {
-      if (!workspace.cards.some((href) => href && href.endsWith(route))) problems.push(`workspace: no card links ${route}`);
-    }
-    if (workspace.backShown) problems.push("workspace: the host's Back link is still shown");
-    if (/Plugins/.test(workspace.title)) problems.push(`workspace: page title still names the plugin area (${workspace.title})`);
-    if (shotsDir) await writeFile(path.join(shotsDir, "workspace-light.png"), await page.screenshot());
-
-    // The agent profile (Concept C): the core's agent URLs open it, the core's
-    // own views carry the agent's character, and ?classic=1 keeps the core view.
-    const agentRef = facts.firstAgentHref ? decodeURIComponent(facts.firstAgentHref.split("/team/")[1] || "") : "";
-    if (!agentRef) problems.push("profile: the team roster has no agent link to follow");
-    else {
-      const agentUrl = `${base}/${prefix}/agents/${encodeURIComponent(agentRef)}`;
-      for (const view of ["", "/overview"]) {
-        await page.goto(`${agentUrl}${view}`);
-        try {
-          await page.waitForFunction(`location.pathname.endsWith("/team/${encodeURIComponent(agentRef)}") && !!document.querySelector('[data-kyoube-page="team"] h1') && !!document.querySelector('[data-kyoube-page="team"] [role="switch"]')`, { timeoutMs: 20_000 });
-          if (shotsDir && view === "") await writeFile(path.join(shotsDir, "profile-light.png"), await page.screenshot());
-        } catch {
-          problems.push(`profile: /agents/${agentRef}${view} did not open the Studio profile (at ${await page.evaluate("location.pathname")})`);
-        }
-      }
-      await page.goto(`${agentUrl}/skills`);
-      try {
-        await page.waitForFunction(`(() => { const avatar = document.querySelector('.agent-settings-content > header [role="img"]'); return !!avatar && getComputedStyle(avatar).backgroundImage.startsWith('url("data:image/svg+xml'); })()`, { timeoutMs: 20_000 });
-      } catch {
-        problems.push("profile: the core agent page's header does not show the agent's character");
-      }
-      // The core heads its agent page with the agent's role (the h1, "General" by default) and puts the NAME last in the line
-      // under it; the theme sets the name in the display face and the role as a small label (docs/theme.md).
-      const fonts = await page.evaluate(`(() => { const header = document.querySelector('.agent-settings-content > header'); const role = header && header.querySelector('h1'); const name = role && role.parentElement.nextElementSibling && role.parentElement.nextElementSibling.lastElementChild; const font = (e) => e ? getComputedStyle(e).fontFamily : null; return JSON.stringify({ role: font(role), name: font(name) }); })()`).then(JSON.parse);
-      if (!fonts.name || !fonts.name.includes("Instrument Serif")) problems.push(`profile: the core agent page's name is not in the display face (${JSON.stringify(fonts.name)})`);
-      if (!fonts.role || fonts.role.includes("Instrument Serif")) problems.push(`profile: the core agent page's role heading is in the display face, which is the name's (${JSON.stringify(fonts.role)})`);
-      if (shotsDir) await writeFile(path.join(shotsDir, "agent-core-light.png"), await page.screenshot());
-      await page.goto(`${agentUrl}/overview?classic=1`, { settleMs: 2500 });
-      if (!(await page.evaluate(`location.pathname.endsWith("/overview")`))) problems.push("profile: ?classic=1 did not keep the core's own agent overview");
-    }
-
-    // The agent list: the roster's org icon opens Studio's org chart, and every
-    // filter tab the core draws stays on the list. Studio keeps its own copy of
-    // the core's tab names (agent-route.ts) so it never takes a tab for an agent;
-    // a tab added by a core bump shows up here by name.
-    const orgIcon = `[data-kyoube-studio="team"] a[aria-label="Org chart"]`;
-    await page.goto(`${base}/${prefix}/dashboard`);
-    await page.waitForFunction(`!!document.querySelector('${orgIcon}')`, { timeoutMs: 30_000 });
-    await page.evaluate(`document.querySelector('${orgIcon}').click()`);
-    try {
-      await page.waitForFunction(`/\\/team\\/?$/.test(location.pathname) && !!document.querySelector("[data-kyoube-org]")`, { timeoutMs: 15_000 });
-    } catch {
-      problems.push(`agent list: the roster's org icon did not open the org chart at /team (at ${await page.evaluate("location.pathname")})`);
-    }
-    //
-    // Up to core 2026.1023 the filters were tabs, each a route of its own. Core
-    // 2026.1117 draws no tabs: it still answers those routes (with the whole
-    // list, at /agents/all) and filters by harness in a popover behind a
-    // "Filter agents" button, in place. So each filter route is opened by URL,
-    // each filter the list draws (tabs or the popover's options) is pressed,
-    // and every one must leave the browser on the list with no Studio profile
-    // open. A list that draws neither tabs nor the button is reported, so this
-    // part cannot pass by finding nothing.
-    const knownTabs = ["all", "active", "paused", "error", "builtin"];
-    const stayedOnList = async (what) => {
-      await sleep(1200);
-      const at = await page.evaluate("location.pathname");
-      const tab = /\/agents\/([^/]+)\/?$/.exec(at)?.[1];
-      if (!tab) problems.push(`agent list: ${what} left the list (at ${at})`);
-      else if (!knownTabs.includes(tab)) problems.push(`agent list: the core has a new filter tab "${tab}"; add it to AGENT_LIST_TABS in plugins/kyoube-studio/src/ui/agent-route.ts`);
-      else if (await page.evaluate(`!!document.querySelector('[data-kyoube-page="team"]')`)) problems.push(`agent list: ${what} opened a Studio profile`);
-    };
-    for (const name of knownTabs) {
-      await page.goto(`${base}/${prefix}/agents/${name}`);
-      await stayedOnList(`the "${name}" filter route`);
-    }
-    const filterButton = `main button[aria-label="Filter agents"]`;
-    const filterOptions = `[role="group"][aria-label="Harness"] button`;
-    await page.goto(`${base}/${prefix}/agents/all`);
-    await page.waitForFunction(`document.querySelectorAll('main [role="tab"]').length > 0 || !!document.querySelector('${filterButton}')`, { timeoutMs: 15_000 }).catch(() => {});
-    const tabCount = await page.evaluate(`document.querySelectorAll('main [role="tab"]').length`);
-    const hasFilterButton = await page.evaluate(`!!document.querySelector('${filterButton}')`);
-    if (tabCount === 0 && !hasFilterButton) problems.push("agent list: neither filter tabs nor a filter button found");
-    if (hasFilterButton) {
-      await page.evaluate(`document.querySelector('${filterButton}').click()`);
-      await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > 0`, { timeoutMs: 5_000 }).catch(() => {});
-      const optionCount = await page.evaluate(`document.querySelectorAll('${filterOptions}').length`);
-      if (optionCount === 0) problems.push("agent list: the filter button opened no filters");
-      for (let i = 0; i < optionCount; i += 1) {
-        if (!(await page.evaluate(`!!document.querySelector('${filterOptions}')`))) {
-          await page.evaluate(`document.querySelector('${filterButton}')?.click()`);
-          await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > ${i}`, { timeoutMs: 5_000 }).catch(() => {});
-        }
-        const label = await page.evaluate(`(() => {
-          const option = document.querySelectorAll('${filterOptions}')[${i}];
-          if (!option) return null;
-          option.click();
-          return option.textContent.trim();
-        })()`);
-        if (label === null) problems.push(`agent list: filter ${i + 1} of ${optionCount} could not be pressed`);
-        else await stayedOnList(`the "${label}" filter`);
-      }
-    }
-    for (let i = 0; i < tabCount; i += 1) {
-      const label = await page.evaluate(`(() => {
-        const tab = document.querySelectorAll('main [role="tab"]')[${i}];
-        if (!tab) return null;
-        // Radix tabs switch on mousedown.
-        tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-        tab.click();
-        return tab.textContent.trim();
+      // The Workspace page: a card for everything the sidebar hides, titled by the page, no Back link.
+      await page.goto(`${base}/${prefix}/workspace`, SETTLED);
+      await page.waitForFunction(`document.querySelectorAll('[data-kyoube-page="workspace"] .ks-card').length > 0`, { timeoutMs: 30_000 });
+      const workspace = await page.evaluate(`(() => {
+        const cards = [...document.querySelectorAll('[data-kyoube-page="workspace"] .ks-card')].map((a) => a.getAttribute("href"));
+        const back = [...document.querySelectorAll("main a")].find((a) => a.textContent.trim() === "Back");
+        return { cards, backShown: !!back && back.getClientRects().length > 0, title: document.title };
       })()`);
-      if (label === null) continue;
-      await stayedOnList(`the "${label}" tab`);
-    }
+      for (const route of ["/agents/all", "/activity/timeline", "/activity/costs", "/activity", "/company/settings", "/apps", "/skills", "/artifacts"]) {
+        if (!workspace.cards.some((href) => href && href.endsWith(route))) problems.push(`workspace: no card links ${route}`);
+      }
+      if (workspace.backShown) problems.push("workspace: the host's Back link is still shown");
+      if (/Plugins/.test(workspace.title)) problems.push(`workspace: page title still names the plugin area (${workspace.title})`);
+      if (shotsDir) await writeFile(path.join(shotsDir, "workspace-light.png"), await page.screenshot());
 
-    // Studio's org chart at /team. With a board token three agents nobody reports to become a
-    // standalone team (teamTrial; their managers are put back afterwards), so the lines and the
-    // team panel are known; without one, only that cards are drawn.
-    const teamUrl = `${base}/${prefix}/team`;
-    const restore = [];
-    let live = [];
-    try {
-      if (boardToken) {
-        try {
-          const company = (await api("/api/companies")).find((c) => c.issuePrefix === prefix);
-          if (!company) problems.push(`team: no company has the prefix ${prefix}`);
-          else live = (await api(`/api/companies/${company.id}/agents`)).filter((a) => a.status !== "terminated");
-        } catch (error) {
-          problems.push(`team: could not list the agents (${error instanceof Error ? error.message : error})`);
-        }
-      }
-      const trial = teamTrial(live);
-      const { lead, members: [second, third] = [] } = trial ?? {};
-      const structured = trial !== null;
-      if (boardToken && !structured) problems.push(`team: need 3 live agents with no reports to check reporting lines and a team panel (have ${live.length} agent(s))`);
-      if (structured) {
-        for (const patch of trial.patches) {
-          restore.push({ id: patch.id, reportsTo: live.find((a) => a.id === patch.id).reportsTo ?? null });
-          await api(`/api/agents/${patch.id}`, "PATCH", { reportsTo: patch.reportsTo });
-        }
-      }
-      // The Home check above stored the light theme; the first chart shot is of the dark default.
-      await page.evaluate(`localStorage.removeItem("paperclip.theme")`);
-      await page.goto(teamUrl);
-      try {
-        await page.waitForFunction(boardToken && live.length > 0 ? `document.querySelectorAll("[data-org-card]").length === ${live.length}` : `document.querySelectorAll("[data-org-card]").length >= 1`, { timeoutMs: 30_000 });
-      } catch {
-        const drawn = await page.evaluate(`document.querySelectorAll("[data-org-card]").length`);
-        problems.push(`team: ${drawn} agent card(s) drawn at /team, expected ${boardToken && live.length > 0 ? live.length : "at least 1"}`);
-      }
-      await checkChartFit(page, "1440x900", problems);
-      if (structured) {
-        const found = await page.evaluate(`(() => ({
-          panel: !!document.querySelector('[data-org-panel="team:${lead.id}"]'),
-          lineSecond: !!document.querySelector('[data-org-line="${lead.id}:${second.id}"]'),
-          lineThird: !!document.querySelector('[data-org-line="${lead.id}:${third.id}"]'),
-        }))()`);
-        if (!found.panel) problems.push(`team: no team panel for the lead (data-org-panel="team:${lead.id}")`);
-        if (!found.lineSecond) problems.push(`team: no reporting line from the lead to ${second.name} (data-org-line="${lead.id}:${second.id}")`);
-        if (!found.lineThird) problems.push(`team: no reporting line from the lead to ${third.name} (data-org-line="${lead.id}:${third.id}")`);
-      }
-
-      // Opening a card shows the side panel.
-      await page.evaluate(`document.querySelector("[data-org-card]")?.click()`);
-      try {
-        await page.waitForFunction(`!!document.querySelector("[data-org-side]")`, { timeoutMs: 10_000 });
-      } catch {
-        problems.push("team: clicking a card did not open the side panel (data-org-side)");
-      }
-      if (shotsDir) {
-        await sleep(500); // The side panel slides and fades in.
-        await writeFile(path.join(shotsDir, "team-dark.png"), await page.screenshot());
-        await page.evaluate(`localStorage.setItem("paperclip.theme", "light")`);
-        await page.goto(teamUrl);
-        await page.waitForFunction(`!!document.querySelector("[data-kyoube-org]")`, { timeoutMs: 30_000 }).catch(() => problems.push("team: the chart did not draw after switching to the light theme"));
-        await writeFile(path.join(shotsDir, "team-light.png"), await page.screenshot());
-        await page.evaluate(`localStorage.removeItem("paperclip.theme")`);
-      }
-
-      // A phone-sized window.
-      const phone = await Page.open(cdp, { width: 390, height: 844 });
-      await phone.setCookie({ ...cookie, url: base });
-      await phone.goto(teamUrl);
-      await phone.waitForFunction(`document.querySelectorAll("[data-org-card]").length >= 1`, { timeoutMs: 30_000 }).catch(() => problems.push("team: no agent card drawn in a 390 px wide window"));
-      await checkChartFit(phone, "390x844", problems);
-      if (shotsDir) await writeFile(path.join(shotsDir, "team-phone.png"), await phone.screenshot());
-
-      // Presentation mode, from the URL and from the toolbar's Present button; Esc leaves both.
-      await page.goto(`${teamUrl}?present=1`);
-      if (await checkPresenting(page, "/team?present=1", problems)) await leaveWithEsc(page, "/team?present=1", problems);
-      await page.goto(teamUrl);
-      const present = `[...document.querySelectorAll('[data-kyoube-org] [role="toolbar"] button')].find((b) => b.textContent.trim() === "Present")`;
-      if (!(await page.evaluate(`!!${present}`))) problems.push("team: the chart's toolbar has no Present button");
+      // The agent profile (Concept C): the core's agent URLs open it, the core's
+      // own views carry the agent's character, and ?classic=1 keeps the core view.
+      const agentRef = facts.firstAgentHref ? decodeURIComponent(facts.firstAgentHref.split("/team/")[1] || "") : "";
+      if (!agentRef) problems.push("profile: the team roster has no agent link to follow");
       else {
-        await page.evaluate(`${present}.click()`);
-        if (await checkPresenting(page, "the Present button", problems)) {
-          if (shotsDir) {
-            await sleep(1000); // The view glides to the overview.
-            await writeFile(path.join(shotsDir, "team-present.png"), await page.screenshot());
+        const agentUrl = `${base}/${prefix}/agents/${encodeURIComponent(agentRef)}`;
+        for (const view of ["", "/overview"]) {
+          await page.goto(`${agentUrl}${view}`);
+          try {
+            await page.waitForFunction(`location.pathname.endsWith("/team/${encodeURIComponent(agentRef)}") && !!document.querySelector('[data-kyoube-page="team"] h1') && !!document.querySelector('[data-kyoube-page="team"] [role="switch"]')`, { timeoutMs: 20_000 });
+            if (shotsDir && view === "") await writeFile(path.join(shotsDir, "profile-light.png"), await page.screenshot());
+          } catch {
+            problems.push(`profile: /agents/${agentRef}${view} did not open the Studio profile (at ${await page.evaluate("location.pathname")})`);
           }
-          await leaveWithEsc(page, "the Present button", problems);
         }
-      }
-    } catch (error) {
-      problems.push(`team: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      for (const original of restore) {
+        await page.goto(`${agentUrl}/skills`);
         try {
-          await api(`/api/agents/${original.id}`, "PATCH", { reportsTo: original.reportsTo });
-        } catch (error) {
-          problems.push(`team: could not restore the manager of agent ${original.id} (${error instanceof Error ? error.message : error})`);
-        }
-      }
-    }
-
-    // Secondary sidebars (company settings) are <aside><nav> too; the skin must leave them whole.
-    await page.goto(`${base}/${prefix}/company/settings`);
-    await page.waitForFunction(`document.querySelectorAll("aside").length >= 2`, { timeoutMs: 20_000 }).catch(() => {});
-    const settings = await page.evaluate(`(() => {
-      const asides = [...document.querySelectorAll("aside")].filter((a) => !a.querySelector("button > svg.lucide-square-pen"));
-      const links = asides.flatMap((a) => [...a.querySelectorAll("a")]).filter((a) => (a.getAttribute("href") || "").includes("/company/settings"));
-      return { links: links.length, hidden: links.filter((a) => a.getClientRects().length === 0).map((a) => a.getAttribute("href")) };
-    })()`);
-    if (settings.links === 0) problems.push("company settings: no secondary sidebar links found");
-    if (settings.hidden.length > 0) problems.push(`company settings: the skin hid secondary sidebar links ${settings.hidden.slice(0, 5).join(", ")}`);
-
-    // Fail safe: without the Studio plugin the stock sidebar comes back.
-    if (boardToken) {
-      const plugins = await api("/api/plugins");
-      const studio = plugins.find((plugin) => plugin.pluginKey === "kyoube.studio");
-      if (!studio) problems.push("kyoube.studio is not installed");
-      else {
-        await api(`/api/plugins/${studio.id}/disable`, "POST");
-        try {
-          await page.goto(`${base}/${prefix}/dashboard`, { settleMs: 500 });
-          await page.waitForFunction(`(() => { const a = [...document.querySelectorAll("aside nav a")].find((x) => (x.getAttribute("href") || "").endsWith("/activity")); return !!a && a.getClientRects().length > 0; })()`, { timeoutMs: 15_000 });
+          await page.waitForFunction(`(() => { const avatar = document.querySelector('.agent-settings-content > header [role="img"]'); return !!avatar && getComputedStyle(avatar).backgroundImage.startsWith('url("data:image/svg+xml'); })()`, { timeoutMs: 20_000 });
         } catch {
-          problems.push("with kyoube.studio disabled, the stock sidebar (Org section) did not come back within 15 s");
-        } finally {
-          await api(`/api/plugins/${studio.id}/enable`, "POST");
+          problems.push("profile: the core agent page's header does not show the agent's character");
+        }
+        // The core heads its agent page with the agent's role (the h1, "General" by default) and puts the NAME last in the line
+        // under it; the theme sets the name in the display face and the role as a small label (docs/theme.md).
+        const fonts = await page.evaluate(`(() => { const header = document.querySelector('.agent-settings-content > header'); const role = header && header.querySelector('h1'); const name = role && role.parentElement.nextElementSibling && role.parentElement.nextElementSibling.lastElementChild; const font = (e) => e ? getComputedStyle(e).fontFamily : null; return JSON.stringify({ role: font(role), name: font(name) }); })()`).then(JSON.parse);
+        if (!fonts.name || !fonts.name.includes("Instrument Serif")) problems.push(`profile: the core agent page's name is not in the display face (${JSON.stringify(fonts.name)})`);
+        if (!fonts.role || fonts.role.includes("Instrument Serif")) problems.push(`profile: the core agent page's role heading is in the display face, which is the name's (${JSON.stringify(fonts.role)})`);
+        if (shotsDir) await writeFile(path.join(shotsDir, "agent-core-light.png"), await page.screenshot());
+        await page.goto(`${agentUrl}/overview?classic=1`, { settleMs: 2500 });
+        if (!(await page.evaluate(`location.pathname.endsWith("/overview")`))) problems.push("profile: ?classic=1 did not keep the core's own agent overview");
+      }
+
+      // The agent list: the roster's org icon opens Studio's org chart, and every
+      // filter tab the core draws stays on the list. Studio keeps its own copy of
+      // the core's tab names (agent-route.ts) so it never takes a tab for an agent;
+      // a tab added by a core bump shows up here by name.
+      const orgIcon = `[data-kyoube-studio="team"] a[aria-label="Org chart"]`;
+      await page.goto(`${base}/${prefix}/dashboard`);
+      await page.waitForFunction(`!!document.querySelector('${orgIcon}')`, { timeoutMs: 30_000 });
+      await page.evaluate(`document.querySelector('${orgIcon}').click()`);
+      try {
+        await page.waitForFunction(`/\\/team\\/?$/.test(location.pathname) && !!document.querySelector("[data-kyoube-org]")`, { timeoutMs: 15_000 });
+      } catch {
+        problems.push(`agent list: the roster's org icon did not open the org chart at /team (at ${await page.evaluate("location.pathname")})`);
+      }
+      //
+      // Up to core 2026.1023 the filters were tabs, each a route of its own. Core
+      // 2026.1117 draws no tabs: it still answers those routes (with the whole
+      // list, at /agents/all) and filters by harness in a popover behind a
+      // "Filter agents" button, in place. So each filter route is opened by URL,
+      // each filter the list draws (tabs or the popover's options) is pressed,
+      // and every one must leave the browser on the list with no Studio profile
+      // open. A list that draws neither tabs nor the button is reported, so this
+      // part cannot pass by finding nothing.
+      const knownTabs = ["all", "active", "paused", "error", "builtin"];
+      const stayedOnList = async (what) => {
+        await sleep(1200);
+        const at = await page.evaluate("location.pathname");
+        const tab = /\/agents\/([^/]+)\/?$/.exec(at)?.[1];
+        if (!tab) problems.push(`agent list: ${what} left the list (at ${at})`);
+        else if (!knownTabs.includes(tab)) problems.push(`agent list: the core has a new filter tab "${tab}"; add it to AGENT_LIST_TABS in plugins/kyoube-studio/src/ui/agent-route.ts`);
+        else if (await page.evaluate(`!!document.querySelector('[data-kyoube-page="team"]')`)) problems.push(`agent list: ${what} opened a Studio profile`);
+      };
+      for (const name of knownTabs) {
+        await page.goto(`${base}/${prefix}/agents/${name}`, SETTLED);
+        await stayedOnList(`the "${name}" filter route`);
+      }
+      const filterButton = `main button[aria-label="Filter agents"]`;
+      const filterOptions = `[role="group"][aria-label="Harness"] button`;
+      await page.goto(`${base}/${prefix}/agents/all`, SETTLED);
+      await page.waitForFunction(`document.querySelectorAll('main [role="tab"]').length > 0 || !!document.querySelector('${filterButton}')`, { timeoutMs: 15_000 }).catch(() => {});
+      const tabCount = await page.evaluate(`document.querySelectorAll('main [role="tab"]').length`);
+      const hasFilterButton = await page.evaluate(`!!document.querySelector('${filterButton}')`);
+      if (tabCount === 0 && !hasFilterButton) problems.push("agent list: neither filter tabs nor a filter button found");
+      if (hasFilterButton) {
+        await page.evaluate(`document.querySelector('${filterButton}').click()`);
+        await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > 0`, { timeoutMs: 5_000 }).catch(() => {});
+        const optionCount = await page.evaluate(`document.querySelectorAll('${filterOptions}').length`);
+        if (optionCount === 0) problems.push("agent list: the filter button opened no filters");
+        for (let i = 0; i < optionCount; i += 1) {
+          if (!(await page.evaluate(`!!document.querySelector('${filterOptions}')`))) {
+            await page.evaluate(`document.querySelector('${filterButton}')?.click()`);
+            await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > ${i}`, { timeoutMs: 5_000 }).catch(() => {});
+          }
+          const label = await page.evaluate(`(() => {
+            const option = document.querySelectorAll('${filterOptions}')[${i}];
+            if (!option) return null;
+            option.click();
+            return option.textContent.trim();
+          })()`);
+          if (label === null) problems.push(`agent list: filter ${i + 1} of ${optionCount} could not be pressed`);
+          else await stayedOnList(`the "${label}" filter`);
         }
       }
-    }
-    if (page.consoleErrors.length > 0) console.log(`studio-live-check: page errors seen (not failing the check): ${page.consoleErrors.slice(0, 3).join(" | ")}`);
+      for (let i = 0; i < tabCount; i += 1) {
+        const label = await page.evaluate(`(() => {
+          const tab = document.querySelectorAll('main [role="tab"]')[${i}];
+          if (!tab) return null;
+          // Radix tabs switch on mousedown.
+          tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+          tab.click();
+          return tab.textContent.trim();
+        })()`);
+        if (label === null) continue;
+        await stayedOnList(`the "${label}" tab`);
+      }
+
+      // Studio's org chart at /team. With a board token three agents nobody reports to become a
+      // standalone team (teamTrial; their managers are put back afterwards), so the lines and the
+      // team panel are known; without one, only that cards are drawn.
+      const teamUrl = `${base}/${prefix}/team`;
+      const restore = [];
+      let live = [];
+      try {
+        if (boardToken) {
+          try {
+            const company = (await api("/api/companies")).find((c) => c.issuePrefix === prefix);
+            if (!company) problems.push(`team: no company has the prefix ${prefix}`);
+            else live = (await api(`/api/companies/${company.id}/agents`)).filter((a) => a.status !== "terminated");
+          } catch (error) {
+            problems.push(`team: could not list the agents (${error instanceof Error ? error.message : error})`);
+          }
+        }
+        const trial = teamTrial(live);
+        const { lead, members: [second, third] = [] } = trial ?? {};
+        const structured = trial !== null;
+        if (boardToken && !structured) problems.push(`team: need 3 live agents with no reports to check reporting lines and a team panel (have ${live.length} agent(s))`);
+        if (structured) {
+          for (const patch of trial.patches) {
+            restore.push({ id: patch.id, reportsTo: live.find((a) => a.id === patch.id).reportsTo ?? null });
+            await api(`/api/agents/${patch.id}`, "PATCH", { reportsTo: patch.reportsTo });
+          }
+        }
+        // The Home check above stored the light theme; the first chart shot is of the dark default.
+        await page.evaluate(`localStorage.removeItem("paperclip.theme")`);
+        await page.goto(teamUrl, SETTLED);
+        try {
+          await page.waitForFunction(boardToken && live.length > 0 ? `document.querySelectorAll("[data-org-card]").length === ${live.length}` : `document.querySelectorAll("[data-org-card]").length >= 1`, { timeoutMs: 30_000 });
+        } catch {
+          const drawn = await page.evaluate(`document.querySelectorAll("[data-org-card]").length`);
+          problems.push(`team: ${drawn} agent card(s) drawn at /team, expected ${boardToken && live.length > 0 ? live.length : "at least 1"}`);
+        }
+        await checkChartFit(page, "1440x900", problems);
+        if (structured) {
+          const found = await page.evaluate(`(() => ({
+            panel: !!document.querySelector('[data-org-panel="team:${lead.id}"]'),
+            lineSecond: !!document.querySelector('[data-org-line="${lead.id}:${second.id}"]'),
+            lineThird: !!document.querySelector('[data-org-line="${lead.id}:${third.id}"]'),
+          }))()`);
+          if (!found.panel) problems.push(`team: no team panel for the lead (data-org-panel="team:${lead.id}")`);
+          if (!found.lineSecond) problems.push(`team: no reporting line from the lead to ${second.name} (data-org-line="${lead.id}:${second.id}")`);
+          if (!found.lineThird) problems.push(`team: no reporting line from the lead to ${third.name} (data-org-line="${lead.id}:${third.id}")`);
+        }
+
+        // Opening a card shows the side panel.
+        await page.evaluate(`document.querySelector("[data-org-card]")?.click()`);
+        try {
+          await page.waitForFunction(`!!document.querySelector("[data-org-side]")`, { timeoutMs: 10_000 });
+        } catch {
+          problems.push("team: clicking a card did not open the side panel (data-org-side)");
+        }
+        if (shotsDir) {
+          await sleep(500); // The side panel slides and fades in.
+          await writeFile(path.join(shotsDir, "team-dark.png"), await page.screenshot());
+          await page.evaluate(`localStorage.setItem("paperclip.theme", "light")`);
+          await page.goto(teamUrl, SETTLED);
+          await page.waitForFunction(`!!document.querySelector("[data-kyoube-org]")`, { timeoutMs: 30_000 }).catch(() => problems.push("team: the chart did not draw after switching to the light theme"));
+          await writeFile(path.join(shotsDir, "team-light.png"), await page.screenshot());
+          await page.evaluate(`localStorage.removeItem("paperclip.theme")`);
+        }
+
+        // A phone-sized window.
+        const phone = await Page.open(cdp, { width: 390, height: 844, settleMs: 0 });
+        await phone.setCookie({ ...cookie, url: base });
+        await phone.goto(teamUrl, SETTLED);
+        await phone.waitForFunction(`document.querySelectorAll("[data-org-card]").length >= 1`, { timeoutMs: 30_000 }).catch(() => problems.push("team: no agent card drawn in a 390 px wide window"));
+        await checkChartFit(phone, "390x844", problems);
+        if (shotsDir) await writeFile(path.join(shotsDir, "team-phone.png"), await phone.screenshot());
+
+        // Presentation mode, from the URL and from the toolbar's Present button; Esc leaves both.
+        await page.goto(`${teamUrl}?present=1`, SETTLED);
+        if (await checkPresenting(page, "/team?present=1", problems)) await leaveWithEsc(page, "/team?present=1", problems);
+        await page.goto(teamUrl, SETTLED);
+        const present = `[...document.querySelectorAll('[data-kyoube-org] [role="toolbar"] button')].find((b) => b.textContent.trim() === "Present")`;
+        if (!(await page.evaluate(`!!${present}`))) problems.push("team: the chart's toolbar has no Present button");
+        else {
+          await page.evaluate(`${present}.click()`);
+          if (await checkPresenting(page, "the Present button", problems)) {
+            if (shotsDir) {
+              await sleep(1000); // The view glides to the overview.
+              await writeFile(path.join(shotsDir, "team-present.png"), await page.screenshot());
+            }
+            await leaveWithEsc(page, "the Present button", problems);
+          }
+        }
+      } catch (error) {
+        problems.push(`team: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        for (const original of restore) {
+          try {
+            await api(`/api/agents/${original.id}`, "PATCH", { reportsTo: original.reportsTo });
+          } catch (error) {
+            problems.push(`team: could not restore the manager of agent ${original.id} (${error instanceof Error ? error.message : error})`);
+          }
+        }
+      }
+
+      // Secondary sidebars (company settings) are <aside><nav> too; the skin must leave them whole.
+      await page.goto(`${base}/${prefix}/company/settings`, SETTLED);
+      await page.waitForFunction(`document.querySelectorAll("aside").length >= 2`, { timeoutMs: 20_000 }).catch(() => {});
+      const settings = await page.evaluate(`(() => {
+        const asides = [...document.querySelectorAll("aside")].filter((a) => !a.querySelector("button > svg.lucide-square-pen"));
+        const links = asides.flatMap((a) => [...a.querySelectorAll("a")]).filter((a) => (a.getAttribute("href") || "").includes("/company/settings"));
+        return { links: links.length, hidden: links.filter((a) => a.getClientRects().length === 0).map((a) => a.getAttribute("href")) };
+      })()`);
+      if (settings.links === 0) problems.push("company settings: no secondary sidebar links found");
+      if (settings.hidden.length > 0) problems.push(`company settings: the skin hid secondary sidebar links ${settings.hidden.slice(0, 5).join(", ")}`);
+
+      // Fail safe: without the Studio plugin the stock sidebar comes back.
+      if (boardToken) {
+        const plugins = await api("/api/plugins");
+        const studio = plugins.find((plugin) => plugin.pluginKey === "kyoube.studio");
+        if (!studio) problems.push("kyoube.studio is not installed");
+        else {
+          await api(`/api/plugins/${studio.id}/disable`, "POST");
+          try {
+            await page.goto(`${base}/${prefix}/dashboard`, { settleMs: 500 });
+            await page.waitForFunction(`(() => { const a = [...document.querySelectorAll("aside nav a")].find((x) => (x.getAttribute("href") || "").endsWith("/activity")); return !!a && a.getClientRects().length > 0; })()`, { timeoutMs: 15_000 });
+          } catch {
+            problems.push("with kyoube.studio disabled, the stock sidebar (Org section) did not come back within 15 s");
+          } finally {
+            await api(`/api/plugins/${studio.id}/enable`, "POST");
+          }
+        }
+      }
+      if (page.consoleErrors.length > 0) console.log(`studio-live-check: page errors seen (not failing the check): ${page.consoleErrors.slice(0, 3).join(" | ")}`);
+    });
   } catch (error) {
     problems.push(error instanceof Error ? error.message : String(error));
-  } finally {
-    cdp.close();
-    await close();
   }
   if (problems.length === 0) {
     console.log(`studio-live-check: ${base}/${prefix} renders the Studio design${boardToken ? " and falls back to the stock sidebar without the plugin" : ""}`);

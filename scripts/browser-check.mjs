@@ -40,7 +40,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { APP_CSP, buildSrcdoc, newAppNonce } from "../plugins/kyoube-apps/src/ui/apps/srcdoc.ts";
 import { ALL_SRCDOC_CASES } from "../plugins/kyoube-apps/tests/fixtures/srcdoc-cases.ts";
-import { Cdp, launchChrome, Page } from "./lib/cdp.mjs";
+import { Page, withBrowser } from "./lib/cdp.mjs";
 import { dumpDom, findChrome } from "./lib/headless-chrome.mjs";
 
 /**
@@ -152,17 +152,11 @@ async function probeWebRtc(chrome, dir) {
   const frame = (policy, id) => `<iframe sandbox="${sandbox}" srcdoc="${attr(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${RTC_PROBE(id)}`)}"></iframe>`;
   const file = path.join(dir, "webrtc.html");
   await writeFile(file, `<!doctype html><script>window.results = {}; addEventListener("message", function (e) { window.results[e.data.id] = e.data.result; });</script>${frame(APP_CSP, "shipped")}${frame(`${APP_CSP}; webrtc 'block'`, "blocked")}`, "utf8");
-  const browser = await launchChrome(chrome);
-  try {
-    const cdp = await Cdp.connect(browser.wsUrl);
+  return withBrowser(chrome, async (cdp) => {
     const page = await Page.open(cdp);
     await page.goto(`file://${file}`, { settleMs: 500 });
-    const results = await page.waitForFunction("Object.keys(window.results).length === 2 && window.results", { timeoutMs: 15_000 });
-    cdp.close();
-    return results;
-  } finally {
-    await browser.close();
-  }
+    return page.waitForFunction("Object.keys(window.results).length === 2 && window.results", { timeoutMs: 15_000 });
+  });
 }
 
 /** Problems with how APP_CSP and the browser agree about `webrtc 'block'`; also prints the outcome. */
