@@ -36,7 +36,7 @@ import { GroupStore } from "./groups/store.js";
 import { isManagerRole, levelSource } from "./groups/levels.js";
 import { fileLicenceGate, type LicenceGate } from "./groups/licence.js";
 import { VisibilityWriter } from "./groups/visibility-writer.js";
-import { startDataIndexes, type DataIndexLog, type DataIndexRun } from "./db/data-indexes.js";
+import { dataIndexBuilds, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexRun } from "./db/data-indexes.js";
 import { runMetaMigrations } from "./db/migrate.js";
 import { createPool as defaultCreatePool } from "./db/pool.js";
 import type { KyoubeRuntimeConfig } from "./kyoube-config.js";
@@ -191,8 +191,10 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
     return connectionService;
   };
   let logger: PluginLogger | null = null;
-  // The start-up index build (src/db/data-indexes.ts), stopped before the pool is closed.
+  // The start-up index build (src/db/data-indexes.ts), and the builds an AI column's add hands on;
+  // both stopped before the pool is closed.
   let dataIndexes: DataIndexRun | null = null;
+  let indexBuilds: DataIndexBuilds | null = null;
   // The skill import the `skills.install` route runs; lives here for the same
   // reason the services do (`onApiRequest` runs outside `setup`).
   let installSkillsForCompany: ((companyId: string) => Promise<unknown>) | null = null;
@@ -289,8 +291,11 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       hostMembers = ctx.access.members;
       hostAgents = ctx.agents;
       hostRoles = roles;
+      const indexLog: DataIndexLog = { info: (message, meta) => ctx.logger.info(message, meta), warn: (message, meta) => ctx.logger.warn(message, meta) };
+      indexBuilds = dataIndexBuilds(dbPool, indexLog);
       const dataService = (deps.createService ?? ((serviceDeps) => new DataService(serviceDeps)))({
         pool: dbPool,
+        indexBuilds,
         // Ruling P4-R13: a schema, grant or settings change asks the host again; everything else
         // takes the 30 s cache.
         resolveUserRole: (companyId, userId, fresh) => (fresh ? roles.resolveFresh(companyId, userId) : roles.resolveRole(companyId, userId)),
@@ -749,7 +754,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       await writeVisibility();
       // Tables made before the plugin indexed them itself get their indexes now, in the background;
       // a start with none missing costs two reads. Never fails the start (see startDataIndexes).
-      dataIndexes = await (deps.startDataIndexes ?? startDataIndexes)(dbPool, { info: (message, meta) => ctx.logger.info(message, meta), warn: (message, meta) => ctx.logger.warn(message, meta) });
+      dataIndexes = await (deps.startDataIndexes ?? startDataIndexes)(dbPool, indexLog);
       ctx.logger.info(`${PLUGIN_ID} worker ready`);
     },
 
@@ -830,9 +835,11 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       try {
         // First: a build in progress has a connection of its own, outside the pool, closed here.
         await dataIndexes?.stop();
+        await indexBuilds?.stop();
         await pool?.end();
       } finally {
         dataIndexes = null;
+        indexBuilds = null;
         // Cleared even when `end()` rejects: a dying pool must never stay
         // reachable through `onApiRequest`/`onHealth`.
         pool = null;

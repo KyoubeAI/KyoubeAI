@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient } from "../db/company-scope.js";
-import { dataIndexStatement } from "../db/data-indexes.js";
+import { dataIndexBuilds, dataIndexName, dataIndexStatement, type DataIndexBuilds, type DataIndexTarget } from "../db/data-indexes.js";
 import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError } from "./errors.js";
 import { aiColumnChoices, choicesConstraint, choicesConstraintName, columnDefinition, isAiColumn, normalizeAiColumn, normalizeChoices, normalizeFieldSpec, type FieldSpec } from "./field-kinds.js";
@@ -90,7 +90,16 @@ function isDuplicateNameError(error: unknown): boolean {
 }
 
 export class SchemaService {
-  constructor(private readonly pool: Pool) {}
+  /**
+   * Where an AI column's add hands the build of its table's `(updated_at, id)` index once the add
+   * has committed (see addField). The plugin gives every service one set, with its logger; on its
+   * own a service makes a set of its own, which logs nothing.
+   */
+  readonly indexBuilds: DataIndexBuilds;
+
+  constructor(private readonly pool: Pool, indexBuilds?: DataIndexBuilds) {
+    this.indexBuilds = indexBuilds ?? dataIndexBuilds(pool, { info: () => {}, warn: () => {} });
+  }
 
   /**
    * Runs `fn` as `withCompany`, mapping any raw Postgres error it throws (by
@@ -226,10 +235,24 @@ export class SchemaService {
     assertAiSources(field, info.fields, info.name);
     if (field.kind === "relation") await this.tableRow(scope, field.options.relationTable!);
     const row = await this.tableRow(scope, info.name);
+    let build: DataIndexTarget | null = null;
     await this.run(scope, async ({ client, asOwner }) => {
       await client.query(`ALTER TABLE ${quoteIdent(info.name)} ADD COLUMN ${columnDefinition(field, info.name)}`);
       // The fill job reads an AI column's table in (updated_at, id) order (RecordsService.scanForAi).
-      if (isAiColumn(field)) await client.query(dataIndexStatement(row.id, info.name, "updated_at_id"));
+      // Not built here, under ALTER TABLE's lock, which every reader and writer of the table would
+      // wait behind for as long as the build took (623 ms at 2M rows); built concurrently once the
+      // add commits, unless the table has it already (an AI column added after another).
+      if (isAiColumn(field)) {
+        const index = dataIndexName(row.id, "updated_at_id");
+        const found = await client.query<{ table_oid: string; valid: boolean | null }>(
+          "SELECT to_regclass($1)::oid::text AS table_oid, (SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass($2)) AS valid",
+          [`${quoteIdent(scope.schema)}.${quoteIdent(info.name)}`, `${quoteIdent(scope.schema)}.${quoteIdent(index)}`],
+        );
+        const table = found.rows[0];
+        if (table?.valid !== true) {
+          build = { companyId: scope.companyId, schema: scope.schema, role: scope.role, tableId: row.id, table: info.name, tableOid: table?.table_oid ?? null, kind: "updated_at_id", index };
+        }
+      }
       await asOwner();
       // The next position must come from the actual max in kyoube_meta.fields, not
       // info.fields.length: a prior soft/hard removal can leave gaps (or the two
@@ -239,6 +262,7 @@ export class SchemaService {
       await client.query("UPDATE kyoube_meta.tables SET updated_at = now() WHERE id = $1", [row.id]);
       return info.name;
     }, audit);
+    if (build) this.indexBuilds.build(build);
     return this.getTable(scope, info.name);
   }
 

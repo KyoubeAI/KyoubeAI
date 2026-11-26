@@ -3,12 +3,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { SchemaService } from "../../src/data/schema-service.js";
 import { ensureCompany, resetCompanyCache, withCompany, type CompanyScope } from "../../src/db/company-scope.js";
-import { dataIndexName, startDataIndexes, type DataIndexLog } from "../../src/db/data-indexes.js";
+import { dataIndexBuilds, dataIndexName, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexTarget } from "../../src/db/data-indexes.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { createTestDatabase } from "./setup.js";
 
 const C = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
 const GONE = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
+const LATE = "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3";
 const by = { kind: "user", id: "u1" };
 const refund = { type: "check", statement: "The ticket asks for a refund." };
 const aiField = (name: string) => ({ name, kind: "boolean", options: { decision: { question: refund, sourceFields: ["body"] } } });
@@ -111,7 +112,9 @@ describe("the plugin's indexes on company tables", () => {
     await schema.addField(scope, "tickets", { name: "note", kind: "text" });
     expect(Object.keys(await ownIndexes("tickets"))).toEqual(["created_at"]);
     await schema.addField(scope, "tickets", aiField("refund"));
+    await schema.indexBuilds.idle();
     await schema.addField(scope, "tickets", aiField("urgent"));
+    await schema.indexBuilds.idle();
     expect(await ownIndexes("tickets")).toEqual({
       created_at: { valid: true, definition: "USING btree (created_at)" },
       updated_at_id: { valid: true, definition: "USING btree (updated_at, id)" },
@@ -131,6 +134,38 @@ describe("the plugin's indexes on company tables", () => {
     expect(await schema.createIndex(scope, "plain", ["created_at"], false)).toEqual({ name: "plain_created_at_idx" });
     expect((await indexesOf(scope.schema)).filter((row) => row.table === "plain").map((row) => row.name).sort())
       .toEqual([dataIndexName(await tableId("plain"), "created_at"), "plain_created_at_idx", "plain_pkey"].sort());
+  });
+
+  it("for an AI column added to a table, are built after the add commits, and a build that fails leaves the column added for the next start to index", async () => {
+    const late = await ensureCompany(db.pool, LATE);
+    // The add's own transaction makes no index: it hands the build on, with the table it was made for.
+    const handed: DataIndexTarget[] = [];
+    const recorded: DataIndexBuilds = { build: (target) => void handed.push(target), idle: async () => {}, stop: async () => {} };
+    const handing = new SchemaService(db.pool, recorded);
+    await handing.createTable(late, { name: "inbox", fields: [{ name: "body", kind: "long_text" }] }, by);
+    await handing.addField(late, "inbox", aiField("refund"));
+    expect(Object.keys(await ownIndexes("inbox", late))).toEqual(["created_at"]);
+    const inbox = await tableId("inbox", late);
+    const oid = (await db.pool.query<{ oid: string }>("SELECT to_regclass($1)::oid::text AS oid", [`${late.schema}.inbox`])).rows[0]!.oid;
+    expect(handed).toEqual([{ companyId: LATE, schema: late.schema, role: late.role, tableId: inbox, table: "inbox", tableOid: oid, kind: "updated_at_id", index: dataIndexName(inbox, "updated_at_id") }]);
+
+    // A build that fails is logged; the column stays, and the next start's run builds the index.
+    const log = recordingLog();
+    const failing = dataIndexBuilds(db.pool, log, { connect: async () => { throw new Error("database down"); } });
+    const failed = new SchemaService(db.pool, failing);
+    await failed.createTable(late, { name: "outbox", fields: [{ name: "body", kind: "long_text" }] }, by);
+    await failed.addField(late, "outbox", aiField("refund"));
+    await failing.idle();
+    expect((await failed.getTable(late, "outbox")).fields.map((field) => field.name)).toEqual(["body", "refund"]);
+    expect(Object.keys(await ownIndexes("outbox", late))).toEqual(["created_at"]);
+    expect(log.lines).toEqual([{ level: "warn", message: "data index not built; it is tried again at the next start", meta: { companyId: LATE, table: "outbox", index: dataIndexName(await tableId("outbox", late), "updated_at_id"), error: "Error: database down" } }]);
+    expect(await (await startDataIndexes(db.pool, recordingLog())).done).toMatchObject({ built: 2, failed: 0 });
+    for (const table of ["inbox", "outbox"]) {
+      expect(await ownIndexes(table, late), table).toEqual({
+        created_at: { valid: true, definition: "USING btree (created_at)" },
+        updated_at_id: { valid: true, definition: "USING btree (updated_at, id)" },
+      });
+    }
   });
 
   it("follow a renamed table, and a table made again under a trashed one's name gets its own", async () => {

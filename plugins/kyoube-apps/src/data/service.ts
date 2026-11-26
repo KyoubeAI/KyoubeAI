@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import { SqlReader, type CallerKind } from "../db/sql-reader.js";
 import type { AiCellsView, AiColumnHooks, AiRowWrite, CellCounts, ReviewEntry } from "./ai-hooks.js";
 import { ensureCompany, schemaNameFor, type CompanyScope } from "../db/company-scope.js";
+import type { DataIndexBuilds } from "../db/data-indexes.js";
 import type { GuardAgentAction, GuardContext, GuardedAction } from "../decisions/guardrail.js";
 // Pure functions only, so this runtime import makes no cycle with DecisionService.
 import { isBulkTarget, rowTargetParams } from "../decisions/guardrail.js";
@@ -65,6 +66,8 @@ export interface DataServiceDeps {
    * does not know): one line per kind, never a statement. Absent, such lines go to stderr.
    */
   log?: (message: string, meta?: Record<string, unknown>) => void;
+  /** Where an AI column's add hands its table's index build (SchemaService.indexBuilds); absent, the service makes its own. */
+  indexBuilds?: DataIndexBuilds;
 }
 
 const TRASH_RETENTION_MS = 30 * 86_400_000;
@@ -113,7 +116,7 @@ export class DataService {
     this.groupLevels = deps.groupLevels;
     this.onMutation = deps.onMutation;
     this.onMutationError = deps.onMutationError;
-    this.schema = new SchemaService(deps.pool);
+    this.schema = new SchemaService(deps.pool, deps.indexBuilds);
     // The thread sql_select's statements are parsed in is the process's one; it logs through the first service that has a log.
     sharedSqlParsePool(deps.log);
     this.records = new RecordsService(deps.pool, this.schema, new SqlReader(deps.pool, { connectionString: (deps.pool as { options?: { connectionString?: string } }).options?.connectionString, log: deps.log }));

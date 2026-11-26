@@ -26,9 +26,9 @@ export function dataIndexName(tableId: string, kind: DataIndexKind): string {
 }
 
 /**
- * `CREATE INDEX` for one of the plugin's indexes, inside a transaction, as the table's owner (the
- * company role). `IF NOT EXISTS`: a table that already has it (an AI column added after another)
- * keeps the one it has.
+ * `CREATE INDEX` for one of the plugin's indexes on a table being made, inside the transaction that
+ * makes it, as its owner (the company role): the table is empty and no one else can reach it yet, so
+ * nothing waits on the build. An existing table's index is built concurrently instead (`buildOne`).
  */
 export function dataIndexStatement(tableId: string, table: string, kind: DataIndexKind): string {
   return `CREATE INDEX IF NOT EXISTS ${quoteIdent(dataIndexName(tableId, kind))} ON ${quoteIdent(table)} ${COLUMNS[kind]}`;
@@ -48,6 +48,8 @@ export interface DataIndexReport {
   failed: number;
   /** Builds skipped because their table, its schema or its company role was gone by then. */
   gone: number;
+  /** Indexes another session built, or was building, after the list was read (an AI column's build after its add, say). */
+  already: number;
   /** The run was stopped (the worker is shutting down) before it got through its list. */
   stopped: boolean;
   /**
@@ -93,21 +95,27 @@ async function ownConnection(pool: Pool): Promise<pg.Client> {
   return client;
 }
 
-/** Held for the whole run by the one worker doing it; the migrations hold 7245901. */
+/**
+ * Held for the whole run by the one worker doing it; the migrations hold 7245901. With a second key,
+ * the index's name hashed, it is also each build's own lock, taken by the start-up run and by a build
+ * after an AI column's add alike, so that no two sessions build one index at once.
+ */
 const LOCK = 7245902;
 
-interface Build {
+/** One of the plugin's indexes on one company table, as a build is asked for it. */
+export interface DataIndexTarget {
   companyId: string;
   schema: string;
   role: string;
   tableId: string;
   table: string;
-  /** The table's oid when the run was planned, or null if it was already gone. */
+  /** The table's oid when the build was asked for (null if it was already gone), to tell it from a table made under its name since. */
   tableOid: string | null;
   kind: DataIndexKind;
   index: string;
-  invalid: boolean;
 }
+
+type Build = DataIndexTarget;
 
 interface Queryable { query: PoolClient["query"] }
 
@@ -138,7 +146,7 @@ async function plan(db: Queryable): Promise<Build[]> {
       const index = dataIndexName(row.table_id, kind);
       const valid = existing.get(`${row.schema_name}.${index}`);
       if (valid === true) continue;
-      builds.push({ companyId: row.company_id, schema: row.schema_name, role: row.role_name, tableId: row.table_id, table: row.table_name, tableOid: row.table_oid, kind, index, invalid: valid === false });
+      builds.push({ companyId: row.company_id, schema: row.schema_name, role: row.role_name, tableId: row.table_id, table: row.table_name, tableOid: row.table_oid, kind, index });
     }
   }
   return builds;
@@ -180,7 +188,54 @@ async function dropIfInvalid(session: pg.Client, schema: string, index: string):
   }
 }
 
-const finished = (report: Partial<DataIndexReport>): DataIndexReport => ({ built: 0, rebuilt: 0, failed: 0, gone: 0, stopped: false, timedOut: false, skipped: false, ...report });
+/** No statement timeout (a first build can take as long as the table needs) and the lock timeout given. */
+async function prepare(session: pg.Client, options: DataIndexOptions): Promise<void> {
+  await session.query("SET statement_timeout = 0");
+  await session.query("SELECT set_config('lock_timeout', $1, false)", [options.lockTimeout ?? "1min"]);
+}
+
+type Outcome = "built" | "rebuilt" | "already" | "replaced" | "invalid";
+
+/**
+ * Builds one index with `CREATE INDEX CONCURRENTLY`, on a session already in the table owner's role,
+ * under the index's own lock: a build of it held elsewhere is `already`, as is a valid index of its
+ * name, and an INVALID one (a build cut off before) is dropped and made again. The index made must be
+ * on the table the build was asked for, and valid. A failed build throws what the database or the
+ * connection threw, after dropping what it left (`dropIfInvalid`).
+ */
+async function buildOne(session: pg.Client, target: DataIndexTarget): Promise<Outcome> {
+  const qualified = `${quoteIdent(target.schema)}.${quoteIdent(target.index)}`;
+  const key = [LOCK, qualified];
+  const locked = await session.query<{ locked: boolean }>("SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked", key);
+  if (!locked.rows[0]?.locked) return "already";
+  try {
+    const found = (await session.query<{ valid: boolean }>("SELECT i.indisvalid AS valid FROM pg_index i WHERE i.indexrelid = to_regclass($1)", [qualified])).rows[0];
+    if (found?.valid === true) return "already";
+    if (found) await session.query(`DROP INDEX CONCURRENTLY IF EXISTS ${qualified}`);
+    try {
+      await session.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(target.index)} ON ${quoteIdent(target.schema)}.${quoteIdent(target.table)} ${COLUMNS[target.kind]}`);
+    } catch (error) {
+      await dropIfInvalid(session, target.schema, target.index);
+      throw error;
+    }
+    const index = (await session.query<{ table_oid: string; valid: boolean }>(
+      "SELECT i.indrelid::oid::text AS table_oid, i.indisvalid AS valid FROM pg_index i WHERE i.indexrelid = to_regclass($1)",
+      [qualified],
+    )).rows[0];
+    // The table renamed and another made under its name since the build was asked for: the index
+    // went on the newcomer, which has its own. Taken off again; the renamed table gets it next start.
+    if (index && index.table_oid !== target.tableOid) {
+      await session.query(`DROP INDEX CONCURRENTLY IF EXISTS ${qualified}`);
+      return "replaced";
+    }
+    if (!index?.valid) return "invalid";
+    return found ? "rebuilt" : "built";
+  } finally {
+    await session.query("SELECT pg_advisory_unlock($1, hashtext($2))", key).catch(() => {});
+  }
+}
+
+const finished = (report: Partial<DataIndexReport>): DataIndexReport => ({ built: 0, rebuilt: 0, failed: 0, gone: 0, already: 0, stopped: false, timedOut: false, skipped: false, ...report });
 const idle = (report: Partial<DataIndexReport>): DataIndexRun => ({ planned: 0, done: Promise.resolve(finished(report)), stop: async () => {} });
 
 /**
@@ -221,8 +276,7 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
     if ((await plan(pool)).length === 0) return idle({});
     client = await (options.connect ?? (() => ownConnection(pool)))();
     client.on("error", () => {});
-    await client.query("SET statement_timeout = 0");
-    await client.query("SELECT set_config('lock_timeout', $1, false)", [options.lockTimeout ?? "1min"]);
+    await prepare(client, options);
     const locked = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock($1) AS locked", [LOCK]);
     if (!locked.rows[0]?.locked) {
       letGo();
@@ -265,25 +319,14 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
           }
         }
         if (roleError) throw roleError;
-        const qualified = `${quoteIdent(build.schema)}.${quoteIdent(build.index)}`;
-        if (build.invalid) await session.query(`DROP INDEX CONCURRENTLY IF EXISTS ${qualified}`);
-        await session.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(build.index)} ON ${quoteIdent(build.schema)}.${quoteIdent(build.table)} ${COLUMNS[build.kind]}`);
-        // The table renamed and another made under its name since the list was read: the index went
-        // on the newcomer, which has its own. Taken off again; the renamed table gets it next start.
-        const made = await session.query<{ table_oid: string; valid: boolean }>(
-          "SELECT i.indrelid::oid::text AS table_oid, i.indisvalid AS valid FROM pg_index i WHERE i.indexrelid = to_regclass($1)",
-          [`${build.schema}.${build.index}`],
-        );
-        const index = made.rows[0];
-        if (index && index.table_oid !== build.tableOid) {
-          await session.query(`DROP INDEX CONCURRENTLY IF EXISTS ${qualified}`);
+        const outcome = await buildOne(session, build);
+        if (outcome === "replaced") {
           report.gone += 1;
           log.info("data index skipped: its table was replaced while it was built", meta);
-        } else if (!index?.valid) {
+        } else if (outcome === "invalid") {
           report.failed += 1;
           log.warn("data index not built; it is tried again at the next start", { ...meta, error: "the index is not valid" });
-        } else if (build.invalid) report.rebuilt += 1;
-        else report.built += 1;
+        } else report[outcome] += 1;
       } catch (error) {
         if (stopping) {
           report.stopped = true;
@@ -297,7 +340,6 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
         }
         report.failed += 1;
         log.warn("data index not built; it is tried again at the next start", { ...meta, error: String(error) });
-        await dropIfInvalid(session, build.schema, build.index);
         if (next === "timeout") report.timedOut = true;
         if (next !== "next") break;
       }
@@ -321,6 +363,70 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
       // the next start reads the list again and finds it valid, or INVALID and builds it again.
       letGo();
       await done;
+    },
+  };
+}
+
+export interface DataIndexBuilds {
+  /** Builds one index in the background, on a connection of its own (`buildOne`); never throws. */
+  build(target: DataIndexTarget): void;
+  /** Settles once every build asked for so far is over. */
+  idle(): Promise<void>;
+  /** Closes the connections of the builds in flight (each finishes or fails on the server) and waits for them. */
+  stop(): Promise<void>;
+}
+
+/**
+ * The builds asked for after a change commits: the `(updated_at, id)` index of a table that has just
+ * gained its first AI column (SchemaService.addField). Built concurrently, as the start-up run builds
+ * (the table's owner, no statement timeout, the lock timeout, the index's own lock), so neither the
+ * add nor anyone writing to the table waits for it; until it exists the fill job reads the table
+ * without it, only slower, and a build that fails is logged and left to the next start's run.
+ */
+export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataIndexOptions = {}): DataIndexBuilds {
+  const running = new Set<Promise<void>>();
+  const sessions = new Set<pg.Client>();
+  let stopped = false;
+  const close = (session: pg.Client) => {
+    if (sessions.delete(session)) void session.end().catch(() => {});
+  };
+  const one = async (target: DataIndexTarget): Promise<void> => {
+    const meta = { companyId: target.companyId, table: target.table, index: target.index };
+    let session: pg.Client | null = null;
+    try {
+      session = await (options.connect ?? (() => ownConnection(pool)))();
+      sessions.add(session);
+      session.on("error", () => {});
+      if (stopped) return;
+      const started = Date.now();
+      await prepare(session, options);
+      await session.query(`SET ROLE ${quoteIdent(target.role)}`);
+      const outcome = await buildOne(session, target);
+      if (outcome === "invalid") log.warn("data index not built; it is tried again at the next start", { ...meta, error: "the index is not valid" });
+      else if (outcome === "replaced") log.info("data index skipped: its table was replaced while it was built", meta);
+      else if (outcome !== "already") log.info("data index built", { ...meta, ms: Date.now() - started });
+    } catch (error) {
+      if (stopped) return;
+      if (afterFailure(error) === "gone") log.info("data index skipped: its table is gone", meta);
+      else log.warn("data index not built; it is tried again at the next start", { ...meta, error: String(error) });
+    } finally {
+      if (session) close(session);
+    }
+  };
+  return {
+    build(target) {
+      if (stopped) return;
+      const done = one(target);
+      running.add(done);
+      void done.then(() => running.delete(done));
+    },
+    async idle() {
+      await Promise.all([...running]);
+    },
+    async stop() {
+      stopped = true;
+      for (const session of [...sessions]) close(session);
+      await Promise.all([...running]);
     },
   };
 }

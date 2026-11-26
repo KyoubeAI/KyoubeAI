@@ -667,9 +667,10 @@ describe("kyoube.apps plugin wiring", () => {
     expect(await plugin.definition.onHealth?.()).toMatchObject({ status: "degraded" });
   });
 
-  it("starts the index build once the migrations have run, logs it as the plugin, and stops it before closing the pool", async () => {
+  it("starts the index build once the migrations have run, logs it as the plugin, and stops it and the AI columns' builds before closing the pool", async () => {
     const order: string[] = [];
     let given: unknown = null;
+    let wired: DataServiceDeps | null = null;
     const fakePool = { query: async () => ({ rows: [] }), end: async () => void order.push("pool closed") };
     const plugin = createAppsPlugin({
       loadKyoubeConfig: async () => KYOUBE_CONFIG,
@@ -683,7 +684,10 @@ describe("kyoube.apps plugin wiring", () => {
         log.info("building data indexes", { indexes: 2 });
         return { planned: 2, done: new Promise(() => {}), stop: async () => void order.push("indexes stopped") };
       },
-      createService: () => createStubService().service,
+      createService: (serviceDeps) => {
+        wired = serviceDeps;
+        return createStubService().service;
+      },
     });
     const harness = createScopedHarness({ manifest });
     await harness.host.outside(() => plugin.definition.setup(harness.ctx));
@@ -691,6 +695,12 @@ describe("kyoube.apps plugin wiring", () => {
     expect(harness.logs.filter((entry) => entry.message === "building data indexes").map((entry) => [entry.level, entry.meta])).toEqual([["info", { indexes: 2 }]]);
     await plugin.definition.onShutdown?.();
     expect(order).toEqual(["migrated", "indexes started", "indexes stopped", "pool closed"]);
+    // The builds an AI column's add hands on were stopped with the run: one asked for now opens nothing.
+    const builds = (wired as DataServiceDeps | null)?.indexBuilds;
+    expect(builds).toBeDefined();
+    builds!.build({ companyId: COMPANY, schema: "c_0", role: "kyoube_c_0", tableId: "00000000-0000-4000-8000-000000000000", table: "t", tableOid: "1", kind: "updated_at_id", index: "_kyoube_0_updated_at_id" });
+    await builds!.idle();
+    expect(harness.logs.filter((entry) => entry.message.startsWith("data index"))).toEqual([]);
   });
 
   it("logs mutations to the activity feed without leaking row values", async () => {
