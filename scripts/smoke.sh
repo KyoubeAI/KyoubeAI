@@ -68,10 +68,15 @@ curl -fsS "$BASE_URL$MAIN_JS" >"$TMP/main.js"
 # dashboard's "Welcome to …" lives in its own), so the text checks read every
 # chunk the page can load, as served: the main bundle, then each chunk a loaded
 # one imports ("./Name-hash.js", or "assets/Name-hash.js" in Vite's preload
-# list). A name a library only mentions is not served as JavaScript (the SPA
-# catch-all answers it with index.html) and is not a chunk.
+# list). A name a library only mentions (elk-worker.min.js) is not a file the
+# image ships and is not a chunk: the SPA catch-all answers it with index.html.
+# A name that is one of the image's UI files must be served as JavaScript, or a
+# chunk the page loads would go unread.
 UI_JS="$TMP/ui-js"
 mkdir -p "$UI_JS"
+UI_FILES=$'\n'"$(compose exec -T app sh -c 'cd /app/ui/dist/assets && ls -1 -- *.js')"$'\n'
+[[ "$UI_FILES" == *$'\n'"${MAIN_JS#/assets/}"$'\n'* ]] \
+  || { echo "could not list the image's UI chunks in /app/ui/dist/assets, or the main bundle ${MAIN_JS#/assets/} is not among them" >&2; exit 1; }
 UI_QUEUE=("${MAIN_JS#/assets/}")
 UI_NEXT=0
 UI_SEEN=$'\n'
@@ -80,8 +85,11 @@ while ((UI_NEXT < ${#UI_QUEUE[@]})); do
   UI_NEXT=$((UI_NEXT + 1))
   [[ "$UI_SEEN" != *$'\n'"$CHUNK"$'\n'* ]] || continue
   UI_SEEN+="$CHUNK"$'\n'
-  if [[ "$(curl -sS -o "$UI_JS/$CHUNK" -w '%{http_code} %{content_type}' "$BASE_URL/assets/$CHUNK")" != "200 "*javascript* ]]; then
+  CHUNK_SERVED="$(curl -sS -o "$UI_JS/$CHUNK" -w '%{http_code} %{content_type}' "$BASE_URL/assets/$CHUNK" || true)"
+  if [[ "$CHUNK_SERVED" != "200 "*javascript* ]]; then
     rm -f "$UI_JS/$CHUNK"
+    [[ "$UI_FILES" != *$'\n'"$CHUNK"$'\n'* ]] \
+      || { echo "the UI chunk $CHUNK, which the page names and the image ships, is not served as JavaScript (${CHUNK_SERVED:-no answer})" >&2; exit 1; }
     continue
   fi
   while read -r NEXT; do UI_QUEUE+=("$NEXT"); done < <(grep -oE '(\./|assets/)[A-Za-z0-9_.-]+\.js' "$UI_JS/$CHUNK" | sed -E 's#^(\./|assets/)##' | sort -u)
