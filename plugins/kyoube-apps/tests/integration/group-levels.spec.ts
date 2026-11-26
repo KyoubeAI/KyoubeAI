@@ -45,3 +45,30 @@ describe("levelFor with groups", () => {
     await expect(data.listAgentGrants(C, user("admin"))).resolves.toEqual([]);
   });
 });
+
+describe("peopleLevels (the Data access people table)", () => {
+  const ids = [...Object.keys(ROLES), "gone", ""];
+  // The same group levels as LEVELS, as the company's groups hold them: one group per level with
+  // everyone LEVELS gives it, and a group with no level.
+  const groups = [
+    ...(["read", "write", "schema"] as const).map((dataLevel) => ({ members: Object.keys(LEVELS).filter((id) => LEVELS[id]!.includes(dataLevel)), dataLevel })),
+    { members: ["op", "raised"], dataLevel: null },
+  ];
+
+  it("gives each person the level levelFor gives them, from groups read once", async () => {
+    const expected = new Map(await Promise.all(ids.map(async (id) => [id, await data.levelFor(C, user(id))] as const)));
+    expect(expected.get("raised")).toBe("schema");
+    expect(await data.peopleLevels(C, ids, groups)).toEqual(expected);
+  });
+
+  it("without groups wired, gives each person their role's level, as levelFor does", async () => {
+    const plain = new DataService({ pool: db.pool, resolveUserRole: async (_c, id) => ROLES[id] ?? null });
+    const expected = new Map(await Promise.all(ids.map(async (id) => [id, await plain.levelFor(C, user(id))] as const)));
+    expect(expected.get("lowered")).toBe("write");
+    expect(await plain.peopleLevels(C, ids, groups)).toEqual(expected);
+  });
+
+  it("refuses a company id that is no uuid, as levelFor does", async () => {
+    await expect(data.peopleLevels("nope", ["op"], groups)).rejects.toThrow("invalid");
+  });
+});

@@ -155,12 +155,8 @@ export class DataService {
    * outside this plugin (API routes, tool handlers, UI actions) must narrow
    * the actor's `kind` to "user" | "agent" before it reaches this method or
    * any other `DataService` method.
-   *
-   * `opts.groupLevels` is for a caller that has just read the company's groups itself (the Data
-   * access people table): the data levels of this person's groups, taken from that read instead of
-   * a read of its own. It changes nothing else: whom groups apply to is decided here as always.
    */
-  async levelFor(companyId: string, actor: DataActor, opts: { fresh?: boolean; groupLevels?: GroupLevel[] } = {}): Promise<AccessLevel> {
+  async levelFor(companyId: string, actor: DataActor, opts: { fresh?: boolean } = {}): Promise<AccessLevel> {
     // Ruling P4-R17: resolving a level provisions nothing. Grants and settings live in
     // kyoube_meta, which the login role reads without a company schema existing (an absent row
     // reads as "none"), and company roles come from the host — so anyone at all could otherwise
@@ -171,16 +167,36 @@ export class DataService {
     if (!actor.id) return "none";
     // Agent grants are read from kyoube_meta on every call, so they are never stale.
     if (actor.kind === "user") {
-      const role = await this.resolveUserRole(companyId, actor.id, opts.fresh === true);
-      const base = roleToLevel(role);
-      // Someone outside the company gets nothing, and owners and admins are never restricted by a group.
-      // A viewer stays at `read` whatever their groups say: the core refuses a viewer's every write
-      // before it reaches this plugin (ruling R19), so a group can lower an operator but never raise a viewer.
-      if (base === "none" || isManagerRole(role) || isViewerRole(role) || !this.groupLevels) return base;
-      const levels = opts.groupLevels ?? await this.groupLevels(companyId, actor.id);
-      return levels.length > 0 ? highestLevel(levels) : base;
+      const userId = actor.id;
+      return this.userLevel(companyId, userId, opts.fresh === true, () => this.groupLevels!(companyId, userId));
     }
     return getAgentLevel(this.pool, companyId, actor.id);
+  }
+
+  /**
+   * Only for the Data access people table, which shows each person's level beside the groups it
+   * comes from: the level `levelFor` gives each of these people, with their group levels found in
+   * `groups` (the company's groups as `GroupService.list` has just read them for that table) rather
+   * than read again person by person. It authorises nothing: no check calls it, and `levelFor`,
+   * which every check calls, reads group levels itself and takes none from its caller.
+   */
+  async peopleLevels(companyId: string, userIds: readonly string[], groups: ReadonlyArray<{ members: readonly string[]; dataLevel: GroupLevel | null }>): Promise<Map<string, AccessLevel>> {
+    schemaNameFor(companyId);
+    return new Map(await Promise.all(userIds.map(async (userId) => [userId, userId
+      ? await this.userLevel(companyId, userId, false, async () => groups.flatMap((group) => (group.dataLevel && group.members.includes(userId) ? [group.dataLevel] : [])))
+      : "none"] as const)));
+  }
+
+  /** A person's level from their company role and, for an operator, their groups' data levels. */
+  private async userLevel(companyId: string, userId: string, fresh: boolean, groupLevels: () => Promise<GroupLevel[]>): Promise<AccessLevel> {
+    const role = await this.resolveUserRole(companyId, userId, fresh);
+    const base = roleToLevel(role);
+    // Someone outside the company gets nothing, and owners and admins are never restricted by a group.
+    // A viewer stays at `read` whatever their groups say: the core refuses a viewer's every write
+    // before it reaches this plugin (ruling R19), so a group can lower an operator but never raise a viewer.
+    if (base === "none" || isManagerRole(role) || isViewerRole(role) || !this.groupLevels) return base;
+    const levels = await groupLevels();
+    return levels.length > 0 ? highestLevel(levels) : base;
   }
 
   async myAccess(companyId: string, actor: DataActor): Promise<{ level: AccessLevel; actorKind: string; hint: string }> {

@@ -542,17 +542,17 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         };
       });
       // The Data access page's people table: each active member's effective level and where it comes from.
-      // Each level takes its group levels from the groups loaded here, the ones its source names,
-      // rather than reading that person's groups again.
+      // The levels take their group levels from the groups loaded here, the ones each source names,
+      // rather than reading each person's groups again.
       action("groups.people_levels", async (c, a) => {
         await dataService.assertAdmin(c, a);
         const members = (await ctx.access.members.list({ companyId: c })).filter((m) => m.principalType === "user" && m.status === "active");
         const all = await groupService.list(c, a);
-        return Promise.all(members.map(async (m) => {
-          const levelled = all.groups.filter((g) => g.dataLevel && g.members.includes(m.principalId));
-          const level = await dataService.levelFor(c, { kind: "user", id: m.principalId, runId: null }, { groupLevels: levelled.map((g) => g.dataLevel!) });
-          return { userId: m.principalId, role: m.membershipRole, level, source: levelSource(m.membershipRole, levelled.map((g) => g.name)) };
-        }));
+        const levels = await dataService.peopleLevels(c, members.map((m) => m.principalId), all.groups);
+        return members.map((m) => {
+          const levelled = all.groups.filter((g) => g.dataLevel && g.members.includes(m.principalId)).map((g) => g.name);
+          return { userId: m.principalId, role: m.membershipRole, level: levels.get(m.principalId)!, source: levelSource(m.membershipRole, levelled) };
+        });
       });
       // ---- managed skills ----
       // Both skills are imported into a company's skill library (never enabled
