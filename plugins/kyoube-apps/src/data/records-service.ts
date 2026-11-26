@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient, type WithCompanyOptions } from "../db/company-scope.js";
+import { SqlReader } from "../db/sql-reader.js";
 import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError, type MapPgErrorOptions } from "./errors.js";
 import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
@@ -79,7 +80,15 @@ const BEFORE_CTE = "_kyoube_before";
 const BEFORE = "_kyoube_before_";
 
 export class RecordsService {
-  constructor(private readonly pool: Pool, private readonly schema: SchemaService) {}
+  private readonly reader: SqlReader;
+
+  /**
+   * `reader` runs sql_select's statements (src/db/sql-reader.ts). By default it opens its sessions
+   * on the pool's own server and database, as each company's reader role.
+   */
+  constructor(private readonly pool: Pool, private readonly schema: SchemaService, reader?: SqlReader) {
+    this.reader = reader ?? new SqlReader(pool, { connectionString: (pool as { options?: { connectionString?: string } }).options?.connectionString });
+  }
 
   /**
    * Runs `fn` as `withCompany`, mapping any raw Postgres error it throws (by
@@ -236,18 +245,20 @@ export class RecordsService {
     // the allowlist is loaded first, with the pool — the company role cannot read kyoube_meta.
     const statement = assertReadOnlySelect(sql, { allowedTables: await this.schema.listTableNames(scope) });
     if (!Array.isArray(params) || params.length > 50) throw new DataError("invalid", "params must be an array of at most 50 values");
-    // Wrapped on its own lines so a line comment inside the statement can never
-    // swallow the closing parenthesis or the LIMIT that follows it.
+    // Wrapped on its own lines, as it always was (the validator refuses comments since 1.19.0).
     const wrapped = `SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT ${SQL_LIMIT + 1}`;
-    return this.run(scope, async ({ client }) => {
-      // The validator reads a backslash in a plain string as an ordinary character, and Postgres
-      // does too only while this is on: pinned, whatever the server's or the role's default.
-      await client.query("SET LOCAL standard_conforming_strings = on");
-      const result = await client.query(wrapped, params);
-      const truncated = result.rows.length > SQL_LIMIT;
-      const columns = result.fields.map((field) => field.name).filter((column) => !column.startsWith(TRASH_PREFIX));
-      return { columns, rows: result.rows.slice(0, SQL_LIMIT).map(normalizeRow), truncated };
-    }, { readOnly: true, statementTimeoutMs: 5000 }, { authoredSql: true });
+    // Layer two: not the shared pool, but a read-only session of the company's own reader role,
+    // which can take no role but the company's (src/db/sql-reader.ts). It pins
+    // standard_conforming_strings on, which the validator's reading of a backslash relies on.
+    let result: Awaited<ReturnType<SqlReader["select"]>>;
+    try {
+      result = await this.reader.select(scope, wrapped, params, { timeoutMs: 5000 });
+    } catch (error) {
+      throw mapPgError(error, { authoredSql: true }) ?? error;
+    }
+    const truncated = result.rows.length > SQL_LIMIT;
+    const columns = result.fields.map((field) => field.name).filter((column) => !column.startsWith(TRASH_PREFIX));
+    return { columns, rows: result.rows.slice(0, SQL_LIMIT).map(normalizeRow), truncated };
   }
 
   // ---- the AI-column fill job (plugin-internal; see DataService.scanForAi) -------------------

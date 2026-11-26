@@ -69,6 +69,14 @@ run_as_node "$NODE" "$BOOTSTRAP" write-config
 # It never stops the start: on a failure it logs one line and the server starts.
 run_as_node "$NODE" "$BOOTSTRAP" runner-default || true
 
+# sql_select's isolation at the database (SECURITY.md, "Read-only SQL"): revokes
+# from PUBLIC, in the Apps database only, the built-in functions a company's
+# statement must not reach, with the core's superuser DATABASE_URL, which the
+# plugin does not have. At every start, before the server; idempotent. It never
+# stops the start: on a failure it logs one line, and `kyoube doctor` fails its
+# "apps sql isolation" line until a start succeeds.
+run_as_node "$NODE" "$BOOTSTRAP" harden-apps-db || true
+
 if [ "${KYOUBE_BOOTSTRAP_DISABLED:-0}" != "1" ]; then
   # Double-fork through a subshell so the watcher is re-parented to PID 1 (tini)
   # and reaped there. Backgrounding it directly would make it a child of this

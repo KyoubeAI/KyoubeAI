@@ -19,7 +19,7 @@ import { DataError } from "./errors.js";
  *
  * - **Plain quoted strings** `'…'`, with `''` for a quote inside. Postgres reads a backslash in one
  *   as an ordinary character only while `standard_conforming_strings` is on, so the statement's
- *   transaction pins it on (RecordsService.sqlSelect); the parser reads it the same way.
+ *   transaction pins it on (src/db/sql-reader.ts); the parser reads it the same way.
  * - **Quoted names** `"…"`, with `""` for a quote inside.
  * - **Parameters** `$1`, `$2`, …
  * - Everything else only in printable ASCII, tab, line feed and carriage return.

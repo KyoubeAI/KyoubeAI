@@ -72,6 +72,12 @@ export function mapPgError(error: unknown, opts: MapPgErrorOptions = {}): DataEr
     const message = (error as { message?: unknown }).message;
     return as("invalid", typeof message === "string" && message.length > 0 ? message : "the statement is not valid SQL");
   }
+  // sql_select's statement always goes in the extended protocol (1.19.0), so params that do not
+  // match its $n come back as the server's bind-count error, which names two counts and no value.
+  if (opts.authoredSql && code === "08P01") {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string" && /^bind message supplies \d+ parameters?, but prepared statement "" requires \d+$/.test(message)) return as("invalid", message);
+  }
   // Class 22, data exception: a value the column or expression cannot take (22P02 text that is not
   // a uuid or number, an impossible date, an integer out of range, a division by zero). The
   // driver's message quotes the value, so the caller hears fixed text.

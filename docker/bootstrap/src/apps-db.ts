@@ -1,0 +1,215 @@
+import type pg from "pg";
+import { withPg } from "./pg.js";
+import type { Check } from "./commands/doctor.js";
+
+/**
+ * The Apps plugin's database (the `kyoube` database, KYOUBE_DATABASE_URL) as sql_select's isolation
+ * needs it (1.19.0, SECURITY.md "Read-only SQL").
+ *
+ * The plugin itself runs each caller's statement in a session of the company's own reader role
+ * (plugins/kyoube-apps/src/db/sql-reader.ts). This adds what only a superuser can do, and the
+ * plugin's login role is not one: built-in functions belong to the bootstrap superuser, so only a
+ * superuser can take EXECUTE on them away from PUBLIC. `kyoube harden-apps-db` runs at every start,
+ * before the server, with the core's DATABASE_URL (the cluster's superuser in the shipped compose
+ * file), and revokes from PUBLIC, in the kyoube database only, the built-in functions below. The
+ * login role is granted each one back first, in the same transaction, so the plugin's own code
+ * (advisory locks, kyoube_meta's bigserial columns) never loses one, and a company's role or
+ * reader can call none of them, from a statement or from SQL a statement hands to another function.
+ *
+ * The list was taken from pg_proc on Postgres 17: every function PUBLIC may run that is not on
+ * sql_select's allowlist and runs SQL it is given, reads every table it may see, changes the
+ * session or the server, waits, locks, signals or notifies another session, or writes (WAL, a
+ * large object, a sequence, an index summary) even in a read-only transaction. The rest of what
+ * PUBLIC may run reads only (settings, sizes, statistics, privileges) or checks a privilege of its
+ * own (replication, binary upgrade, superuser); SECURITY.md lists what that still shows.
+ */
+export const REVOKED_FUNCTION_NAMES: readonly string[] = [
+  // Change the session's settings, the role among them.
+  "set_config",
+  // Run SQL they are given, or every table the caller may read.
+  "query_to_xml", "query_to_xml_and_xmlschema", "query_to_xmlschema",
+  "cursor_to_xml", "cursor_to_xmlschema",
+  "table_to_xml", "table_to_xml_and_xmlschema", "table_to_xmlschema",
+  "schema_to_xml", "schema_to_xml_and_xmlschema", "schema_to_xmlschema",
+  "database_to_xml", "database_to_xml_and_xmlschema", "database_to_xmlschema",
+  "ts_stat",
+  // Wait, or hold a lock other sessions wait on.
+  "pg_sleep", "pg_sleep_for", "pg_sleep_until",
+  "pg_advisory_lock", "pg_advisory_lock_shared", "pg_advisory_unlock", "pg_advisory_unlock_shared", "pg_advisory_unlock_all",
+  "pg_advisory_xact_lock", "pg_advisory_xact_lock_shared",
+  "pg_try_advisory_lock", "pg_try_advisory_lock_shared", "pg_try_advisory_xact_lock", "pg_try_advisory_xact_lock_shared",
+  // Reach other sessions.
+  "pg_cancel_backend", "pg_terminate_backend", "pg_notify", "pg_export_snapshot",
+  // Write, some of them in a read-only transaction too (pg_logical_emit_message, pg_notify).
+  "pg_logical_emit_message", "nextval", "setval",
+  "lo_creat", "lo_create", "lo_from_bytea", "lo_open", "lo_close", "lo_get", "lo_put", "loread", "lowrite",
+  "lo_lseek", "lo_lseek64", "lo_tell", "lo_tell64", "lo_truncate", "lo_truncate64", "lo_unlink",
+  "brin_summarize_new_values", "brin_summarize_range", "brin_desummarize_range", "gin_clean_pending_list",
+];
+/** One overload only: ts_rewrite(tsquery, text) runs the query it is given; the other overloads do not. */
+export const REVOKED_FUNCTION_SIGNATURES: readonly string[] = ["ts_rewrite(tsquery,text)"];
+
+/** Every overload of the functions above that this server has, as `pg_catalog.name(args)`. */
+export const REVOKED_FUNCTIONS_SQL =
+  "SELECT 'pg_catalog.' || p.oid::regprocedure::text AS fn, " +
+  "(p.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')) AS public " +
+  "FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace " +
+  "AND (p.proname = ANY($1::text[]) OR replace(p.oid::regprocedure::text, ' ', '') = ANY($2::text[])) ORDER BY 1";
+
+/** The subset of a pool these need; a test passes a fake. */
+export interface AppsDbClient {
+  query<R extends pg.QueryResultRow = pg.QueryResultRow>(sql: string, values?: unknown[]): Promise<{ rows: R[] }>;
+}
+
+function quoteIdent(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+/** The kyoube database's name and login role, from KYOUBE_DATABASE_URL. */
+export function appsDatabase(kyoubeUrl: string): { database: string; loginRole: string } {
+  const url = new URL(kyoubeUrl);
+  const database = decodeURIComponent(url.pathname.replace(/^\//, ""));
+  const loginRole = decodeURIComponent(url.username);
+  if (!database || !loginRole) throw new Error("KYOUBE_DATABASE_URL names no database or no user");
+  return { database, loginRole };
+}
+
+/** DATABASE_URL (the core's, a superuser's), pointed at the kyoube database instead. */
+export function superuserUrlForAppsDb(coreUrl: string, database: string): string {
+  const url = new URL(coreUrl);
+  url.pathname = `/${encodeURIComponent(database)}`;
+  return url.toString();
+}
+
+/**
+ * Grants every function above to `loginRole` and then revokes it from PUBLIC, in one transaction
+ * (so `client` must be one connection: withPg's pool has exactly one).
+ * Idempotent; touches only pg_proc's ACLs, so no table is locked. Returns how many functions it
+ * holds back from PUBLIC.
+ */
+export async function hardenAppsDb(client: AppsDbClient, loginRole: string): Promise<number> {
+  const superuser = (await client.query<{ s: boolean }>("SELECT rolsuper AS s FROM pg_roles WHERE rolname = current_user")).rows[0]?.s === true;
+  if (!superuser) throw new Error("DATABASE_URL's role is not a superuser, and only a superuser can revoke a built-in function from PUBLIC");
+  const exists = (await client.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_roles WHERE rolname = $1", [loginRole])).rows[0]?.n === 1;
+  if (!exists) throw new Error(`the kyoube database's login role ${loginRole} does not exist`);
+  const fns = (await client.query<{ fn: string }>(REVOKED_FUNCTIONS_SQL, [REVOKED_FUNCTION_NAMES, REVOKED_FUNCTION_SIGNATURES])).rows.map((row) => row.fn);
+  if (fns.length === 0) throw new Error("found none of the functions to revoke; is this a Postgres server?");
+  await client.query("BEGIN");
+  try {
+    // The login role first: at no point is a function revoked from PUBLIC that the plugin's own
+    // code (which runs as the login role) has not been granted directly.
+    await client.query(`GRANT EXECUTE ON FUNCTION ${fns.join(", ")} TO ${quoteIdent(loginRole)}`);
+    await client.query(`REVOKE EXECUTE ON FUNCTION ${fns.join(", ")} FROM PUBLIC`);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  }
+  return fns.length;
+}
+
+export interface HardenDeps {
+  log(line: string): void;
+  connect<T>(url: string, fn: (client: AppsDbClient) => Promise<T>): Promise<T>;
+}
+
+/**
+ * `kyoube harden-apps-db`, run by the entrypoint before the server starts. Never fails the start:
+ * on a failure it logs one line, and `kyoube doctor`'s "apps sql isolation" line fails until a
+ * start succeeds.
+ */
+export async function runHardenAppsDb(env: NodeJS.ProcessEnv, overrides: Partial<HardenDeps> = {}): Promise<number> {
+  const deps: HardenDeps = {
+    log: (line) => console.log(line),
+    connect: (url, fn) => withPg(url, (pool) => fn(pool)),
+    ...overrides,
+  };
+  try {
+    const kyoubeUrl = env.KYOUBE_DATABASE_URL?.trim();
+    const coreUrl = env.DATABASE_URL?.trim();
+    if (!kyoubeUrl || !coreUrl) throw new Error("DATABASE_URL and KYOUBE_DATABASE_URL must both be set");
+    const { database, loginRole } = appsDatabase(kyoubeUrl);
+    const count = await deps.connect(superuserUrlForAppsDb(coreUrl, database), (client) => hardenAppsDb(client, loginRole));
+    deps.log(`kyoube: apps database: ${count} built-in functions sql_select must not reach are revoked from PUBLIC in ${database} (the login role ${loginRole} keeps them)`);
+  } catch (error) {
+    deps.log(`kyoube: apps database: could not revoke built-in functions from PUBLIC (${error instanceof Error ? error.message : String(error)}); sql_select still runs as each company's reader role, and \`kyoube doctor\` fails its "apps sql isolation" line until a start succeeds`);
+  }
+  return 0;
+}
+
+const ROLES_SQL =
+  "SELECT r.rolname::text AS name, r.rolcanlogin AS login, " +
+  "array_remove(ARRAY[CASE WHEN r.rolsuper THEN 'SUPERUSER' END, CASE WHEN r.rolcreaterole THEN 'CREATEROLE' END, CASE WHEN r.rolcreatedb THEN 'CREATEDB' END, " +
+  "CASE WHEN r.rolreplication THEN 'REPLICATION' END, CASE WHEN r.rolbypassrls THEN 'BYPASSRLS' END], NULL) AS powers, " +
+  "coalesce((SELECT array_agg(g.rolname::text || CASE WHEN m.inherit_option THEN ' (inherited)' ELSE '' END ORDER BY g.rolname) " +
+  "FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid), '{}') AS member_of " +
+  "FROM pg_roles r WHERE r.rolname ~ '^kyoube_[cr]_[0-9a-f]{32}$' ORDER BY 1";
+
+/** Every company role or reader with USAGE or CREATE on a schema that is not its company's own (the reader has none at all). */
+const SCHEMA_GRANTS_SQL =
+  "SELECT r.rolname::text AS role, n.nspname::text AS schema FROM pg_roles r CROSS JOIN pg_namespace n " +
+  "WHERE r.rolname ~ '^kyoube_[cr]_[0-9a-f]{32}$' AND (n.nspname ~ '^c_[0-9a-f]{32}$' OR n.nspname = 'kyoube_meta') " +
+  "AND r.rolname <> 'kyoube_c_' || substr(n.nspname, 3) " +
+  "AND (has_schema_privilege(r.oid, n.oid, 'USAGE') OR has_schema_privilege(r.oid, n.oid, 'CREATE')) ORDER BY 1, 2 LIMIT 50";
+
+interface RoleRow { name: string; login: boolean; powers: string[]; member_of: string[] }
+
+/** What is wrong with the company roles and readers, as plain sentences. */
+export function roleProblems(rows: RoleRow[]): string[] {
+  const problems: string[] = [];
+  for (const row of rows) {
+    const hex = row.name.slice("kyoube_c_".length);
+    if (row.name.startsWith("kyoube_c_")) {
+      if (row.login) problems.push(`${row.name} can log in`);
+      for (const power of row.powers) problems.push(`${row.name} has ${power}`);
+      for (const role of row.member_of) problems.push(`${row.name} is a member of ${role}`);
+    } else {
+      const company = `kyoube_c_${hex}`;
+      for (const power of row.powers) problems.push(`${row.name} has ${power}`);
+      for (const role of row.member_of) if (role !== company) problems.push(`${row.name} is a member of ${role}`);
+    }
+  }
+  return problems;
+}
+
+function listed(items: string[], max = 5): string {
+  return items.length <= max ? items.join("; ") : `${items.slice(0, max).join("; ")}; and ${items.length - max} more`;
+}
+
+/**
+ * Doctor's "apps sql isolation" line, read as the login role: fails when a built-in function
+ * above is still PUBLIC's in the kyoube database, when a company role can log in or belongs to
+ * another role, when a reader holds more than its own company's role (and that without
+ * inheriting it), or when either kind has any privilege on another company's schema or on
+ * kyoube_meta.
+ */
+export async function appsSqlIsolationCheck(client: AppsDbClient): Promise<Check> {
+  const name = "apps sql isolation";
+  const ready = (await client.query<{ ready: boolean }>("SELECT to_regnamespace('kyoube_meta') IS NOT NULL AS ready")).rows[0]?.ready === true;
+  if (!ready) return { name, ok: true, detail: "no Apps data yet (the plugin has not started)" };
+  const functions = (await client.query<{ fn: string; public: boolean }>(REVOKED_FUNCTIONS_SQL, [REVOKED_FUNCTION_NAMES, REVOKED_FUNCTION_SIGNATURES])).rows;
+  // In the list's order, so the line names set_config and query_to_xml first.
+  const rank = (fn: string): number => { const index = REVOKED_FUNCTION_NAMES.indexOf(fn.replace(/\(.*$/, "")); return index < 0 ? REVOKED_FUNCTION_NAMES.length : index; };
+  const open = functions.filter((row) => row.public).map((row) => row.fn.replace(/^pg_catalog\./, "")).sort((x, y) => rank(x) - rank(y) || x.localeCompare(y));
+  const roles = (await client.query<RoleRow>(ROLES_SQL)).rows;
+  const grants = (await client.query<{ role: string; schema: string }>(SCHEMA_GRANTS_SQL)).rows.map((row) => `${row.role} may use schema ${row.schema}`);
+  const problems = [...roleProblems(roles), ...grants];
+  const failures: string[] = [];
+  if (open.length > 0) {
+    failures.push(`${open.length} built-in functions sql_select must not reach are still PUBLIC's in this database (${listed(open, 3)}): the start step \`kyoube harden-apps-db\` has not run or could not (it needs DATABASE_URL's superuser; see the app container's log), so restart the app container`);
+  }
+  if (problems.length > 0) failures.push(`roles hold more than KyoubeAI grants them, so sql_select refuses to run for those companies: ${listed(problems)}`);
+  if (failures.length > 0) return { name, ok: false, detail: failures.join(". ") };
+  const companies = roles.filter((row) => row.name.startsWith("kyoube_c_")).length;
+  const readers = roles.length - companies;
+  return { name, ok: true, detail: `${functions.length} built-in functions revoked from PUBLIC; ${companies} company roles, ${readers} readers (made at each company's first sql_select), none with more than its own company` };
+}
+
+/** Doctor's line, with the connection; an error reading the database fails the line. */
+export async function appsSqlIsolationDoctorCheck(kyoubeUrl: string, connect: HardenDeps["connect"] = (url, fn) => withPg(url, (pool) => fn(pool))): Promise<Check> {
+  try {
+    return await connect(kyoubeUrl, (client) => appsSqlIsolationCheck(client));
+  } catch (error) {
+    return { name: "apps sql isolation", ok: false, detail: `could not read the kyoube database (${error instanceof Error ? error.message : String(error)})` };
+  }
+}

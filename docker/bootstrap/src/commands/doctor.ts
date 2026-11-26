@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import { coreDatabaseUrl, openCoreUsersDb } from "../license/core-db.js";
 import { visibilityDoctorChecks } from "../visibility/doctor.js";
 import { runnerDoctorCheck } from "./runner-default.js";
+import { appsSqlIsolationDoctorCheck } from "../apps-db.js";
 
 export interface Check { name: string; ok: boolean; detail: string; /** Printed as WARN; doesn't fail doctor. */ warn?: boolean }
 
@@ -771,6 +772,11 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
 
   const db = await tcpReachable(config.dataDatabaseUrl);
   checks.push({ name: "kyoube database", ok: db.ok, detail: db.detail });
+  // sql_select's isolation at the database (1.19.0): the readers, the company roles and the
+  // built-in functions revoked from PUBLIC (src/apps-db.ts). Fails when any is not as it must be.
+  checks.push(db.ok
+    ? await appsSqlIsolationDoctorCheck(config.dataDatabaseUrl)
+    : { name: "apps sql isolation", ok: false, detail: "not checked: the kyoube database is unreachable" });
 
   const keyPath = resolveBoardKeyPath(config);
   const apiKey = await resolveBoardApiKey(env, keyPath);

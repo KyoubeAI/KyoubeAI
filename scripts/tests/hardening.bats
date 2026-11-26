@@ -94,3 +94,14 @@ CORE_PASSTHROUGHS="PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=1 PAPERCLIP_WORKSPAC
   # Not in a background loop: it finishes before the server reads the file.
   ! grep -E 'runner-default.*&' "$e"
 }
+
+@test "the entrypoint revokes sql_select's functions from PUBLIC in the Apps database before the server, at every start, and its failure never stops the start" {
+  e="$ROOT/docker/entrypoint.sh"
+  line="$(grep -n 'run_as_node "$NODE" "$BOOTSTRAP" harden-apps-db || true$' "$e" | cut -d: -f1)"
+  server="$(grep -n '^exec /usr/local/bin/docker-entrypoint.sh' "$e" | cut -d: -f1)"
+  [ -n "$line" ] && [ -n "$server" ] || { echo "line=$line server=$server"; return 1; }
+  [ "$line" -lt "$server" ]
+  # Not behind a marker or a flag: it runs on every start, so a restored or upgraded database gets it.
+  ! grep -E 'harden-apps-db.*&' "$e"
+  [ "$(grep -c 'harden-apps-db' "$e")" -eq 1 ]
+}

@@ -70,6 +70,15 @@ describe("mapPgError", () => {
     expect(mapPgError(missing)).toMatchObject({ code: "not_found", message: "not_found: not found" });
   });
 
+  it("tells sql_select's author when params do not match the statement's $n, as the extended protocol reports it", () => {
+    // Since 1.19.0 the statement always goes in the extended protocol, so a $1 with no params is
+    // the server's bind-count error rather than "there is no parameter $1".
+    const bind = { code: "08P01", message: 'bind message supplies 0 parameters, but prepared statement "" requires 1' };
+    expect(mapPgError(bind, { authoredSql: true })).toMatchObject({ code: "invalid", message: `invalid: ${bind.message}` });
+    expect(mapPgError(bind)).toBeNull();
+    expect(mapPgError({ code: "08P01", message: "invalid message format" }, { authoredSql: true })).toBeNull();
+  });
+
   it("returns null for unmapped Postgres codes and non-Postgres errors", () => {
     expect(mapPgError({ code: "40001" })).toBeNull(); // serialization_failure: real SQLSTATE, just not one we map
     expect(mapPgError(new Error("boom"))).toBeNull();

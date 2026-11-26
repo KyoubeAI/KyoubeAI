@@ -19,6 +19,9 @@ export async function createTestDatabase(): Promise<{ pool: pg.Pool; url: string
   const roleName = `kyoube_test_${suffix}`;
   await admin.query(`CREATE ROLE ${roleName} LOGIN PASSWORD 'test' NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT`);
   await admin.query(`CREATE DATABASE ${dbName} OWNER ${roleName}`);
+  // As docker/postgres-init/01-kyoube.sh leaves the kyoube database: no CONNECT for PUBLIC, so a
+  // role that logs in (sql_select's readers) needs its own grant.
+  await admin.query(`REVOKE CONNECT ON DATABASE ${dbName} FROM PUBLIC`);
   await admin.end();
   const parsed = new URL(adminUrl);
   parsed.username = roleName;
@@ -36,7 +39,7 @@ export async function createTestDatabase(): Promise<{ pool: pg.Pool; url: string
       await cleanup.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
       // Company roles created by the tests are owned by the test role; drop them with it.
       await cleanup.query(`DROP OWNED BY ${roleName} CASCADE`).catch(() => {});
-      // Only the company roles *this run* created: on PG16+ a CREATEROLE role is
+      // Only the company and reader roles *this run* created: on PG16+ a CREATEROLE role is
       // automatically granted ADMIN OPTION on every role it creates, so this
       // membership is exactly the set to sweep. A bare `rolname LIKE 'kyoube_c_%'`
       // would drop another run's roles out from under it. (Two runs against one
@@ -48,7 +51,7 @@ export async function createTestDatabase(): Promise<{ pool: pg.Pool; url: string
            FROM pg_roles r
            JOIN pg_auth_members m ON m.roleid = r.oid
            JOIN pg_roles g ON g.oid = m.member
-          WHERE g.rolname = $1 AND m.admin_option AND r.rolname LIKE 'kyoube_c_%'`,
+          WHERE g.rolname = $1 AND m.admin_option AND (r.rolname LIKE 'kyoube_c_%' OR r.rolname LIKE 'kyoube_r_%')`,
         [roleName],
       );
       for (const row of owned.rows) await cleanup.query(`DROP ROLE IF EXISTS ${row.rolname}`).catch(() => {});
