@@ -19,19 +19,32 @@ teardown() {
   rm -rf "$WORK"
 }
 
-# smoke_case BODY: runs the harness, a docker that does nothing, then BODY. BODY's first line is line
-# $BODY_AT of the script.
+# smoke_case BODY: runs the harness (with the smoke's own shell options), a docker that does nothing,
+# then BODY. BODY's first line is line $BODY_AT of the script.
 smoke_case() {
   [ -s "$WORK/harness.sh" ] || { echo "no harness block in scripts/smoke.sh"; return 1; }
   {
     echo '#!/usr/bin/env bash'
-    echo 'set -Eeuo pipefail'
     cat "$WORK/harness.sh"
     echo 'docker() { :; }'
     printf '%s\n' "$1"
   } >"$WORK/case.sh"
-  BODY_AT=$(($(wc -l <"$WORK/harness.sh") + 4))
+  BODY_AT=$(($(wc -l <"$WORK/harness.sh") + 3))
   run --separate-stderr bash "$WORK/case.sh"
+}
+
+# failed_at LINE: the one report the ERR trap gives for a failure at line LINE of the case's body
+# (counted from 1). Fails unless there is exactly one report.
+failed_at() {
+  local reports
+  reports="$(printf '%s\n' "${stderr_lines[@]}" | grep -c -- '^--- smoke failed at ' || true)"
+  [ "$reports" -eq 1 ] || { echo "expected one ERR report, got $reports:"; printf '%s\n' "${stderr_lines[@]}"; return 1; }
+  printf '%s\n' "${stderr_lines[@]}" | grep -F -- "--- smoke failed at $WORK/case.sh:$((BODY_AT + $1 - 1))"
+}
+
+# no_report: the ERR trap said nothing.
+no_report() {
+  ! printf '%s\n' "${stderr_lines[@]}" | grep -F -- '--- smoke failed at ' || { printf '%s\n' "${stderr_lines[@]}"; return 1; }
 }
 
 @test "each section's time is printed when the smoke ends, then the total and the result on the last line" {
@@ -56,4 +69,131 @@ exit 1'
   printf '%s\n' "${stderr_lines[@]}" | grep -Eqx ' +0 s  first section'
   printf '%s\n' "${stderr_lines[@]}" | grep -Eqx ' +0 s  the failing section \(stopped here\)'
   [[ "${stderr_lines[-1]}" == 'smoke FAILED (exit 1) in "the failing section" after '*' s'* ]]
+}
+
+@test "a failing command at the top level: its line, the command, its status and the section; the EXIT trap runs once" {
+  smoke_case 'step "checks"
+ls /nonexistent-smoke-path
+echo "not reached"'
+  [ "$status" -eq 2 ]
+  report="$(failed_at 2)"
+  [[ "$report" == *' (exit 2), in "checks": ls /nonexistent-smoke-path' ]]
+  [[ "$output" != *"not reached"* ]]
+  [ "$(printf '%s\n' "${stderr_lines[@]}" | grep -c '^smoke FAILED (exit 2) in "checks"')" -eq 1 ]
+  [[ "${stderr_lines[-1]}" == 'smoke FAILED (exit 2) in "checks"'* ]]
+}
+
+@test "a failing command inside a function: the line in the function, and where the function was called" {
+  smoke_case 'step "checks"
+check() {
+  false
+}
+check'
+  [ "$status" -eq 1 ]
+  report="$(failed_at 3)"
+  [[ "$report" == *" in check (called from line $((BODY_AT + 4))) (exit 1), in \"checks\": false" ]]
+}
+
+@test "a failing command inside \$( ): the assignment's line, reported once" {
+  smoke_case 'step "checks"
+VALUE="$(echo partial; false)"
+echo "not reached"'
+  [ "$status" -eq 1 ]
+  report="$(failed_at 2)"
+  [[ "$report" == *': VALUE="$(echo partial; false)"' ]]
+  [[ "$output" != *"not reached"* ]]
+}
+
+@test "a failing command inside a pipeline: the pipeline's line" {
+  smoke_case 'step "checks"
+false | cat
+echo "not reached"'
+  [ "$status" -eq 1 ]
+  failed_at 2
+  [[ "$output" != *"not reached"* ]]
+}
+
+@test "a failing command in an if condition, or in a function called from one: no report, the smoke goes on" {
+  smoke_case 'if false; then echo "not printed"; fi
+check() { false; echo "the rest of check ran"; }
+if ! check; then echo "not printed"; fi
+step_done'
+  [ "$status" -eq 0 ]
+  no_report
+  [[ "$output" == *"the rest of check ran"* ]]
+  [[ "$output" != *"not printed"* ]]
+  [[ "${lines[-1]}" == "smoke passed in "* ]]
+}
+
+@test "a failing command with || true: no report, the smoke goes on" {
+  smoke_case 'false || true
+missing() { ls /nonexistent-smoke-path; }
+missing 2>/dev/null || true
+step_done'
+  [ "$status" -eq 0 ]
+  no_report
+}
+
+@test "a failure the smoke tolerates in a subshell, a process substitution or a background job: no report" {
+  smoke_case 'VALUE="$(false; echo kept)"
+[ "$VALUE" = kept ]
+while read -r line; do :; done < <(grep -o nothing /dev/null | sort)
+( false ) & wait $! || true
+step_done'
+  [ "$status" -eq 0 ]
+  no_report
+}
+
+@test "an exit the smoke makes itself names its section, without an ERR report" {
+  smoke_case 'step "checks"
+{ echo "the check says what failed" >&2; exit 1; }'
+  [ "$status" -eq 1 ]
+  no_report
+  printf '%s\n' "${stderr_lines[@]}" | grep -Fx -- '--- smoke failed (exit 1) in "checks"; last app logs ---'
+  [[ "${stderr_lines[-1]}" == 'smoke FAILED (exit 1) in "checks"'* ]]
+}
+
+@test "KEEP=1 keeps the scratch folder of a failed run and says where it is" {
+  export KEEP=1
+  smoke_case 'echo evidence >"$TMP/evidence"
+false'
+  [ "$status" -eq 1 ]
+  kept="$(printf '%s\n' "${stderr_lines[@]}" | sed -n 's/^--- KEEP=1: the stack is still up and the smoke.s files are in //p')"
+  [ -n "$kept" ]
+  [ "$(cat "$kept/evidence")" = evidence ]
+}
+
+@test "the scratch folder goes after a passed run with KEEP=1, and after a failed run without it" {
+  export KEEP=1
+  smoke_case 'echo "$TMP" >"$TMPDIR/tmp-path"
+step_done'
+  [ "$status" -eq 0 ]
+  [ ! -e "$(cat "$WORK/tmp-path")" ]
+  unset KEEP
+  smoke_case 'echo "$TMP" >"$TMPDIR/tmp-path"
+false'
+  [ "$status" -eq 1 ]
+  [ ! -e "$(cat "$WORK/tmp-path")" ]
+}
+
+@test "the report shows a failed command as written, so a key it passes in a variable is not printed" {
+  smoke_case 'SMOKE_KEY="KYB1.secret-payload.secret-signature"
+apply() { return 1; }
+apply "$SMOKE_KEY"'
+  [ "$status" -eq 1 ]
+  report="$(failed_at 3)"
+  [[ "$report" == *': apply "$SMOKE_KEY"' ]]
+  [[ "$output$stderr" != *secret-payload* ]]
+}
+
+@test "a function that returns non-zero is reported where it was called, with the call as written" {
+  smoke_case 'step "plugins"
+wait_for_thing() {
+  echo "the thing never came" >&2
+  return 1
+}
+wait_for_thing kyoube.apps "1.2.3"'
+  [ "$status" -eq 1 ]
+  report="$(failed_at 6)"
+  [[ "$report" == *' (exit 1), in "plugins": wait_for_thing kyoube.apps "1.2.3"' ]]
 }

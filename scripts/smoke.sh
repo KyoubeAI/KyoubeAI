@@ -4,12 +4,14 @@
 # creates one agent per harness (stand-in pi, Hermes and agy CLIs in ~/.local/bin), and proves installs survive a restore. Requires docker compose v2, curl, jq.
 #
 # When it ends, the smoke prints how long each section took, and its last line says whether it passed.
+# A command that fails is named with its line and its section.
 # Settings:
-#   KEEP=1   leave the stack running afterwards
-set -euo pipefail
+#   KEEP=1   leave the stack running afterwards; a failed run also keeps its scratch folder, and says where
 
 # --- harness: begin. scripts/tests/smoke-harness.bats runs this block on its own, so nothing in it
 # may use what is defined below it.
+# -E hands the ERR trap below to functions, subshells and command substitutions.
+set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="${SMOKE_PROJECT:-kyoube-smoke}"
 ENV_FILE="$ROOT/scripts/smoke.env"
@@ -49,21 +51,40 @@ smoke_summary() { # exit-status seconds: the time of each section, then the resu
     fi
   } >&"$((code == 0 ? 1 : 2))"
 }
+on_error() { # exit-status line command: where a failed command stopped the smoke
+  # The ERR trap fires exactly where set -e stops a shell. In a subshell (a $( ), a < <( ), a job run
+  # with &) that is a failure the main shell either tolerates or fails on itself, so only the main
+  # shell's failures are reported, once each.
+  [[ $BASH_SUBSHELL -eq 0 ]] || return 0
+  local i calls="" command="$3"
+  for ((i = 1; i < ${#FUNCNAME[@]} - 1; i++)); do calls+=" in ${FUNCNAME[$i]} (called from line ${BASH_LINENO[$i]})"; done
+  # A function that returns non-zero (wait_for_plugin, wait_push, ...) is reported at its call, with
+  # $BASH_COMMAND its `return`, so the call is shown as written.
+  if [[ "$command" == return* ]]; then command="$(sed -n "${2}s/^ *//p" "$0" 2>/dev/null || true)"; fi
+  echo "--- smoke failed at $0:$2$calls (exit $1), in \"${SECTION:-the set-up}\": $command" >&2
+}
 
 cleanup() {
   local code=$? ended=$SECONDS
+  trap - ERR
   if [[ $code -ne 0 ]]; then
-    echo "--- smoke failed (exit $code); last app logs ---" >&2
+    echo "--- smoke failed (exit $code) in \"${SECTION:-the set-up}\"; last app logs ---" >&2
     compose logs --tail 200 app >&2 || true
   fi
   if [[ "$KEEP" != "1" ]]; then compose down -v --remove-orphans >/dev/null 2>&1 || true; fi
   # The migration rehearsal creates the 0.1.x home volume outside compose, so
   # `down -v` (which only knows the volumes the compose file declares) leaves it.
   if [[ "$KEEP" != "1" ]]; then docker volume rm -f "${PROJECT}_paperclip-home" >/dev/null 2>&1 || true; fi
-  rm -rf "$TMP"
+  if [[ "$KEEP" == "1" && $code -ne 0 ]]; then
+    echo "--- KEEP=1: the stack is still up and the smoke's files are in $TMP" >&2
+  else
+    rm -rf "$TMP"
+  fi
   smoke_summary "$code" "$ended"
 }
 trap cleanup EXIT
+# $BASH_COMMAND is the command as written, so a secret it passes in a variable is not printed.
+trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
 # --- harness: end
 
 post_json() { # url body -> prints body, stores status in HTTP_STATUS
