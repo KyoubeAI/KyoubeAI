@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type JSX, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type JSX, type ReactNode } from "react";
 import { characterFor } from "../characters.js";
-import { layoutOrg, type CardBox } from "./org-layout.js";
+import { layoutOrg, type CardBox, type OrgLayout } from "./org-layout.js";
 import { buildOrgTree, focusIds, panelOf, tallyText } from "./org-tree.js";
 import { boxStyle, cardLabel, chartKeyAction, chipText, effectiveCollapsed, playableMoments, refitOnLeave, safeStorage, tourRefit, type TourFrame } from "./org-chart-parts.js";
 import { momentSnapshot, type Moment, type MomentSnapshot } from "./org-moments.js";
 import { clampTourIndex, tourStops } from "./org-tour.js";
-import type { OrgAgent, OrgPanel } from "./org-types.js";
+import type { OrgAgent, OrgPanel, OrgTree } from "./org-types.js";
 import { bottomInsetOf, defaultCollapsed, fillHeight, fitView, panIntoView, readCollapsed, tourView, writeCollapsed, zoomAt, type AncestorBox, type View } from "./org-view.js";
 import { ensureOrgStyles } from "./org-styles.js";
 import { usePresentation } from "./use-presentation.js";
@@ -90,6 +90,101 @@ function Card({ agent, box, origin, dim, selected, moment, onSelect, onFocus }: 
     </button>
   );
 }
+
+interface StageProps {
+  tree: OrgTree;
+  layout: OrgLayout;
+  focus: ReadonlySet<string> | null;
+  selectedId: string | null;
+  playing: Playing;
+  onSelect: (id: string) => void;
+  onCardFocus: (box: CardBox, el: HTMLElement) => void;
+  onToggle: (id: string) => void;
+}
+
+/**
+ * What the stage holds: the lines, the cards, the panels and the shelf. Memoized, with callbacks that
+ * keep their identity, so a pan or a zoom, which only moves the stage, draws none of it again.
+ */
+const Stage = memo(function Stage({ tree, layout, focus, selectedId, playing, onSelect, onCardFocus, onToggle }: StageProps) {
+  const cardsByPanel = useMemo(() => {
+    const out = new Map<string, CardBox[]>();
+    for (const c of layout.cards.values()) if (c.panelId) out.set(c.panelId, [...(out.get(c.panelId) ?? []), c]);
+    return out;
+  }, [layout]);
+  const isDim = (id: string) => focus !== null && !focus.has(id);
+  const card = (box: CardBox, origin?: { x: number; y: number }) => {
+    const agent = tree.byId.get(box.id);
+    return agent ? <Card key={box.id} agent={agent} box={box} origin={origin} dim={isDim(box.id)} selected={box.id === selectedId} moment={playing[box.id]?.kind} onSelect={onSelect} onFocus={onCardFocus} /> : null;
+  };
+
+  const panel = (p: OrgPanel) => {
+    const box = layout.panels.get(p.id);
+    if (!box) return null;
+    const inside = cardsByPanel.get(p.id) ?? [];
+    const dim = focus !== null && !inside.some((c) => focus.has(c.id));
+    if (box.collapsed) {
+      const text = chipText(p);
+      return (
+        <section key={p.id} className="ko-panel ko-chip" data-org-panel={p.id} data-org-chip={p.id} data-tint={p.tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
+          <div className="ko-panel-head">
+            <button type="button" className="ko-chev" aria-expanded="false" aria-label={p.attention ? `${text} · ${p.tally.attention} stuck` : text} onClick={() => onToggle(p.id)}>
+              <Chevron /><span className="ko-chip-text">{text}</span>
+            </button>
+            {p.attention ? <i data-alert="" aria-hidden="true" /> : null}
+          </div>
+        </section>
+      );
+    }
+    return (
+      <section key={p.id} className="ko-panel" data-org-panel={p.id} data-tint={p.tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
+        <div className="ko-panel-head">
+          <button type="button" className="ko-chev" aria-expanded="true" aria-label={`Collapse ${p.name}`} onClick={() => onToggle(p.id)}><Chevron /></button>
+          <span className="ko-panel-label">
+            <span className="ko-panel-name">{p.name}</span>
+            <span className="ko-tally">{tallyText(p.tally)}</span>
+          </span>
+        </div>
+        {inside.map((c) => card(c, box))}
+      </section>
+    );
+  };
+
+  const head = (id: string) => {
+    const box = layout.cards.get(id);
+    return box ? card(box) : null;
+  };
+  const { bounds, shelf } = layout;
+  return (
+    <>
+      <svg className="ko-lines" style={boxStyle(bounds)} viewBox={`${bounds.x} ${bounds.y} ${Math.max(1, bounds.w)} ${Math.max(1, bounds.h)}`} aria-hidden="true">
+        {layout.connectors.map((c) => (
+          <path
+            key={`${c.from}:${c.to}`}
+            className="ko-line"
+            data-org-line={`${c.from}:${c.to}`}
+            data-state={tree.byId.get(c.to)?.state}
+            data-moment={playing[c.to]?.line ? "handover" : undefined}
+            pathLength={playing[c.to]?.line ? 100 : undefined}
+            data-dim={focus !== null && !(focus.has(c.from) && focus.has(c.to)) ? "" : undefined}
+            d={c.path}
+          />
+        ))}
+      </svg>
+      {tree.heads.flatMap((h) => [head(h.agent.id), ...h.panels.map(panel)])}
+      {tree.teams.map(panel)}
+      {shelf ? (
+        <section className="ko-shelf" data-org-shelf="" style={boxStyle(shelf)}>
+          <h3>Not in a team yet</h3>
+          {tree.shelf.map((a) => {
+            const box = layout.cards.get(a.id);
+            return box ? card(box, shelf) : null;
+          })}
+        </section>
+      ) : null}
+    </>
+  );
+});
 
 export function OrgChart({ agents, doneTaskIds, selectedId, onSelect, renderPanel, present, onPresentChange, storageKey, fillWindow = false, fillKey }: OrgChartProps): JSX.Element {
   ensureOrgStyles();
@@ -341,12 +436,6 @@ export function OrgChart({ agents, doneTaskIds, selectedId, onSelect, renderPane
     if (selectedId !== null && !(e.target as Element).closest("button, a")) onSelect(null);
   };
 
-  const cardsByPanel = useMemo(() => {
-    const out = new Map<string, CardBox[]>();
-    for (const c of layout.cards.values()) if (c.panelId) out.set(c.panelId, [...(out.get(c.panelId) ?? []), c]);
-    return out;
-  }, [layout]);
-  const isDim = (id: string) => focus !== null && !focus.has(id);
   // Tabbing to a card off the edge pans the chart (at the same zoom) until the card is in view.
   const onCardFocus = (box: CardBox, el: HTMLElement) => {
     if (!focusFromKeyboard(el)) return;
@@ -355,48 +444,13 @@ export function OrgChart({ agents, doneTaskIds, selectedId, onSelect, renderPane
     setView(next);
     noteManual();
   };
-  const card = (box: CardBox, origin?: { x: number; y: number }) => {
-    const agent = tree.byId.get(box.id);
-    return agent ? <Card key={box.id} agent={agent} box={box} origin={origin} dim={isDim(box.id)} selected={box.id === selected?.id} moment={playing[box.id]?.kind} onSelect={onSelect} onFocus={onCardFocus} /> : null;
-  };
-
-  const panel = (p: OrgPanel) => {
-    const box = layout.panels.get(p.id);
-    if (!box) return null;
-    const inside = cardsByPanel.get(p.id) ?? [];
-    const dim = focus !== null && !inside.some((c) => focus.has(c.id));
-    if (box.collapsed) {
-      const text = chipText(p);
-      return (
-        <section key={p.id} className="ko-panel ko-chip" data-org-panel={p.id} data-org-chip={p.id} data-tint={p.tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
-          <div className="ko-panel-head">
-            <button type="button" className="ko-chev" aria-expanded="false" aria-label={p.attention ? `${text} · ${p.tally.attention} stuck` : text} onClick={() => togglePanel(p.id)}>
-              <Chevron /><span className="ko-chip-text">{text}</span>
-            </button>
-            {p.attention ? <i data-alert="" aria-hidden="true" /> : null}
-          </div>
-        </section>
-      );
-    }
-    return (
-      <section key={p.id} className="ko-panel" data-org-panel={p.id} data-tint={p.tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
-        <div className="ko-panel-head">
-          <button type="button" className="ko-chev" aria-expanded="true" aria-label={`Collapse ${p.name}`} onClick={() => togglePanel(p.id)}><Chevron /></button>
-          <span className="ko-panel-label">
-            <span className="ko-panel-name">{p.name}</span>
-            <span className="ko-tally">{tallyText(p.tally)}</span>
-          </span>
-        </div>
-        {inside.map((c) => card(c, box))}
-      </section>
-    );
-  };
-
-  const head = (id: string) => {
-    const box = layout.cards.get(id);
-    return box ? card(box) : null;
-  };
-  const { bounds, shelf } = layout;
+  // The stage's callbacks keep their identity across renders and call this render's handlers.
+  const handlers = useRef({ onSelect, onCardFocus, togglePanel });
+  handlers.current = { onSelect, onCardFocus, togglePanel };
+  const stageSelect = useCallback((id: string) => handlers.current.onSelect(id), []);
+  const stageFocus = useCallback((box: CardBox, el: HTMLElement) => handlers.current.onCardFocus(box, el), []);
+  const stageToggle = useCallback((id: string) => handlers.current.togglePanel(id), []);
+  const { bounds } = layout;
   const panelCtx: OrgPanelContext | null = selected
     ? {
         manager: tree.byId.get(tree.managerOf.get(selected.id) ?? "") ?? null,
@@ -419,31 +473,7 @@ export function OrgChart({ agents, doneTaskIds, selectedId, onSelect, renderPane
         onClick={onStageClick}
       >
         <div className="ko-stage" data-glide={present && !show.manual && !dragging ? "" : undefined} style={{ width: bounds.w, height: bounds.h, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
-          <svg className="ko-lines" style={boxStyle(bounds)} viewBox={`${bounds.x} ${bounds.y} ${Math.max(1, bounds.w)} ${Math.max(1, bounds.h)}`} aria-hidden="true">
-            {layout.connectors.map((c) => (
-              <path
-                key={`${c.from}:${c.to}`}
-                className="ko-line"
-                data-org-line={`${c.from}:${c.to}`}
-                data-state={tree.byId.get(c.to)?.state}
-                data-moment={playing[c.to]?.line ? "handover" : undefined}
-                pathLength={playing[c.to]?.line ? 100 : undefined}
-                data-dim={focus !== null && !(focus.has(c.from) && focus.has(c.to)) ? "" : undefined}
-                d={c.path}
-              />
-            ))}
-          </svg>
-          {tree.heads.flatMap((h) => [head(h.agent.id), ...h.panels.map(panel)])}
-          {tree.teams.map(panel)}
-          {shelf ? (
-            <section className="ko-shelf" data-org-shelf="" style={boxStyle(shelf)}>
-              <h3>Not in a team yet</h3>
-              {tree.shelf.map((a) => {
-                const box = layout.cards.get(a.id);
-                return box ? card(box, shelf) : null;
-              })}
-            </section>
-          ) : null}
+          <Stage tree={tree} layout={layout} focus={focus} selectedId={selected?.id ?? null} playing={playing} onSelect={stageSelect} onCardFocus={stageFocus} onToggle={stageToggle} />
         </div>
       </div>
       {present ? (
