@@ -78,9 +78,10 @@ CORE_PASSTHROUGHS="PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS=1 PAPERCLIP_WORKSPAC
   grep -F '`KYOUBE_CLASSIC_LAYOUT`' "$ROOT/docs/operations.md" >/dev/null
 }
 
-@test "KYOUBE_NATIVE_RUNNER reaches the app's environment, unset meaning off, and .env.example shows it" {
+@test "KYOUBE_NATIVE_RUNNER reaches the app's environment, unset meaning off, and .env.example and docs/operations.md show it" {
   grep -Fx '      KYOUBE_NATIVE_RUNNER: ${KYOUBE_NATIVE_RUNNER:-off}' "$ROOT/docker-compose.yml"
   grep -Fx 'KYOUBE_NATIVE_RUNNER=off' "$ROOT/.env.example"
+  grep -F '`KYOUBE_NATIVE_RUNNER`' "$ROOT/docs/operations.md" >/dev/null
 }
 
 @test "the entrypoint applies the agent runner default after write-config and before the server, and its failure never stops the start" {

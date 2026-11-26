@@ -420,6 +420,44 @@ changes someone and nothing otherwise.
 - **No audit entry.** The change is written straight to the core's database, not through its API, so
   it does not appear on the Audit page.
 
+## New agents use the CLI adapters
+
+Core 2026.1117 can run a Claude or Codex agent on its own **native runner** (the `paperclip_runner`
+adapter) instead of through the `claude` or `codex` command line, and gives a new agent the runner
+while that adapter is on. KyoubeAI turns the adapter off once, so new Claude and Codex agents are
+created on `claude_local` and `codex_local`, the CLI adapters its onboarding, subscription sign-in,
+Terminal page and working rules are built around:
+
+- **A runner agent does not start in this image yet.** It fails its verification before any sign-in
+  is checked (`acpx_runtime_unavailable`), as it does in the upstream image.
+- **The Terminal's sign-in does not reach it.** Signing `claude` or `codex` in on the Terminal page
+  signs in the CLI, which a runner agent does not use.
+- **Otherwise the core picks by a race at start.** It gives its platform check one second when the
+  server starts, and a new agent gets the runner only when the check finished in time, so the same
+  create gave one kind of agent on one start and the other on the next.
+
+Before the server starts, the container adds `paperclip_runner` to `disabledTypes` in the core's own
+`/kyoubeai/adapter-settings.json`, the file the Adapters page writes (anything else in it is kept),
+records that it did in `/kyoubeai/kyoube/runner-default.json`, and logs `kyoube: agent runner:
+turned the core's native runner off …`. Once that record exists it never touches the setting again.
+Both files are on the home volume and come back with a restore. A settings file it cannot read is
+left as it is, with one `kyoube: agent runner: could not …` line in the log, and the server starts
+with the core's own choice.
+
+- **Turn the native runner on** as an instance admin under Settings → Adapters
+  (`/company/settings/instance/adapters`): it takes effect at once and stays on through restarts and
+  updates. To keep KyoubeAI from turning it off at all, set `KYOUBE_NATIVE_RUNNER=on` in `.env`
+  before the first 1.19 start (for an update, before you run `./update.sh`); nothing is written then,
+  and taking the line out later applies the default at the next start.
+- **While it is off**, the harnesses that exist only on the runner are not offered (Kimi Code Runner,
+  Copilot runtime, Muse, native Cursor Cloud and the Antigravity runner candidate), and an agent's
+  **Upgrade runner** is refused. The core refuses creating a runner agent or switching an agent to the
+  runner; an agent already on it keeps its adapter.
+- **`kyoube doctor`** shows `agent runner`: `new agents use the CLI adapters (native runner off,
+  KyoubeAI's default)`, `native runner on (chosen by an admin under Adapters)` or `native runner on
+  (KYOUBE_NATIVE_RUNNER=on)`. A WARN means the default should be in place and is not; it says what to
+  look at.
+
 ## Core settings you can change
 
 The compose file passes a fixed list of settings to the core, so a core setting that is not in it
@@ -470,6 +508,7 @@ through here.
 | `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED` | `true` | `false` keeps skill contents in PostgreSQL. It exists for a rolling upgrade in which old and new servers run at the same time, which a single compose stack never does. Not a way back to an older image: see [Going back](upgrading.md#rolling-back). |
 | `PAPERCLIP_CONTROLLER_INSTANCE_LEASE` | `on` | `off` stops the server from exiting when it loses its instance lease (see [When the database goes away](#when-the-database-goes-away)). |
 | `KYOUBE_CLASSIC_LAYOUT` | `on` | Each person is put on the Classic layout once, the first time KyoubeAI sees them. `off` leaves people on the core's default (Coordinator) layout. |
+| `KYOUBE_NATIVE_RUNNER` | `off` | KyoubeAI turns the core's native agent runner off once, at the first start, so new Claude and Codex agents use the CLI adapters ([New agents use the CLI adapters](#new-agents-use-the-cli-adapters)). `on` before that start leaves the runner as the core sets it. Afterwards the Adapters page decides. |
 
 A value that is empty, negative or not a number counts as unset for the first three.
 

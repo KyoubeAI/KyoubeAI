@@ -37,7 +37,8 @@ and what need-to-know hides.
   (experimental, off by default: agent-written summaries of tasks and projects); an agent's task
   sessions; skill test runs (their harness tasks' documents and output); environment leases (a run's
   project folder, repository and a branch named after its task); browsing and scanning project
-  folders on the Skills page (the folders and file names of any project's workspace); member profile
+  folders on the Skills page (the folders and file names of any project's workspace, and the
+  `SKILL.md` files a scan finds there and imports as company skills); member profile
   pages (a member's latest tasks and activity); and, in Apps, the tasks an app started, with the
   agent's reply. Some of these also let them act on hidden work: change or run a routine, decide an
   approval, overwrite hidden projects with an import, publish a hidden task's comment to a chat, or
@@ -119,6 +120,12 @@ and what need-to-know hides.
 - The core is Paperclip 2026.1117.0 (was 2026.1023.0, crossing 2026.1106.0), with the plugin SDK
   pinned to match. The server still starts from `server/dist/index.js`, not from upstream's new
   precompiled `server/dist-runtime` bundle, and the image build fails if that changes.
+- **New Claude and Codex agents use the CLI adapters.** At the first start, before the server, the
+  container turns the core's native agent runner (`paperclip_runner`) off once, in the core's own
+  `adapter-settings.json`, and records that it did; an instance admin can turn it on under Settings →
+  Adapters, and `KYOUBE_NATIVE_RUNNER=on` keeps KyoubeAI from turning it off. Without this the core
+  picked the runner or the CLI by a one-second race at start, and a runner agent does not start in
+  this image yet ([docs/operations.md](docs/operations.md#new-agents-use-the-cli-adapters)).
 - **Native agents report through the core (from the core).** An agent on the core's native runner
   finishes with `paperclip_finish` and reports a blocker with `paperclip_block`; the core refuses a
   status change it makes itself (`409 native_run_status_reported_by_finish`). The working-rules block
@@ -165,7 +172,8 @@ and what need-to-know hides.
   sections all match, since the core ships three sidebars, and no longer expects a Pipelines link.
   The rebrand leaves the personal-Muse kit exactly as upstream ships it, so a person setting up a
   personal Muse sees upstream's name in it ([docs/branding.md](docs/branding.md)).
-- `.env` and the compose file pass `KYOUBE_CLASSIC_LAYOUT` and five core settings through:
+- `.env` and the compose file pass `KYOUBE_CLASSIC_LAYOUT`, `KYOUBE_NATIVE_RUNNER` and five core
+  settings through:
   `PAPERCLIP_WORKSPACE_REAPER_COOLDOWN_DAYS`, `PAPERCLIP_WORKSPACE_COMPACTION_ENABLED`,
   `PAPERCLIP_WORKSPACE_COMPACTION_DELAY_HOURS`, `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED` and
   `PAPERCLIP_CONTROLLER_INSTANCE_LEASE`, each empty by default, which means the core's own default.
@@ -205,6 +213,13 @@ and what need-to-know hides.
   sets.
 - **The licence loop waits quietly on a first start.** It no longer logs that the core's user table
   does not exist while the core creates it, and says once, after ten minutes, if it is still waiting.
+- **Apps installs a new company's skills one caller at a time.** The company's creation, the
+  sidebar's first reads and the install route could reach a new company together and import the same
+  skill twice, which core 2026.1117.0 refuses: the log showed a "slug already exists" error and one
+  of the calls answered 500. On a fresh 1.19 install the Apps skills' slugs are
+  `plugin-apps-kyoube-data`, `plugin-apps-kyoube-apps` and `plugin-apps-kyoube-decisions`, while
+  companies that had them before the upgrade keep `kyoube-*`; their keys (`plugin/kyoube-apps/…`)
+  are the same either way.
 
 ### Removed
 
