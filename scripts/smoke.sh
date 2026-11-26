@@ -346,6 +346,8 @@ wait_agent_rules_pass() { # since (now_utc) — poll until the agent-rules loop 
   return 1
 }
 
+TERMINAL_SHIPPED="$(jq -r .version "$ROOT/plugins/kyoube-terminal/package.json")"
+[[ "$TERMINAL_SHIPPED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected kyoube.terminal version '$TERMINAL_SHIPPED' in package.json" >&2; exit 1; }
 APPS_SHIPPED="$(jq -r .version "$ROOT/plugins/kyoube-apps/package.json")"
 [[ "$APPS_SHIPPED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected kyoube.apps version '$APPS_SHIPPED' in package.json" >&2; exit 1; }
 FILES_SHIPPED="$(jq -r .version "$ROOT/plugins/kyoube-files/package.json")"
@@ -366,15 +368,14 @@ step "install plugins via kyoube ensure-plugins"
 compose exec -T app kyoube ensure-plugins --api-key "$TOKEN" | tee "$TMP/ensure-first.log"
 grep -q 'installed 7, upgraded 0, skipped 0' "$TMP/ensure-first.log" \
   || { echo "expected all seven bundled plugins to install on the first pass:" >&2; cat "$TMP/ensure-first.log" >&2; exit 1; }
-curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins" \
-  | jq -e 'map(select(.pluginKey == "kyoube.terminal")) | length == 1 and .[0].status == "ready"' >/dev/null
+wait_for_plugin kyoube.terminal "$TERMINAL_SHIPPED"
 wait_for_plugin kyoube.apps "$APPS_SHIPPED"
 wait_for_plugin kyoube.files "$FILES_SHIPPED"
 wait_for_plugin kyoube.studio "$STUDIO_SHIPPED"
 wait_for_plugin kyoube.agent-rules "$AGENT_RULES_SHIPPED"
 wait_for_plugin kyoube.license "$LICENSE_SHIPPED"
 wait_for_plugin kyoube.notify "$NOTIFY_SHIPPED"
-echo "    kyoube.terminal, kyoube.apps ${APPS_SHIPPED}, kyoube.files ${FILES_SHIPPED}, kyoube.studio ${STUDIO_SHIPPED}, kyoube.agent-rules ${AGENT_RULES_SHIPPED}, kyoube.license ${LICENSE_SHIPPED} and kyoube.notify ${NOTIFY_SHIPPED} are installed and ready"
+echo "    kyoube.terminal ${TERMINAL_SHIPPED}, kyoube.apps ${APPS_SHIPPED}, kyoube.files ${FILES_SHIPPED}, kyoube.studio ${STUDIO_SHIPPED}, kyoube.agent-rules ${AGENT_RULES_SHIPPED}, kyoube.license ${LICENSE_SHIPPED} and kyoube.notify ${NOTIFY_SHIPPED} are installed and ready"
 
 step "kyoube setup (real browser-approval onboarding)"
 # Run setup detached inside the container; it prints an approval URL and then
@@ -585,8 +586,7 @@ MANIFEST=/opt/kyoube/plugins/terminal/dist/manifest.js
 # from the plugin's package.json (what the image was just built from) so a real
 # bump of the plugin never has to touch this script. The escaped forms are for
 # sed/grep patterns, where a bare dot would match any character.
-SHIPPED="$(jq -r .version "$ROOT/plugins/kyoube-terminal/package.json")"
-[[ "$SHIPPED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected kyoube.terminal version '$SHIPPED' in package.json" >&2; exit 1; }
+SHIPPED="$TERMINAL_SHIPPED"
 BUMP1="${SHIPPED%.*}.$(( ${SHIPPED##*.} + 1 ))"
 BUMP2="${SHIPPED%.*}.$(( ${SHIPPED##*.} + 2 ))"
 escape_dots() { printf '%s' "$1" | sed 's/\./\\./g'; }

@@ -268,3 +268,15 @@ step_done"
   [[ "$output" != *started* ]]
   ! grep -rn SMOKE_SKIP_LEGACY "$ROOT/.github"
 }
+
+@test "after the first ensure-plugins the smoke waits for each of the seven plugins at its shipped version, the terminal too" {
+  sed -n '/^step "install plugins via kyoube ensure-plugins"$/,/^step /p' "$ROOT/scripts/smoke.sh" >"$WORK/install.sh"
+  [ -s "$WORK/install.sh" ]
+  for plugin in terminal apps files studio agent-rules license notify; do
+    var="$(tr 'a-z-' 'A-Z_' <<<"$plugin")_SHIPPED"
+    grep -Fx "wait_for_plugin kyoube.$plugin \"\$$var\"" "$WORK/install.sh" || { echo "no wait_for_plugin for kyoube.$plugin"; return 1; }
+    grep -Eq "^${var}=\"\\\$\\(jq -r \\.version \"\\\$ROOT/plugins/kyoube-$plugin/package.json\"\\)\"$" "$ROOT/scripts/smoke.sh" || { echo "no $var read from the plugin's package.json"; return 1; }
+  done
+  # No single sample of the plugin list stands in for a wait.
+  ! grep -n 'pluginKey == "kyoube.terminal")) | length == 1 and .\[0\].status == "ready"' "$WORK/install.sh"
+}
