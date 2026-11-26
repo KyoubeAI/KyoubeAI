@@ -7,46 +7,64 @@ import { Icon, type IconName } from "./icons.js";
 /** At most this many intervals between reads while they keep failing. */
 const MAX_BACKOFF_TICKS = 4;
 
+/** How the last read went, for `usePoll`. */
+export interface PollHealth {
+  /** It failed. */
+  failing?: boolean;
+  /** How long the server asked to be left alone after it failed (its Retry-After), when it said. */
+  retryAfterMs?: number | null;
+}
+
 /**
- * Calls `tick` every `intervalMs` (never at 0 or less), skipping while the tab is hidden, and once
- * as soon as it is shown again if a tick was skipped. While `failing` (the last read failed), it
- * waits two intervals, then four, between reads, and every interval again once one succeeds.
+ * Calls `tick` every `intervalMs` (never at 0 or less), skipping while the tab is hidden, and once as
+ * soon as it is shown again if a tick was skipped, counting the next interval from that read. A read
+ * that failed is tried again at the next interval; while reads keep failing it waits two intervals,
+ * then four, and every interval again once one succeeds, and never sooner than the server's
+ * Retry-After. Another `resetKey` (the company, say) starts the count again.
  */
-export function usePoll(tick: () => void, intervalMs: number, failing = false): void {
+export function usePoll(tick: () => void, intervalMs: number, health: PollHealth = {}, resetKey = ""): void {
   const latest = useRef(tick);
   latest.current = tick;
-  const failed = useRef(failing);
-  failed.current = failing;
+  const last = useRef(health);
+  last.current = health;
   useEffect(() => {
     if (intervalMs <= 0) return;
     const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+    // Too soon after a failed read for the server's Retry-After.
+    const asked = () => (last.current.failing && last.current.retryAfterMs ? last.current.retryAfterMs : 0);
     let missed = false;
-    // Intervals since the last read, intervals to wait between reads, and failed reads in a row.
+    // Intervals since the last read, intervals to wait between reads, failed reads in a row, and when the last read was made.
     let since = 0;
     let wait = 1;
     let streak = 0;
-    const read = () => { since = 0; latest.current(); };
-    const id = setInterval(() => {
+    let readAt = Date.now();
+    const read = () => { since = 0; readAt = Date.now(); latest.current(); };
+    const onTick = () => {
       if (hidden()) { missed = true; return; }
       since += 1;
-      // One interval after a read its answer is in: wait longer after a failure, as before after a success.
+      // One interval after a read its answer is in.
       if (since === 1) {
-        streak = failed.current ? streak + 1 : 0;
-        wait = streak === 0 ? 1 : Math.min(2 ** streak, MAX_BACKOFF_TICKS);
+        streak = last.current.failing ? streak + 1 : 0;
+        wait = Math.max(streak < 2 ? 1 : Math.min(2 ** (streak - 1), MAX_BACKOFF_TICKS), Math.ceil(asked() / intervalMs));
       }
       if (since >= wait) read();
-    }, intervalMs);
+    };
+    let id = setInterval(onTick, intervalMs);
     const shown = () => {
       if (hidden() || !missed) return;
       missed = false;
+      if (Date.now() - readAt < asked()) return;
       read();
+      // A tab shown just before a tick must not read again a moment later.
+      clearInterval(id);
+      id = setInterval(onTick, intervalMs);
     };
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", shown);
     return () => {
       clearInterval(id);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", shown);
     };
-  }, [intervalMs]);
+  }, [intervalMs, resetKey]);
 }
 
 /**
@@ -64,7 +82,9 @@ export function usePolledData<T>(key: string, params: Record<string, unknown>, i
   if (result.data) last.current.data = result.data;
   const refresh = useRef(result.refresh);
   refresh.current = result.refresh;
-  usePoll(() => refresh.current(), intervalMs, result.error != null);
+  // The host's bridge reports no Retry-After (its error carries a code and a message), and retries
+  // a transient failure itself before reporting one.
+  usePoll(() => refresh.current(), intervalMs, { failing: result.error != null }, requestKey);
   const kept = last.current.data;
   return { data: result.data ?? kept, loading: result.loading && kept === null, error: result.error, refresh: () => refresh.current() };
 }

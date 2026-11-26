@@ -10,12 +10,15 @@ let root: Root | null = null;
 let ticks = 0;
 let visibility: DocumentVisibilityState = "visible";
 
-function Probe({ failing }: { failing?: boolean }) {
-  usePoll(() => { ticks += 1; }, 1_000, failing);
+/** Every read, as the second (fake time) it was made at. */
+let at: number[] = [];
+
+function Probe({ failing, retryAfterMs, company = "c1" }: { failing?: boolean; retryAfterMs?: number; company?: string }) {
+  usePoll(() => { ticks += 1; at.push(Date.now() / 1_000); }, 1_000, { failing, retryAfterMs }, company);
   return null;
 }
 
-const show = (failing?: boolean) => act(async () => { root!.render(createElement(Probe, { failing })); });
+const show = (failing?: boolean, props: { retryAfterMs?: number; company?: string } = {}) => act(async () => { root!.render(createElement(Probe, { failing, ...props })); });
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const setVisibility = (state: DocumentVisibilityState) => act(async () => {
   visibility = state;
@@ -23,7 +26,8 @@ const setVisibility = (state: DocumentVisibilityState) => act(async () => {
 });
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ now: 0 });
+  at = [];
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
   ticks = 0;
   visibility = "visible";
@@ -68,13 +72,47 @@ describe("usePoll", () => {
     expect(ticks).toBe(1);
   });
 
-  it("waits longer between reads while they keep failing, up to four intervals, and returns to every interval once one succeeds", async () => {
+  it("tries a failed read again at the next interval, waits longer while reads keep failing, up to four intervals, and returns to every interval once one succeeds", async () => {
     await show(true);
     await wait(14_000);
-    // Two intervals after the first failure, then four, then four again: 2, 6, 10 and 14 s.
-    expect(ticks).toBe(4);
+    // One interval after the first failure, as before; then two, then four: 1, 3, 7 and 11 s.
+    expect(at).toEqual([1, 3, 7, 11]);
     await show(false);
     await wait(3_000);
-    expect(ticks).toBe(7);
+    expect(at).toEqual([1, 3, 7, 11, 15, 16, 17]);
+  });
+
+  it("reads once when a hidden tab is shown between ticks, and counts the next interval from there", async () => {
+    await show();
+    await wait(2_000);
+    await setVisibility("hidden");
+    await wait(1_500);
+    await setVisibility("visible");
+    expect(at).toEqual([1, 2, 3.5]);
+    // Not again half an interval later, on the old beat, but one interval after the read on show.
+    await wait(500);
+    expect(at).toEqual([1, 2, 3.5]);
+    await wait(500);
+    expect(at).toEqual([1, 2, 3.5, 4.5]);
+  });
+
+  it("starts again from every interval on another company, however the reads went on the last one", async () => {
+    await show(true);
+    await wait(4_000);
+    expect(at).toEqual([1, 3]);
+    await show(false, { company: "c2" });
+    await wait(2_000);
+    expect(at).toEqual([1, 3, 5, 6]);
+  });
+
+  it("leaves a read that failed alone for as long as the server's Retry-After asks", async () => {
+    await show(true, { retryAfterMs: 5_000 });
+    await wait(6_000);
+    expect(at).toEqual([5]);
+    await setVisibility("hidden");
+    await wait(2_000);
+    // Shown 3 s after a failed read the server asked to leave for 5 s: not yet.
+    await setVisibility("visible");
+    expect(at).toEqual([5]);
   });
 });

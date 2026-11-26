@@ -14,7 +14,7 @@ const APPROVALS = `/api/companies/${COMPANY}/approvals?status=pending`;
 const ISSUE = { id: "i1", identifier: "BAP-1", title: "Three posts", status: "in_progress", assigneeAgentId: "a1", hiddenAt: null, updatedAt: "2026-10-22T09:00:00.000Z" };
 const APPROVAL = { id: "ap1", type: "request_board_approval", status: "pending", requestedByAgentId: "a1", payload: { title: "New pricing page" }, createdAt: "2026-10-22T08:00:00.000Z" };
 
-type Answers = Record<string, { status?: number; body: unknown; more?: boolean }>;
+type Answers = Record<string, { status?: number; body: unknown; more?: boolean; headers?: Record<string, string> }>;
 
 /** A fake `fetch` answering the core's board routes from `answers` (changeable between calls), recording every call. */
 function fakeFetch(answers: Answers) {
@@ -23,7 +23,7 @@ function fakeFetch(answers: Answers) {
     const url = String(input);
     calls.push({ url, init });
     const answer = answers[url] ?? { status: 404, body: { error: "Not found" } };
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const headers: Record<string, string> = { "Content-Type": "application/json", ...answer.headers };
     if (answer.more !== undefined) headers["X-Paperclip-Has-More"] = String(answer.more);
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers });
   }) as typeof fetch;
@@ -75,6 +75,16 @@ describe("board data", () => {
     answers[OPEN] = { body: [ISSUE] };
     expect(await loadBoardSnapshot(AS_U1, { fetchImpl: board.impl })).toEqual({ issues: [ISSUE], approvals: [], approvalsHidden: false, openCapped: false, completeAfter: null });
     expect(board.urls()).toEqual([OPEN, RECENT, APPROVALS, OPEN, RECENT, APPROVALS]);
+  });
+
+  it("says how long the core asked to be left alone when it turns a read away", async () => {
+    // What core 2026.1117.0 answers past 8 issue lists in flight for one person and client (routes/issues.js:6340-6358).
+    const busy = { status: 429, body: { error: "Too many concurrent issue-list requests for this actor/client", retryAfterSeconds: 1 }, headers: { "Retry-After": "1" } };
+    const board = fakeFetch({ [OPEN]: busy, [RECENT]: { body: [], more: false }, [APPROVALS]: { body: [] } });
+    await expect(loadBoardSnapshot(AS_U1, { fetchImpl: board.impl })).rejects.toMatchObject({ status: 429, retryAfterMs: 1_000 });
+    _resetBoardData();
+    const other = fakeFetch({ [OPEN]: { status: 503, body: { error: "Unavailable" } }, [RECENT]: { body: [], more: false }, [APPROVALS]: { body: [] } });
+    await expect(loadBoardSnapshot(AS_U1, { fetchImpl: other.impl })).rejects.toMatchObject({ status: 503, retryAfterMs: null });
   });
 
   it("fresh bypasses the cache", async () => {

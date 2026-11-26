@@ -7,7 +7,17 @@
  * wakes the agent). The plugin holds no write capability of its own.
  */
 export class BoardApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  /** `retryAfterMs`: how long the core asked to be left alone (its Retry-After), when it said. */
+  constructor(message: string, readonly status: number, readonly retryAfterMs: number | null = null) { super(message); }
+}
+
+/** A Retry-After header in ms: delay-seconds or an HTTP date; null when absent or unreadable. */
+function retryAfterMs(response: Response): number | null {
+  const value = response.headers.get("Retry-After")?.trim();
+  if (!value) return null;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
 }
 
 export async function boardPost<T = unknown>(path: string, body: unknown = {}, fetchImpl: typeof fetch = fetch): Promise<T> {
@@ -29,7 +39,7 @@ export async function readBoardResponse<T>(response: Response): Promise<T> {
     const message = json && typeof json === "object" && typeof (json as { error?: unknown }).error === "string" ? (json as { error: string }).error
       : json && typeof json === "object" && typeof (json as { message?: unknown }).message === "string" ? (json as { message: string }).message
       : `The server answered ${response.status}`;
-    throw new BoardApiError(message, response.status);
+    throw new BoardApiError(message, response.status, retryAfterMs(response));
   }
   return json as T;
 }

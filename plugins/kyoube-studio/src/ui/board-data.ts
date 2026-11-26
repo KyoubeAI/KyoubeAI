@@ -5,7 +5,7 @@
  * the roster, Home and the profiles show a person whose visibility is
  * restricted only their share. The worker serves agents and access only.
  */
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useHostContext } from "@paperclipai/plugin-sdk/ui";
 import { gettingStarted, LATEST_UPDATES, toMs, type ApprovalLike, type IssueLike } from "../model.js";
 import type { CommentLike, ProfileAgentLike } from "../profile.js";
@@ -331,6 +331,30 @@ export async function loadIssueComments({ userId, issueId }: { userId: string | 
 }
 
 /**
+ * Calls `read` when `key` changes or `wanted` turns true, and on each poll while `wanted` (`usePoll`:
+ * skipped while the tab is hidden, slower while reads keep failing, never sooner than the core's
+ * Retry-After, and counted afresh for each key). It says why the last read under `key` failed, while
+ * it keeps failing; `reload` reads at once with `fresh`, for after a change. Each read that lands sets
+ * state, so the view draws what it kept.
+ */
+function usePolledRead(key: string, wanted: boolean, read: (fresh: boolean) => Promise<unknown>, intervalMs: number): { error: string | null; reload: () => void } {
+  const [outcome, setOutcome] = useState<{ key: string; error: string | null; retryAfterMs: number | null }>({ key, error: null, retryAfterMs: null });
+  const load = (fresh: boolean) => {
+    if (!wanted) return;
+    // On a failure the last answer stays (or the view says what it could not read); the next poll tries again.
+    read(fresh).then(
+      () => setOutcome({ key, error: null, retryAfterMs: null }),
+      (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error), retryAfterMs: error instanceof BoardApiError ? error.retryAfterMs : null }),
+    );
+  };
+  const current = outcome.key === key ? outcome : null;
+  const error = current?.error ?? null;
+  useEffect(() => load(false), [key, wanted]);
+  usePoll(() => load(false), intervalMs, { failing: error !== null, retryAfterMs: current?.retryAfterMs }, key);
+  return { error, reload: () => load(true) };
+}
+
+/**
  * The company's snapshot as the signed-in person sees it, read on mount and
  * polled like `usePolledData`: skipped while the tab is hidden, and the last
  * good answer kept on screen through a failed read. `refresh` reads fresh,
@@ -339,22 +363,11 @@ export async function loadIssueComments({ userId, issueId }: { userId: string | 
 export function useBoardSnapshot(companyId: string, intervalMs: number): { data: BoardSnapshot | null; error: string | null; refresh: () => void } {
   const { userId } = useHostContext();
   const key = keyOf(userId, companyId);
-  // Set after each read so the view draws what landed; the snapshot itself lives in `latestSnapshots`.
-  const [outcome, setOutcome] = useState<{ key: string; error: string | null }>({ key, error: null });
-  const load = (fresh: boolean) => {
-    if (!companyId) return;
-    loadBoardSnapshot({ userId, companyId }, { fresh }).then(
-      () => setOutcome({ key, error: null }),
-      (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
-    );
-  };
-  const error = outcome.key === key ? outcome.error : null;
-  useEffect(() => load(false), [key]);
-  usePoll(() => load(false), intervalMs, error !== null);
+  const { error, reload } = usePolledRead(key, Boolean(companyId), (fresh) => loadBoardSnapshot({ userId, companyId }, { fresh }), intervalMs);
   return {
     data: companyId ? latestSnapshots.get(key) : null,
     error,
-    refresh: () => load(true),
+    refresh: reload,
   };
 }
 
@@ -376,26 +389,6 @@ export function settledUpdates(snapshot: BoardSnapshot): boolean {
 }
 
 /**
- * Calls `read` when `key` changes or `wanted` turns true, and on each poll while `wanted`; says why the
- * last read under `key` failed, while it keeps failing.
- */
-function usePolledRead(key: string, wanted: boolean, read: () => Promise<unknown>, intervalMs: number): string | null {
-  const [outcome, setOutcome] = useState<{ key: string; error: string | null }>({ key, error: null });
-  const load = () => {
-    if (!wanted) return;
-    // On a failure the last answer stays (or the view says what it could not read); the next poll tries again.
-    read().then(
-      () => setOutcome({ key, error: null }),
-      (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
-    );
-  };
-  const error = outcome.key === key ? outcome.error : null;
-  useEffect(load, [key, wanted]);
-  usePoll(load, intervalMs, error !== null);
-  return error;
-}
-
-/**
  * The tasks Home adds to `board` (see `homeHistoryNeeds`), [] until they land, and which of the parts
  * they decide are known: the week's count (`week`) and the "See it through" step (`steps`), each
  * "loading" until its read lands and "failed" while it keeps failing with nothing kept. Each is read
@@ -413,8 +406,8 @@ export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean,
   const week = weekKey(userId, companyId ?? "");
   const proven = companyId ? homeSeenThrough({ userId, companyId }) : false;
   const needs = board ? homeHistoryNeeds(board, Date.now(), stepsShown && !proven) : null;
-  const weekError = usePolledRead(week, Boolean(companyId) && (needs?.week ?? true), () => loadHomeWeek({ userId, companyId: companyId ?? "" }), intervalMs);
-  const stepsError = usePolledRead(home, Boolean(companyId) && board !== null && (needs?.seenThrough ?? false), () => loadHomeSeenThrough({ userId, companyId: companyId ?? "" }, board!, { stepsShown }), intervalMs);
+  const weekError = usePolledRead(week, Boolean(companyId) && (needs?.week ?? true), () => loadHomeWeek({ userId, companyId: companyId ?? "" }), intervalMs).error;
+  const stepsError = usePolledRead(home, Boolean(companyId) && board !== null && (needs?.seenThrough ?? false), () => loadHomeSeenThrough({ userId, companyId: companyId ?? "" }, board!, { stepsShown }), intervalMs).error;
   const weekPage = needs?.week ? latestWeek.get(week) : null;
   const weekRows = needs?.week ? weekPage?.rows ?? null : NO_ISSUES;
   const stepRows = needs?.seenThrough ? latestSeenThrough.get(home) : NO_ISSUES;
@@ -437,38 +430,20 @@ export function useHomeHistory(board: BoardSnapshot | null, stepsShown: boolean,
 export function useAgentTasks(agentId: string | null, intervalMs: number): { data: IssueLike[] | null; cutAt: number | null; error: string | null; refresh: () => void } {
   const { userId, companyId } = useHostContext();
   const key = agentKey(userId, companyId ?? "", agentId ?? "");
-  const [outcome, setOutcome] = useState<{ key: string; error: string | null }>({ key, error: null });
-  const load = () => {
-    if (!companyId || !agentId) return;
-    loadAgentTasks({ userId, companyId, agentId }).then(
-      () => setOutcome({ key, error: null }),
-      (error: unknown) => setOutcome({ key, error: error instanceof Error ? error.message : String(error) }),
-    );
-  };
-  const error = outcome.key === key ? outcome.error : null;
-  useEffect(load, [key]);
-  usePoll(load, intervalMs, error !== null);
+  const { error, reload } = usePolledRead(key, Boolean(companyId && agentId), () => loadAgentTasks({ userId, companyId: companyId ?? "", agentId: agentId ?? "" }), intervalMs);
   const kept = companyId && agentId ? latestAgentTasks.get(key) : null;
   return {
     data: kept?.rows ?? null,
     cutAt: kept?.cutAt ?? null,
     error,
-    refresh: load,
+    refresh: reload,
   };
 }
 
 /** The signed-in person's comments on one task (none for `null`), read when the task changes and on each poll; the last answer is kept. */
 export function useIssueComments(issueId: string | null, intervalMs: number): CommentLike[] {
   const { userId } = useHostContext();
-  const [, landed] = useReducer((count: number) => count + 1, 0);
-  const [failing, setFailing] = useState(false);
-  const load = () => {
-    if (!issueId) return;
-    // On a failure the last answer stays; a later poll tries again.
-    loadIssueComments({ userId, issueId }).then(() => { setFailing(false); landed(); }, () => setFailing(true));
-  };
-  useEffect(load, [userId, issueId]);
-  usePoll(load, intervalMs, failing);
+  usePolledRead(keyOf(userId, issueId ?? ""), Boolean(issueId), () => loadIssueComments({ userId, issueId: issueId ?? "" }), intervalMs);
   return (issueId && comments.get(keyOf(userId, issueId))) || NO_COMMENTS;
 }
 
