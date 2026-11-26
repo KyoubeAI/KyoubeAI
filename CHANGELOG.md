@@ -80,8 +80,8 @@ and what need-to-know hides.
 - **1.19.0 is a rollback floor.** On the first start the core runs 118 database migrations
   (0334–0451). Once the server is up it copies the files of each skill version that did not come with
   the core into its file storage in the home volume, checks them, and empties them in the database;
-  the core's bundled skills keep theirs there, and so does each skill's current text. No 1.18 image
-  can run on that data. `./update.sh --rollback` still returns to 1.18, because it restores the backup
+  the core's bundled skills keep theirs there, and so does each skill's current text. 1.18.2 still
+  starts on that data, with skill versions that have no files. `./update.sh --rollback` still returns to 1.18, because it restores the backup
   the update took; it stops before changing anything only when that backup was itself written by
   1.19.0 or later. 1.19's `update.sh` and `restore.sh` name the skill packages when they refuse an
   older release or a newer backup. After a rollback to 1.18.2 the scripts are 1.18.2's, and its

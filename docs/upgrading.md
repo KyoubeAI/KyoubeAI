@@ -94,8 +94,8 @@ that is not a failure, but `doctor` will not call it `ready` either.
 ## Moving to 1.19
 
 1.19 moves the core from 2026.1023.0 to 2026.1117.0, past 2026.1106.0. **1.19.0 is a rollback
-floor**: once it has started, no 1.18 image can run on the data, and the way back is
-`./update.sh --rollback`, which restores the backup the update took
+floor**: once it has started, 1.18.2 still starts on the data, with skill versions that have no
+files, so the way back is `./update.sh --rollback`, which restores the backup the update took
 ([1.19.0 is a rollback floor](#1190-is-a-rollback-floor)). Coming from 1.18.2, you also get 1.18.3's
 changes: read its entry in [CHANGELOG.md](../CHANGELOG.md) first, since it changes how a string sent
 to a `json` field is stored.
