@@ -169,7 +169,8 @@ export class SqlReader {
       } catch (error) {
         const code = (error as { code?: unknown }).code;
         if (typeof code === "string" && NO_SLOT_CODES.has(code)) {
-          throw new DataError("provider_unavailable", "sql_select could not open a database session just now: the database has no free connection; try again in a moment", { cause: error });
+          const why = code === "57P03" ? "the database is starting up or shutting down" : "the database has no free connection";
+          throw new DataError("provider_unavailable", `sql_select could not open a database session just now: ${why}; try again in a moment`, { cause: error });
         }
         throw error;
       }

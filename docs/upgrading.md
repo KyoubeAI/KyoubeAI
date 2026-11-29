@@ -100,37 +100,69 @@ files, so the way back is `./update.sh --rollback`, which restores the backup th
 changes: read its entry in [CHANGELOG.md](../CHANGELOG.md) first, since it changes how a string sent
 to a `json` field is stored.
 
-- **Read-only SQL stays in its company now (security).** On 1.0 to 1.18, anyone who could read one
-  company's data through `data_sql_select`, the plugin's `POST /sql` route or an assistant
-  connection could read every company's tables and all of the Apps plugin's metadata
-  (`kyoube_meta`) in two ways. With no trick at all, a statement the validator accepted could call
-  any one-argument function by writing it after a dot (`g.pg_sleep` over `generate_series(1, 1) g`),
-  because Postgres reads a name that is not a column as a function call and the validator's function
-  list never applied to it; through `ts_stat`, which runs the SQL it is given, that reached every
-  company, read-only. And SQL hidden in a nested comment could also change everything, as the login
-  role. The core's database stayed out of reach. Nothing in KyoubeAI recorded such a call: consider
-  what any member, agent or assistant connection you do not fully trust may have read or changed
-  (with one company too, a caller with read access could change its rows, grants and groups),
-  against a backup from before ([CHANGELOG.md](../CHANGELOG.md#1190---2026-11-26)). 1.19.0 refuses
-  comments, dollar quoting, `E''`, `U&''`, `B''`, `X''` and `N''` strings, two strings joined across
-  a line break, control characters and characters outside ASCII outside quotes in a statement: a
-  caller that sends a trailing `-- note` or a `$$…$$` string gets `invalid` and the reason; remove
-  the comment, and pass such text as a `$n` parameter. It accepts `q.name` only when it can show
-  that `name` is a column of what `q` names, so a subquery's unnamed column (`q.count` over
-  `(select count(*) from deals) q`) or a function's default column name (`u.u` over
-  `unnest(array[1, 2]) u`) is now refused: name it (`count(*) as n`, `unnest(…) as u(x)`) and use
-  that. `system_user` is refused too. A `$1` with no `params` is now refused as "bind message
-  supplies 0 parameters". The statement now runs as the company's own reader role (`kyoube_r_<hex>`,
-  made at the company's first `sql_select`, one Postgres login per call, which adds about 8 ms; when
-  the database has no free connection the call answers `provider_unavailable`, to retry), and at
-  every start the container revokes 72 built-in functions from PUBLIC in the Apps database with the
-  core's `DATABASE_URL`, which must be the cluster's superuser (it is in the shipped compose file),
-  and removes every reader's password, which the plugin sets again at the company's next call. After
-  the update `kyoube doctor` shows **apps sql isolation** OK; if it fails, the app container's log
-  has a `kyoube: apps database:` line saying why. The readers log in with a password derived from
-  `KYOUBE_DB_PASSWORD`, which the shipped database allows; a `pg_hba.conf` that admits only `kyoube`
-  by name would refuse them. Readers are not in a backup's `roles.sql`; after a restore each is made
-  again at its company's next `sql_select`.
+- **Read-only SQL keeps rows and metadata in their company now (security).**
+  - **What earlier releases allowed.** On 1.0 to 1.18, a statement sent to `data_sql_select`, the
+    plugin's `POST /sql` route or an assistant connection ran as the Apps plugin's login role, and
+    its validator was the only boundary. Anyone who could read one company's data through the tool
+    could therefore, through a statement that got past it, read every company's tables and all of
+    the Apps plugin's metadata (`kyoube_meta`), and in one way also change everything.
+  - **The three ways known.** These are examples:
+    - With no trick at all, a statement the validator accepted could call any one-argument function
+      by writing it after a dot (`g.pg_sleep` over `generate_series(1, 1) g`). Postgres reads a name
+      that is not a column as a function call, and the validator's function list never applied to
+      it. Through `ts_stat`, which runs the SQL it is given, that reached every company, read-only.
+    - SQL hidden in a nested comment could also change everything, as the login role.
+    - A quoted name with a space at either end (`with " pg_class" as (select 1 as x) select relname
+      from pg_class`) read Postgres's catalog, though no rows.
+  - **What was out of reach.** The core's database stayed out of reach. Nothing in KyoubeAI
+    recorded such a call: consider what any member, agent or assistant connection you do not fully
+    trust may have read or changed (with one company too, a caller with read access could change
+    its rows, grants and groups), against a backup from before
+    ([CHANGELOG.md](../CHANGELOG.md#1190---2026-11-26)).
+  - **What 1.19.0 changes.** The statement now runs as the company's own reader role (`kyoube_r_<hex>`,
+    made at the company's first `sql_select`), which keeps rows and metadata in the company whatever
+    the validator misses ([SECURITY.md](../SECURITY.md#data)). Each call is one Postgres login,
+    which adds about 8 ms. When the database has no free connection, or is starting up or shutting
+    down, the call answers `provider_unavailable`, to retry.
+  - **The table lock.** The call locks the tables it names against a schema change while it runs. A
+    field added, renamed or removed meanwhile waits for it (at most its 5 seconds). A call that
+    waits more than 2 seconds for a table being changed answers `provider_unavailable` too.
+  - **The start step.** At every start the container revokes 72 built-in functions from PUBLIC in
+    the Apps database, with the core's `DATABASE_URL`, which must be the cluster's superuser (it is
+    in the shipped compose file). It also removes every reader's password, which the plugin sets
+    again at the company's next call. After the update `kyoube doctor` shows **apps sql isolation**
+    OK; if it fails, the app container's log has a `kyoube: apps database:` line saying why.
+  - **Logins and backups.** The readers log in with a password derived from `KYOUBE_DB_PASSWORD`,
+    which the shipped database allows; a `pg_hba.conf` that admits only `kyoube` by name would
+    refuse them. Readers are not in a backup's `roles.sql`; after a restore each is made again at
+    its company's next `sql_select`.
+  - **Statements now refused.** The validator also refuses these legal statements. Each comes back
+    as `invalid` with the reason; here is what to write instead.
+    - **Comments, dollar quoting and prefixed strings.** Comments, dollar quoting, `E''`, `U&''`,
+      `B''`, `X''` and `N''` strings, two strings joined across a line break, control characters,
+      and characters outside ASCII outside a quoted string are refused. Remove a trailing `-- note`,
+      and pass text such as a `$$…$$` string or `'José'` itself as a `$n` parameter.
+    - **Unconfirmed qualified columns.** A qualified name the validator cannot confirm as a column
+      is refused: a subquery's unnamed column (`q.count` over `(select count(*) from deals) q`), or
+      a function's default column name (`u.u` over `unnest(array[1, 2]) u`). Name it
+      (`count(*) as n`, `unnest(…) as u(x)`) and use that name.
+    - **Quoted names.** A quoted name is refused when it holds a character outside printable ASCII
+      (`"Café"`), a `"` (`"a""b"`) or a `*`, starts or ends with a space (`" total"`), or is empty.
+      Use a plain name (`cafe`, `total`), or one with inner spaces (`"Total Sales"` is accepted).
+    - **Long names.** A name longer than 63 characters is refused, since Postgres would cut it.
+      Shorten it.
+    - **Numbers.** A number followed directly by a letter or `_` is refused: `1e5`, `0x1F`,
+      `1_000`. Write `100000`, or cast a string (`'1e5'::numeric`).
+    - **Casts.** A cast to a type off the list is refused: `name`, `oid`, `xml`, `money`, `bit`,
+      `inet`, `tsvector`, a range, `"char"`, a domain, a schema-qualified type (`pg_catalog.text`),
+      or an array written `_text`. Cast to `text`, `varchar`, a number or date type, `json(b)`,
+      `uuid` or `bytea`, and write arrays as `text[]`.
+    - **Interval fields.** An interval followed by `year`, `month`, `day`, `hour`, `minute` or
+      `second` as its alias (`interval '1' day`, `v::interval as day`) is refused, since Postgres
+      reads a bare such word as the interval's fields and the validator cannot tell `as` was
+      written. Give the column another name (`as days`).
+    - **`system_user`.** It is refused.
+    - **Parameters.** A `$1` with no `params` is refused as "bind message supplies 0 parameters".
 
 - **Deleting a company needs owner-level rights now (security).** On 1.18 and every release before
   it, any member of a company who is not a viewer, operators included, can delete the whole company

@@ -121,7 +121,9 @@ reaches the plugin; `actorFromAction` narrows it to `{kind: "user"|"agent", id, 
 (`plugins/kyoube-apps/src/db/company-scope.ts`): `SET LOCAL ROLE kyoube_c_<hex>`, `search_path` set to
 that company's own schema, and a statement timeout (10 s by default), against the `kyoube` database.
 Read-only SQL is the exception: since 1.19.0 it runs in a session of its own, logged in as the company's
-reader role `kyoube_r_<hex>` (`plugins/kyoube-apps/src/db/sql-reader.ts`), with a 5 s timeout
+reader role `kyoube_r_<hex>` (`plugins/kyoube-apps/src/db/sql-reader.ts`), with a 5 s timeout. Inside
+that session's read-only transaction it locks the company tables the statement names (`ACCESS SHARE`),
+reads their columns, validates the statement again against them and then runs it
 ([SECURITY.md](../SECURITY.md#data)).
 
 ### Browser → read

@@ -478,4 +478,24 @@ describe("SqlReader when the server will not take one more session", () => {
     }
     expect((await reader.select(c, wrap("select 1 as one"), [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
   });
+
+  it("says so when the server is starting or stopping (57P03), and keeps the reader provisioned", async () => {
+    // What a server answers to a login while it starts, stops or recovers; produced here at the
+    // driver, since this server is up.
+    const connect = pg.Client.prototype.connect as (this: pg.Client) => Promise<pg.Client>;
+    const spy = vi.spyOn(pg.Client.prototype, "connect").mockImplementation(function (this: pg.Client) {
+      const user = (this as unknown as { user?: string }).user ?? "";
+      if (user.startsWith("kyoube_r_")) return Promise.reject(Object.assign(new Error("the database system is starting up"), { code: "57P03" }));
+      return connect.call(this);
+    } as typeof pg.Client.prototype.connect);
+    try {
+      const refused = await settle(reader.select(c, wrap("select 1 as one"), [], { timeoutMs: 5000 }));
+      expect(refused.error?.code).toBe("provider_unavailable");
+      expect(refused.error?.message).toMatch(/the database is starting up or shutting down; try again in a moment/);
+      expect(refused.error?.message).not.toMatch(/no free connection/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await reader.select(c, wrap("select 1 as one"), [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
+  });
 });

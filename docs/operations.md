@@ -760,11 +760,23 @@ many there are:
   plugin's own pool (at most 8 per server). The shipped `postgres:17-alpine` keeps Postgres's default
   of 100, 3 of them for superusers only.
 
-When the database takes no new session (every slot is taken, the reader is at its limit, or the
-server is starting or stopping), the call answers `provider_unavailable` (HTTP 503 on the route)
-with `sql_select could not open a database session just now: the database has no free connection;
-try again in a moment`, and a retry after a moment works once a slot is free. If you see it often,
-look at who holds the connections; sql_select's sessions are `kyoube-apps-sql`:
+When the database takes no new session, the call answers `provider_unavailable` (HTTP 503 on the
+route), and a retry after a moment works once the cause has passed. The message names the cause:
+- every slot is taken, or the reader is at its limit: `sql_select could not open a database session
+  just now: the database has no free connection; try again in a moment`;
+- the server is starting up or shutting down: `… just now: the database is starting up or shutting
+  down; try again in a moment`.
+
+A session also locks the company tables its statement names (`ACCESS SHARE`, which conflicts only
+with a schema change) for as long as the call runs, at most its 5 seconds. So adding, renaming or
+removing a field, or moving a table to the trash, waits for the `sql_select` calls reading that
+table, and other reads of the table that queue behind the change wait with it. The other way
+round, a call that waits more than 2 seconds for a table being changed, or that Postgres cancels to
+end a deadlock with a schema change, answers `provider_unavailable` with `sql_select waited too long
+for a table it reads, which is being changed just now (…); try again in a moment`.
+
+If you see either often, look at who holds the connections; sql_select's sessions are
+`kyoube-apps-sql`:
 
 ```bash
 docker compose exec db psql -U kyoubeai -d postgres -c \

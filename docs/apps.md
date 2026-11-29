@@ -644,30 +644,48 @@ well-formed request for one of the SDK's methods, or that carries the wrong nonc
 any of this: nothing is charged for it because nothing is done about it.) It is generous for anything a person drives
 and small for a loop, which is the distinction it is drawn on.
 
-`data_sql_select`'s read-only SQL validator also allowlists *functions*: a statement may call only
+`data_sql_select`'s read-only SQL validator also allowlists *functions*. A statement may call only
 the documented set of pure scalar, aggregate and window builtins (`count`, `lower`, `date_trunc`,
-`jsonb_build_object`, `row_number`, …). Every other name is rejected — no `pg_*` function is on the
-list at all — as is a cast to any `reg*` OID alias type (`'pg_class'::regclass`), so neither the
-catalog nor the filesystem nor a server setting is reachable from a statement.
+`jsonb_build_object`, `row_number`, …). Every other name is rejected, and no `pg_*` function is on
+the list at all. It may cast only to `text`, `varchar`, `char`, the integer, `numeric` and
+floating-point types, `boolean`, `date`, `time`, `timetz`, `timestamp`, `timestamptz`, `interval`,
+`json`, `jsonb`, `uuid` and `bytea`, and their arrays written with `[]` (`text[]`, not `_text`).
+Every other type is refused, the `reg*` types that turn a string into a catalog object
+(`'pg_class'::regclass`) among them.
 
-Since 1.19.0 the statement's text must also keep to a small set of SQL's lexical forms: no comments
-(`--` or `/* */`), no dollar quoting (`$$…$$`), no `E'…'`, `U&'…'`, `B'…'`, `X'…'` or `N'…'`
-strings, a space between a type name and its literal (`date '2024-01-01'`), no two quoted strings
-with only white space and a line break between them (Postgres joins them into one), no control characters but tab, line feed
-and carriage return, and no characters outside ASCII except inside quotes (`'José'` and `"Café"`
-are fine). These are the forms the validator's parser and Postgres can read differently, and before
-1.19.0 a nested comment let a statement leave its company. A refused statement comes back as
-`invalid` with the reason; text that needs any of these characters goes in a `$n` parameter
-(`"sql": "select * from notes where body like $1", "params": ["%--%"]`). A qualified name
-(`q.name`) must be a column the validator can show: a table's own column, or a column the statement
-names for a subquery, CTE, `VALUES` list or function in FROM. Postgres reads any other `q.name` as
-the function call `name(q)`, which before 1.19.0 let an accepted statement call any function this
-way. So name what you select through a qualifier (`select q.n from (select count(*) as n from
-deals) q`, `select g.n from generate_series(1, 3) as g(n)`); `q.count` or `u.u` over
-`unnest(…) u` is refused. `system_user` is refused too. The statement then runs as
-the company's own reader role, so even a validator gap stays inside the company
-([SECURITY.md](../SECURITY.md#data)). (Apps have no SQL call; this is the agents' and the REST
-route's tool.)
+Since 1.19.0 the statement's text must also keep to a small set of SQL's lexical forms:
+- no comments (`--` or `/* */`);
+- no dollar quoting (`$$…$$`);
+- no `E'…'`, `U&'…'`, `B'…'`, `X'…'` or `N'…'` strings, and a space between a type name and its
+  literal (`date '2024-01-01'`);
+- no two quoted strings with only white space and a line break between them (Postgres joins them
+  into one);
+- no control characters but tab, line feed and carriage return;
+- no characters outside ASCII except inside quoted strings (`'José'` is fine).
+
+A name is a plain name (`total_sales`, `TotalSales`), or a quoted one of printable ASCII with no `"`,
+no `*` and no space at either end (`"Total Sales"` is fine, `"Café"` and `" total"` are not). Either
+way it is at most 63 characters. A number is decimal digits (`100000`, not `1e5`). These are the
+forms the validator's parser and Postgres can read differently. Before 1.19.0, a nested comment, a
+quoted name with a space at either end and a qualified name (below) each let a statement past the
+validator.
+
+A refused statement comes back as `invalid` with the reason. Text that needs any of these
+characters goes in a `$n` parameter (`"sql": "select * from notes where body like $1", "params":
+["%--%"]`).
+
+A qualified name (`q.name`) must be a column the validator can show: a table's own column, or a
+column the statement names for a subquery, CTE, `VALUES` list or function in FROM. Postgres reads
+any other `q.name` as the function call `name(q)`, which before 1.19.0 let an accepted statement call
+any function this way. So name what you select through a qualifier (`select q.n from (select
+count(*) as n from deals) q`, `select g.n from generate_series(1, 3) as g(n)`); `q.count`, or `u.u`
+over `unnest(…) u`, is refused. `system_user` is refused too.
+
+The statement then runs as the company's own reader role. Whatever the validator misses, the
+statement cannot reach another company's rows or the plugin's metadata. What the validator alone
+keeps out is the database catalog (other companies' table and column names, row counts, role names,
+server settings), and it is a tested definition, not a proof ([SECURITY.md](../SECURITY.md#data)).
+(Apps have no SQL call; this is the agents' and the REST route's tool.)
 
 A connection call crosses the same bridge and is the one way an app reaches the outside. The frame still
 has no network: the host forwards the call to the plugin worker under the viewer's identity, the
