@@ -680,6 +680,96 @@ describe("a schema change on a table while its index is built", () => {
     expect(Object.values(await ownIndexes("burst_b", near)).every((index) => index.valid)).toBe(true);
   });
 
+  /** A build's own target, as a change hands it on, for a table of NEAR's. */
+  async function targetOf(table: string): Promise<DataIndexTarget> {
+    const id = await tableId(table, near);
+    const oid = (await db.pool.query<{ oid: string }>("SELECT to_regclass($1)::oid::text AS oid", [`${near.schema}.${table}`])).rows[0]!.oid;
+    return { companyId: NEAR, schema: near.schema, role: near.role, tableId: id, table, tableOid: oid, kind: "updated_at_id", index: dataIndexName(id, "updated_at_id") };
+  }
+
+  async function dropIndexOf(table: string): Promise<void> {
+    await withCompany(db.pool, near, async ({ client }) => { await client.query(`DROP INDEX IF EXISTS "${dataIndexName(await tableId(table, near), "updated_at_id")}"`); });
+  }
+
+  const deadlocked = () => Object.assign(new pg.DatabaseError("deadlock detected", 0, "error"), { code: "40P01" });
+
+  it("a shutdown during a retry's pause starts no further build, after a change or in the start-up run", async () => {
+    for (const table of ["burst_c", "burst_d"]) await dropIndexOf(table);
+    let creates = 0;
+    let opened = 0;
+    const recording = recordingConnect(async (sql) => {
+      if (sql.startsWith("CREATE INDEX CONCURRENTLY")) {
+        creates += 1;
+        throw deadlocked();
+      }
+    });
+    const connect = async () => {
+      opened += 1;
+      return recording.connect();
+    };
+    const pausing = async (log: ReturnType<typeof recordingLog>) => {
+      for (let attempt = 0; !log.lines.some((line) => line.message === "data index build met a lock conflict; it is tried again"); attempt += 1) {
+        if (attempt > 200) throw new Error("no retry was paused for");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+
+    // After changes: the first build pauses before its second try, the second waits its turn.
+    const log = recordingLog();
+    const builds = dataIndexBuilds(db.pool, log, { connect, retryPauseMs: 60_000 });
+    builds.build(await targetOf("burst_c"));
+    builds.build(await targetOf("burst_d"));
+    await pausing(log);
+    const stopping = Date.now();
+    await builds.stop();
+    expect(Date.now() - stopping).toBeLessThan(1000);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect([creates, opened]).toEqual([1, 1]);
+    expect(log.lines.filter((line) => line.message !== "data index build met a lock conflict; it is tried again")).toEqual([]);
+
+    // The start-up run: stopped in the pause, it ends there, with the rest of its list left.
+    creates = 0;
+    const runLog = recordingLog();
+    const run = await startDataIndexes(db.pool, runLog, { connect: recording.connect, retryPauseMs: 60_000 });
+    expect(run.planned).toBeGreaterThan(1);
+    await pausing(runLog);
+    const ending = Date.now();
+    await run.stop();
+    expect(Date.now() - ending).toBeLessThan(1000);
+    expect(await run.done).toMatchObject({ stopped: true, built: 0, failed: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(creates).toBe(1);
+  });
+
+  it("in the start-up run, a build that deadlocks at every try fails that table only, and the run goes on with the next", async () => {
+    const recording = recordingConnect(async (sql) => {
+      if (sql.startsWith("CREATE INDEX CONCURRENTLY") && sql.includes('."burst_c"')) throw deadlocked();
+    });
+    const log = recordingLog();
+    const run = await startDataIndexes(db.pool, log, { connect: recording.connect, retryPauseMs: 10 });
+    expect(run.planned).toBe(2);
+    expect(await run.done).toMatchObject({ built: 1, failed: 1, timedOut: false, stopped: false });
+    expect(recording.statements.filter((sql) => sql.startsWith("CREATE INDEX CONCURRENTLY") && sql.includes('."burst_c"'))).toHaveLength(3);
+    expect(log.lines.filter((line) => line.level === "warn").map((line) => [line.meta?.table, line.meta?.error])).toEqual([["burst_c", "error: deadlock detected"]]);
+    expect((await ownIndexes("burst_d", near)).updated_at_id).toEqual({ valid: true, definition: "USING btree (updated_at, id)" });
+    expect(await (await startDataIndexes(db.pool, recordingLog())).done).toMatchObject({ built: 1, failed: 0 });
+  });
+
+  it("lets a build of a table through once a change to it has failed", async () => {
+    const log = recordingLog();
+    const builds = dataIndexBuilds(db.pool, log);
+    const changes = new SchemaService(db.pool, builds);
+    await changes.createIndex(near, "spare", ["body"], false);
+    // The same index again fails inside the gate, in the database.
+    await expect(changes.createIndex(near, "spare", ["body"], false)).rejects.toMatchObject({ code: "conflict" });
+    builds.build(await targetOf("spare"));
+    const settled = await Promise.race([builds.idle().then(() => "built"), new Promise((resolve) => setTimeout(() => resolve("still waiting"), 5000))]);
+    expect(settled).toBe("built");
+    expect(log.lines.map((line) => line.message)).toEqual(["data index built"]);
+    expect((await ownIndexes("spare", near)).updated_at_id).toEqual({ valid: true, definition: "USING btree (updated_at, id)" });
+    await dropIndexOf("spare");
+  });
+
   it("in the start-up run, a build that waited past its lock timeout is tried again, and built once the long transaction is over", async () => {
     await dropOwnIndexes(near);
     const holder = new pg.Client({ connectionString: db.url });
