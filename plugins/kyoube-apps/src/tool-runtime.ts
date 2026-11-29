@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DataError } from "./data/errors.js";
 import type { DataActor } from "./data/permissions.js";
 import type { CallerKind } from "./db/sql-reader.js";
+import { withIndexWait } from "./db/data-indexes.js";
 
 /**
  * How a tool was reached. `caller` is who is waiting for its answer: `tool` when the core's tool
@@ -94,6 +95,16 @@ export async function runTool<S>(
   }
 }
 
+/**
+ * How long a schema change in an agent's tool call waits for a build of its table's index before it
+ * is refused with the gate's conflict (DataIndexGate): the core's tool gateway, which agents' tool
+ * calls go through, gives a plugin tool 10 s in all unless the caller asks for more
+ * (server/src/services/tool-gateway.ts, DEFAULT_TOOL_TIMEOUT_MS), less than the gate's own 15 s.
+ * Actions, data handlers and API routes (the MCP connector's among them) have the worker call's 30 s
+ * and keep the 15 s.
+ */
+export const TOOL_INDEX_WAIT_MS = 5_000;
+
 export function registerToolHandlers<S>(ctx: PluginContext, definitions: ToolDefinition<S>[], service: S): void {
   for (const tool of definitions) {
     ctx.tools.register(tool.name, { displayName: tool.displayName, description: tool.description, parametersSchema: jsonSchemaFor(tool.schema) }, async (params, runCtx) => {
@@ -109,7 +120,8 @@ export function registerToolHandlers<S>(ctx: PluginContext, definitions: ToolDef
       // unconditional schema access and is plugin-internal only; no actor built
       // here may ever carry that kind.
       const actor: DataActor = { kind: "agent", id: runCtx.agentId, runId: runCtx.runId };
-      const result = await runTool(tool, service, runCtx.companyId, actor, params, (message, meta) => ctx.logger.warn(message, meta), { caller: "tool" });
+      const companyId = runCtx.companyId;
+      const result = await withIndexWait(TOOL_INDEX_WAIT_MS, () => runTool(tool, service, companyId, actor, params, (message, meta) => ctx.logger.warn(message, meta), { caller: "tool" }));
       return "error" in result ? { error: result.error } : { content: result.content, data: result.data };
     });
   }

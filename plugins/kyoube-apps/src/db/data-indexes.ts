@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 import type { Pool, PoolClient } from "pg";
 import { quoteIdent } from "../data/identifiers.js";
@@ -87,6 +88,23 @@ export interface DataIndexOptions {
 /** How long a schema change waits for a build of its table's index before it is refused (DataIndexGate.change). */
 const CHANGE_WAIT_MS = 15_000;
 
+/** A shorter wait than the gate's own, for the schema changes made inside one call (`withIndexWait`). */
+const callWait = new AsyncLocalStorage<number>();
+
+/**
+ * Runs `work` with every schema change in it waiting at most `ms` for a build of its table's index
+ * (and never longer than the gate's own bound): for a call whose host gives up sooner than the gate
+ * would, so that its caller hears the gate's conflict and not the host's timeout.
+ */
+export function withIndexWait<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  return callWait.run(ms, work);
+}
+
+/** The wait `withIndexWait` set for the call this runs in, if any. */
+export function indexWaitBound(): number | undefined {
+  return callWait.getStore();
+}
+
 /** A schema change refused because a build of its table's index was still running at the gate's bound. */
 export class DataIndexBusy extends Error {
   constructor(readonly tableId: string) {
@@ -104,7 +122,8 @@ export class DataIndexBusy extends Error {
  * reader and writer of the table waits behind the change's lock.
  *
  * A change waits while a build of any table it names is running, for up to `waitMs` (15 s, about
- * the time a build takes on a table of 20 million rows); at the bound it is refused
+ * the time a build takes on a table of 20 million rows; 5 s in an agent's tool call, whose host
+ * gives the whole call 10 s: `withIndexWait`, TOOL_INDEX_WAIT_MS); at the bound it is refused
  * (`DataIndexBusy`), having taken no lock and sent nothing, rather than queued behind the build's
  * lock with the table's readers behind it. A build waits, without a bound, while a change to its
  * table, or another build of it, is running: a change is a few statements under a statement timeout.
@@ -145,9 +164,9 @@ export class DataIndexGate {
     return this.enter(this.changes, [...free], () => work(free));
   }
 
-  /** Waits until no build of these tables is running, or the bound has passed. */
+  /** Waits until no build of these tables is running, or the bound has passed (the call's own, if shorter). */
   private async untilFree(tableIds: readonly string[]): Promise<void> {
-    const until = Date.now() + this.waitMs;
+    const until = Date.now() + Math.min(this.waitMs, callWait.getStore() ?? Infinity);
     for (let ahead = this.running([this.builds], tableIds); ahead.length > 0; ahead = this.running([this.builds], tableIds)) {
       const left = until - Date.now();
       if (left <= 0) return;
