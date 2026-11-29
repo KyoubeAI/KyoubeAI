@@ -10,8 +10,9 @@
 #                                   scratch folder, and says where
 #   KYOUBE_SMOKE_LICENSE=<key>      run the licensed parts (more than five users, need-to-know), which
 #                                   are skipped without it
-#   KYOUBE_SMOKE_REQUIRE_LICENSE=1  fail instead of skipping them (CI sets it except on a fork's pull
-#                                   request, which gets no secrets)
+#   KYOUBE_SMOKE_REQUIRE_LICENSE=1  fail instead of skipping them (both workflows that run the smoke set
+#                                   it, except on a pull request from a fork or from Dependabot, which
+#                                   get no secrets)
 #   KYOUBE_ALLOW_NO_CHROME=1        skip the three browser checks where there is no Chrome, instead of
 #                                   failing
 #   SMOKE_SKIP_LEGACY=1             skip the two 0.1.x rehearsals at the end (the migration and the

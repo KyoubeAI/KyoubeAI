@@ -268,9 +268,16 @@ echo "not reached"'
   [ -z "$(find "$WORK" -mindepth 1 -maxdepth 1 -type d)" ]
 }
 
-@test "CI requires the smoke's licence except on a fork's pull request, which gets no secrets" {
-  grep -Fx "          KYOUBE_SMOKE_REQUIRE_LICENSE: \${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}" "$ROOT/.github/workflows/ci.yml"
+@test "CI requires the smoke's licence except on a fork's or Dependabot's pull request, which get no secrets" {
+  grep -Fx "          KYOUBE_SMOKE_REQUIRE_LICENSE: \${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' && '1' || '0' }}" "$ROOT/.github/workflows/ci.yml"
   grep -Fx '          KYOUBE_SMOKE_LICENSE: ${{ secrets.KYOUBE_SMOKE_LICENSE }}' "$ROOT/.github/workflows/ci.yml"
+}
+
+@test "the weekly smoke against the core's beta always requires the licence (its schedule and manual runs get secrets)" {
+  grep -Fx '          KYOUBE_SMOKE_REQUIRE_LICENSE: "1"' "$ROOT/.github/workflows/upstream-beta.yml"
+  grep -Fx '          KYOUBE_SMOKE_LICENSE: ${{ secrets.KYOUBE_SMOKE_LICENSE }}' "$ROOT/.github/workflows/upstream-beta.yml"
+  # Only triggers that get secrets: a schedule and a manual run, never a pull request.
+  ! grep -E '^  (pull_request|pull_request_target|push):' "$ROOT/.github/workflows/upstream-beta.yml"
 }
 
 @test "SMOKE_SKIP_LEGACY=1 skips the two legacy rehearsals, says so, and names them on the last line" {

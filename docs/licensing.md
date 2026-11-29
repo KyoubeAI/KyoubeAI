@@ -106,9 +106,10 @@ and `kyoube doctor` show the overage.
   - The build fails if the patch no longer matches.
   - `scripts/smoke.sh` proves the limit on every PR, after every core bump (`scripts/bump-core.sh`),
     and weekly against the core's `:beta`.
-  - Its licensed check needs the `KYOUBE_SMOKE_LICENSE` repository secret. CI sets
-    `KYOUBE_SMOKE_REQUIRE_LICENSE=1` except on a fork's pull request, so without the secret the smoke
-    fails instead of skipping that check.
+  - Its licensed check needs the `KYOUBE_SMOKE_LICENSE` repository secret. Both workflows that run the
+    smoke set `KYOUBE_SMOKE_REQUIRE_LICENSE=1`, so without the secret the smoke fails instead of
+    skipping that check: `upstream-beta.yml` always, and `ci.yml` everywhere but a pull request from a
+    fork or from Dependabot, which get no repository secrets and so skip it.
 - **Two paths the hook doesn't cover:** the hook sees every account created through Better Auth. The
   core also inserts into its `user` table directly in two places:
   - The `local-board` principal of a `local_trusted` deployment (`server/dist/index.js`). It is

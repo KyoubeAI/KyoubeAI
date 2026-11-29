@@ -31,6 +31,8 @@ jobs:
           # The Studio design on the next core, for a person to look at.
           STUDIO_SHOTS_DIR: ${{ runner.temp }}/studio-shots
           KYOUBE_SMOKE_LICENSE: ${{ secrets.KYOUBE_SMOKE_LICENSE }}
+          # A schedule and a manual run both get secrets, so a missing licence fails the smoke here.
+          KYOUBE_SMOKE_REQUIRE_LICENSE: "1"
         run: |
           grep -q '^KYOUBE_CORE_VERSION=' scripts/smoke.env
           sed -i 's/^KYOUBE_CORE_VERSION=.*/KYOUBE_CORE_VERSION=beta/' scripts/smoke.env
