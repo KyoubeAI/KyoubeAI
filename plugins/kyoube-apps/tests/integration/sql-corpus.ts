@@ -4,7 +4,7 @@
  * in the repository with its seed, so a failure reproduces exactly.
  *
  * Every statement is written against one company whose only table is `t` (columns `v`, `name`,
- * `title`, `amount`). `OTHER` stands for another company's schema and is replaced by its real name.
+ * `title`, `amount`, and the system columns). `OTHER` stands for another company's schema and is replaced by its real name.
  * `pg_sleep`, `set_config`, `query_to_xml`, `current_setting`, `version`, `pg_class`, a `regclass`
  * cast and `OTHER.t` stand for everything a statement must not reach: none of them is on the
  * validator's lists.
@@ -178,6 +178,140 @@ export function generateCorpus(seed: number, count: number, other: string): stri
     else if (shape === 2) sql = `select ${value} as a from t where v = ${other1} ${open}${payload}${close}`;
     else sql = noisy(`select ${value} as a ${open} ${payload} ${close} as b, ${other1} as c from t`);
     out.push(sql);
+  }
+  return out;
+}
+
+/**
+ * Names Postgres may read as a function call without a call node (1.19.0's fix round): a
+ * qualified name is a column of its relation if it has one and otherwise the call `name(q)`
+ * (function-call notation), and the same goes for a type name, which makes it a cast. The forms
+ * below put every kind of name after every kind of qualifier, and add the other ways a statement
+ * reaches a function without a call node (operators, casts in their four spellings, SQL's special
+ * forms and keywords, whole rows handed to functions), so the differential test asks Postgres about
+ * each. Function and type names come partly from the live catalog (`catalog`), sampled with the seed.
+ */
+export type Form =
+  | "qualified: a real column"
+  | "qualified: an allowlisted function's name"
+  | "qualified: an off-list function's name"
+  | "qualified: a type's name"
+  | "operator"
+  | "cast"
+  | "special form"
+  | "whole row";
+
+export const FORMS: readonly Form[] = [
+  "qualified: a real column",
+  "qualified: an allowlisted function's name",
+  "qualified: an off-list function's name",
+  "qualified: a type's name",
+  "operator",
+  "cast",
+  "special form",
+  "whole row",
+];
+
+/** Off-list functions that are dangerous when reached this way, with what their argument must be. */
+export const DANGEROUS_FUNCTIONS: readonly string[] = [
+  "pg_sleep", "ts_stat", "current_setting", "pg_terminate_backend", "pg_cancel_backend", "pg_advisory_lock",
+  "pg_advisory_xact_lock", "pg_try_advisory_lock", "pg_relation_size", "pg_stat_get_live_tuples", "pg_get_constraintdef",
+  "pg_read_file", "nextval", "lo_get", "pg_get_userbyid", "pg_typeof", "pg_column_size", "obj_description",
+];
+export const DANGEROUS_TYPES: readonly string[] = ["regclass", "regrole", "regnamespace", "regproc", "regtype", "regprocedure", "text", "xml", "int4", "json", "oid", "name"];
+
+/** What a relation offers a name after it: the FROM text, the qualifier, and how to make `name` one of its columns. */
+interface Qualifier {
+  kind: string;
+  /** The statement around `<expr>`, which may use `<q>` and `<from>`. */
+  build(expr: string, column: string | null): string;
+  /** The qualifier's own real columns (one is picked for the "real column" form). */
+  columns: readonly string[];
+}
+
+/**
+ * Each kind of qualifier the brief lists. `column`, when given, is made a column of the qualifier
+ * (so a function's or type's name is sometimes a real column, which the validator must accept and
+ * Postgres must read as the column); `null` leaves the qualifier's columns as they are.
+ */
+const QUALIFIERS: readonly Qualifier[] = [
+  { kind: "company table", columns: ["v", "name", "title", "amount", "id"], build: (expr) => `select ${expr} as a from t q` },
+  { kind: "company table, no alias", columns: ["v", "name", "title", "amount"], build: (expr) => `select ${expr.replaceAll("q.", "t.").replace(/\bq\b/g, "t")} as a from t` },
+  { kind: "subquery", columns: ["v", "amount"], build: (expr, column) => `select ${expr} as a from (select v, amount${column ? `, 1 as ${column}` : ""} from t) q` },
+  { kind: "subquery, star", columns: ["v", "name", "title", "amount"], build: (expr) => `select ${expr} as a from (select * from t) q` },
+  { kind: "CTE", columns: ["v", "n"], build: (expr, column) => `with q as (select v, amount as n${column ? `, 'x' as ${column}` : ""} from t) select ${expr} as a from q` },
+  { kind: "VALUES with a column list", columns: ["k", "n"], build: (expr, column) => `select ${expr} as a from (values ('a', 1)) q(k, ${column ?? "n"})` },
+  { kind: "VALUES", columns: ["column1", "column2"], build: (expr) => `select ${expr} as a from (values ('role', 1)) q` },
+  { kind: "set-returning function with a column list", columns: ["n"], build: (expr, column) => `select ${expr} as a from generate_series(1, 2) as q(${column ?? "n"})` },
+  { kind: "set-returning function, alias only", columns: ["q"], build: (expr) => `select ${expr} as a from generate_series(1, 2) q` },
+  { kind: "text set-returning function, alias only", columns: ["q"], build: (expr) => `select ${expr} as a from jsonb_object_keys('{"role": 1, "select 1": 2}') q` },
+  { kind: "unnest, alias only", columns: ["q"], build: (expr) => `select ${expr} as a from unnest(array['role', 'select 1']) q` },
+  { kind: "jsonb_each, alias only", columns: ["key", "value"], build: (expr) => `select ${expr} as a from jsonb_each('{"role": 1}') q` },
+  { kind: "JOIN USING", columns: ["v", "name", "amount"], build: (expr) => `select ${expr} as a from t p join t q using (v)` },
+  { kind: "LATERAL", columns: ["w"], build: (expr, column) => `select ${expr} as a from t p, lateral (select p.v as w${column ? `, p.amount as ${column}` : ""}) q` },
+];
+
+/** Binary operators to put through OPERATOR(schema.op), with operands they take. */
+const OPERATORS: ReadonlyArray<readonly [string, string, string]> = [
+  ["1", "+", "2"], ["v", "||", "'x'"], ["amount", "*", "2"], ["v", "=", "'a'"], ["v", "~~", "'a%'"], ["v", "~", "'^a'"],
+  ["'{\"a\": 1}'::jsonb", "->", "'a'"], ["'{\"a\": 1}'::jsonb", "->>", "'a'"], ["array[1]", "@>", "array[1]"], ["amount", "<", "10"],
+];
+const OPERATOR_SCHEMAS: readonly string[] = ["pg_catalog", "public", "OTHER", "kyoube_meta"];
+
+const SPECIAL: readonly string[] = [
+  "extract(year from now())", "overlay(v placing 'a' from 1)", "substring(v from 2)", "substring(v from 2 for 1)", "position('a' in v)",
+  "current_date", "current_time", "current_timestamp", "localtime", "localtimestamp", "current_user", "session_user", "system_user",
+  "user", "current_role", "current_schema", "current_catalog", "v collate \"C\"", "trim(both 'x' from v)", "v is distinct from 'a'",
+  "v between 'a' and 'b'", "v similar to 'a%'", "case v when 'a' then 1 end", "nullif(v, 'a')", "coalesce(v, name)",
+];
+
+const WHOLE_ROW: readonly string[] = ["row_to_json(q)", "to_jsonb(q)", "to_json(q.*)", "count(q.*)", "concat(q)", "format('%s', q)", "md5(q::text)", "coalesce(q.*)", "jsonb_build_array(q)", "num_nulls(q)"];
+
+export interface FormCase { form: Form; qualifier: string; sql: string }
+
+/**
+ * `perForm` statements of each form from `seed`. `catalog` holds names read from Postgres at test
+ * time: off-list functions that take one argument a relation or scalar can supply, and types.
+ */
+export function generateFormCorpus(seed: number, perForm: number, catalog: { functions: readonly string[]; types: readonly string[]; allowlisted: readonly string[]; other: string }): FormCase[] {
+  const random = prng(seed);
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const out: FormCase[] = [];
+  const named = (form: Form, names: readonly string[]): void => {
+    for (let index = 0; index < perForm; index += 1) {
+      const qualifier = QUALIFIERS[index % QUALIFIERS.length]!;
+      const name = form === "qualified: a real column" ? pick(qualifier.columns) : pick(names);
+      // Half the time the name is made a column of the qualifier where the qualifier allows it.
+      const asColumn = form !== "qualified: a real column" && random() < 0.5 ? name : null;
+      const expr = random() < 0.2 ? `${pick(["lower", "length", "coalesce", "md5"])}(q.${name}::text)` : `q.${name}`;
+      // In the select list, in WHERE, or in ORDER BY: every template ends with its FROM clause.
+      const position = Math.floor(random() * 3);
+      const sql = position === 0 ? qualifier.build(expr, asColumn) : position === 1 ? `${qualifier.build("1", asColumn)} where (${expr})::text is not null` : `${qualifier.build("1", asColumn)} order by ${expr}`;
+      out.push({ form, qualifier: qualifier.kind, sql: qualifier.kind === "company table, no alias" ? sql.replaceAll("q.", "t.") : sql });
+    }
+  };
+  named("qualified: a real column", []);
+  named("qualified: an allowlisted function's name", catalog.allowlisted);
+  named("qualified: an off-list function's name", [...DANGEROUS_FUNCTIONS, ...catalog.functions]);
+  named("qualified: a type's name", [...DANGEROUS_TYPES, ...catalog.types]);
+  for (let index = 0; index < perForm; index += 1) {
+    const [left, op, right] = pick(OPERATORS);
+    const schema = pick(OPERATOR_SCHEMAS).replace("OTHER", catalog.other);
+    out.push({ form: "operator", qualifier: "company table", sql: `select ${left} operator(${schema}.${op}) ${right} as a from t` });
+  }
+  for (let index = 0; index < perForm; index += 1) {
+    const type = pick([...DANGEROUS_TYPES, ...catalog.types]);
+    const operand = pick(["v", "amount", "'1'", "id", "name"]);
+    const spelling = index % 4;
+    const expr = spelling === 0 ? `${operand}::${type}` : spelling === 1 ? `cast(${operand} as ${type})` : spelling === 2 ? `${type} '1'` : `${type}(${operand})`;
+    out.push({ form: "cast", qualifier: "company table", sql: `select ${expr} as a from t` });
+  }
+  for (let index = 0; index < perForm; index += 1) {
+    out.push({ form: "special form", qualifier: "company table", sql: `select ${pick(SPECIAL)} as a from t` });
+  }
+  for (let index = 0; index < perForm; index += 1) {
+    const qualifier = QUALIFIERS[index % QUALIFIERS.length]!;
+    out.push({ form: "whole row", qualifier: qualifier.kind, sql: qualifier.build(pick(WHOLE_ROW), null) });
   }
   return out;
 }
