@@ -504,23 +504,60 @@ export class SchemaService {
     const cutoff = Math.floor((now - olderThanMs) / 1000);
     const droppedTables: string[] = [];
     const droppedColumns: string[] = [];
-    await this.run(scope, async ({ client, asOwner }) => {
-      const tables = await client.query<{ table_name: string }>("SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE '\\_trash\\_%'", [scope.schema]);
-      for (const { table_name } of tables.rows) {
-        if (this.trashStamp(table_name) <= cutoff) { await client.query(`DROP TABLE ${quoteIdent(table_name)} CASCADE`); droppedTables.push(table_name); }
+    // Each drop goes through the index builds' gate for the active tables it locks; one still being
+    // built at the bound is left for the next purge, the rest go ahead.
+    const planned = await this.run(scope, (scoped) => this.staleTrash(scoped, scope, cutoff));
+    if (planned.tables.length + planned.columns.length === 0) return { droppedTables, droppedColumns };
+    const locked = [...new Set([...planned.tables, ...planned.columns].flatMap((item) => item.locks))];
+    await this.indexBuilds.gate.changeFree(locked, (free) => this.run(scope, async (scoped) => {
+      const { client, asOwner } = scoped;
+      // Read again in the purge's own transaction; a drop that locks a table not let through waits for the next purge.
+      const stale = await this.staleTrash(scoped, scope, cutoff);
+      const clear = (item: { locks: string[] }) => item.locks.every((id) => free.has(id));
+      for (const table of stale.tables) {
+        if (clear(table)) { await client.query(`DROP TABLE ${quoteIdent(table.name)} CASCADE`); droppedTables.push(table.name); }
       }
-      const columns = await client.query<{ table_name: string; column_name: string }>(
-        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = $1 AND column_name LIKE '\\_trash\\_%' AND table_name NOT LIKE '\\_trash\\_%'",
-        [scope.schema],
-      );
-      for (const { table_name, column_name } of columns.rows) {
-        if (this.trashStamp(column_name) <= cutoff) { await client.query(`ALTER TABLE ${quoteIdent(table_name)} DROP COLUMN ${quoteIdent(column_name)}`); droppedColumns.push(`${table_name}.${column_name}`); }
+      for (const column of stale.columns) {
+        if (clear(column)) { await client.query(`ALTER TABLE ${quoteIdent(column.table)} DROP COLUMN ${quoteIdent(column.column)}`); droppedColumns.push(`${column.table}.${column.column}`); }
       }
       await asOwner();
       if (droppedTables.length > 0) await client.query("DELETE FROM kyoube_meta.tables WHERE company_id = $1 AND status = 'trashed' AND trash_name = ANY($2)", [scope.companyId, droppedTables]);
       return { droppedTables, droppedColumns };
-    }, audit);
+    }, audit));
     return { droppedTables, droppedColumns };
+  }
+
+  /**
+   * The trash older than `cutoff`, each with the ids of the active tables its drop locks: a trashed
+   * column's own table, and the table a foreign key it drops points at (a trashed relation table's,
+   * or a trashed relation column's). Read on the purge's transaction, which ends in the company role.
+   */
+  private async staleTrash(scoped: ScopedClient, scope: CompanyScope, cutoff: number): Promise<{ tables: Array<{ name: string; locks: string[] }>; columns: Array<{ table: string; column: string; locks: string[] }> }> {
+    const { client, asOwner, asCompany } = scoped;
+    const tables = await client.query<{ table_name: string }>("SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE '\\_trash\\_%'", [scope.schema]);
+    const columns = await client.query<{ table_name: string; column_name: string }>(
+      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = $1 AND column_name LIKE '\\_trash\\_%' AND table_name NOT LIKE '\\_trash\\_%'",
+      [scope.schema],
+    );
+    const keys = await client.query<{ table_name: string; column_name: string; target: string }>(
+      `SELECT src.relname AS table_name, att.attname AS column_name, dst.relname AS target
+         FROM pg_constraint c
+         JOIN pg_class src ON src.oid = c.conrelid
+         JOIN pg_class dst ON dst.oid = c.confrelid
+         JOIN pg_attribute att ON att.attrelid = c.conrelid AND att.attnum = c.conkey[1]
+        WHERE c.contype = 'f' AND src.relnamespace = to_regnamespace($1)`,
+      [scope.schema],
+    );
+    await asOwner();
+    const active = await client.query<{ id: string; name: string }>("SELECT id::text AS id, name FROM kyoube_meta.tables WHERE company_id = $1 AND status = 'active'", [scope.companyId]);
+    await asCompany();
+    const ids = new Map(active.rows.map((row) => [row.name, row.id]));
+    const locks = (names: string[]) => [...new Set(names.flatMap((name) => (ids.has(name) ? [ids.get(name)!] : [])))];
+    const targets = (table: string, column?: string) => keys.rows.filter((key) => key.table_name === table && (column === undefined || key.column_name === column)).map((key) => key.target);
+    return {
+      tables: tables.rows.filter(({ table_name }) => this.trashStamp(table_name) <= cutoff).map(({ table_name }) => ({ name: table_name, locks: locks(targets(table_name)) })),
+      columns: columns.rows.filter(({ column_name }) => this.trashStamp(column_name) <= cutoff).map(({ table_name, column_name }) => ({ table: table_name, column: column_name, locks: locks([table_name, ...targets(table_name, column_name)]) })),
+    };
   }
 
   private trashStamp(name: string): number {

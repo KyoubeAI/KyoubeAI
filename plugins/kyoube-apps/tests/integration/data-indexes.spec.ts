@@ -520,6 +520,41 @@ describe("a schema change on a table while its index is built", () => {
     expect(Object.values(await ownIndexes("slower", near)).map((index) => index.valid)).toEqual([true, true]);
   });
 
+  it("purging the trash goes past a table whose index is being built, leaving its trashed column for the next purge, and drops the rest", async () => {
+    const gate = new DataIndexGate(200);
+    const late = afterWriter();
+    const builds = dataIndexBuilds(db.pool, recordingLog(), { gate, connect: recordingConnect(late.before).connect });
+    const changes = new SchemaService(db.pool, builds);
+    await filled("binned", changes);
+    await changes.createTable(near, { name: "spare", fields: [{ name: "body", kind: "text" }] }, by);
+    for (const table of ["binned", "spare"]) {
+      await changes.addField(near, table, { name: "old_note", kind: "text" });
+      await changes.removeField(near, table, "old_note", false);
+    }
+    await changes.createTable(near, { name: "discard", fields: [] }, by);
+    await changes.dropTable(near, "discard", false);
+    await changes.addField(near, "binned", aiField("refund"));
+    const holder = await writer("binned");
+    late.open();
+    try {
+      await buildWaiting();
+      const started = Date.now();
+      // The purge runs in the background: past the bound it leaves that table for its next run
+      // rather than failing, or queueing its ALTER behind the build with the table's readers behind it.
+      const purged = await changes.purgeTrash(near, 0, Date.now() + 5000);
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(purged.droppedTables).toEqual([expect.stringMatching(/^_trash_discard_\d+$/)]);
+      expect(purged.droppedColumns).toEqual([expect.stringMatching(/^spare\._trash_old_note_\d+$/)]);
+      expect(await sentAlters()).toBe(0);
+      await holder.query("COMMIT");
+      await builds.idle();
+    } finally {
+      await holder.end();
+    }
+    expect(await changes.purgeTrash(near, 0, Date.now() + 5000)).toEqual({ droppedTables: [], droppedColumns: [expect.stringMatching(/^binned\._trash_old_note_\d+$/)] });
+    expect((await ownIndexes("binned", near)).updated_at_id).toEqual({ valid: true, definition: "USING btree (updated_at, id)" });
+  });
+
   it("from elsewhere, deadlocks with the build, which is tried again once the change is done, and the index is built", async () => {
     const log = recordingLog();
     const late = afterWriter();

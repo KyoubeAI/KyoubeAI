@@ -128,15 +128,33 @@ export class DataIndexGate {
 
   /** Runs a schema change on these tables once no build of theirs is running, or throws `DataIndexBusy` at the bound. */
   async change<T>(tableIds: readonly string[], work: () => Promise<T>): Promise<T> {
+    await this.untilFree(tableIds);
+    const busy = tableIds.find((id) => this.builds.has(id));
+    if (busy !== undefined) throw new DataIndexBusy(busy);
+    return this.enter(this.changes, tableIds, work);
+  }
+
+  /**
+   * For work in the background (purging the trash): waits as `change` does, then runs `work` on the
+   * tables of these that no build is running on, counted in for those, and tells it which they are;
+   * the rest are left for its next run.
+   */
+  async changeFree<T>(tableIds: readonly string[], work: (free: ReadonlySet<string>) => Promise<T>): Promise<T> {
+    await this.untilFree(tableIds);
+    const free = new Set(tableIds.filter((id) => !this.builds.has(id)));
+    return this.enter(this.changes, [...free], () => work(free));
+  }
+
+  /** Waits until no build of these tables is running, or the bound has passed. */
+  private async untilFree(tableIds: readonly string[]): Promise<void> {
     const until = Date.now() + this.waitMs;
     for (let ahead = this.running([this.builds], tableIds); ahead.length > 0; ahead = this.running([this.builds], tableIds)) {
       const left = until - Date.now();
-      if (left <= 0) throw new DataIndexBusy(tableIds.find((id) => this.builds.has(id))!);
+      if (left <= 0) return;
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([Promise.allSettled(ahead), new Promise((resolve) => { timer = setTimeout(resolve, left); })]);
       clearTimeout(timer);
     }
-    return this.enter(this.changes, tableIds, work);
   }
 
   private running(maps: Array<Map<string, Set<Promise<unknown>>>>, tableIds: readonly string[]): Array<Promise<unknown>> {
