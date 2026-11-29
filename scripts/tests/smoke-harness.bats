@@ -34,6 +34,34 @@ smoke_case() {
   run --separate-stderr bash "$WORK/case.sh"
 }
 
+# signal_case SIGNAL TARGET BODY: runs the harness and BODY as smoke_case does, but in a session of its
+# own, waits for BODY to write the shell's pid to $TMPDIR/ready, sends SIGNAL to that shell (TARGET
+# "shell") or to its whole process group (TARGET "group", as a CI cancel or Ctrl-C does), and leaves the
+# exit status in $status and the output in $output and $stderr. docker calls are logged to
+# $WORK/docker.log. A background job of a non-interactive shell starts with SIGINT ignored, and bash
+# cannot trap a signal ignored at entry, so the case starts with the default action restored.
+signal_case() {
+  local signal="$1" target="$2" pid i
+  [ -s "$WORK/harness.sh" ] || { echo "no harness block in scripts/smoke.sh"; return 1; }
+  {
+    echo '#!/usr/bin/env bash'
+    cat "$WORK/harness.sh"
+    echo 'docker() { echo "$*" >>"$TMPDIR/docker.log"; }'
+    printf '%s\n' "$3"
+  } >"$WORK/case.sh"
+  rm -f "$WORK/ready" "$WORK/docker.log"
+  setsid --wait env --default-signal=INT bash "$WORK/case.sh" >"$WORK/out" 2>"$WORK/err" &
+  local job=$!
+  for i in $(seq 1 100); do [ -s "$WORK/ready" ] && break; sleep 0.05; done
+  pid="$(cat "$WORK/ready")"
+  if [ "$target" = group ]; then kill -s "$signal" -- "-$pid"; else kill -s "$signal" "$pid"; fi
+  status=0
+  wait "$job" || status=$?
+  output="$(cat "$WORK/out")"
+  stderr="$(cat "$WORK/err")"
+  mapfile -t stderr_lines <"$WORK/err"
+}
+
 # failed_at LINE: the one report the ERR trap gives for a failure at line LINE of the case's body
 # (counted from 1). Fails unless there is exactly one report.
 failed_at() {
@@ -279,4 +307,33 @@ step_done"
   done
   # No single sample of the plugin list stands in for a wait.
   ! grep -n 'pluginKey == "kyoube.terminal")) | length == 1 and .\[0\].status == "ready"' "$WORK/install.sh"
+}
+
+@test "a smoke stopped by SIGTERM takes the failure path: logs, one teardown, and a last line that says so" {
+  signal_case TERM shell 'step "a long section"
+echo $$ >"$TMPDIR/ready"
+while :; do sleep 0.1; done'
+  [ "$status" -eq 143 ]
+  [[ "$output$stderr" != *"smoke passed"* ]]
+  printf '%s\n' "${stderr_lines[@]}" | grep -Fx -- '--- smoke interrupted by SIGTERM (exit 143) in "a long section"; last app logs ---'
+  printf '%s\n' "${stderr_lines[@]}" | grep -Eqx ' +[0-9]+ s  a long section \(stopped here\)'
+  [[ "${stderr_lines[-1]}" == 'smoke FAILED: interrupted by SIGTERM (exit 143) in "a long section" after '*' s; skipped before it: none' ]]
+  [ "$(grep -c -- ' logs --tail 200 app$' "$WORK/docker.log")" -eq 1 ]
+  [ "$(grep -c -- ' down -v --remove-orphans$' "$WORK/docker.log")" -eq 1 ]
+  ! printf '%s\n' "${stderr_lines[@]}" | grep -F -- '--- smoke failed at '
+}
+
+@test "a smoke stopped by SIGINT to its process group, as a CI cancel or Ctrl-C does, fails the same way and KEEP=1 keeps its files" {
+  export KEEP=1
+  signal_case INT group 'step "a long section"
+echo evidence >"$TMP/evidence"
+echo $$ >"$TMPDIR/ready"
+sleep 30'
+  [ "$status" -eq 130 ]
+  [[ "$output$stderr" != *"smoke passed"* ]]
+  [[ "${stderr_lines[-1]}" == 'smoke FAILED: interrupted by SIGINT (exit 130) in "a long section" after '*' s; skipped before it: none' ]]
+  kept="$(printf '%s\n' "${stderr_lines[@]}" | sed -n 's/^--- KEEP=1: the stack is still up and the smoke.s files are in //p')"
+  [ "$(cat "$kept/evidence")" = evidence ]
+  ! grep -- ' down -v' "$WORK/docker.log"
+  ! printf '%s\n' "${stderr_lines[@]}" | grep -F -- '--- smoke failed at '
 }

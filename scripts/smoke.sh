@@ -46,6 +46,7 @@ SECTION=""
 SECTION_STARTED=$SECONDS
 SECTION_TIMES=()
 SKIPPED=()
+SMOKE_SIGNAL=""
 step() { # title
   step_done
   SECTION="$1"
@@ -75,6 +76,8 @@ smoke_summary() { # exit-status seconds: the time of each section, then the resu
     printf '%4d s  in all\n' "$ended"
     if [[ "$code" == 0 ]]; then
       echo "smoke passed in $ended s; skipped: ${skipped:-none}"
+    elif [[ -n "$SMOKE_SIGNAL" ]]; then
+      echo "smoke FAILED: interrupted by SIG$SMOKE_SIGNAL (exit $code) in \"${SECTION:-the set-up}\" after $ended s; skipped before it: ${skipped:-none}"
     else
       echo "smoke FAILED (exit $code) in \"${SECTION:-the set-up}\" after $ended s; skipped before it: ${skipped:-none}"
     fi
@@ -96,7 +99,10 @@ on_error() { # exit-status line command: where a failed command stopped the smok
 cleanup() {
   local code=$? ended=$SECONDS
   trap - ERR
-  if [[ $code -ne 0 ]]; then
+  if [[ -n "$SMOKE_SIGNAL" ]]; then
+    echo "--- smoke interrupted by SIG$SMOKE_SIGNAL (exit $code) in \"${SECTION:-the set-up}\"; last app logs ---" >&2
+    compose logs --tail 200 app >&2 || true
+  elif [[ $code -ne 0 ]]; then
     echo "--- smoke failed (exit $code) in \"${SECTION:-the set-up}\"; last app logs ---" >&2
     compose logs --tail 200 app >&2 || true
   fi
@@ -114,6 +120,11 @@ cleanup() {
 trap cleanup EXIT
 # $BASH_COMMAND is the command as written, so a secret it passes in a variable is not printed.
 trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
+# A CI cancel (SIGINT) or the job's timeout (SIGTERM) stops the smoke through the EXIT trap, which without
+# these would see status 0 and report a pass. The trap runs once the foreground command ends (at once
+# when the signal goes to the whole process group, as both do); no ERR report comes first.
+trap 'SMOKE_SIGNAL=INT; exit 130' INT
+trap 'SMOKE_SIGNAL=TERM; exit 143' TERM
 # --- harness: end
 
 post_json() { # url body -> prints body, stores status in HTTP_STATUS
