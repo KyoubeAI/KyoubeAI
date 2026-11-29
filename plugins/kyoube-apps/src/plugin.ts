@@ -36,7 +36,7 @@ import { GroupStore } from "./groups/store.js";
 import { isManagerRole, levelSource } from "./groups/levels.js";
 import { fileLicenceGate, type LicenceGate } from "./groups/licence.js";
 import { VisibilityWriter } from "./groups/visibility-writer.js";
-import { dataIndexBuilds, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexRun } from "./db/data-indexes.js";
+import { dataIndexBuilds, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexOptions, type DataIndexRun } from "./db/data-indexes.js";
 import { runMetaMigrations } from "./db/migrate.js";
 import { createPool as defaultCreatePool } from "./db/pool.js";
 import type { KyoubeRuntimeConfig } from "./kyoube-config.js";
@@ -50,7 +50,7 @@ export interface AppsPluginDeps {
   createPool?: (url: string) => Pool;
   migrate?: (pool: Pool, dir: string) => Promise<unknown>;
   /** Test seam: the start-up build of the indexes older tables lack (default startDataIndexes). */
-  startDataIndexes?: (pool: Pool, log: DataIndexLog) => Promise<DataIndexRun>;
+  startDataIndexes?: (pool: Pool, log: DataIndexLog, options: DataIndexOptions) => Promise<DataIndexRun>;
   createService?: (deps: DataServiceDeps) => DataService;
   createAppService?: (deps: AppServiceDeps) => AppService;
   createDecisionService?: (deps: DecisionServiceDeps) => DecisionService;
@@ -292,7 +292,8 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       hostAgents = ctx.agents;
       hostRoles = roles;
       const indexLog: DataIndexLog = { info: (message, meta) => ctx.logger.info(message, meta), warn: (message, meta) => ctx.logger.warn(message, meta) };
-      indexBuilds = dataIndexBuilds(dbPool, indexLog);
+      const builds = dataIndexBuilds(dbPool, indexLog);
+      indexBuilds = builds;
       const dataService = (deps.createService ?? ((serviceDeps) => new DataService(serviceDeps)))({
         pool: dbPool,
         indexBuilds,
@@ -754,7 +755,8 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       await writeVisibility();
       // Tables made before the plugin indexed them itself get their indexes now, in the background;
       // a start with none missing costs two reads. Never fails the start (see startDataIndexes).
-      dataIndexes = await (deps.startDataIndexes ?? startDataIndexes)(dbPool, indexLog);
+      // Through the builds' gate, so a schema change on a table waits for the run's build of it too.
+      dataIndexes = await (deps.startDataIndexes ?? startDataIndexes)(dbPool, indexLog, { gate: builds.gate });
       ctx.logger.info(`${PLUGIN_ID} worker ready`);
     },
 

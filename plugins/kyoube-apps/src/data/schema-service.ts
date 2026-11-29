@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient } from "../db/company-scope.js";
-import { dataIndexBuilds, dataIndexName, dataIndexStatement, type DataIndexBuilds, type DataIndexTarget } from "../db/data-indexes.js";
+import { DataIndexBusy, dataIndexBuilds, dataIndexName, dataIndexStatement, type DataIndexBuilds, type DataIndexTarget } from "../db/data-indexes.js";
 import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError } from "./errors.js";
 import { aiColumnChoices, choicesConstraint, choicesConstraintName, columnDefinition, isAiColumn, normalizeAiColumn, normalizeChoices, normalizeFieldSpec, type FieldSpec } from "./field-kinds.js";
@@ -122,6 +122,23 @@ export class SchemaService {
     }
   }
 
+  /**
+   * Runs a change to these tables' definitions once no build of their indexes is running in this
+   * process (`DataIndexGate`), so the change never waits in the database behind a concurrent build's
+   * lock, with the table's readers queued behind it, and the two never deadlock. A relation's target
+   * table is named too: its foreign key locks it. A build still running at the gate's bound (15 s)
+   * refuses the change, which then has taken no lock and changed nothing.
+   */
+  private async changing<T>(tables: ReadonlyArray<{ id: string; name: string }>, change: () => Promise<T>): Promise<T> {
+    try {
+      return await this.indexBuilds.gate.change(tables.map((table) => table.id), change);
+    } catch (error) {
+      if (!(error instanceof DataIndexBusy)) throw error;
+      const name = (tables.find((table) => table.id === error.tableId) ?? tables[0])!.name;
+      throw new DataError("conflict", `an index of table "${name}" is still being built; try the change again in a minute`);
+    }
+  }
+
   fieldTypeMap(table: TableInfo): FieldTypeMap {
     const map: FieldTypeMap = {};
     for (const column of SYSTEM_COLUMNS) map[column] = "system";
@@ -206,14 +223,15 @@ export class SchemaService {
     for (const field of fields) assertAiSources(field, fields, name);
     const existing = await this.pool.query("SELECT 1 FROM kyoube_meta.tables WHERE company_id = $1 AND name = $2 AND status = 'active'", [scope.companyId, name]);
     if (existing.rowCount) throw new DataError("conflict", `table "${name}" already exists`);
+    const targets: TableRow[] = [];
     for (const field of fields) {
-      if (field.kind === "relation") await this.tableRow(scope, field.options.relationTable!);
+      if (field.kind === "relation") targets.push(await this.tableRow(scope, field.options.relationTable!));
     }
     const definitions = [SYSTEM_DDL, ...fields.map((field) => columnDefinition(field, name))].join(", ");
     // Made here rather than by the column default, so the plugin's indexes (named after it) are
     // made with the table, in the same transaction, by the role that owns it.
     const tableId = randomUUID();
-    await this.run(scope, async ({ client, asOwner }) => {
+    await this.changing(targets, () => this.run(scope, async ({ client, asOwner }) => {
       await client.query(`CREATE TABLE ${quoteIdent(name)} (${definitions})`);
       await client.query(dataIndexStatement(tableId, name, "created_at"));
       if (fields.some(isAiColumn)) await client.query(dataIndexStatement(tableId, name, "updated_at_id"));
@@ -224,7 +242,7 @@ export class SchemaService {
       );
       await this.insertFieldRows(client, tableId, fields, 0);
       return { name, fields: fields.map((field) => field.name) };
-    }, audit);
+    }, audit));
     return this.getTable(scope, name);
   }
 
@@ -233,10 +251,10 @@ export class SchemaService {
     const field = normalizeFieldSpec(rawField);
     if (info.fields.some((existing) => existing.name === field.name)) throw new DataError("conflict", `field "${field.name}" already exists on "${info.name}"`);
     assertAiSources(field, info.fields, info.name);
-    if (field.kind === "relation") await this.tableRow(scope, field.options.relationTable!);
+    const target = field.kind === "relation" ? await this.tableRow(scope, field.options.relationTable!) : null;
     const row = await this.tableRow(scope, info.name);
     let build: DataIndexTarget | null = null;
-    await this.run(scope, async ({ client, asOwner }) => {
+    await this.changing(target ? [row, target] : [row], () => this.run(scope, async ({ client, asOwner }) => {
       await client.query(`ALTER TABLE ${quoteIdent(info.name)} ADD COLUMN ${columnDefinition(field, info.name)}`);
       // The fill job reads an AI column's table in (updated_at, id) order (RecordsService.scanForAi).
       // Not built here, under ALTER TABLE's lock, which every reader and writer of the table would
@@ -261,7 +279,7 @@ export class SchemaService {
       await this.insertFieldRows(client, row.id, [field], next.rows[0]!.next);
       await client.query("UPDATE kyoube_meta.tables SET updated_at = now() WHERE id = $1", [row.id]);
       return info.name;
-    }, audit);
+    }, audit));
     if (build) this.indexBuilds.build(build);
     return this.getTable(scope, info.name);
   }
@@ -294,7 +312,9 @@ export class SchemaService {
     if (patch.decision !== undefined) assertAiSources(next, info.fields.filter((field) => field.name !== name), info.name);
     const choicesChanged = !sameChoices(current.options.choices, next.options.choices);
     const row = await this.tableRow(scope, info.name);
-    await this.run(scope, async ({ client, asOwner }) => {
+    // Only a change of the column's constraints touches the table itself.
+    const altered = (patch.required !== undefined && patch.required !== current.required) || (choicesChanged && next.options.choices !== undefined);
+    await this.changing(altered ? [row] : [], () => this.run(scope, async ({ client, asOwner }) => {
       const t = quoteIdent(info.name);
       if (patch.required !== undefined && patch.required !== current.required) {
         await client.query(`ALTER TABLE ${t} ALTER COLUMN ${quoteIdent(name)} ${patch.required ? "SET" : "DROP"} NOT NULL`);
@@ -327,7 +347,7 @@ export class SchemaService {
         [row.id, name, next.displayName, next.description, next.required, JSON.stringify(next.options)],
       );
       return info.name;
-    }, audit);
+    }, audit));
     return this.getTable(scope, info.name);
   }
 
@@ -352,7 +372,10 @@ export class SchemaService {
     const fed = info.fields.find((field) => field.options.decision?.sourceFields.includes(name));
     if (fed) throw new DataError("invalid", `field "${name}" feeds AI column "${fed.name}"; remove that column or change its sources first`);
     const row = await this.tableRow(scope, info.name);
-    await this.run(scope, async ({ client, asOwner }) => {
+    // Dropping a relation column drops its foreign key, which locks the table it points at.
+    const removed = info.fields.find((field) => field.name === name)!;
+    const target = hard && removed.kind === "relation" ? await this.tableRow(scope, removed.options.relationTable!).catch(() => null) : null;
+    await this.changing(target ? [row, target] : [row], () => this.run(scope, async ({ client, asOwner }) => {
       const t = quoteIdent(info.name);
       await client.query(`ALTER TABLE ${t} DROP CONSTRAINT IF EXISTS ${quoteIdent(choicesConstraintName(info.name, name))}`);
       if (hard) await client.query(`ALTER TABLE ${t} DROP COLUMN ${quoteIdent(name)}`);
@@ -369,14 +392,24 @@ export class SchemaService {
       await asOwner();
       await client.query("DELETE FROM kyoube_meta.fields WHERE table_id = $1 AND name = $2", [row.id, name]);
       return info.name;
-    }, audit);
+    }, audit));
     return this.getTable(scope, info.name);
   }
 
   async dropTable(scope: CompanyScope, table: string, hard: boolean, audit?: AuditPlan<string>): Promise<void> {
     const row = await this.tableRow(scope, assertIdentifier(table, "table name"));
     const trash = trashName(row.name, Date.now());
-    await this.run(scope, async ({ client, asOwner, asCompany }) => {
+    // Dropped for good, the table takes its foreign keys with it, which lock the tables they point at.
+    const targets: TableRow[] = [];
+    if (hard) {
+      for (const field of (await this.hydrate(row)).fields) {
+        if (field.kind === "relation") {
+          const target = await this.tableRow(scope, field.options.relationTable!).catch(() => null);
+          if (target) targets.push(target);
+        }
+      }
+    }
+    await this.changing([row, ...targets], () => this.run(scope, async ({ client, asOwner, asCompany }) => {
       // Ruling P4-R16: the reference check reads kyoube_meta, so it runs as the owner and — the
       // point of the ruling — *inside* this transaction, on the same snapshot as the drop. Run
       // before the transaction (as it was), it could pass while another session was still
@@ -397,7 +430,7 @@ export class SchemaService {
       if (hard) await client.query("DELETE FROM kyoube_meta.tables WHERE id = $1", [row.id]);
       else await client.query("UPDATE kyoube_meta.tables SET status = 'trashed', trash_name = $2, trashed_at = now(), updated_at = now() WHERE id = $1", [row.id, trash]);
       return row.name;
-    }, audit);
+    }, audit));
   }
 
   async renameTable(scope: CompanyScope, table: string, newName: string, audit?: AuditPlan<string>): Promise<TableInfo> {
@@ -408,7 +441,7 @@ export class SchemaService {
     // Snapshot the fields before the transaction: their choices constraints (named
     // after the *old* table name) need renaming alongside the table itself, below.
     const info = await this.hydrate(row);
-    await this.run(scope, async ({ client, asOwner }) => {
+    await this.changing([row], () => this.run(scope, async ({ client, asOwner }) => {
       await client.query(`ALTER TABLE ${quoteIdent(row.name)} RENAME TO ${quoteIdent(target)}`);
       // Postgres does not rename constraints when their table is renamed, so a
       // choices CHECK constraint would otherwise keep living under its old name.
@@ -442,7 +475,7 @@ export class SchemaService {
         );
       }
       return target;
-    }, audit);
+    }, audit));
     return this.getTable(scope, target);
   }
 
@@ -452,12 +485,13 @@ export class SchemaService {
     const map = this.fieldTypeMap(info);
     const names = fields.map((field) => { if (!Object.hasOwn(map, field)) throw new DataError("not_found", `field "${field}" not found`); return field; });
     const name = `${info.name}_${names.join("_")}_idx`.slice(0, 63);
+    const row = await this.tableRow(scope, info.name);
     // No IF NOT EXISTS: a duplicate index name should fail, and now maps to a
     // "conflict" DataError via run()/mapPgError instead of silently no-op'ing.
-    await this.run(scope, async ({ client }) => {
+    await this.changing([row], () => this.run(scope, async ({ client }) => {
       await client.query(`CREATE ${unique ? "UNIQUE " : ""}INDEX ${quoteIdent(name)} ON ${quoteIdent(info.name)} (${names.map(quoteIdent).join(", ")})`);
       return info.name;
-    }, audit);
+    }, audit));
     return { name };
   }
 

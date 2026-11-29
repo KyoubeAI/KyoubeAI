@@ -671,6 +671,7 @@ describe("kyoube.apps plugin wiring", () => {
     const order: string[] = [];
     let given: unknown = null;
     let wired: DataServiceDeps | null = null;
+    let gate: unknown = null;
     const fakePool = { query: async () => ({ rows: [] }), end: async () => void order.push("pool closed") };
     const plugin = createAppsPlugin({
       loadKyoubeConfig: async () => KYOUBE_CONFIG,
@@ -678,8 +679,9 @@ describe("kyoube.apps plugin wiring", () => {
       visibilityDir: VISIBILITY_DIR,
       createPool: () => fakePool as never,
       migrate: async () => { order.push("migrated"); return []; },
-      startDataIndexes: async (pool, log) => {
+      startDataIndexes: async (pool, log, options) => {
         given = pool;
+        gate = options.gate;
         order.push("indexes started");
         log.info("building data indexes", { indexes: 2 });
         return { planned: 2, done: new Promise(() => {}), stop: async () => void order.push("indexes stopped") };
@@ -698,6 +700,8 @@ describe("kyoube.apps plugin wiring", () => {
     // The builds an AI column's add hands on were stopped with the run: one asked for now opens nothing.
     const builds = (wired as DataServiceDeps | null)?.indexBuilds;
     expect(builds).toBeDefined();
+    // One gate for the run and the builds after a change, so a schema change waits for either.
+    expect(gate).toBe(builds!.gate);
     builds!.build({ companyId: COMPANY, schema: "c_0", role: "kyoube_c_0", tableId: "00000000-0000-4000-8000-000000000000", table: "t", tableOid: "1", kind: "updated_at_id", index: "_kyoube_0_updated_at_id" });
     await builds!.idle();
     expect(harness.logs.filter((entry) => entry.message.startsWith("data index"))).toEqual([]);

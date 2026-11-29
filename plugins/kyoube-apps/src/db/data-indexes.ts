@@ -75,6 +75,89 @@ export interface DataIndexOptions {
   connect?: () => Promise<pg.Client>;
   /** Test seam: how long a build waits for a lock or an older snapshot (default one minute). */
   lockTimeout?: string;
+  /**
+   * What keeps the builds apart from the plugin's schema changes on the same table. The plugin gives
+   * the start-up run and the builds after a change one gate between them; on its own each makes one.
+   */
+  gate?: DataIndexGate;
+}
+
+/** How long a schema change waits for a build of its table's index before it is refused (DataIndexGate.change). */
+const CHANGE_WAIT_MS = 15_000;
+
+/** A schema change refused because a build of its table's index was still running at the gate's bound. */
+export class DataIndexBusy extends Error {
+  constructor(readonly tableId: string) {
+    super(`an index of table ${tableId} is still being built`);
+    this.name = "DataIndexBusy";
+  }
+}
+
+/**
+ * Keeps this process's index builds and its schema changes apart, table by table (keyed by the
+ * table's id in kyoube_meta.tables), so that the two never meet in the database. They would
+ * deadlock there: a change waits for the concurrent build's lock on the table, and the build's last
+ * step waits for every transaction older than its own snapshot to end, the change's among them.
+ * Postgres then cancels one of the two after a second (deadlock_timeout), and until it does every
+ * reader and writer of the table waits behind the change's lock.
+ *
+ * A change waits while a build of any table it names is running, for up to `waitMs` (15 s, about
+ * the time a build takes on a table of 20 million rows); at the bound it is refused
+ * (`DataIndexBusy`), having taken no lock and sent nothing, rather than queued behind the build's
+ * lock with the table's readers behind it. A build waits, without a bound, while a change to its
+ * table, or another build of it, is running: a change is a few statements under a statement timeout.
+ * The test and the entry happen in one step, with no await between them, so a change and a build
+ * can never both go in. Only this process's changes are covered, those made through its SchemaService.
+ */
+export class DataIndexGate {
+  private readonly builds = new Map<string, Set<Promise<unknown>>>();
+  private readonly changes = new Map<string, Set<Promise<unknown>>>();
+
+  constructor(private readonly waitMs = CHANGE_WAIT_MS) {}
+
+  /** Runs a build of the table's index once no change to the table, and no other build of it, is running. */
+  async build<T>(tableId: string, work: () => Promise<T>): Promise<T> {
+    for (let ahead = this.running([this.changes, this.builds], [tableId]); ahead.length > 0; ahead = this.running([this.changes, this.builds], [tableId])) {
+      await Promise.allSettled(ahead);
+    }
+    return this.enter(this.builds, [tableId], work);
+  }
+
+  /** Runs a schema change on these tables once no build of theirs is running, or throws `DataIndexBusy` at the bound. */
+  async change<T>(tableIds: readonly string[], work: () => Promise<T>): Promise<T> {
+    const until = Date.now() + this.waitMs;
+    for (let ahead = this.running([this.builds], tableIds); ahead.length > 0; ahead = this.running([this.builds], tableIds)) {
+      const left = until - Date.now();
+      if (left <= 0) throw new DataIndexBusy(tableIds.find((id) => this.builds.has(id))!);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([Promise.allSettled(ahead), new Promise((resolve) => { timer = setTimeout(resolve, left); })]);
+      clearTimeout(timer);
+    }
+    return this.enter(this.changes, tableIds, work);
+  }
+
+  private running(maps: Array<Map<string, Set<Promise<unknown>>>>, tableIds: readonly string[]): Array<Promise<unknown>> {
+    return maps.flatMap((map) => tableIds.flatMap((id) => [...(map.get(id) ?? [])]));
+  }
+
+  private enter<T>(into: Map<string, Set<Promise<unknown>>>, tableIds: readonly string[], work: () => Promise<T>): Promise<T> {
+    const running = (async () => work())();
+    const ids = [...new Set(tableIds)];
+    for (const id of ids) {
+      const set = into.get(id) ?? new Set<Promise<unknown>>();
+      set.add(running);
+      into.set(id, set);
+    }
+    const leave = () => {
+      for (const id of ids) {
+        const set = into.get(id);
+        set?.delete(running);
+        if (set?.size === 0) into.delete(id);
+      }
+    };
+    running.then(leave, leave);
+    return running;
+  }
 }
 
 /**
@@ -294,6 +377,7 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
     return idle({});
   }
   const session = client;
+  const gate = options.gate ?? new DataIndexGate();
   let stopping = false;
   const started = Date.now();
   log.info("building data indexes", { indexes: builds.length });
@@ -319,7 +403,7 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
           }
         }
         if (roleError) throw roleError;
-        const outcome = await buildOne(session, build);
+        const outcome = await gate.build(build.tableId, () => buildOne(session, build));
         if (outcome === "replaced") {
           report.gone += 1;
           log.info("data index skipped: its table was replaced while it was built", meta);
@@ -368,6 +452,8 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
 }
 
 export interface DataIndexBuilds {
+  /** What a schema change on a table goes through, to wait for a build of that table's index (and the start-up run's, when given the same gate). */
+  readonly gate: DataIndexGate;
   /** Builds one index in the background, on a connection of its own (`buildOne`); never throws. */
   build(target: DataIndexTarget): void;
   /** Settles once every build asked for so far is over. */
@@ -381,9 +467,12 @@ export interface DataIndexBuilds {
  * gained its first AI column (SchemaService.addField). Built concurrently, as the start-up run builds
  * (the table's owner, no statement timeout, the lock timeout, the index's own lock), so neither the
  * add nor anyone writing to the table waits for it; until it exists the fill job reads the table
- * without it, only slower, and a build that fails is logged and left to the next start's run.
+ * without it, only slower, and a build that fails is logged and left to the next start's run. Each
+ * build goes through `gate`, so the plugin's own schema changes on its table wait for it instead
+ * of deadlocking with it (DataIndexGate).
  */
 export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataIndexOptions = {}): DataIndexBuilds {
+  const gate = options.gate ?? new DataIndexGate();
   const running = new Set<Promise<void>>();
   const sessions = new Set<pg.Client>();
   let stopped = false;
@@ -401,7 +490,8 @@ export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataInde
       const started = Date.now();
       await prepare(session, options);
       await session.query(`SET ROLE ${quoteIdent(target.role)}`);
-      const outcome = await buildOne(session, target);
+      const built = session;
+      const outcome = await gate.build(target.tableId, () => buildOne(built, target));
       if (outcome === "invalid") log.warn("data index not built; it is tried again at the next start", { ...meta, error: "the index is not valid" });
       else if (outcome === "replaced") log.info("data index skipped: its table was replaced while it was built", meta);
       else if (outcome !== "already") log.info("data index built", { ...meta, ms: Date.now() - started });
@@ -414,6 +504,7 @@ export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataInde
     }
   };
   return {
+    gate,
     build(target) {
       if (stopped) return;
       const done = one(target);

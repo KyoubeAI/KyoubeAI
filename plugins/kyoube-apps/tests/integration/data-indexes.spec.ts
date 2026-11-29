@@ -1,15 +1,17 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import { DataError } from "../../src/data/errors.js";
 import { SchemaService } from "../../src/data/schema-service.js";
 import { ensureCompany, resetCompanyCache, withCompany, type CompanyScope } from "../../src/db/company-scope.js";
-import { dataIndexBuilds, dataIndexName, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexTarget } from "../../src/db/data-indexes.js";
+import { DataIndexGate, dataIndexBuilds, dataIndexName, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexRun, type DataIndexTarget } from "../../src/db/data-indexes.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { createTestDatabase } from "./setup.js";
 
 const C = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
 const GONE = "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2";
 const LATE = "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3";
+const NEAR = "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4";
 const by = { kind: "user", id: "u1" };
 const refund = { type: "check", statement: "The ticket asks for a refund." };
 const aiField = (name: string) => ({ name, kind: "boolean", options: { decision: { question: refund, sourceFields: ["body"] } } });
@@ -140,7 +142,7 @@ describe("the plugin's indexes on company tables", () => {
     const late = await ensureCompany(db.pool, LATE);
     // The add's own transaction makes no index: it hands the build on, with the table it was made for.
     const handed: DataIndexTarget[] = [];
-    const recorded: DataIndexBuilds = { build: (target) => void handed.push(target), idle: async () => {}, stop: async () => {} };
+    const recorded: DataIndexBuilds = { gate: new DataIndexGate(), build: (target) => void handed.push(target), idle: async () => {}, stop: async () => {} };
     const handing = new SchemaService(db.pool, recorded);
     await handing.createTable(late, { name: "inbox", fields: [{ name: "body", kind: "long_text" }] }, by);
     await handing.addField(late, "inbox", aiField("refund"));
@@ -394,5 +396,126 @@ describe("the start-up backfill", () => {
     expect(await run.done).toMatchObject({ skipped: true, built: 0 });
     await run.stop();
     expect(log.lines).toEqual([{ level: "warn", message: "data indexes not checked; they are checked again at the next start", meta: { error: "Error: database down" } }]);
+  });
+});
+
+describe("a schema change on a table while its index is built", () => {
+  let near: CompanyScope;
+  beforeAll(async () => {
+    near = await ensureCompany(db.pool, NEAR);
+  });
+
+  /** A table of NEAR's with rows, its indexes made with it. */
+  async function filled(name: string, changes: SchemaService): Promise<void> {
+    await changes.createTable(near, { name, fields: [{ name: "body", kind: "long_text" }] }, by);
+    await withCompany(db.pool, near, async ({ client }) => {
+      await client.query(`INSERT INTO ${JSON.stringify(name)} ("body") SELECT 'Row ' || i FROM generate_series(1, 1000) AS i`);
+    });
+  }
+
+  /** A writer's open transaction on the table, which keeps a concurrent build of its index waiting. */
+  async function writer(table: string): Promise<pg.Client> {
+    const holder = new pg.Client({ connectionString: db.url });
+    await holder.connect();
+    await holder.query(`SET ROLE "${near.role}"`);
+    await holder.query("BEGIN");
+    await holder.query(`LOCK TABLE "${near.schema}".${JSON.stringify(table)} IN ROW EXCLUSIVE MODE`);
+    return holder;
+  }
+
+  /** Holds a build's `CREATE INDEX` back until `open`, for the writer to take its lock first (the add before it waits for no writer). */
+  function afterWriter(): { before: (sql: string) => Promise<void>; open: () => void } {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    return { open, before: async (sql) => { if (sql.startsWith("CREATE INDEX CONCURRENTLY")) await opened; } };
+  }
+
+  async function sentAlters(): Promise<number> {
+    return (await db.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE query LIKE 'ALTER TABLE%' AND pid <> pg_backend_pid()")).rows[0]!.n;
+  }
+
+  it("waits for the build, then goes ahead: a second AI column added while the first one's index is built", async () => {
+    const log = recordingLog();
+    const late = afterWriter();
+    const recording = recordingConnect(late.before);
+    const builds = dataIndexBuilds(db.pool, log, { connect: recording.connect });
+    const changes = new SchemaService(db.pool, builds);
+    await filled("queue", changes);
+    await changes.addField(near, "queue", aiField("refund"));
+    const holder = await writer("queue");
+    late.open();
+    try {
+      await buildWaiting();
+      let added = false;
+      const second = changes.addField(near, "queue", aiField("urgent")).then((info) => { added = true; return info; });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(added).toBe(false);
+      // Not sent, to wait in the database behind the build's lock, with every reader of the table
+      // queued behind it until the build's last step and the deadlock between the two.
+      expect(await sentAlters()).toBe(0);
+      await holder.query("COMMIT");
+      expect((await second).fields.map((field) => field.name)).toEqual(["body", "refund", "urgent"]);
+      await builds.idle();
+    } finally {
+      await holder.end();
+    }
+    expect(await ownIndexes("queue", near)).toEqual({
+      created_at: { valid: true, definition: "USING btree (created_at)" },
+      updated_at_id: { valid: true, definition: "USING btree (updated_at, id)" },
+    });
+    expect(log.lines.filter((line) => line.level === "warn")).toEqual([]);
+    // Built once, by the first add's build: the second add found it valid and asked for none.
+    expect(recording.statements.filter((sql) => sql.startsWith("CREATE INDEX"))).toHaveLength(1);
+  });
+
+  it("waits for the start-up run's build of the table too", async () => {
+    const gate = new DataIndexGate();
+    const changes = new SchemaService(db.pool, dataIndexBuilds(db.pool, recordingLog(), { gate }));
+    await filled("backlog", changes);
+    await dropOwnIndexes(near);
+    const holder = await writer("backlog");
+    let run: DataIndexRun | null = null;
+    try {
+      run = await startDataIndexes(db.pool, recordingLog(), { gate });
+      await buildWaiting();
+      let added = false;
+      const change = changes.addField(near, "backlog", { name: "note", kind: "text" }).then(() => { added = true; });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(added).toBe(false);
+      expect(await sentAlters()).toBe(0);
+      await holder.query("COMMIT");
+      await change;
+    } finally {
+      await holder.end();
+    }
+    expect(await run!.done).toMatchObject({ failed: 0, timedOut: false });
+    expect((await changes.getTable(near, "backlog")).fields.map((field) => field.name)).toEqual(["body", "note"]);
+  });
+
+  it("waits only so long: at the bound the change is refused, having taken no lock, and goes ahead once the build is done", async () => {
+    const gate = new DataIndexGate(200);
+    const late = afterWriter();
+    const builds = dataIndexBuilds(db.pool, recordingLog(), { gate, connect: recordingConnect(late.before).connect });
+    const changes = new SchemaService(db.pool, builds);
+    await filled("slow", changes);
+    await changes.addField(near, "slow", aiField("refund"));
+    const holder = await writer("slow");
+    late.open();
+    try {
+      await buildWaiting();
+      const started = Date.now();
+      const refused = await changes.renameTable(near, "slow", "slower").catch((error: unknown) => error);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(200);
+      expect(refused).toBeInstanceOf(DataError);
+      expect(refused).toMatchObject({ code: "conflict", message: 'conflict: an index of table "slow" is still being built; try the change again in a minute' });
+      expect(await sentAlters()).toBe(0);
+      expect((await changes.listTableNames(near))).toContain("slow");
+      await holder.query("COMMIT");
+      await builds.idle();
+    } finally {
+      await holder.end();
+    }
+    await changes.renameTable(near, "slow", "slower");
+    expect(Object.values(await ownIndexes("slower", near)).map((index) => index.valid)).toEqual([true, true]);
   });
 });
