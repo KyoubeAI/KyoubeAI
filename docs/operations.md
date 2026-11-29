@@ -589,6 +589,51 @@ old one can have minted keys of their own with it.
 If you set `KYOUBE_BOARD_API_KEY` in `.env` instead of storing a key, rotate it there and
 `docker compose up -d app`; the environment variable takes precedence over the stored file.
 
+## Rotating the apps database password
+
+`KYOUBE_DB_PASSWORD` is the password of `kyoube`, the role the Apps plugin logs in to its own
+database with (`KYOUBE_DATABASE_URL`). It is also the one secret behind read-only SQL's reader
+roles (`kyoube_r_<hex>`, one per company, [SECURITY.md](../SECURITY.md#data)): each reader's password
+is derived from it, so no reader password is stored anywhere. Rotate it if it may have leaked: whoever
+holds it can log in as `kyoube`, and can derive every reader's password and log in as any company's
+reader.
+
+1. Put a new value in `.env`, as `install.sh` makes them (hex, so it needs no escaping inside
+   `KYOUBE_DATABASE_URL`):
+
+   ```bash
+   openssl rand -hex 32     # paste it as KYOUBE_DB_PASSWORD=… in .env
+   ```
+
+2. Recreate the `db` container, so its environment holds the new value (its data volume stays, and a
+   later `scripts/restore.sh` re-applies the value it finds there), and set the role's password from
+   it, read inside the container by psql itself as `scripts/restore.sh` does:
+
+   ```bash
+   docker compose up -d db
+   docker compose exec -T db sh -c 'exec psql -U kyoubeai -d postgres -q -v ON_ERROR_STOP=1 -f -' <<'SQL'
+   \getenv pw KYOUBE_DB_PASSWORD
+   ALTER ROLE kyoube PASSWORD :'pw';
+   SQL
+   ```
+
+3. Recreate the app, whose `KYOUBE_DATABASE_URL` now carries the new value. From step 2 until then
+   the running app cannot reach its database (recreating `db` closed its connections, and the old
+   password no longer logs in), so do this straight after step 2:
+
+   ```bash
+   docker compose up -d app
+   ```
+
+The reader roles follow at that start. The start step `kyoube harden-apps-db` removes every reader's
+password (the app log shows `kyoube: apps database: removed the passwords of N sql_select reader
+roles; …`), so a password derived from the old value no longer logs in, and the plugin sets each
+reader's new password at that company's next `sql_select`. If the start step cannot reach the
+database as the core's superuser, it logs `could not remove the sql_select readers' passwords`, and a
+reader keeps its old password until its company's next `sql_select`. Confirm with
+`docker compose exec app kyoube doctor`: the `apps sql isolation` line logs in with
+`KYOUBE_DATABASE_URL`, so it passes only with the new password in place.
+
 ## Demo review company
 
 `scripts/demo/seed-review-company.mjs` builds the "KyoubeAI Review" company that directory reviewers
@@ -700,6 +745,31 @@ An install that already shares the tag can switch the same way: set the name, th
 rebuilds (after a backup) when another install has replaced the tag, so a shared tag is caught there;
 a separate name avoids the problem. A published-image install (`KYOUBE_IMAGE=ghcr.io/…`) is not
 affected: its tags are release versions, the same image for everyone.
+
+## Read-only SQL's database sessions
+
+Read-only SQL (`data_sql_select` and `POST /sql`, [docs/apps.md](apps.md)) opens a database session
+of the company's reader role for each statement and closes it afterwards. Three things bound how
+many there are:
+
+- **4 at a time per server.** The core runs one worker process for the Apps plugin, and that worker
+  runs at most four statements at once. Further calls wait until one finishes.
+- **8 per company**, at the database, however many servers share it: each reader role has
+  `CONNECTION LIMIT 8`.
+- **The database's `max_connections`**, which these share with the core's connections and the
+  plugin's own pool (at most 8 per server). The shipped `postgres:17-alpine` keeps Postgres's default
+  of 100, 3 of them for superusers only.
+
+When the database takes no new session (every slot is taken, the reader is at its limit, or the
+server is starting or stopping), the call answers `provider_unavailable` (HTTP 503 on the route)
+with `sql_select could not open a database session just now: the database has no free connection;
+try again in a moment`, and a retry after a moment works once a slot is free. If you see it often,
+look at who holds the connections; sql_select's sessions are `kyoube-apps-sql`:
+
+```bash
+docker compose exec db psql -U kyoubeai -d postgres -c \
+  "select usename, application_name, count(*) from pg_stat_activity group by 1, 2 order by 3 desc"
+```
 
 ## Resource limits
 

@@ -5,6 +5,7 @@ import {
   appsDatabase,
   appsSqlIsolationCheck,
   appsSqlIsolationDoctorCheck,
+  clearReaderPasswords,
   hardenAppsDb,
   REVOKED_FUNCTION_NAMES,
   roleProblems,
@@ -47,6 +48,16 @@ describe("hardenAppsDb", () => {
   });
 });
 
+describe("clearReaderPasswords", () => {
+  it("removes the password of every reader that has one, and names no other role", async () => {
+    const readers = [{ name: `kyoube_r_${"a".repeat(32)}` }, { name: `kyoube_r_${"b".repeat(32)}` }];
+    const client = fakeClient([[/FROM pg_authid/, readers]]);
+    expect(await clearReaderPasswords(client)).toBe(2);
+    expect(client.sent[0]).toMatch(/FROM pg_authid WHERE rolname ~ '\^kyoube_r_\[0-9a-f\]\{32\}\$' AND rolpassword IS NOT NULL/);
+    expect(client.sent.slice(1)).toEqual(readers.map(({ name }) => `ALTER ROLE "${name}" PASSWORD NULL`));
+  });
+});
+
 describe("runHardenAppsDb", () => {
   it("points the core's superuser URL at the kyoube database and logs one line", async () => {
     const lines: string[] = [];
@@ -54,7 +65,21 @@ describe("runHardenAppsDb", () => {
     const env = { DATABASE_URL: "postgres://kyoubeai:p%40ss@db:5432/kyoubeai", KYOUBE_DATABASE_URL: "postgres://kyoube:x@db:5432/kyoube" };
     expect(await runHardenAppsDb(env, { log: (line) => lines.push(line), connect: async (url, fn) => { urls.push(url); return fn(fakeClient([[/rolsuper/, [{ s: true }]], [/count\(\*\)::int AS n FROM pg_roles/, [{ n: 1 }]], [/regprocedure/, FNS]])); } })).toBe(0);
     expect(urls).toEqual(["postgres://kyoubeai:p%40ss@db:5432/kyoube"]);
-    expect(lines).toEqual(["kyoube: apps database: 2 built-in functions sql_select must not reach are revoked from PUBLIC in kyoube (the login role kyoube keeps them)"]);
+    expect(lines).toEqual([
+      "kyoube: apps database: 2 built-in functions sql_select must not reach are revoked from PUBLIC in kyoube (the login role kyoube keeps them)",
+      "kyoube: apps database: removed the passwords of 0 sql_select reader roles; each gets the one derived from KYOUBE_DB_PASSWORD at its company's next sql_select",
+    ]);
+  });
+
+  it("logs a failure to remove the readers' passwords as its own line, and still exits 0", async () => {
+    const lines: string[] = [];
+    const env = { DATABASE_URL: "postgres://kyoubeai:x@db:5432/kyoubeai", KYOUBE_DATABASE_URL: "postgres://kyoube:x@db:5432/kyoube" };
+    const client = fakeClient([[/rolsuper/, [{ s: true }]], [/count\(\*\)::int AS n FROM pg_roles/, [{ n: 1 }]], [/regprocedure/, FNS]], /FROM pg_authid/);
+    expect(await runHardenAppsDb(env, { log: (line) => lines.push(line), connect: async (_url, fn) => fn(client) })).toBe(0);
+    expect(lines).toEqual([
+      expect.stringMatching(/^kyoube: apps database: 2 built-in functions/),
+      expect.stringMatching(/^kyoube: apps database: could not remove the sql_select readers' passwords \(refused: .*\); a reader keeps its old password until its company's next sql_select/),
+    ]);
   });
 
   it("never fails the start: a failure is one line, and exit 0", async () => {
@@ -233,6 +258,33 @@ describe.skipIf(!ADMIN_URL)("the kyoube database, hardened (real Postgres)", () 
     }
     // The other ts_rewrite overloads run no SQL and stay PUBLIC's.
     expect(await asRole(companyA, "SELECT ts_rewrite('a'::tsquery, 'a'::tsquery, 'b'::tsquery)")).toBe("ok");
+  });
+
+  it("removes every reader's password, so a password derived from an old KYOUBE_DB_PASSWORD stops working at the start", async () => {
+    await asLogin.query(`ALTER ROLE ${readerA} PASSWORD 'derived-from-the-old-secret'`);
+    const url = new URL(ADMIN_URL!);
+    url.pathname = `/${dbName}`;
+    url.username = readerA;
+    url.password = "derived-from-the-old-secret";
+    const logInAsReader = async (): Promise<string> => {
+      const client = new pg.Client({ connectionString: url.toString() });
+      client.on("error", () => {});
+      try {
+        await client.connect();
+        return "ok";
+      } catch (error) {
+        return String((error as { code?: string }).code);
+      } finally {
+        await client.end().catch(() => {});
+      }
+    };
+    expect(await logInAsReader()).toBe("ok");
+    expect(await clearReaderPasswords(superuser)).toBeGreaterThanOrEqual(1);
+    expect(await logInAsReader()).toBe("28P01");
+    // The login role keeps its own.
+    const { rows } = await superuser.query<{ name: string; has: boolean }>("SELECT rolname::text AS name, rolpassword IS NOT NULL AS has FROM pg_authid WHERE rolname = ANY($1) ORDER BY 1", [[readerA, login]]);
+    expect(rows).toEqual([{ name: login, has: true }, { name: readerA, has: false }].sort((x, y) => x.name.localeCompare(y.name)));
+    expect(await clearReaderPasswords(superuser)).toBe(0);
   });
 
   it("leaves the login role everything the plugin uses", async () => {

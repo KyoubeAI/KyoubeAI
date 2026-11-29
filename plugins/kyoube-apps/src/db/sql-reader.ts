@@ -56,6 +56,13 @@ function scramVerifier(password: string): string {
 
 /** Codes a login can fail with that provisioning again can mend: a password or role this process did not set, or a missing CONNECT grant. */
 const MENDABLE_LOGIN_CODES = new Set(["28P01", "28000", "42501", "3D000"]);
+/**
+ * The server would not take one more session just now: 53300 when every connection slot is taken
+ * (`max_connections`, shared with the core and the plugin's own pool) or the reader is at its
+ * CONNECTION LIMIT, 57P03 while the server starts or stops. Each call opens one session, so the
+ * caller hears a retryable `provider_unavailable` instead of a driver error.
+ */
+const NO_SLOT_CODES = new Set(["53300", "57P03"]);
 
 /** Every role the session's role can SET ROLE to, and every role whose privileges it has, other than itself. */
 const SESSION_CHECK_SQL =
@@ -91,8 +98,11 @@ export class SqlReader {
   constructor(private readonly pool: Pool, private readonly options: SqlReaderOptions) {
     this.slots = new Slots(options.maxConcurrent ?? MAX_CONCURRENT);
     // The reader's password is derived from the login role's, so every process of the plugin
-    // derives the same one and none of them has to store it. Without a password in the URL (a
-    // socket or trust login), each process picks its own and sets it when its login fails.
+    // derives the same one and none of them has to store it. A process sets it when it first
+    // provisions a reader, and again when a login fails: `kyoube harden-apps-db` removes every
+    // reader's password at each start, so one derived from a KYOUBE_DB_PASSWORD since rotated
+    // never outlives the restart. Without a password in the URL (a socket or trust login), each
+    // process picks its own.
     let loginPassword = "";
     try {
       loginPassword = decodeURIComponent(new URL(options.connectionString ?? "").password);
@@ -119,7 +129,16 @@ export class SqlReader {
     const timeout = Math.max(100, Math.floor(opts.timeoutMs));
     const release = await this.slots.take();
     try {
-      const client = await this.open(scope);
+      let client: pg.Client;
+      try {
+        client = await this.open(scope);
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        if (typeof code === "string" && NO_SLOT_CODES.has(code)) {
+          throw new DataError("provider_unavailable", "sql_select could not open a database session just now: the database has no free connection; try again in a moment", { cause: error });
+        }
+        throw error;
+      }
       try {
         return await this.run(client, scope, text, params, timeout);
       } finally {
@@ -136,7 +155,7 @@ export class SqlReader {
     for (;;) {
       let ready = this.ready.get(scope.companyId);
       if (!ready) {
-        ready = this.provision(scope, mended);
+        ready = this.provision(scope);
         this.ready.set(scope.companyId, ready);
         ready.catch(() => this.ready.delete(scope.companyId));
       }
@@ -145,6 +164,8 @@ export class SqlReader {
         return await this.login(scope, reader);
       } catch (error) {
         const code = (error as { code?: unknown }).code;
+        // A full server says nothing about the reader: keep it provisioned.
+        if (typeof code === "string" && NO_SLOT_CODES.has(code)) throw error;
         this.ready.delete(scope.companyId);
         if (mended || typeof code !== "string" || !MENDABLE_LOGIN_CODES.has(code)) throw error;
         // A password set by another process (or a role dropped or restored since this process
@@ -204,7 +225,7 @@ export class SqlReader {
    * As the login role, on the shared pool, under a lock per reader so that two processes do not
    * race. No table is locked: roles and grants live in the cluster's own catalogs.
    */
-  private async provision(scope: CompanyScope, setPassword: boolean): Promise<void> {
+  private async provision(scope: CompanyScope): Promise<void> {
     const reader = readerRoleFor(scope.companyId);
     const client = await this.pool.connect();
     let failed: unknown;
@@ -218,7 +239,7 @@ export class SqlReader {
       } else {
         // Only what the login role may set: CREATEDB and the superuser-only attributes cannot be
         // named by a role without them, even to turn them off. check() below refuses any of them.
-        await client.query(`ALTER ROLE "${reader}" LOGIN NOINHERIT NOCREATEROLE CONNECTION LIMIT ${CONNECTION_LIMIT}${setPassword ? ` ${password}` : ""}`);
+        await client.query(`ALTER ROLE "${reader}" LOGIN NOINHERIT NOCREATEROLE CONNECTION LIMIT ${CONNECTION_LIMIT} ${password}`);
       }
       // SET, so the reader can take the company's role for the statement; not INHERIT, so the
       // reader on its own (role none) has none of the company's privileges.

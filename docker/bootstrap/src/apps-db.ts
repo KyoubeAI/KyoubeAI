@@ -108,15 +108,32 @@ export async function hardenAppsDb(client: AppsDbClient, loginRole: string): Pro
   return fns.length;
 }
 
+/** sql_select's reader roles (plugins/kyoube-apps/src/db/sql-reader.ts) that have a password. pg_authid: a superuser's only. */
+const READERS_WITH_A_PASSWORD_SQL =
+  "SELECT rolname::text AS name FROM pg_authid WHERE rolname ~ '^kyoube_r_[0-9a-f]{32}$' AND rolpassword IS NOT NULL ORDER BY 1";
+
+/**
+ * Removes the password of every sql_select reader role. The plugin derives each reader's password
+ * from KYOUBE_DB_PASSWORD and sets it when a process first provisions that reader, so at every
+ * start this leaves no reader with a password derived from a secret the deployment no longer uses
+ * (a rotated KYOUBE_DB_PASSWORD, SECURITY.md "Secrets and rotation"). Returns how many it removed.
+ */
+export async function clearReaderPasswords(client: AppsDbClient): Promise<number> {
+  const readers = (await client.query<{ name: string }>(READERS_WITH_A_PASSWORD_SQL)).rows.map((row) => row.name);
+  for (const name of readers) await client.query(`ALTER ROLE ${quoteIdent(name)} PASSWORD NULL`);
+  return readers.length;
+}
+
 export interface HardenDeps {
   log(line: string): void;
   connect<T>(url: string, fn: (client: AppsDbClient) => Promise<T>): Promise<T>;
 }
 
 /**
- * `kyoube harden-apps-db`, run by the entrypoint before the server starts. Never fails the start:
- * on a failure it logs one line, and `kyoube doctor`'s "apps sql isolation" line fails until a
- * start succeeds.
+ * `kyoube harden-apps-db`, run by the entrypoint before the server starts: revokes the functions
+ * above from PUBLIC, then removes every reader's password (clearReaderPasswords). Never fails the
+ * start: on a failure it logs one line, and `kyoube doctor`'s "apps sql isolation" line fails until
+ * a start revokes the functions.
  */
 export async function runHardenAppsDb(env: NodeJS.ProcessEnv, overrides: Partial<HardenDeps> = {}): Promise<number> {
   const deps: HardenDeps = {
@@ -129,8 +146,16 @@ export async function runHardenAppsDb(env: NodeJS.ProcessEnv, overrides: Partial
     const coreUrl = env.DATABASE_URL?.trim();
     if (!kyoubeUrl || !coreUrl) throw new Error("DATABASE_URL and KYOUBE_DATABASE_URL must both be set");
     const { database, loginRole } = appsDatabase(kyoubeUrl);
-    const count = await deps.connect(superuserUrlForAppsDb(coreUrl, database), (client) => hardenAppsDb(client, loginRole));
-    deps.log(`kyoube: apps database: ${count} built-in functions sql_select must not reach are revoked from PUBLIC in ${database} (the login role ${loginRole} keeps them)`);
+    await deps.connect(superuserUrlForAppsDb(coreUrl, database), async (client) => {
+      const count = await hardenAppsDb(client, loginRole);
+      deps.log(`kyoube: apps database: ${count} built-in functions sql_select must not reach are revoked from PUBLIC in ${database} (the login role ${loginRole} keeps them)`);
+      try {
+        const cleared = await clearReaderPasswords(client);
+        deps.log(`kyoube: apps database: removed the passwords of ${cleared} sql_select reader roles; each gets the one derived from KYOUBE_DB_PASSWORD at its company's next sql_select`);
+      } catch (error) {
+        deps.log(`kyoube: apps database: could not remove the sql_select readers' passwords (${error instanceof Error ? error.message : String(error)}); a reader keeps its old password until its company's next sql_select`);
+      }
+    });
   } catch (error) {
     deps.log(`kyoube: apps database: could not revoke built-in functions from PUBLIC (${error instanceof Error ? error.message : String(error)}); sql_select still runs as each company's reader role, and \`kyoube doctor\` fails its "apps sql isolation" line until a start succeeds`);
   }

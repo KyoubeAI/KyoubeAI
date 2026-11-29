@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RecordsService } from "../../src/data/records-service.js";
 import { SchemaService } from "../../src/data/schema-service.js";
@@ -203,6 +204,25 @@ describe("SqlReader: its own session is set up and checked", () => {
     expect((await reader.select(c, "SELECT 1 AS one", [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
   });
 
+  it("sets the reader's password the first time a process provisions it, so a start that removed it costs no failed login", async () => {
+    // kyoube harden-apps-db removes every reader's password at each start (SECURITY.md, "Read-only SQL").
+    await db.pool.query(`ALTER ROLE "${readerRoleFor(C)}" PASSWORD NULL`);
+    const fresh = new SqlReader(db.pool, { connectionString: db.url });
+    const logins: Array<Promise<string>> = [];
+    const connect = pg.Client.prototype.connect as (this: pg.Client) => Promise<pg.Client>;
+    const spy = vi.spyOn(pg.Client.prototype, "connect").mockImplementation(function (this: pg.Client) {
+      const attempt = connect.call(this);
+      if (this.user?.startsWith("kyoube_r_")) logins.push(attempt.then(() => "ok", (error: { code?: string }) => String(error.code)));
+      return attempt;
+    } as typeof pg.Client.prototype.connect);
+    try {
+      expect((await fresh.select(c, "SELECT 1 AS one", [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await Promise.all(logins)).toEqual(["ok"]);
+  });
+
   it("sets a password another process does not know again, rather than failing", async () => {
     await db.pool.query(`ALTER ROLE "${readerRoleFor(C)}" PASSWORD 'something-else'`);
     expect((await reader.select(c, "SELECT 1 AS one", [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
@@ -389,5 +409,23 @@ describe("function-call notation to an OID alias type (x.regclass)", () => {
     const two = await layerTwo(sql);
     expect(JSON.stringify(two)).toContain(`${schemaOf(B)}.secrets`);
     expect(JSON.stringify(two)).not.toContain(PIN);
+  });
+});
+
+describe("SqlReader when the server will not take one more session", () => {
+  it("answers provider_unavailable, a retryable error, and works again once a slot is free", async () => {
+    // A reader at its CONNECTION LIMIT gets the same SQLSTATE (53300) as a server whose
+    // max_connections are all taken; the second is in the fix round's report, on a server with 6.
+    await db.pool.query(`ALTER ROLE ${readerRoleFor(C)} CONNECTION LIMIT 0`);
+    try {
+      const refused = await settle(reader.select(c, wrap("select 1 as one"), [], { timeoutMs: 5000 }));
+      expect(refused.error?.code).toBe("provider_unavailable");
+      expect(refused.error?.message).toMatch(/could not open a database session just now: the database has no free connection; try again in a moment/);
+      const tool = await settle(records.sqlSelect(c, "select 1 as one", []));
+      expect(tool.error?.code).toBe("provider_unavailable");
+    } finally {
+      await db.pool.query(`ALTER ROLE ${readerRoleFor(C)} CONNECTION LIMIT 8`);
+    }
+    expect((await reader.select(c, wrap("select 1 as one"), [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
   });
 });
