@@ -14,7 +14,7 @@ import {
 } from "pgsql-ast-parser";
 import { DataError } from "./errors.js";
 import { assertReferencesAreColumns } from "./sql-columns.js";
-import { ALLOWED_SQL_FUNCTIONS, REJECTED_CAST_TYPES, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
+import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
 import { assertLexicallySafe } from "./sql-lexical.js";
 
 const MAX_SQL_LENGTH = 20_000;
@@ -126,19 +126,40 @@ function qualifiedName(qname: { schema?: string; name: string }): string {
 }
 
 /**
- * Ruling P4-R11: rejects a cast whose target type is one of Postgres' OID alias types, at any
- * array depth and under any schema — `'pg_class'::regclass` and `CAST('x' AS pg_catalog.regclass)`
- * alike. The parser lowercases unquoted type names; a double-quoted one keeps its case, and is
- * compared case-insensitively here so `'x'::"RegClass"` cannot slip through (Postgres has no such
- * type either way, so rejecting it costs nothing). Every other cast passes.
+ * Accepts a cast only to a type on the list (sql-functions.ts ALLOWED_CAST_TYPES), or to an array of
+ * one, at any depth: `v::numeric(10, 2)`, `CAST(v AS text[])`, `date '2024-01-01'` and
+ * `v::"timestamptz"` alike, and nothing written with a schema. Until fix round 2 of 1.19.0 this was
+ * a blocklist of the OID alias types (ruling P4-R11), which knew `regclass[]` but not `_regclass`.
+ * A type name called as a function (`text(v)`, `regclass('x')`) is a call, and refused by the
+ * function list.
  */
 function assertAllowedCastType(to: DataTypeDef): void {
   if (to.kind === "array") {
     assertAllowedCastType(to.arrayOf);
     return;
   }
-  if (REJECTED_CAST_TYPES.has(to.name.toLowerCase())) {
-    throw new DataError("invalid", `cast to "${qualifiedName(to)}" is not allowed in sql_select`);
+  const allowed = to.schema === undefined && (to.doubleQuoted ? ALLOWED_QUOTED_CAST_TYPES.has(to.name) : ALLOWED_CAST_TYPES.has(to.name));
+  if (!allowed) {
+    throw new DataError("invalid", `cast to "${qualifiedName(to)}" is not allowed in sql_select: it may cast to text, varchar, char, smallint, integer, bigint, numeric, real, double precision, boolean, date, time, timetz, timestamp, timestamptz, interval, json, jsonb, uuid and bytea, and arrays of them written with [] (text[], not _text), without a schema`);
+  }
+}
+
+/** Interval fields: after an interval type Postgres reads them as a restriction of the interval, the parser as a column alias. */
+const INTERVAL_FIELDS = new Set(["year", "month", "day", "hour", "minute", "second"]);
+
+/**
+ * `v::interval day` and `interval '1' day` are an interval restricted to days, in a column called
+ * "interval", to Postgres, and a column called "day" to pgsql-ast-parser, so `q.day` over such a
+ * subquery was a column only in the validator's reading. The tree does not say whether `AS` was
+ * written, so `v::interval as day` is refused too; any other alias works.
+ */
+function assertNoIntervalFieldAlias(node: SelectFromStatement): void {
+  for (const column of node.columns ?? []) {
+    if (!column.alias || !INTERVAL_FIELDS.has(column.alias.name)) continue;
+    const expr = column.expr;
+    if (expr.type === "cast" && expr.to.kind !== "array" && expr.to.name === "interval") {
+      throw new DataError("invalid", `an interval followed by year, month, day, hour, minute or second is read by Postgres as the interval's fields, not as the alias "${column.alias.name}"; write the interval in one string (interval '1 day') and give the column another name`);
+    }
   }
 }
 
@@ -154,7 +175,7 @@ function assertAllowedCastType(to: DataTypeDef): void {
  * `current_setting`, `pg_relation_size`), and a cast to an OID alias type turns a string into a
  * catalog identifier. So every `call` must name an allowlisted function (a table function like
  * `from generate_series(1, 3)` is a call, not a table reference, and is allowlisted by name like
- * any other), and every `cast` must not target a `reg*` type.
+ * any other), and every `cast` must target a type on the cast list (`assertAllowedCastType`).
  *
  * CTE names are tracked per scope rather than collected up front, because a CTE only shadows a
  * real table inside the query that binds it: in
@@ -214,6 +235,7 @@ function assertAllowedReferences(statement: Statement, allowed: ReadonlySet<stri
       scopes.pop();
     },
     selection: (node: SelectFromStatement) => {
+      assertNoIntervalFieldAlias(node);
       v.super().selection(node);
       if (Array.isArray(node.distinct)) for (const expr of node.distinct) v.expr(expr);
     },

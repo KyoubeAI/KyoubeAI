@@ -97,16 +97,51 @@ export const ALLOWED_SQL_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Postgres' OID alias types. A cast to one of these turns a plain string into a catalog
- * identifier (`'pg_class'::regclass`, `'pg_read_file(text)'::regprocedure`), which is a way to
- * ask the catalog a question without naming a catalog table or calling a catalog function — so
- * ruling P4-R11 rejects the whole family. Every other cast passes.
+ * What sql_select may cast to (fix round 2 of 1.19.0): each spelling pgsql-ast-parser gives an
+ * unquoted type name, with the type Postgres resolves it to (`pg_type.typname`, checked against a
+ * real server by tests/integration/sql-differential.spec.ts). A cast runs the target type's input
+ * or cast function, so a cast is a call the statement makes, and the list is positive, like the
+ * function list: until 1.19.0 it was a blocklist of the OID alias types, which knew `regclass[]`
+ * but not `_regclass`, the array type's own name, and so printed every relation's name
+ * (`(array[n]::_regclass)::text`).
  *
- * The ruling enumerates nine; `regprocedure` and `regoperator` are the remaining two members of
- * the same family in Postgres 17 and are rejected too, because leaving them out would leave the
- * exact hole the other nine close.
+ * On the list: the types of the company field kinds (text, bigint, numeric, boolean, date,
+ * timestamptz, jsonb, uuid, and text[] as an array), and the scalar types the listed functions take
+ * and return (the other integer and floating-point widths, varchar and char, time, timetz,
+ * timestamp, interval, json, bytea). Each input function reads only the string it is given.
+ * Arrays of these, by `[]` or `ARRAY`, at any depth, are allowed by the same rule
+ * (`assertAllowedCastType`); the array types' own names (`_text`) are not, since `text[]` says it.
+ *
+ * Left off, each for its reason:
+ * - the OID alias types (`regclass`, `regrole`, … and `regdatabase` in Postgres 18) and their
+ *   arrays: their input and output functions look names up in the catalog;
+ * - the `oid` family (`oid`, `xid`, `xid8`, `cid`, `tid`, `oidvector`, `int2vector`): catalog
+ *   identifiers, and a step to the alias types (`array[1259]::_oid::_regclass`);
+ * - `aclitem`: its input function looks role names up;
+ * - `name` and `"char"`: catalog types (and `"char"` is not `char`, which is `bpchar`);
+ * - `xml`: its input function runs an XML parser, and no field kind or listed function uses it;
+ * - `jsonpath`: no listed function takes one, and the `@?` and `@@` operators read a string
+ *   literal as one without a cast;
+ * - `pg_*` types (`pg_lsn`, `pg_snapshot`, `pg_node_tree`, …), pseudo-types (`record`, `cstring`,
+ *   `unknown`, `any*`, `void`, `internal`), text search types (`tsvector`, `tsquery`, `regconfig`),
+ *   domains, ranges, composite types by name (a company table's row type among them), money (its
+ *   format follows a server setting), and the bit-string, network and geometric types: none is a
+ *   field kind's type or needed by a listed function;
+ * - any type written with a schema, and a quoted name that is not one of the `typname`s below
+ *   (`"Text"` and `"integer"` name no type; `"char"` names the catalog's one-byte type).
+ * `float(p)` is `real` for p up to 24 and `double precision` above. pgsql-ast-parser reads
+ * `time(p) with time zone` as `timestamp with time zone`; Postgres reads `timetz`; both are on the list.
  */
-export const REJECTED_CAST_TYPES: ReadonlySet<string> = new Set([
-  "regclass", "regcollation", "regconfig", "regdictionary", "regnamespace", "regoper",
-  "regoperator", "regproc", "regprocedure", "regrole", "regtype",
+export const ALLOWED_CAST_TYPES: ReadonlyMap<string, string> = new Map([
+  ["text", "text"], ["varchar", "varchar"], ["character varying", "varchar"], ["char", "bpchar"], ["character", "bpchar"], ["bpchar", "bpchar"],
+  ["smallint", "int2"], ["int2", "int2"], ["int", "int4"], ["integer", "int4"], ["int4", "int4"], ["bigint", "int8"], ["int8", "int8"],
+  ["numeric", "numeric"], ["decimal", "numeric"], ["dec", "numeric"],
+  ["real", "float4"], ["float4", "float4"], ["double precision", "float8"], ["float8", "float8"], ["float", "float8"],
+  ["boolean", "bool"], ["bool", "bool"], ["date", "date"],
+  ["time", "time"], ["time without time zone", "time"], ["time with time zone", "timetz"], ["timetz", "timetz"],
+  ["timestamp", "timestamp"], ["timestamp without time zone", "timestamp"], ["timestamp with time zone", "timestamptz"], ["timestamptz", "timestamptz"],
+  ["interval", "interval"], ["json", "json"], ["jsonb", "jsonb"], ["uuid", "uuid"], ["bytea", "bytea"],
 ]);
+
+/** A quoted type name is looked up as written, so it must be one of the `typname`s themselves. */
+export const ALLOWED_QUOTED_CAST_TYPES: ReadonlySet<string> = new Set(ALLOWED_CAST_TYPES.values());

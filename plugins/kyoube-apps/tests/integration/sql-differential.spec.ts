@@ -4,7 +4,7 @@ import { parse } from "pgsql-ast-parser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SchemaService } from "../../src/data/schema-service.js";
 import { FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
-import { ALLOWED_SQL_FUNCTIONS } from "../../src/data/sql-functions.js";
+import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS } from "../../src/data/sql-functions.js";
 import { assertLexicallySafe } from "../../src/data/sql-lexical.js";
 import { assertParsedReadOnlySelect, assertReadOnlySelect } from "../../src/data/sql-select.js";
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
@@ -60,6 +60,8 @@ const TABLES = ["t"];
 /** Functions Postgres uses for SQL syntax the validator checks as its own node types, not as calls (`substring(x from y)`, `trim(…)`, `at time zone`, …). */
 const SQL_SYNTAX_FUNCTIONS = new Set(["extract", "date_part", "timezone", "overlay", "position", "substring", "btrim", "ltrim", "rtrim", "like_escape", "similar_to_escape", "overlaps"]);
 /** Fields of a stored query tree that hold a function's OID but follow from something checked otherwise (an operator's own function). */
+/** The pseudo-type of a literal nothing gives a type to. */
+const UNKNOWN = 705;
 const OPERATOR_FUNCTION_FIELDS = new Set(["opfuncid", "hashfuncid", "negfuncid"]);
 /** Fields whose name contains func/fn but hold no OID. */
 const NOT_OIDS = new Set(["funcresulttype", "funcretset", "funcvariadic", "funcformat", "funccollid", "funcexpr", "funcordinality", "funccolcount", "funccolnames", "funccoltypes", "funccoltypmods", "funccolcollations", "funcparams"]);
@@ -70,6 +72,8 @@ let other: CompanyScope;
 let probe: PoolClient;
 let castFunctions: Set<number>;
 let regTypes: Set<number>;
+/** The types on the cast list (sql-functions.ts ALLOWED_CAST_TYPES) and their array types. */
+let castTypes: Set<number>;
 let allowedRelations: Set<number>;
 let tableColumns: Map<string, string[]>;
 const names = new Map<number, { schema: string; name: string }>();
@@ -91,6 +95,9 @@ beforeAll(async () => {
   regTypes = new Set((await probe.query<{ oid: number }>(
     "SELECT t.oid::int AS oid FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND (t.typname ~ '^reg' OR t.typelem IN (SELECT oid FROM pg_type WHERE typname ~ '^reg' AND typnamespace = 'pg_catalog'::regnamespace))",
   )).rows.map((row) => row.oid));
+  castTypes = new Set((await probe.query<{ oid: number; array: number }>(
+    "SELECT t.oid::int AS oid, t.typarray::int AS array FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND t.typname = ANY($1::text[])", [[...ALLOWED_QUOTED_CAST_TYPES]],
+  )).rows.flatMap((row) => [row.oid, row.array]));
   allowedRelations = new Set((await probe.query<{ oid: number }>(
     "SELECT c.oid::int AS oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = ANY($2::text[])", [scope.schema, TABLES],
   )).rows.map((row) => row.oid));
@@ -182,6 +189,17 @@ async function outsideLists(tree: string): Promise<string[]> {
   for (const match of tree.matchAll(/:(\w*typ\w*) (\d+)/gi)) {
     if (regTypes.has(Number(match[2]))) outside.push(`type ${match[2]} (${match[1]})`);
   }
+  // Every cast the statement writes runs a type's input or cast function, so its target must be on
+  // the cast list (or an array of a type on it): an explicit coercion (format 1, in a FUNCEXPR, a
+  // RELABELTYPE, a COERCEVIAIO, an ARRAYCOERCEEXPR or a COERCETODOMAIN), and every constant, which
+  // is where a cast of a literal ends up (Postgres runs the input function while it analyses the
+  // statement). A literal whose type nothing decides stays `unknown`.
+  const castTarget = (oid: number, what: string): void => {
+    if (!castTypes.has(oid) && !(what === "constant" && oid === UNKNOWN)) outside.push(`${what} of type ${oid}`);
+  };
+  for (const match of tree.matchAll(/:funcresulttype (\d+) :funcretset \w+ :funcvariadic \w+ :funcformat 1/g)) castTarget(Number(match[1]), "cast");
+  for (const match of tree.matchAll(/:resulttype (\d+)(?: :resulttypmod -?\d+)? :resultcollid \d+ :(?:relabelformat|coerceformat|coercionformat) 1/g)) castTarget(Number(match[1]), "cast");
+  for (const match of tree.matchAll(/\{CONST :consttype (\d+)/g)) castTarget(Number(match[1]), "constant");
   return [...new Set(outside)];
 }
 
@@ -265,6 +283,37 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     const cast = await judge("select g.regclass from generate_series(1259, 1259) g", withoutColumnRule);
     expect(cast.accepted).toBe(true);
     expect(cast.resolution!.outside.join(" ")).toMatch(/type 2205/);
+  });
+
+  it("resolves every spelling on the cast list to the type the list says", async () => {
+    for (const [spelling, typname] of ALLOWED_CAST_TYPES) {
+      const row = (await probe.query<{ name: string }>(`SELECT t.typname::text AS name FROM pg_type t WHERE t.oid = pg_typeof(NULL::${spelling})`)).rows[0]!;
+      expect(row.name, spelling).toBe(typname);
+    }
+    for (const typname of ALLOWED_QUOTED_CAST_TYPES) {
+      const row = (await probe.query<{ name: string; namespace: string }>(`SELECT t.typname::text AS name, t.typnamespace::regnamespace::text AS namespace FROM pg_type t WHERE t.oid = pg_typeof(NULL::"${typname}")`)).rows[0]!;
+      expect(row, typname).toEqual({ name: typname, namespace: "pg_catalog" });
+    }
+  });
+
+  it("has an oracle that sees the casts the reg* blocklist before fix round 2 missed", async () => {
+    // What the cast rule refused until fix round 2 of 1.19.0: these eleven names, at any array depth.
+    const BLOCKLIST = ["regclass", "regcollation", "regconfig", "regdictionary", "regnamespace", "regoper", "regoperator", "regproc", "regprocedure", "regrole", "regtype"];
+    for (const [sql, target] of [
+      ["select (array[g.n]::_regclass)::text as r from generate_series(1259, 1259) as g(n)", "_regclass"],
+      ["select '{pg_monitor}'::_regrole as r", "_regrole"],
+      ["select '{pg_catalog}'::_regnamespace::text as r", "_regnamespace"],
+      ["select array[1259]::_oid as r", "_oid"],
+      ["select 'postgres=r/postgres'::aclitem::text as r", "aclitem"],
+      ["select '<a/>'::xml as r", "xml"],
+      ["select 'x'::name as r", "name"],
+    ] as const) {
+      expect(BLOCKLIST, target).not.toContain(target);
+      const unchecked = await judge(sql, (text) => text);
+      expect(unchecked.resolution!.refused, sql).toBeUndefined();
+      expect(unchecked.resolution!.outside.length, sql).toBeGreaterThan(0);
+      expect(await judge(sql, validator), sql).toEqual({ sql, accepted: false });
+    }
   });
 
   it("knows the columns Postgres gives each set-returning function it names in FROM", async () => {

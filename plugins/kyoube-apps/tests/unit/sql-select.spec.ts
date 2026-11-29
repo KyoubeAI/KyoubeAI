@@ -284,6 +284,73 @@ describe("assertReadOnlySelect function allowlist (P4-R11)", () => {
     expect(check("select '[]'::jsonb")).toBe("select '[]'::jsonb");
   });
 
+  // Fix round 2 of 1.19.0: a positive list of cast target types in place of the reg* blocklist,
+  // which knew regclass[] but not _regclass (the array type's own name), regdatabase, oid or aclitem.
+  const CAST_SPELLINGS = (type: string): string[] => [`select v::${type} from t`, `select cast(v as ${type}) from t`, `select ${type} '1' as x`];
+
+  it("casts only to the types of the field kinds and the listed functions, in every spelling and as arrays", () => {
+    const allowed = [
+      "text", "varchar", "varchar(20)", "character varying", "character varying(20)", "char", "char(3)", "character", "character(3)", "bpchar",
+      "smallint", "int2", "int", "integer", "int4", "bigint", "int8", "numeric", "numeric(10)", "numeric(10, 2)", "decimal", "decimal(10, 2)", "dec",
+      "real", "float4", "double precision", "float8", "float", "float(10)", "boolean", "bool", "date", "time", "time(3)", "time without time zone",
+      "time with time zone", "timetz", "timestamp", "timestamp(3)", "timestamp without time zone", "timestamp with time zone",
+      "timestamp(3) with time zone", "timestamptz", "timestamptz(3)", "interval", "interval(3)", "json", "jsonb", "uuid", "bytea",
+      '"text"', '"varchar"', '"bpchar"', '"int2"', '"int4"', '"int8"', '"numeric"', '"float4"', '"float8"', '"bool"', '"date"', '"time"',
+      '"timetz"', '"timestamp"', '"timestamptz"', '"interval"', '"json"', '"jsonb"', '"uuid"', '"bytea"',
+    ];
+    for (const type of allowed) {
+      for (const sql of CAST_SPELLINGS(type)) {
+        // pgsql-ast-parser@12.0.2 finds this one spelling ambiguous (with a length, or in CAST, it reads it).
+        if (sql === "select v::character varying from t") expect(() => check(sql)).toThrow("could not be parsed");
+        else expect(check(sql), sql).toBe(sql);
+      }
+      const bare = type.replace(/\(.*\)$/, "");
+      for (const sql of [`select v::${bare}[] from t`, `select v::${bare}[][] from t`, `select cast(v as ${bare}[]) from t`, `select v::${bare} array from t`]) expect(check(sql), sql).toBe(sql);
+    }
+  });
+
+  it("refuses every other cast target: OID alias types and their arrays by either name, the oid family, xml, internal and catalog types", () => {
+    const refused = [
+      "_regclass", "_regrole", "_regnamespace", "_regproc", "_regtype", "regdatabase", "_regdatabase", "regclass", "regrole",
+      "oid", "_oid", "xid", "xid8", "cid", "tid", "oidvector", "int2vector", "aclitem", "_aclitem", "name", '"char"', "xml", "_xml",
+      "jsonpath", "pg_lsn", "pg_snapshot", "txid_snapshot", "pg_node_tree", "pg_ndistinct", "tsvector", "tsquery", "regconfig",
+      "record", "cstring", "unknown", "anyelement", "void", "internal", "money", "bit(3)", "varbit", "bit varying", "inet", "cidr",
+      "macaddr", "point", "int4range", "daterange", "tstzrange", "_text", "_int4", "t", "contacts", "pg_class", "pg_catalog.text",
+      "information_schema.cardinal_number", '"Text"', '"integer"', '"character varying"', '"timestamp with time zone"', "double",
+    ];
+    for (const type of refused) {
+      for (const sql of [...CAST_SPELLINGS(type), `select v::${type}[] from t`, `select cast(v as ${type}[]) from t`]) {
+        expect(() => check(sql), sql).toThrow(/cast to .* is not allowed in sql_select|could not be parsed/);
+      }
+    }
+    // Through another cast first, at any depth, and inside a subquery.
+    for (const sql of [
+      "select '{pg_class}'::_regclass",
+      "select (array[g.n]::_regclass)::text from generate_series(16384, 16390) as g(n)",
+      "select array[1259]::_oid::_regclass::text as a",
+      "select '{1259}'::text::_regclass as a",
+      "select (select '{postgres=r/postgres}'::_aclitem) from t",
+      "select _regclass '{pg_class}'",
+    ]) {
+      expect(() => check(sql), sql).toThrow("is not allowed in sql_select");
+    }
+  });
+
+  it("refuses a type name called as a function, which Postgres resolves to the type's cast function", () => {
+    for (const sql of ["select text(v) from t", "select regclass('pg_class')", "select int4(1)", 'select "text"(v) from t', "select interval('1 day')", "select timestamp(v) from t"]) {
+      expect(() => check(sql), sql).toThrow(/function ".*" is not allowed in sql_select|could not be parsed/);
+    }
+  });
+
+  it("refuses an interval cast followed by a field name, which the parser reads as an alias and Postgres as the interval's fields", () => {
+    // `x::interval day` is a column called "day" to the parser and an interval restricted to days,
+    // in a column called "interval", to Postgres; so q.day was a column to the validator alone.
+    for (const sql of ["select v::interval day from t", "select interval '1' day", "select q.day from (select interval '1' day) q", "select v::interval second from t", "select cast(v as interval) year from t"]) {
+      expect(() => check(sql), sql).toThrow("an interval followed by year, month, day, hour, minute or second");
+    }
+    expect(check("select interval '1 day' as d, v::interval as i from t")).toBe("select interval '1 day' as d, v::interval as i from t");
+  });
+
   it("leaves operators and the SQL constructs this parser models as calls alone", () => {
     // ANY/ALL/SOME/EXISTS/ROW are reserved SQL constructs, not function calls — but
     // pgsql-ast-parser@12.0.2 gives them a `call` node all the same. Their arguments are still

@@ -120,8 +120,13 @@ Example `POST /tables` body:
   jsonb_extract_path_text row_to_json json_build_object array_length array_to_string string_to_array unnest
   generate_series cardinality array_position array_remove array_append`), misc (`gen_random_uuid md5 encode
   decode quote_literal quote_ident`), and window functions (`row_number rank dense_rank lag lead first_value
-  last_value ntile percent_rank cume_dist nth_value`). Any other function — every `pg_*` one included — and any
-  cast to a `reg*` type (`'contacts'::regclass`) is rejected.
+  last_value ntile percent_rank cume_dist nth_value`). Any other function — every `pg_*` one included — is
+  rejected. Casts (`::`, `cast(… as …)`, `date '…'`) may go to `text varchar char smallint integer bigint
+  numeric real double precision boolean date time timetz timestamp timestamptz interval json jsonb uuid bytea`
+  and arrays of them written with `[]` (`text[]`, not `_text`), without a schema; any other type
+  (`'contacts'::regclass`, `oid`, `name`, `xml`, …) is rejected. Give a column after an interval a name other
+  than `year month day hour minute second` (`v::interval as days`), since Postgres reads those as the interval's
+  fields.
 
 ## Reporting back
 
