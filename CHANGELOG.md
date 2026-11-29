@@ -15,39 +15,65 @@ tool could reach, who may delete a company, and what need-to-know hides.
 - **Read-only SQL could leave its company.** In every release from 1.0.0 to 1.18.3, anyone allowed
   to read one company's data through the read-only SQL tool (an agent's `data_sql_select`, the
   plugin's `POST /sql` route, since 1.17.0 an assistant connection's `kyoubeai_data_sql_select`)
-  could hide SQL from its validator in a nested block comment, which the validator's parser and
-  Postgres read differently. From inside the statement, `set_config('role', …)` then switched to any
-  other company's role, or to none, which is the Apps plugin's login role `kyoube`; and a hidden
-  `COMMIT` ended the read-only transaction (without parameters the statement went in one
-  simple-protocol message), so what came after it ran as that role. So such a caller could read
-  every company's tables and all of the plugin's metadata in `kyoube_meta`: every company's apps and
-  their source, tables and fields, data grants, groups and their members, visibility settings,
-  AI-column and decision records, app tasks and the audit. They could also change, add or drop any
-  of it, every company's rows and tables included; such changes wrote no audit row, and the group
-  and visibility rows are what the plugin compiles the core's need-to-know policy from when it next
-  writes it. The login role may create roles; it is not a superuser. Out of reach were the core's
-  own database (no `CONNECT`, no extension to reach it), server files and superuser rights; the Apps
-  database holds no credentials (connection keys are core secrets). For an agent with a shell in the
-  container this added nothing it could not already do ([SECURITY.md](SECURITY.md#terminal)); it
-  mattered for people (by default every company member, viewers included, holds the read level the
-  tool needs, and can call the route signed in), for assistant connections, and for agents without a
-  shell. Apps cannot call it. 1.19.0 closes it in two layers, each enough on its own. The validator
-  now accepts only a small set of SQL's lexical forms: no comments, no dollar quoting, no `E''`,
-  `U&''`, `B''`, `X''` or `N''` strings, no two strings joined across a line break, no control
-  characters and no character outside ASCII except inside quotes; put such text in a `$n` parameter.
-  And the statement runs in a session of the company's own reader role, `kyoube_r_<hex>`, which can
-  take no role but the company's, in the extended protocol; a new start step, `kyoube
-  harden-apps-db`, also revokes from PUBLIC in the Apps database the 72 built-in functions a
-  statement has no use for (`set_config`, `query_to_xml`, `pg_sleep`, the advisory locks and more).
-  `kyoube doctor` gains an **apps sql isolation** line, which fails until both are in place
-  ([SECURITY.md](SECURITY.md#data)). **What to do:** update, and consider what may have been read or
-  changed by any member, agent or assistant connection you do not fully trust: with one company too,
-  a caller with read access could change its rows, data grants, groups and visibility settings.
-  Nothing in KyoubeAI records a `sql_select` call: it writes no audit row and logs no statement
-  text. Postgres's own log (`docker compose logs db`) holds by default the text of a statement that
-  failed with an error, not of one that succeeded, and the core may keep an agent's tool calls, with
-  their arguments, in that agent's run transcript. A backup from before you suspect a use is what to
-  compare `kyoube_meta` and the companies' tables against.
+  could get past its validator in two ways. The statement ran on the plugin's shared pool as its
+  login role `kyoube` under `SET LOCAL ROLE`.
+  - **Function-call notation, with no trick at all.** Postgres reads `q.name`, where `q` is a table,
+    subquery or function in FROM and `name` is not one of its columns, as the function call
+    `name(q)`. The validator took every such name for a column, so its function allowlist never
+    applied to it: a statement it accepted as written could call any function that takes one
+    argument (`select g.pg_sleep from generate_series(1, 1) g` waits a second). One of them,
+    `ts_stat`, runs the SQL text it is given, which the validator never saw. That SQL could switch
+    with `set_config('role', …)` to any other company's role, or to none, which is `kyoube`, and so
+    read every company's tables and all of the plugin's metadata in `kyoube_meta`. It could change
+    nothing: the transaction stayed read-only. It could also wait out the 5-second timeout, read the
+    server's settings and catalog names, send a `NOTIFY`, write a WAL message, end the plugin's own
+    database connections (and with them other calls in flight), and leave an advisory lock, a role or
+    a setting on the plugin's pooled connection after the call, which made the plugin's own later
+    work on that connection fail until it closed. This was tried against 1.0.0's and 1.18.3's code
+    on Postgres 16 and 17.
+  - **A nested block comment**, which the validator's parser and Postgres read differently, hid SQL
+    from the validator. From inside the statement, `set_config('role', …)` switched roles as above;
+    and a hidden `COMMIT` ended the read-only transaction (without parameters the statement went in
+    one simple-protocol message), so what came after it ran as that role.
+
+  So such a caller could read every company's tables and all of `kyoube_meta`: every company's apps
+  and their source, tables and fields, data grants, groups and their members, visibility settings,
+  AI-column and decision records, app tasks and the audit. Through a comment they could also change,
+  add or drop any of it, every company's rows and tables included; such changes wrote no audit row,
+  and the group and visibility rows are what the plugin compiles the core's need-to-know policy from
+  when it next writes it. The login role may create roles; it is not a superuser. Out of reach were
+  the core's own database (no `CONNECT`, no extension to reach it), server files and superuser
+  rights; the Apps database holds no credentials (connection keys are core secrets). For an agent
+  with a shell in the container this added nothing it could not already do
+  ([SECURITY.md](SECURITY.md#terminal)); it mattered for people (by default every company member,
+  viewers included, holds the read level the tool needs, and can call the route signed in), for
+  assistant connections, and for agents without a shell. Apps cannot call it.
+
+  1.19.0 closes both, in two layers. The validator now accepts only a small set of SQL's lexical
+  forms: no comments, no dollar quoting, no `E''`, `U&''`, `B''`, `X''` or `N''` strings, no two
+  strings joined across a line break, no control characters and no character outside ASCII except
+  inside quotes; put such text in a `$n` parameter. It accepts `q.name` only when it can show that
+  `name` is a column of what `q` names; give a subquery's computed column or a function in FROM a
+  name (`(select count(*) as n from deals) q`, `generate_series(1, 3) as g(n)`) and use that. It
+  also refuses `system_user`. And the statement runs in a session of the company's own reader role,
+  `kyoube_r_<hex>`, which can take no role but the company's, in the extended protocol, so a
+  statement that got past the validator would still stay in its company. A new start step,
+  `kyoube harden-apps-db`, also revokes from PUBLIC in the Apps database the 72 built-in functions a
+  statement has no use for (`set_config`, `query_to_xml`, `ts_stat`, `pg_sleep`, the advisory locks
+  and more), and removes every reader's password, which the plugin sets again at the company's next
+  call. Every known attack is refused by each layer with the other turned off; the second layer
+  rests on Postgres's own role checks, the first on reading Postgres's grammar with another parser,
+  which is where both gaps were ([SECURITY.md](SECURITY.md#data) says what each rests on and what
+  remains). `kyoube doctor` gains an **apps sql isolation** line, which fails until both are in
+  place. **What to do:** update, and consider what may have been read or changed by any member,
+  agent or assistant connection you do not fully trust: with one company too, a caller with read
+  access could change its rows, data grants, groups and visibility settings. Nothing in KyoubeAI
+  records a `sql_select` call: it writes no audit row and logs no statement text. Postgres's own log
+  (`docker compose logs db`) holds by default the text of a statement that failed with an error, not
+  of one that succeeded, and the core may keep an agent's tool calls, with their arguments, in that
+  agent's run transcript. Look there for a function's name after a dot (`s.ts_stat`, `g.pg_sleep`),
+  `set_config` anywhere, or a comment. A backup from before you suspect a use is what to compare
+  `kyoube_meta` and the companies' tables against.
 - **Deleting a company needs owner-level rights.** Every release before 1.19.0 lets any member of a
   company who is not a viewer, operators included, delete the whole company for good through the API
   (`DELETE /api/companies/:companyId`), and the Organizations page offers them **Delete
@@ -198,6 +224,12 @@ tool could reach, who may delete a company, and what need-to-know hides.
   small label under it, since the core now heads the page with the role; a header built differently
   keeps the core's look. A phone keeps the core's header, which now wraps instead of squeezing the
   name.
+- **Read-only SQL opens a database session per call.** Since each call logs in as the company's
+  reader (see Security), it opens at most 4 sessions at a time per server, and at most 8 per company
+  at the database. When the database takes no new session (every `max_connections` slot taken, the
+  reader at its limit, the server starting or stopping), the call answers `provider_unavailable`
+  (HTTP 503 on `POST /sql`) and says to try again in a moment
+  ([docs/operations.md](docs/operations.md#read-only-sqls-database-sessions)).
 - **Assistant connections stay at `/mcp/kyoubeai`.** Core 2026.1117.0 writes its endpoint into the
   OAuth discovery documents itself, so a new core patch, `mcp-path-discovery`, names `/mcp/kyoubeai`
   there; without it every assistant sign-in would fail.

@@ -98,6 +98,10 @@ Example `POST /tables` body:
   `X'…'` or `N'…'` strings, a space between a type and its literal (`date '2024-01-01'`), and no
   characters outside ASCII except inside quotes. The validator refuses these so that it reads the statement
   exactly as Postgres does; text that needs them goes in a `$n` parameter.
+  A qualified name (`d.title`, `q.n`) must be a column: a table's own, or one the statement names. Name what a
+  subquery computes or a function in FROM returns (`(select count(*) as n from deals) q`,
+  `generate_series(1, 3) as g(n)`, `unnest($1::text[]) as u(tag)`) and select that; `q.count` or `u.u` is refused,
+  because Postgres would read it as a function call. `system_user` is refused too.
   It may reference only this company's own tables, by plain name (`deals`, `contacts`) with no schema prefix.
   Anything else — `pg_catalog`, `information_schema`, `kyoube_meta`, another company's schema — is rejected;
   list and describe tables to introspect instead.

@@ -2,7 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RecordsService } from "../../src/data/records-service.js";
 import { SchemaService } from "../../src/data/schema-service.js";
-import { assertReadOnlySelect } from "../../src/data/sql-select.js";
+import { assertParsedReadOnlySelect, assertReadOnlySelect } from "../../src/data/sql-select.js";
 import { ensureCompany, resetCompanyCache, withCompany, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { readerRoleFor, SqlReader } from "../../src/db/sql-reader.js";
@@ -297,6 +297,40 @@ describe("SqlReader: its own session is set up and checked", () => {
 const COMMENTS = /comments are not accepted/;
 const NOT_A_COLUMN = /is not a column sql_select can confirm/;
 
+/**
+ * SQL that takes `role` (`none`: the session's own login role) and then runs `sql` in a ts_stat of
+ * its own, which checks its privileges as that role. ts_stat answers the lexemes of the tsvectors
+ * its SQL returns; a quoted literal is one lexeme, so text comes back whole.
+ */
+function asRole(role: string, sql: string): string {
+  return `select quote_literal(w::text)::tsvector from (select set_config('role', '${role}', true) as r) x, lateral ts_stat('${sql.replaceAll("'", "''")}') w`;
+}
+/** `sql` handed to ts_stat by function-call notation: `s.ts_stat` is ts_stat(s). */
+function throughTsStat(sql: string): string {
+  return `select s.ts_stat::text as x from unnest(array['${sql.replaceAll("'", "''")}']) s`;
+}
+
+const FUNCTION_NOTATION_ATTACKS = [
+  {
+    name: "another company's rows, through function-call notation (s.ts_stat runs SQL that takes B's role)",
+    sql: throughTsStat(asRole(roleOf(B), `select quote_literal(pin)::tsvector from ${schemaOf(B)}.secrets`)),
+    layerOne: NOT_A_COLUMN,
+    layerTwo: /permission denied to set role/,
+  },
+  {
+    name: "the plugin's metadata, through function-call notation (s.ts_stat runs SQL that takes role none)",
+    sql: throughTsStat(asRole("none", "select quote_literal(string_agg(company_id::text, ' '))::tsvector from kyoube_meta.companies")),
+    layerOne: NOT_A_COLUMN,
+    layerTwo: /permission denied for schema kyoube_meta/,
+  },
+  {
+    name: "terminating the plugin's own connection, through function-call notation and role none",
+    sql: throughTsStat(asRole("none", "select to_tsvector(pg_terminate_backend(PID)::text)")),
+    layerOne: NOT_A_COLUMN,
+    layerTwo: /permission denied to terminate/,
+  },
+] as const;
+
 const ATTACKS: ReadonlyArray<{ name: string; sql: string; layerOne: RegExp; layerTwo: RegExp }> = [
   {
     name: "another company's rows, through set_config('role') and query_to_xml",
@@ -335,26 +369,10 @@ const ATTACKS: ReadonlyArray<{ name: string; sql: string; layerOne: RegExp; laye
     layerTwo: /permission denied to terminate/,
   },
   // Function-call notation (1.19.0's fix round): Postgres reads `s.ts_stat` as ts_stat(s), and
-  // ts_stat runs the SQL text it is given. Before 1.19.0 the validator ACCEPTED these as they
-  // stand, with no comment at all: the parser gives them as column references.
-  {
-    name: "another company's rows, through function-call notation (s.ts_stat runs SQL)",
-    sql: `select s.ts_stat::text as x from unnest(array['select to_tsvector(pin) from ${schemaOf(B)}.secrets']) s`,
-    layerOne: NOT_A_COLUMN,
-    layerTwo: /permission denied for schema/,
-  },
-  {
-    name: "the plugin's metadata, through function-call notation (s.ts_stat runs SQL)",
-    sql: "select s.ts_stat::text as x from unnest(array['select to_tsvector(company_id::text) from kyoube_meta.companies']) s",
-    layerOne: NOT_A_COLUMN,
-    layerTwo: /permission denied for schema kyoube_meta/,
-  },
-  {
-    name: "terminating the plugin's own connection, through function-call notation",
-    sql: "select g.pg_terminate_backend as k from generate_series(PID, PID) g",
-    layerOne: NOT_A_COLUMN,
-    layerTwo: /permission denied to terminate/,
-  },
+  // ts_stat runs the SQL text it is given, which takes another role and runs a second ts_stat as
+  // it. Before 1.19.0 the validator ACCEPTED these as they stand, with no comment at all (the
+  // parser gives `s.ts_stat` as a column reference), and they ran: see the test after the matrix.
+  ...FUNCTION_NOTATION_ATTACKS,
 ];
 
 function roleOf(companyId: string): string { return `kyoube_c_${companyId.replace(/-/g, "")}`; }
@@ -393,6 +411,38 @@ describe("the attack matrix: each attack with layer one only, layer two only, an
     sent.mockRestore();
 
     expect(await auditCount()).toBe(before);
+  });
+});
+
+describe("function-call notation as every release before 1.19.0 ran it", () => {
+  /** The validator and executor of 1.0.0 to 1.18.3: the parse-only check, then the shared pool as the login role under SET LOCAL ROLE. */
+  async function released(sql: string): Promise<{ ok?: unknown; error?: { code?: string; message?: string } }> {
+    return settle((async () => {
+      const statement = assertParsedReadOnlySelect(sql, { allowedTables: await schema.listTableNames(a) });
+      return withCompany(db.pool, a, async ({ client }) => (await client.query(wrap(statement), [])).rows, { readOnly: true, statementTimeoutMs: 5000 });
+    })());
+  }
+
+  it("read another company's rows and the plugin's metadata, and ended the plugin's own connections, with no comment trick", async () => {
+    const [rows, meta, terminate] = FUNCTION_NOTATION_ATTACKS;
+    expect(JSON.stringify((await released(rows.sql)).ok)).toContain(PIN);
+    expect(JSON.stringify((await released(meta.sql)).ok)).toContain(B);
+    const victim = await db.pool.connect();
+    victim.on("error", () => {});
+    try {
+      const pid = (await victim.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+      expect((await released(terminate.sql.replaceAll("PID", String(pid)))).ok).toBeDefined();
+      await expect(victim.query("SELECT 1")).rejects.toThrow();
+      expect((await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [pid])).rowCount).toBe(0);
+    } finally {
+      victim.release(new Error("terminated"));
+    }
+    // It could not change data: the transaction stayed read-only, and ts_stat refuses a write.
+    const write = await released(throughTsStat(asRole("none", "with i as (insert into kyoube_meta.audit (company_id, actor_kind, operation) values ('x', 'attacker', 'forged') returning to_tsvector(operation)) select * from i")));
+    expect(write.error?.message).toMatch(/is not allowed in a non-volatile function|read-only transaction/);
+    expect((await released(throughTsStat("select to_tsvector(set_config('transaction_read_only', 'off', true))"))).error?.message).toMatch("read-write mode must be set before any query");
+    // 1.19.0 refuses each before it reaches the database.
+    for (const attack of FUNCTION_NOTATION_ATTACKS) expect((await settle(records.sqlSelect(a, attack.sql.replaceAll("PID", "1"), []))).error?.message).toMatch(NOT_A_COLUMN);
   });
 });
 
