@@ -246,9 +246,61 @@ isn't its own.
   string, math, date/time, JSON, array and window functions, documented in the Kyoube Data skill);
   every other function is rejected, and no `pg_*` function is on the list at all. Casts to Postgres'
   OID alias types (`regclass`, `regproc`, `regtype`, …) are rejected, since they resolve catalog
-  identifiers. The statement runs as the company's own NOLOGIN role in a read-only transaction, so even
-  a validator gap could not reach another company's data or the core's own database. Introspection
-  goes through `data_list_tables` / `data_describe_table`. One residual: `OPERATOR(schema.op)` parses
+  identifiers.
+
+  Since 1.19.0 two layers keep a statement inside its company, and each stops the known attacks on
+  its own (`tests/integration/sql-reader.spec.ts` runs every one with the other layer off).
+  **The text**: before it is parsed, it must keep to a small set of SQL's lexical forms
+  (`src/data/sql-lexical.ts`), so that the tree the validator checks is the statement Postgres runs:
+  no comments (`--` or `/* */`), no dollar quoting, no `E''`, `U&''`, `U&""`, `B''`, `X''` or `N''`
+  strings (a type name needs a space before its literal: `date '2024-01-01'`), no two strings
+  Postgres would join across a line break, no control character but tab, line feed and carriage
+  return, and no character outside ASCII except inside quotes. Text that needs any of these goes in
+  a `$n` parameter. A differential test (`tests/integration/sql-differential.spec.ts`) asks Postgres
+  which functions, relations, operators and types each accepted statement of a hand-written corpus
+  and of 3,000 seeded ones resolves to, and fails on anything outside the validator's lists.
+  **The session**: the statement runs in a session of its own, logged in as the company's reader
+  role `kyoube_r_<hex>` (`src/db/sql-reader.ts`), which has no attribute but LOGIN and is a member of
+  exactly the company's role, without inheriting it. Postgres checks a change of role against the
+  role that logged in, so from inside the statement the role can change only to the company's role
+  or to none, and none is the reader, which holds no privilege on any company's schema or on
+  `kyoube_meta`. The session is
+  read-only, pins its statement timeout, `standard_conforming_strings`, search path and role, takes
+  the statement in the extended protocol (exactly one command) and is closed after the call, so no
+  setting or advisory lock outlives it. On every call it checks that its role can take exactly the
+  company's role, inherits no role and has no other attribute, and refuses to run otherwise; it
+  never falls back to the plugin's shared pool. At every start, before the server, the container
+  also revokes from PUBLIC, in the Apps database only, 72 built-in functions a statement has no use
+  for (`set_config`, `query_to_xml` and the other `*_to_xml*`, `ts_stat`, `pg_sleep`, the advisory
+  locks, `pg_cancel_backend`, `pg_terminate_backend`, `pg_notify`, `pg_logical_emit_message`, the
+  sequence and large-object functions; the list and why is in `docker/bootstrap/src/apps-db.ts`),
+  with the core's superuser `DATABASE_URL`, since only a superuser can; the login role keeps them.
+  `kyoube doctor`'s **apps sql isolation** line fails while any of them is PUBLIC's there, while a
+  company role can log in or belongs to a role, while a reader holds more than its own company's
+  role, or while either has a privilege on another company's schema or on `kyoube_meta`.
+
+  **Before 1.19.0 this paragraph said that a validator gap could not reach another company's data,
+  and that was wrong.** In every release from 1.0.0 to 1.18.3 the validator's parser
+  (pgsql-ast-parser) and Postgres read a nested block comment differently, so text the validator
+  took for a string ran as SQL. The statement ran on the plugin's shared pool as the login role
+  `kyoube` under `SET LOCAL ROLE`, so `set_config('role', …)` inside it switched to any company's role
+  or, with `none`, to `kyoube` itself; and without parameters it went in the simple protocol, so a
+  hidden `COMMIT` ended the read-only transaction and what followed ran outside it. Anyone allowed
+  to read one company's data through the tool could read, change and drop every company's tables
+  and all of `kyoube_meta`; the [1.19.0 changelog](CHANGELOG.md#1190---2026-11-26) says what that
+  covers. The core's database stayed out of reach.
+
+  What remains, were a statement to get past the validator: the catalog. Postgres shows every
+  role's and every relation's name to every role, so the reader could still learn which companies
+  exist (their ids are in role and schema names), their tables' and columns' names, the choices of
+  their select fields (the CHECK constraints), their tables' estimated row counts and sizes, and the
+  server's settings and version, but not a row. Without the start step (an instance whose `DATABASE_URL` is not a superuser's), the
+  reader could also still call those 72 functions, as its own role or the company's: wait out its
+  statement timeout, take advisory locks the plugin's own provisioning waits on (released when the
+  call ends), send a `NOTIFY`, write a WAL message, and cancel or end another `sql_select` session
+  of the same company; doctor fails in that case. Any statement may use CPU, memory and temporary
+  disk within its 5 seconds. Introspection goes through `data_list_tables` / `data_describe_table`.
+  One residual: `OPERATOR(schema.op)` parses
   as an operator rather than a function call, so the schema-prefix rule does not reach it — an operator
   resolves only to an operator, both operands are still checked, and nothing in this plugin creates a
   user-defined operator, so the reachable set is Postgres' own built-in operators (documented in
@@ -1170,6 +1222,9 @@ Six residuals are known and accepted, documented in full in `docs/apps.md`:
   Every version's source is stored and reviewable. `scripts/browser-check.mjs` probes this on every run and fails when a browser starts enforcing the
   directive while `APP_CSP` lacks it, so the day it can be closed it will be flagged.
 - **`sql_select` allows a schema-qualified `OPERATOR(schema.op)`** — see the Data section above.
+- **A `sql_select` statement past the validator could still read the catalog** — other companies'
+  existence, table and column names, select choices and table sizes, never a row; see the Data
+  section above.
 - **`viewer.name` is always empty in v1** — the host gives an app the viewer's id, not their display
   name (see `docs/apps.md`), so an app cannot greet a viewer by name.
 

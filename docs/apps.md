@@ -650,6 +650,19 @@ the documented set of pure scalar, aggregate and window builtins (`count`, `lowe
 list at all — as is a cast to any `reg*` OID alias type (`'pg_class'::regclass`), so neither the
 catalog nor the filesystem nor a server setting is reachable from an app's queries.
 
+Since 1.19.0 the statement's text must also keep to a small set of SQL's lexical forms: no comments
+(`--` or `/* */`), no dollar quoting (`$$…$$`), no `E'…'`, `U&'…'`, `B'…'`, `X'…'` or `N'…'`
+strings, a space between a type name and its literal (`date '2024-01-01'`), no two quoted strings
+with only white space and a line break between them (Postgres joins them into one), no control characters but tab, line feed
+and carriage return, and no characters outside ASCII except inside quotes (`'José'` and `"Café"`
+are fine). These are the forms the validator's parser and Postgres can read differently, and before
+1.19.0 a nested comment let a statement leave its company. A refused statement comes back as
+`invalid` with the reason; text that needs any of these characters goes in a `$n` parameter
+(`"sql": "select * from notes where body like $1", "params": ["%--%"]`). The statement then runs as
+the company's own reader role, so even a validator gap stays inside the company
+([SECURITY.md](../SECURITY.md#data)). (Apps have no SQL call; this is the agents' and the REST
+route's tool.)
+
 A connection call crosses the same bridge and is the one way an app reaches the outside. The frame still
 has no network: the host forwards the call to the plugin worker under the viewer's identity, the
 worker checks the declaration, the connection's methods and the viewer's level, adds the key, and

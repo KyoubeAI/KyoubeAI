@@ -100,6 +100,28 @@ files, so the way back is `./update.sh --rollback`, which restores the backup th
 changes: read its entry in [CHANGELOG.md](../CHANGELOG.md) first, since it changes how a string sent
 to a `json` field is stored.
 
+- **Read-only SQL stays in its company now (security).** On 1.0 to 1.18, anyone who could read one
+  company's data through `data_sql_select`, the plugin's `POST /sql` route or an assistant
+  connection could get SQL past the tool's validator in a nested comment and, from there, read and
+  change every company's tables and all of the Apps plugin's metadata (`kyoube_meta`) as its login
+  role; the core's database stayed out of reach. Nothing in KyoubeAI recorded such a call: consider
+  what any member, agent or assistant connection you do not fully trust may have read or changed
+  (with one company too, a caller with read access could change its rows, grants and groups),
+  against a backup from before ([CHANGELOG.md](../CHANGELOG.md#1190---2026-11-26)). 1.19.0 refuses
+  comments, dollar quoting, `E''`, `U&''`, `B''`, `X''` and `N''` strings, two strings joined across
+  a line break, control characters and characters outside ASCII outside quotes in a statement: a
+  caller that sends a trailing `-- note` or a `$$…$$` string gets `invalid` and the reason; remove
+  the comment, and pass such text as a `$n` parameter. A `$1` with no `params` is now refused as
+  "bind message supplies 0 parameters". The statement now runs as the company's own reader role
+  (`kyoube_r_<hex>`, made at the company's first `sql_select`, one Postgres login per call, which
+  adds about 8 ms), and at every start the container revokes 72 built-in functions from PUBLIC in
+  the Apps database with the core's `DATABASE_URL`, which must be the cluster's superuser (it is in
+  the shipped compose file). After the update `kyoube doctor` shows **apps sql isolation** OK; if it
+  fails, the app container's log has a `kyoube: apps database:` line saying why. The readers log in
+  with a password like `kyoube` does, which the shipped database allows; a `pg_hba.conf` that admits
+  only `kyoube` by name would refuse them. Readers are not in a backup's `roles.sql`; after a
+  restore each is made again at its company's next `sql_select`.
+
 - **Deleting a company needs owner-level rights now (security).** On 1.18 and every release before
   it, any member of a company who is not a viewer, operators included, can delete the whole company
   for good through the API, and the Organizations page offers them **Delete Organization**; only

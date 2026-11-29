@@ -7,11 +7,47 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 ## 1.19.0 - 2026-11-26
 
 KyoubeAI moves to Paperclip core 2026.1117.0. Going back to 1.18 from here means restoring a backup
-from before the update. It closes two security gaps of earlier releases: who may delete a company,
-and what need-to-know hides.
+from before the update. It closes three security gaps of earlier releases: what the read-only SQL
+tool could reach, who may delete a company, and what need-to-know hides.
 
 ### Security
 
+- **Read-only SQL could leave its company.** In every release from 1.0.0 to 1.18.3, anyone allowed
+  to read one company's data through the read-only SQL tool (an agent's `data_sql_select`, the
+  plugin's `POST /sql` route, since 1.17.0 an assistant connection's `kyoubeai_data_sql_select`)
+  could hide SQL from its validator in a nested block comment, which the validator's parser and
+  Postgres read differently. From inside the statement, `set_config('role', …)` then switched to any
+  other company's role, or to none, which is the Apps plugin's login role `kyoube`; and a hidden
+  `COMMIT` ended the read-only transaction (without parameters the statement went in one
+  simple-protocol message), so what came after it ran as that role. So such a caller could read
+  every company's tables and all of the plugin's metadata in `kyoube_meta`: every company's apps and
+  their source, tables and fields, data grants, groups and their members, visibility settings,
+  AI-column and decision records, app tasks and the audit. They could also change, add or drop any
+  of it, every company's rows and tables included; such changes wrote no audit row, and the group
+  and visibility rows are what the plugin compiles the core's need-to-know policy from when it next
+  writes it. The login role may create roles; it is not a superuser. Out of reach were the core's
+  own database (no `CONNECT`, no extension to reach it), server files and superuser rights; the Apps
+  database holds no credentials (connection keys are core secrets). For an agent with a shell in the
+  container this added nothing it could not already do ([SECURITY.md](SECURITY.md#terminal)); it
+  mattered for people (by default every company member, viewers included, holds the read level the
+  tool needs, and can call the route signed in), for assistant connections, and for agents without a
+  shell. Apps cannot call it. 1.19.0 closes it in two layers, each enough on its own. The validator
+  now accepts only a small set of SQL's lexical forms: no comments, no dollar quoting, no `E''`,
+  `U&''`, `B''`, `X''` or `N''` strings, no two strings joined across a line break, no control
+  characters and no character outside ASCII except inside quotes; put such text in a `$n` parameter.
+  And the statement runs in a session of the company's own reader role, `kyoube_r_<hex>`, which can
+  take no role but the company's, in the extended protocol; a new start step, `kyoube
+  harden-apps-db`, also revokes from PUBLIC in the Apps database the 72 built-in functions a
+  statement has no use for (`set_config`, `query_to_xml`, `pg_sleep`, the advisory locks and more).
+  `kyoube doctor` gains an **apps sql isolation** line, which fails until both are in place
+  ([SECURITY.md](SECURITY.md#data)). **What to do:** update, and consider what may have been read or
+  changed by any member, agent or assistant connection you do not fully trust: with one company too,
+  a caller with read access could change its rows, data grants, groups and visibility settings.
+  Nothing in KyoubeAI records a `sql_select` call: it writes no audit row and logs no statement
+  text. Postgres's own log (`docker compose logs db`) holds by default the text of a statement that
+  failed with an error, not of one that succeeded, and the core may keep an agent's tool calls, with
+  their arguments, in that agent's run transcript. A backup from before you suspect a use is what to
+  compare `kyoube_meta` and the companies' tables against.
 - **Deleting a company needs owner-level rights.** Every release before 1.19.0 lets any member of a
   company who is not a viewer, operators included, delete the whole company for good through the API
   (`DELETE /api/companies/:companyId`), and the Organizations page offers them **Delete

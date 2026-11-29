@@ -94,6 +94,10 @@ Example `POST /tables` body:
   combined with `{ "and": [...] }`, `{ "or": [...] }`, `{ "not": {...} }`.
 - Update / delete — select rows with `ids` **or** `where` (exactly one); ≤ 500 ids and ≤ 1000 rows per call.
 - SQL — one read-only SELECT for joins, aggregates, and reports; use `$1, $2` placeholders with `params`.
+  Write it plainly: no comments (`--`, `/* */`), no `$$…$$` dollar quoting, no `E'…'`, `U&'…'`, `B'…'`,
+  `X'…'` or `N'…'` strings, a space between a type and its literal (`date '2024-01-01'`), and no
+  characters outside ASCII except inside quotes. The validator refuses these so that it reads the statement
+  exactly as Postgres does; text that needs them goes in a `$n` parameter.
   It may reference only this company's own tables, by plain name (`deals`, `contacts`) with no schema prefix.
   Anything else — `pg_catalog`, `information_schema`, `kyoube_meta`, another company's schema — is rejected;
   list and describe tables to introspect instead.

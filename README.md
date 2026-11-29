@@ -330,7 +330,10 @@ Read-only SQL (`data_sql_select`, `POST /sql`) may reference only that company's
 name. Schema-qualified names, Postgres catalogs and `information_schema` are rejected before the query
 runs, so introspection goes through `data_describe_table`. A query may also call only an allowlist of
 pure built-in functions (aggregates, string, maths and date helpers, JSON and array helpers, window
-functions), with no `pg_*` function and no cast to a `reg*` OID alias type.
+functions), with no `pg_*` function and no cast to a `reg*` OID alias type. Since 1.19.0 its text
+may hold no comments, dollar quoting or prefixed strings (`E''`, `U&''`, `X''`, …), which the
+validator and Postgres can read differently (pass such text as a `$n` parameter), and it runs as
+the company's own reader role, which can take no other company's role.
 
 The core's tool policies (Tools & Access) can require human approval for
 `kyoube.apps:data_drop_table` and `kyoube.apps:data_remove_field`. Those policies only see calls that

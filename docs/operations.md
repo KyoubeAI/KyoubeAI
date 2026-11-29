@@ -331,7 +331,11 @@ docker compose exec app kyoube doctor
 config, the deployment's `exposure` (it fails when `KYOUBE_DEPLOYMENT_EXPOSURE=public` and
 `KYOUBE_PUBLIC_URL` is not an `https://` address — put TLS in front before exposing an instance;
 a `private` deployment always passes), the core's `/api/health`, TCP reachability of the `kyoube`
-database, whether a board key is present, where it came from and when it expires (see
+database, `apps sql isolation` (since 1.19.0: it fails while a built-in function read-only SQL must
+not reach is still callable by every role in that database, which the start step
+`kyoube harden-apps-db` revokes with the core's superuser `DATABASE_URL` and logs as
+`kyoube: apps database: …`, or while a company's role or reader holds more than KyoubeAI grants it;
+[SECURITY.md](../SECURITY.md#data)), whether a board key is present, where it came from and when it expires (see
 [The board key expires](#the-board-key-expires)), every `kyoube.*` plugin as
 `key@version=status`, the Kyoube skills in every company, and the harness and system-package checks
 below. The credential lines at the end (Claude Code, pi, Hermes) are informational — they report
