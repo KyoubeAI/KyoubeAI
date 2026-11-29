@@ -96,8 +96,11 @@ Example `POST /tables` body:
 - SQL — one read-only SELECT for joins, aggregates, and reports; use `$1, $2` placeholders with `params`.
   Write it plainly: no comments (`--`, `/* */`), no `$$…$$` dollar quoting, no `E'…'`, `U&'…'`, `B'…'`,
   `X'…'` or `N'…'` strings, a space between a type and its literal (`date '2024-01-01'`), and no
-  characters outside ASCII except inside quotes. The validator refuses these so that it reads the statement
-  exactly as Postgres does; text that needs them goes in a `$n` parameter.
+  characters outside ASCII except inside quoted strings. Names are plain (`deals`, `d.title`) or, quoted,
+  printable ASCII other than `"` and `*` that neither starts nor ends with a space (`as "Total Sales"`), and
+  at most 63 characters either way. Numbers are decimal digits (`100000`, `1.5`, not `1e5`, `0x1F` or `1_000`).
+  The validator refuses everything else so that it reads the statement exactly as Postgres does; text that
+  needs it goes in a `$n` parameter.
   A qualified name (`d.title`, `q.n`) must be a column: a table's own, or one the statement names. Name what a
   subquery computes or a function in FROM returns (`(select count(*) as n from deals) q`,
   `generate_series(1, 3) as g(n)`, `unnest($1::text[]) as u(tag)`) and select that; `q.count` or `u.u` is refused,

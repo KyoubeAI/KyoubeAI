@@ -160,6 +160,11 @@ function assertAllowedCastType(to: DataTypeDef): void {
  * real table inside the query that binds it: in
  * `select * from pg_class where 1 = (with pg_class as (select 1) select 1)` the outer reference
  * is the catalog, and a non-recursive CTE body cannot see a sibling declared after it either.
+ *
+ * A CTE shadows a name here exactly when it does in Postgres only because the two read every
+ * accepted name the same (sql-lexical.ts): in every release before 1.19.0,
+ * `with " pg_class" as (select 1 as x) select relname from pg_class` was a CTE named `pg_class` to
+ * this parser, which trims the spaces, and the catalog relation to Postgres.
  */
 function assertAllowedReferences(statement: Statement, allowed: ReadonlySet<string>): void {
   const scopes: Array<Set<string>> = [];

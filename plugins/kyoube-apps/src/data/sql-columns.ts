@@ -31,6 +31,12 @@ import { ALLOWED_SQL_VALUE_KEYWORDS, SQL_FUNCTION_KEYWORDS } from "./sql-functio
  * system_user(), as a plain name, which is refused.
  * Parenthesised field selection (`(expr).name`, `(q.*).name`, `(f(x)).name`, `q.a[1].name`) does not
  * parse in pgsql-ast-parser@12.0.2, so it is refused before this runs.
+ *
+ * Every comparison here is of the parser's strings: a qualifier with the names FROM binds, a column
+ * with a relation's columns. They are Postgres's comparisons only because every name in an accepted
+ * statement is one the parser gives byte for byte as Postgres stores it (sql-lexical.ts; before fix
+ * round 2 of 1.19.0 a 64-character alias or a quoted name with a space at one end was one name here
+ * and another in Postgres).
  */
 
 /** A relation's columns as far as the validator can show them: their names, and their order when known. */

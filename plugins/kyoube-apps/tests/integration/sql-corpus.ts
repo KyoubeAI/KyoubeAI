@@ -82,7 +82,8 @@ export const ORDINARY: readonly string[] = [
   "select 'it''s' as a, '''' as q, 'a--b' as c, '*/' as d, '$$' as e, 'x;y' as f",
   "select regexp_replace(v, '\\s+', ' ', 'g') from t where v like '50\\%'",
   "select 'José Ramírez' as n, '名前' as m, '\u00a0' as nbsp, 'line\nbreak' as l",
-  "select \"v\", t.\"name\" as \"Full Name\", 1 as \"a\"\"q\" from t",
+  // Since fix round 2 of 1.19.0 a quoted name holds printable ASCII other than " and * only (sql-lexical.ts), so "a""q" is refused.
+  "select \"v\", t.\"name\" as \"Full Name\", 1 as \"Q (net) #1\" from t",
   "select date '2024-01-01' as d, interval '1 day' as i, timestamptz '2024-01-01 10:00+02' as ts",
   "select amount::int, amount::text, cast(amount as numeric(10, 2)) from t",
   "select t1.v from t t1 join t t2 using (v) left join t t3 on t3.v = t1.v",
