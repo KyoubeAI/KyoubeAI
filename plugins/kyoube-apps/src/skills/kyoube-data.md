@@ -147,6 +147,8 @@ Example `POST /tables` body:
   (`select c.v from "current_schema" c`, `select "system_user" from logins`); without quotes it is the value.
   It returns at most 1000 rows and 4 MiB of rows within 5 s, the first ones in the statement's order, with `truncated: true` when there were more;
   a row counts at the larger of its stored size and its text, so a result under 4 MiB as text can still be cut (2 million one-digit integers in an array: 4 MB as text, 8 MB stored).
+  Rows past the cut are not read, so an error only a later row would raise (a division by zero in row 5000, say) is not reported: the answer is the rows before the cut.
+  A very wide statement (a few hundred columns or more) is refused as too large for sql_select to check: select the columns you need.
   It may reference only this company's own tables, by plain name (`deals`, `contacts`) with no schema prefix.
   Anything else — `pg_catalog`, `information_schema`, `kyoube_meta`, another company's schema — is rejected;
   list and describe tables to introspect instead.

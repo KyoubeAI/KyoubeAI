@@ -254,9 +254,10 @@ the plugin's own SQL.
   exactly as every Terminal action does.
 - **Read-only SQL (`data_sql_select`, `POST /sql`).** A statement must be exactly one `SELECT` (CTEs
   and `UNION [ALL]` included) with no locking clause, at most 20,000 characters, with at most 50 bound
-  parameters, returning at most 1,000 rows and 4 MiB of rows within a 5-second statement timeout (the
-  database cuts a longer result itself, so the rest is never sent: the answer is the first rows in the
-  statement's order and says `truncated: true`). It may name only that
+  parameters, returning at most 1,000 rows and 4 MiB of rows within a
+  5-second statement timeout (the database cuts a longer result itself, so the rest is never sent: the
+  answer is the first rows in the statement's order and says `truncated: true`; rows past the cut are
+  not read, so an error only a later row would raise is not reported). It may name only that
   company's own active tables, written as bare names — a schema-qualified name of any kind, a Postgres
   catalog relation, `information_schema`, `kyoube_meta`, and another company's schema are all rejected
   before the query runs. It may call only an allowlist of pure builtin functions (common aggregate,
