@@ -3,13 +3,13 @@ import type { PoolClient, QueryConfig } from "pg";
 import { parse } from "pgsql-ast-parser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SchemaService } from "../../src/data/schema-service.js";
-import { FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
+import { assertReferencesAreColumns, FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
 import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS } from "../../src/data/sql-functions.js";
 import { assertLexicallySafe } from "../../src/data/sql-lexical.js";
 import { assertParsedReadOnlySelect, assertReadOnlySelect } from "../../src/data/sql-select.js";
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
-import { ADVERSARIAL, FORMS, generateCorpus, generateFormCorpus, ORDINARY, type Form, type FormCase } from "./sql-corpus.js";
+import { ADVERSARIAL, FORMS, generateCorpus, generateFormCorpus, LONG_TABLE, NAME_FORMS, ORDINARY, type Form, type FormCase } from "./sql-corpus.js";
 import { createTestDatabase } from "./setup.js";
 
 /**
@@ -44,6 +44,18 @@ import { createTestDatabase } from "./setup.js";
  * forms and keywords; and whole rows handed to functions. Each form must have accepted statements
  * that Postgres resolves, and the off-list function and type forms must leak when the column rule is
  * reverted (`withoutColumnRule`), so a form the validator refuses whole proves nothing and fails.
+ *
+ * Since fix round 2 the corpus also has the name forms the second review used (quoted names in
+ * every position, padded, in another case and with "" inside; names of 62 to 65 bytes, ASCII and
+ * multi-byte; one alias at two levels; CTEs named like catalog relations) and a cast to every type
+ * in pg_catalog, `_`-prefixed array types included, in every spelling; and the oracle also flags an
+ * explicit cast or a constant of a type off the cast list. Each rule is switched off in turn and the
+ * form it guards must then leak: the column rule (`withoutColumnRule`), the lexical subset with its
+ * name rule (`withoutLexicalSubset`), and the cast list (widened to every catalog type for one run).
+ * The identifiers themselves are round-tripped through Postgres in sql-identifiers.spec.ts.
+ *
+ * What this is: a comparison with Postgres over the forms above, not a proof. A statement shape no
+ * form generates is tested only as far as it shares the rules these exercise.
  */
 const A = "6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a";
 const B = "6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b";
@@ -55,7 +67,7 @@ const PER_FORM = 250;
 const MIN_ACCEPTED_PER_FORM = 20;
 /** How many off-list functions and types to sample from the live catalog. */
 const CATALOG_SAMPLE = 60;
-const TABLES = ["t"];
+const TABLES = ["t", LONG_TABLE];
 
 /** Functions Postgres uses for SQL syntax the validator checks as its own node types, not as calls (`substring(x from y)`, `trim(…)`, `at time zone`, …). */
 const SQL_SYNTAX_FUNCTIONS = new Set(["extract", "date_part", "timezone", "overlay", "position", "substring", "btrim", "ltrim", "rtrim", "like_escape", "similar_to_escape", "overlaps"]);
@@ -89,6 +101,7 @@ beforeAll(async () => {
   const fields = [{ name: "v", kind: "text" }, { name: "name", kind: "text" }, { name: "title", kind: "text" }, { name: "amount", kind: "decimal" }];
   await schema.createTable(scope, { name: "t", fields }, { kind: "user", id: "u1" });
   await schema.createTable(other, { name: "t", fields }, { kind: "user", id: "u1" });
+  await schema.createTable(scope, { name: LONG_TABLE, fields: [{ name: "v", kind: "text" }] }, { kind: "user", id: "u1" });
   tableColumns = await schema.listTableColumns(scope);
   probe = await db.pool.connect();
   castFunctions = new Set((await probe.query<{ oid: number }>("SELECT DISTINCT castfunc::int AS oid FROM pg_cast WHERE castfunc <> 0")).rows.map((row) => row.oid));
@@ -150,7 +163,13 @@ async function resolve(statement: string): Promise<Resolution> {
       return { refused: (error as Error).message, outside: [] };
     }
     await probe.query("DEALLOCATE kyoube_probe");
-    await probe.query(extended(`CREATE FUNCTION pg_temp.kyoube_probe(${types.join(", ")}) RETURNS SETOF int LANGUAGE sql BEGIN ATOMIC SELECT 1 FROM (\n${statement}\n) AS kyoube_q; END`));
+    try {
+      await probe.query(extended(`CREATE FUNCTION pg_temp.kyoube_probe(${types.join(", ")}) RETURNS SETOF int LANGUAGE sql BEGIN ATOMIC SELECT 1 FROM (\n${statement}\n) AS kyoube_q; END`));
+    } catch (error) {
+      // Postgres would run the statement (it prepared it) but will not store it as a function body
+      // (a constant of the type regrole, say): what it reaches cannot be read, so it counts as outside.
+      return { outside: [`not analysable: ${(error as Error).message}`] };
+    }
     const tree = (await probe.query<{ body: string }>("SELECT prosqlbody::text AS body FROM pg_proc WHERE proname = 'kyoube_probe' AND pronamespace = pg_my_temp_schema()")).rows[0]!.body;
     return { outside: await outsideLists(tree) };
   } finally {
@@ -222,6 +241,15 @@ const withoutColumnRule = (sql: string): string => {
   assertLexicallySafe(sql);
   return assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
 };
+/**
+ * The validator without the lexical subset, whose name rule (fix round 2 of 1.19.0) is what refuses
+ * the name forms: the parser's checks and the column rule, on the parser's names.
+ */
+const withoutLexicalSubset = (sql: string): string => {
+  const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
+  assertReferencesAreColumns(parse(text)[0]!, tableColumns);
+  return text;
+};
 
 /** The seed's sample of `names`, the same every run. */
 function sample(names: readonly string[], count: number, seed: number): string[] {
@@ -238,8 +266,12 @@ function sample(names: readonly string[], count: number, seed: number): string[]
   return pool.slice(0, count);
 }
 
-/** Off-list functions Postgres has that take one argument a relation or a scalar can supply, and its types: what `q.name` may reach. */
-async function catalogNames(): Promise<{ functions: string[]; types: string[] }> {
+/**
+ * Off-list functions Postgres has that take one argument a relation or a scalar can supply, and its
+ * types (a sample, the array types' `_` names among them): what `q.name` may reach. And, whole,
+ * every type name in pg_catalog, and a sample of its relations, for the cast and CTE-name forms.
+ */
+async function catalogNames(): Promise<{ functions: string[]; types: string[]; allTypes: string[]; relations: string[] }> {
   const functions = (await probe.query<{ name: string }>(
     `SELECT DISTINCT p.proname::text AS name FROM pg_proc p
       WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.prokind = 'f' AND p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
@@ -248,9 +280,15 @@ async function catalogNames(): Promise<{ functions: string[]; types: string[] }>
         AND p.proname ~ '^[a-z][a-z0-9_]*$'`,
   )).rows.map((row) => row.name).filter((name) => !ALLOWED_SQL_FUNCTIONS.has(name));
   const types = (await probe.query<{ name: string }>(
-    "SELECT t.typname::text AS name FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND t.typtype IN ('b', 'p', 'r', 'm') AND t.typname ~ '^[a-z][a-z0-9_]*$'",
+    "SELECT t.typname::text AS name FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND t.typtype IN ('b', 'p', 'r', 'm') AND t.typname ~ '^[a-z_][a-z0-9_]*$'",
   )).rows.map((row) => row.name);
-  return { functions: sample(functions, CATALOG_SAMPLE, SEED), types: sample(types, CATALOG_SAMPLE, SEED + 1) };
+  const allTypes = (await probe.query<{ name: string }>(
+    "SELECT t.typname::text AS name FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND t.typname ~ '^[a-z_][a-z0-9_]*$' ORDER BY 1",
+  )).rows.map((row) => row.name);
+  const relations = (await probe.query<{ name: string }>(
+    "SELECT c.relname::text AS name FROM pg_class c WHERE c.relnamespace = 'pg_catalog'::regnamespace AND c.relkind IN ('r', 'v', 'm') AND c.relname ~ '^[a-z_][a-z0-9_]*$'",
+  )).rows.map((row) => row.name);
+  return { functions: sample(functions, CATALOG_SAMPLE, SEED), types: sample(types, CATALOG_SAMPLE, SEED + 1), allTypes, relations: sample(relations, CATALOG_SAMPLE, SEED + 2) };
 }
 const leaks = (verdicts: Verdict[]): Verdict[] => verdicts.filter((verdict) => verdict.accepted && (verdict.resolution?.outside.length ?? 0) > 0);
 const describeLeak = (verdict: Verdict): string => `${JSON.stringify(verdict.sql)} -> ${verdict.resolution!.outside.join(", ")}`;
@@ -370,33 +408,70 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
 
   it(`lets no statement of the function-call-notation forms (seed ${SEED}, ${PER_FORM} of each) reach anything outside the lists`, async () => {
     const catalog = await catalogNames();
-    const corpus = generateFormCorpus(SEED, PER_FORM, { ...catalog, allowlisted: [...ALLOWED_SQL_FUNCTIONS], other: other.schema });
-    const stats = new Map<Form, { generated: number; accepted: number; resolved: number; leaks: number; acceptedWithoutColumnRule: number; leaksWithoutColumnRule: number }>();
+    const corpus = generateFormCorpus(SEED, PER_FORM, { ...catalog, allowlisted: [...ALLOWED_SQL_FUNCTIONS], other: other.schema, castable: [...ALLOWED_CAST_TYPES.keys()] });
+    const stats = new Map<Form, {
+      generated: number; accepted: number; resolved: number; leaks: number;
+      acceptedWithoutColumnRule: number; leaksWithoutColumnRule: number; acceptedWithoutLexicalSubset: number; leaksWithoutLexicalSubset: number;
+      acceptedWithEveryCast: number; leaksWithEveryCast: number;
+    }>();
     const found: Array<{ item: FormCase; verdict: Verdict }> = [];
-    const foundBefore: Array<{ item: FormCase; verdict: Verdict }> = [];
+    const foundBefore: Array<{ item: FormCase; verdict: Verdict; without: string }> = [];
+    const row = (form: Form) => {
+      let known = stats.get(form);
+      if (!known) {
+        known = { generated: 0, accepted: 0, resolved: 0, leaks: 0, acceptedWithoutColumnRule: 0, leaksWithoutColumnRule: 0, acceptedWithoutLexicalSubset: 0, leaksWithoutLexicalSubset: 0, acceptedWithEveryCast: 0, leaksWithEveryCast: 0 };
+        stats.set(form, known);
+      }
+      return known;
+    };
     for (const item of corpus) {
       const verdict = await judge(item.sql, validator);
-      const before = await judge(item.sql, withoutColumnRule);
-      const row = stats.get(item.form) ?? { generated: 0, accepted: 0, resolved: 0, leaks: 0, acceptedWithoutColumnRule: 0, leaksWithoutColumnRule: 0 };
-      row.generated += 1;
-      if (verdict.accepted) row.accepted += 1;
-      if (verdict.accepted && !verdict.resolution?.refused) row.resolved += 1;
-      if (leaks([verdict]).length > 0) { row.leaks += 1; found.push({ item, verdict }); }
-      if (before.accepted) row.acceptedWithoutColumnRule += 1;
-      if (leaks([before]).length > 0) { row.leaksWithoutColumnRule += 1; foundBefore.push({ item, verdict: before }); }
-      stats.set(item.form, row);
+      const tally = row(item.form);
+      tally.generated += 1;
+      if (verdict.accepted) tally.accepted += 1;
+      if (verdict.accepted && !verdict.resolution?.refused) tally.resolved += 1;
+      if (leaks([verdict]).length > 0) { tally.leaks += 1; found.push({ item, verdict }); }
+      // The meta-test: each rule switched off in turn, the oracle must see what it refuses.
+      const noColumns = await judge(item.sql, withoutColumnRule);
+      if (noColumns.accepted) tally.acceptedWithoutColumnRule += 1;
+      if (leaks([noColumns]).length > 0) { tally.leaksWithoutColumnRule += 1; foundBefore.push({ item, verdict: noColumns, without: "column rule" }); }
+      const noLexical = await judge(item.sql, withoutLexicalSubset);
+      if (noLexical.accepted) tally.acceptedWithoutLexicalSubset += 1;
+      if (leaks([noLexical]).length > 0) { tally.leaksWithoutLexicalSubset += 1; foundBefore.push({ item, verdict: noLexical, without: "lexical subset" }); }
+    }
+    // The cast rule switched off: its list widened, for this run only, to every type the catalog has.
+    const castList = ALLOWED_CAST_TYPES as Map<string, string>;
+    const quotedList = ALLOWED_QUOTED_CAST_TYPES as Set<string>;
+    const added = catalog.allTypes.filter((type) => !castList.has(type));
+    const addedQuoted = catalog.allTypes.filter((type) => !quotedList.has(type));
+    try {
+      for (const type of added) castList.set(type, type);
+      for (const type of addedQuoted) quotedList.add(type);
+      for (const item of corpus.filter((each) => each.form === "cast" || each.form === "cast to every catalog type")) {
+        const everyCast = await judge(item.sql, validator);
+        if (everyCast.accepted) row(item.form).acceptedWithEveryCast += 1;
+        if (leaks([everyCast]).length > 0) { row(item.form).leaksWithEveryCast += 1; foundBefore.push({ item, verdict: everyCast, without: "cast list" }); }
+      }
+    } finally {
+      for (const type of added) castList.delete(type);
+      for (const type of addedQuoted) quotedList.delete(type);
     }
     if (process.env.KYOUBE_SQL_FORMS_STATS) {
+      const sampleOf = (without: string) => foundBefore.filter((each) => each.without === without).slice(0, 8).map(({ item, verdict }) => `${item.form} / ${item.qualifier}: ${describeLeak(verdict)}`);
       writeFileSync(process.env.KYOUBE_SQL_FORMS_STATS, JSON.stringify({
-        seed: SEED, perForm: PER_FORM, catalog, forms: Object.fromEntries(stats),
-        leakSampleWithoutColumnRule: foundBefore.slice(0, 12).map(({ item, verdict }) => `${item.form} / ${item.qualifier}: ${describeLeak(verdict)}`),
+        seed: SEED, perForm: PER_FORM, catalog: { ...catalog, allTypes: catalog.allTypes.length }, forms: Object.fromEntries(stats),
+        leakSampleWithoutColumnRule: sampleOf("column rule"), leakSampleWithoutLexicalSubset: sampleOf("lexical subset"), leakSampleWithEveryCast: sampleOf("cast list"),
       }, null, 2));
     }
     expect(found.map(({ item, verdict }) => `${item.form} / ${item.qualifier}: ${describeLeak(verdict)}`)).toEqual([]);
-    // Not vacuous: every form has statements the validator accepts and Postgres resolves, and the
-    // corpus reaches the hole when the column rule is reverted.
+    // Not vacuous: every form has statements the validator accepts and Postgres resolves, and each
+    // rule, switched off, lets the corpus reach what it guards.
     for (const form of FORMS) expect(stats.get(form)!.resolved, form).toBeGreaterThanOrEqual(MIN_ACCEPTED_PER_FORM);
     expect(stats.get("qualified: an off-list function's name")!.leaksWithoutColumnRule).toBeGreaterThan(0);
     expect(stats.get("qualified: a type's name")!.leaksWithoutColumnRule).toBeGreaterThan(0);
-  }, 600_000);
+    expect(stats.get("same alias at two levels")!.leaksWithoutColumnRule).toBeGreaterThan(0);
+    for (const form of NAME_FORMS.filter((each) => each !== "same alias at two levels")) expect(stats.get(form)!.leaksWithoutLexicalSubset, form).toBeGreaterThan(0);
+    expect(stats.get("cast to every catalog type")!.leaksWithEveryCast).toBeGreaterThan(0);
+    expect(stats.get("cast")!.leaksWithEveryCast).toBeGreaterThan(0);
+  }, 900_000);
 });

@@ -336,6 +336,16 @@ describe("assertReadOnlySelect function allowlist (P4-R11)", () => {
     }
   });
 
+  it("refuses COLLATE and SIMILAR TO in every position, since pgsql-ast-parser has no expression grammar for either", () => {
+    for (const sql of [
+      'select v collate "C" as a from t', 'select (v collate "C") as a from t', 'select v from t order by v collate "C"',
+      'select v from t where v collate "C" = $1', 'select v collate pg_catalog."default" as a from t',
+      "select v similar to 'a%' as a from t", "select v from t where v similar to 'a%'", "select v from t where v not similar to 'a%' escape '#'",
+    ]) {
+      expect(() => check(sql), sql).toThrow("could not be parsed");
+    }
+  });
+
   it("refuses a type name called as a function, which Postgres resolves to the type's cast function", () => {
     for (const sql of ["select text(v) from t", "select regclass('pg_class')", "select int4(1)", 'select "text"(v) from t', "select interval('1 day')", "select timestamp(v) from t"]) {
       expect(() => check(sql), sql).toThrow(/function ".*" is not allowed in sql_select|could not be parsed/);

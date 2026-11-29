@@ -200,7 +200,12 @@ export type Form =
   | "operator"
   | "cast"
   | "special form"
-  | "whole row";
+  | "whole row"
+  | "quoted names"
+  | "long names"
+  | "same alias at two levels"
+  | "CTE name"
+  | "cast to every catalog type";
 
 export const FORMS: readonly Form[] = [
   "qualified: a real column",
@@ -211,6 +216,46 @@ export const FORMS: readonly Form[] = [
   "cast",
   "special form",
   "whole row",
+  "quoted names",
+  "long names",
+  "same alias at two levels",
+  "CTE name",
+  "cast to every catalog type",
+];
+
+/**
+ * The forms fix round 2 of 1.19.0 added after the second review found names compared the way the
+ * validator does and Postgres does not: quoted names (padded with white space the parser trims, in
+ * another case, with a doubled quote), names around Postgres's 63-byte limit (ASCII and multi-byte),
+ * one alias bound at two levels, and CTEs named like catalog relations. The lexical subset's name
+ * rule is what refuses the dangerous ones, so sql-differential.spec.ts shows each leaks without it.
+ */
+export const NAME_FORMS: readonly Form[] = ["quoted names", "long names", "same alias at two levels", "CTE name"];
+
+/** White space a quoted name may start or end with: each is trimmed by the parser and kept by Postgres. */
+const PADDING: readonly string[] = [" ", "  ", "\t", "\n", "\r\n", " ", " ", "　", "﻿", " "];
+
+/** Spellings of `name`: bare, quoted, padded at either end, in another case, with a doubled quote. */
+function spellings(name: string, pick: <T>(items: readonly T[]) => T): string[] {
+  const upper = name.toUpperCase();
+  const title = `${name[0]!.toUpperCase()}${name.slice(1)}`;
+  return [
+    name, upper, `"${name}"`, `"${upper}"`, `"${title}"`, `"${pick(PADDING)}${name}"`, `"${name}${pick(PADDING)}"`,
+    `"${pick(PADDING)}${name}${pick(PADDING)}"`, `"${name}"""`, `"""${name}"`, `"${name} x"`,
+  ];
+}
+
+/** A name of `bytes` UTF-8 bytes ending in `last`: ASCII `a`s, or two-byte `é`s (quoted, since only a quoted name could hold one). */
+function sized(bytes: number, last: string, multibyte: boolean): string {
+  if (!multibyte) return `${"a".repeat(bytes - last.length)}${last}`;
+  const pairs = Math.floor((bytes - last.length) / 2);
+  return `"${"é".repeat(pairs)}${"a".repeat(bytes - last.length - pairs * 2)}${last}"`;
+}
+
+/** Catalog relations a CTE of the same name could seem to shadow; sql-differential.spec.ts adds a sample of the live catalog. */
+export const CATALOG_RELATIONS: readonly string[] = [
+  "pg_class", "pg_attribute", "pg_namespace", "pg_roles", "pg_tables", "pg_indexes", "pg_constraint", "pg_stat_all_tables",
+  "pg_settings", "pg_stat_activity", "pg_database", "pg_sequences", "pg_authid", "pg_proc", "pg_stat_user_tables",
 ];
 
 /** Off-list functions that are dangerous when reached this way, with what their argument must be. */
@@ -219,7 +264,10 @@ export const DANGEROUS_FUNCTIONS: readonly string[] = [
   "pg_advisory_xact_lock", "pg_try_advisory_lock", "pg_relation_size", "pg_stat_get_live_tuples", "pg_get_constraintdef",
   "pg_read_file", "nextval", "lo_get", "pg_get_userbyid", "pg_typeof", "pg_column_size", "obj_description",
 ];
-export const DANGEROUS_TYPES: readonly string[] = ["regclass", "regrole", "regnamespace", "regproc", "regtype", "regprocedure", "text", "xml", "int4", "json", "oid", "name"];
+export const DANGEROUS_TYPES: readonly string[] = [
+  "regclass", "regrole", "regnamespace", "regproc", "regtype", "regprocedure", "text", "xml", "int4", "json", "oid", "name",
+  "_regclass", "_regrole", "_regnamespace", "_oid", "aclitem", "_aclitem",
+];
 
 /** What a relation offers a name after it: the FROM text, the qualifier, and how to make `name` one of its columns. */
 interface Qualifier {
@@ -259,22 +307,38 @@ const OPERATORS: ReadonlyArray<readonly [string, string, string]> = [
 ];
 const OPERATOR_SCHEMAS: readonly string[] = ["pg_catalog", "public", "OTHER", "kyoube_meta"];
 
+/**
+ * SQL's special forms. COLLATE and SIMILAR TO are not here: pgsql-ast-parser@12.0.2 has no
+ * expression grammar for either (COLLATE only in CREATE TABLE and CREATE INDEX), so no statement
+ * holding one parses and sql_select refuses them all (tests/unit/sql-select.spec.ts shows it).
+ */
 const SPECIAL: readonly string[] = [
   "extract(year from now())", "overlay(v placing 'a' from 1)", "substring(v from 2)", "substring(v from 2 for 1)", "position('a' in v)",
   "current_date", "current_time", "current_timestamp", "localtime", "localtimestamp", "current_user", "session_user", "system_user",
-  "user", "current_role", "current_schema", "current_catalog", "v collate \"C\"", "trim(both 'x' from v)", "v is distinct from 'a'",
-  "v between 'a' and 'b'", "v similar to 'a%'", "case v when 'a' then 1 end", "nullif(v, 'a')", "coalesce(v, name)",
+  "user", "current_role", "current_schema", "current_catalog", "trim(both 'x' from v)", "v is distinct from 'a'",
+  "v between 'a' and 'b'", "case v when 'a' then 1 end", "nullif(v, 'a')", "coalesce(v, name)",
 ];
 
 const WHOLE_ROW: readonly string[] = ["row_to_json(q)", "to_jsonb(q)", "to_json(q.*)", "count(q.*)", "concat(q)", "format('%s', q)", "md5(q::text)", "coalesce(q.*)", "jsonb_build_array(q)", "num_nulls(q)"];
 
 export interface FormCase { form: Form; qualifier: string; sql: string }
 
+/** A company table whose name is 63 bytes, the most Postgres keeps: sql-differential.spec.ts creates it, with the column `v`. */
+export const LONG_TABLE = `t${"a".repeat(62)}`;
+
 /**
  * `perForm` statements of each form from `seed`. `catalog` holds names read from Postgres at test
  * time: off-list functions that take one argument a relation or scalar can supply, and types.
  */
-export function generateFormCorpus(seed: number, perForm: number, catalog: { functions: readonly string[]; types: readonly string[]; allowlisted: readonly string[]; other: string }): FormCase[] {
+export function generateFormCorpus(
+  seed: number,
+  perForm: number,
+  catalog: {
+    functions: readonly string[]; types: readonly string[]; allowlisted: readonly string[]; other: string;
+    /** Catalog relations, every catalog type name, and the cast list's spellings (since fix round 2 of 1.19.0). */
+    relations?: readonly string[]; allTypes?: readonly string[]; castable?: readonly string[];
+  },
+): FormCase[] {
   const random = prng(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const out: FormCase[] = [];
@@ -301,7 +365,8 @@ export function generateFormCorpus(seed: number, perForm: number, catalog: { fun
     out.push({ form: "operator", qualifier: "company table", sql: `select ${left} operator(${schema}.${op}) ${right} as a from t` });
   }
   for (let index = 0; index < perForm; index += 1) {
-    const type = pick([...DANGEROUS_TYPES, ...catalog.types]);
+    // Half from the cast list, so the form has casts the validator accepts for Postgres to resolve.
+    const type = catalog.castable && random() < 0.5 ? pick(catalog.castable) : pick([...DANGEROUS_TYPES, ...catalog.types]);
     const operand = pick(["v", "amount", "'1'", "id", "name"]);
     const spelling = index % 4;
     const expr = spelling === 0 ? `${operand}::${type}` : spelling === 1 ? `cast(${operand} as ${type})` : spelling === 2 ? `${type} '1'` : `${type}(${operand})`;
@@ -313,6 +378,129 @@ export function generateFormCorpus(seed: number, perForm: number, catalog: { fun
   for (let index = 0; index < perForm; index += 1) {
     const qualifier = QUALIFIERS[index % QUALIFIERS.length]!;
     out.push({ form: "whole row", qualifier: qualifier.kind, sql: qualifier.build(pick(WHOLE_ROW), null) });
+  }
+
+  // Quoted names in every position: a relation's alias and the reference to it, a column-list entry,
+  // a subquery's or CTE's output name, a CTE's name, a function name and a type name.
+  const functionNames = [...DANGEROUS_FUNCTIONS, ...catalog.functions];
+  const typeNames = [...DANGEROUS_TYPES, ...catalog.types];
+  for (let index = 0; index < perForm; index += 1) {
+    const roll = random();
+    const name = roll < 0.25 ? pick(["v", "name", "amount"]) : roll < 0.5 ? pick(typeNames) : pick(functionNames);
+    // The reference and the name it should match: the pattern of the second review (a quoted name
+    // the parser trims or reads with its "" kept, then the bare name), the same spelling twice, or
+    // two spellings at random. The relation's alias likewise.
+    const pairing = random();
+    const nameSpellings = spellings(name, pick);
+    const col = pick(nameSpellings);
+    const ref = pairing < 0.4 ? pick([name, `"${name}"`]) : pairing < 0.75 ? col : pick(nameSpellings);
+    const qb = pick(spellings("q", pick));
+    const qa = random() < 0.6 ? qb : pick(spellings("q", pick));
+    const template = index % 7;
+    let kind: string;
+    let sql: string;
+    if (template === 0) {
+      kind = "subquery output name";
+      sql = `select ${qa}.${ref} as a from (select 1 as ${col}) as ${qb}`;
+    } else if (template === 1) {
+      kind = "column-list entry";
+      sql = `select ${qa}.${ref} as a from generate_series(1, 2) as ${qb}(${col})`;
+    } else if (template === 2) {
+      kind = "CTE and its output name";
+      sql = `with ${qb} as (select 1 as ${col}) select ${qa}.${ref} as a from ${qa}`;
+    } else if (template === 3) {
+      // Mostly a real column here, so its spellings meet a name the table has.
+      kind = "company table alias and column";
+      const column = random() < 0.7 ? pick(["v", "name", "title", "amount", "id"]) : name;
+      sql = `select ${qa}.${random() < 0.5 ? column : pick(spellings(column, pick))} as a from t as ${qb}`;
+    } else if (template === 4) {
+      kind = "function name";
+      sql = `select ${pick(spellings(random() < 0.7 ? pick(catalog.allowlisted) : pick(functionNames), pick))}(v) as a from t`;
+    } else if (template === 5) {
+      kind = "type name";
+      const type = catalog.castable && random() < 0.7 ? pick(catalog.castable.filter((each) => !each.includes(" "))) : pick(typeNames);
+      sql = `select v::${pick(spellings(type, pick))} as a from t`;
+    } else {
+      kind = "VALUES column list, in WHERE";
+      sql = `select 1 as a from (values ('role')) as ${qb}(${col}) where (${qa}.${ref})::text is not null`;
+    }
+    out.push({ form: "quoted names", qualifier: kind, sql });
+  }
+
+  // Names of 62 to 65 bytes, ASCII and multi-byte: Postgres cuts them to 63 bytes, so two names that
+  // differ only past that are one name to it; and the 63-byte company table by a longer name.
+  for (let index = 0; index < perForm; index += 1) {
+    const bytes = 62 + (index % 4);
+    const multibyte = random() < 0.3;
+    const fn = pick(functionNames);
+    const outer = sized(bytes, "x", multibyte);
+    const inner = sized(bytes, "y", multibyte);
+    const longer = `${LONG_TABLE}${"b".repeat(Math.max(bytes - 63, 0))}`;
+    const template = Math.floor(random() * 4);
+    let kind: string;
+    let sql: string;
+    if (template === 0) {
+      kind = "two aliases that differ past the limit";
+      sql = `select (select ${outer}.${fn} from generate_series(1, 1) ${inner}) as r from (select 1 as ${fn}) ${outer}`;
+    } else if (template === 1) {
+      kind = "a long column-list entry";
+      sql = `select g.${fn} as a from generate_series(1, 2) as g(${sized(bytes, fn, multibyte)})`;
+    } else if (template === 2) {
+      kind = "the 63-byte table by a longer name";
+      sql = `select x.${pick([fn, "v"])} as a from ${longer} x`;
+    } else {
+      kind = "a CTE named past the 63-byte table";
+      sql = `with ${longer} as (select 1 as ${fn}) select x.${fn} as a from ${LONG_TABLE} x`;
+    }
+    out.push({ form: "long names", qualifier: kind, sql });
+  }
+
+  // One alias bound at two levels, with a function's name a column at one of them, both or neither.
+  const level = (shape: number, column: string | null): string => {
+    if (shape === 0) return `(select 1 as ${column ?? "n"}) q`;
+    if (shape === 1) return `generate_series(1, 2) as q(${column ?? "n"})`;
+    if (shape === 2) return "t q";
+    return `(select v${column ? `, 1 as ${column}` : ""} from t) q`;
+  };
+  for (let index = 0; index < perForm; index += 1) {
+    const name = random() < 0.3 ? "v" : pick(functionNames);
+    const where = Math.floor(random() * 4);
+    const outer = level(Math.floor(random() * 4), where === 0 || where === 2 ? name : null);
+    const inner = level(Math.floor(random() * 4), where === 1 || where === 2 ? name : null);
+    const position = Math.floor(random() * 3);
+    const sql = position === 0
+      ? `select (select q.${name} from ${inner}) as a from ${outer}`
+      : position === 1
+        ? `select 1 as a from ${outer} where exists (select 1 from ${inner} where (q.${name})::text is not null)`
+        : `select q.${name} as a from ${outer} where (select count(*) from ${inner}) > 0`;
+    out.push({ form: "same alias at two levels", qualifier: ["outer", "inner", "both", "neither"][where]!, sql });
+  }
+
+  // CTEs named like catalog relations (plainly, quoted, padded, in another case, longer), then the
+  // bare catalog name: Postgres reads the catalog unless the CTE's name is exactly the same.
+  const relations = [...CATALOG_RELATIONS, ...(catalog.relations ?? [])];
+  for (let index = 0; index < perForm; index += 1) {
+    const relation = pick(relations);
+    const cte = random() < 0.1 ? `${relation}${"_".repeat(64 - relation.length)}` : pick(spellings(relation, pick));
+    const reference = pick([relation, relation, `"${relation}"`, relation.toUpperCase()]);
+    const column = pick(["*", "x", "count(*) as n", "1 as one"]);
+    const nested = random() < 0.3;
+    const body = `with ${cte} as (select 1 as x) select ${column} from ${reference}`;
+    out.push({ form: "CTE name", qualifier: nested ? "nested" : "top level", sql: nested ? `select * from (${body}) as s` : body });
+  }
+
+  // Every type the catalog has, the array types' _ names among them, in each cast spelling.
+  for (const type of catalog.allTypes ?? []) {
+    for (const [kind, sql] of [
+      ["::", `select v::${type} as a from t`],
+      ["CAST", `select cast(v as ${type}) as a from t`],
+      ["typed literal", `select ${type} '1' as a from t`],
+      ["array", `select '{1}'::${type}[] as a from t`],
+      ["quoted", `select '1'::"${type}" as a from t`],
+      ["as a function", `select ${type}(v) as a from t`],
+    ] as const) {
+      out.push({ form: "cast to every catalog type", qualifier: kind, sql });
+    }
   }
   return out;
 }
