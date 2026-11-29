@@ -257,32 +257,32 @@ export class DataService {
 
   async removeField(companyId: string, actor: DataActor, table: string, field: string, guard?: GuardContext): Promise<TableInfo> {
     const scope = await this.authorize(companyId, actor, "schema", "remove a field");
-    await this.guarded(companyId, actor, { operation: "remove_field", table, field, params: { table, field } }, guard,
-      async () => { await this.schema.tableWithField(scope, table, field); return this.schema.tableId(scope, table); });
     const hard = (await getCompanySettings(this.pool, companyId)).hardDelete;
     const info = await this.schema.removeField(scope, table, field, hard,
-      (name) => this.entry(companyId, actor, "remove_field", name, { field, hard }));
+      (name) => this.entry(companyId, actor, "remove_field", name, { field, hard }),
+      () => this.guarded(companyId, actor, { operation: "remove_field", table, field, params: { table, field } }, guard,
+        async () => { await this.schema.tableWithField(scope, table, field); return this.schema.tableId(scope, table); }));
     await this.notify(companyId, actor, "remove_field", info.name, `removed field ${field} from ${info.name}`);
     return info;
   }
 
   async dropTable(companyId: string, actor: DataActor, table: string, guard?: GuardContext): Promise<{ ok: true }> {
     const scope = await this.authorize(companyId, actor, "schema", "drop a table");
-    await this.guarded(companyId, actor, { operation: "drop_table", table, params: { table }, countRows: () => this.records.count(scope, table) }, guard,
-      () => this.schema.tableId(scope, table));
     const hard = (await getCompanySettings(this.pool, companyId)).hardDelete;
     await this.schema.dropTable(scope, table, hard,
-      (name) => this.entry(companyId, actor, "drop_table", name, { hard }));
+      (name) => this.entry(companyId, actor, "drop_table", name, { hard }),
+      () => this.guarded(companyId, actor, { operation: "drop_table", table, params: { table }, countRows: () => this.records.count(scope, table) }, guard,
+        () => this.schema.tableId(scope, table)));
     await this.notify(companyId, actor, "drop_table", table, `dropped table ${table}${hard ? "" : " (recoverable for 30 days)"}`);
     return { ok: true };
   }
 
   async renameTable(companyId: string, actor: DataActor, table: string, newName: string, guard?: GuardContext): Promise<TableInfo> {
     const scope = await this.authorize(companyId, actor, "schema", "rename a table");
-    await this.guarded(companyId, actor, { operation: "rename_table", table, newName, params: { table, newName } }, guard,
-      () => this.schema.tableId(scope, table));
     const info = await this.schema.renameTable(scope, table, newName,
-      (name) => this.entry(companyId, actor, "rename_table", name, { from: table }));
+      (name) => this.entry(companyId, actor, "rename_table", name, { from: table }),
+      () => this.guarded(companyId, actor, { operation: "rename_table", table, newName, params: { table, newName } }, guard,
+        () => this.schema.tableId(scope, table)));
     await this.notify(companyId, actor, "rename_table", info.name, `renamed table ${table} to ${info.name}`);
     return info;
   }
@@ -556,7 +556,9 @@ export class DataService {
    * field) the call names exists, so a missing one fails with the same not_found it gets with the
    * guardrail off, before any check or card. It returns the table's own id, which goes into the
    * fingerprint: a person's "Allow once" is for the table they were shown, never one made later under
-   * the same name. A throw stops the change; nothing has been written by then.
+   * the same name. A throw stops the change; nothing has been written by then. A schema change runs
+   * it inside the index builds' gate, after the gate has let the change through
+   * (SchemaService.changing), so a person's "Allow once" is never spent on a change the gate refuses.
    */
   private async guarded(companyId: string, actor: DataActor, action: Omit<GuardedAction, "companyId" | "actor" | "guard">, guard: GuardContext | undefined, target: () => Promise<string>): Promise<void> {
     const check = this.hooks.guardAgentAction;

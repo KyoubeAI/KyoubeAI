@@ -128,10 +128,18 @@ export class SchemaService {
    * lock, with the table's readers queued behind it, and the two never deadlock. A relation's target
    * table is named too: its foreign key locks it. A build still running at the gate's bound (15 s)
    * refuses the change, which then has taken no lock and changed nothing.
+   *
+   * `before` runs once the gate has let the change through, inside it, just before the change: the
+   * guardrail's check of an agent's call (DataService.guarded). A person's "Allow once" is spent
+   * there, so it is spent only on a change that is then made, never on one the gate refuses, and no
+   * build of the table can start between the two.
    */
-  private async changing<T>(tables: ReadonlyArray<{ id: string; name: string }>, change: () => Promise<T>): Promise<T> {
+  private async changing<T>(tables: ReadonlyArray<{ id: string; name: string }>, change: () => Promise<T>, before?: () => Promise<void>): Promise<T> {
     try {
-      return await this.indexBuilds.gate.change(tables.map((table) => table.id), change);
+      return await this.indexBuilds.gate.change(tables.map((table) => table.id), async () => {
+        await before?.();
+        return change();
+      });
     } catch (error) {
       if (!(error instanceof DataIndexBusy)) throw error;
       const name = (tables.find((table) => table.id === error.tableId) ?? tables[0])!.name;
@@ -367,7 +375,7 @@ export class SchemaService {
     return { info, name };
   }
 
-  async removeField(scope: CompanyScope, table: string, fieldName: string, hard: boolean, audit?: AuditPlan<string>): Promise<TableInfo> {
+  async removeField(scope: CompanyScope, table: string, fieldName: string, hard: boolean, audit?: AuditPlan<string>, before?: () => Promise<void>): Promise<TableInfo> {
     const { info, name } = await this.tableWithField(scope, table, fieldName);
     const fed = info.fields.find((field) => field.options.decision?.sourceFields.includes(name));
     if (fed) throw new DataError("invalid", `field "${name}" feeds AI column "${fed.name}"; remove that column or change its sources first`);
@@ -392,11 +400,11 @@ export class SchemaService {
       await asOwner();
       await client.query("DELETE FROM kyoube_meta.fields WHERE table_id = $1 AND name = $2", [row.id, name]);
       return info.name;
-    }, audit));
+    }, audit), before);
     return this.getTable(scope, info.name);
   }
 
-  async dropTable(scope: CompanyScope, table: string, hard: boolean, audit?: AuditPlan<string>): Promise<void> {
+  async dropTable(scope: CompanyScope, table: string, hard: boolean, audit?: AuditPlan<string>, before?: () => Promise<void>): Promise<void> {
     const row = await this.tableRow(scope, assertIdentifier(table, "table name"));
     const trash = trashName(row.name, Date.now());
     // Dropped for good, the table takes its foreign keys with it, which lock the tables they point at.
@@ -430,10 +438,10 @@ export class SchemaService {
       if (hard) await client.query("DELETE FROM kyoube_meta.tables WHERE id = $1", [row.id]);
       else await client.query("UPDATE kyoube_meta.tables SET status = 'trashed', trash_name = $2, trashed_at = now(), updated_at = now() WHERE id = $1", [row.id, trash]);
       return row.name;
-    }, audit));
+    }, audit), before);
   }
 
-  async renameTable(scope: CompanyScope, table: string, newName: string, audit?: AuditPlan<string>): Promise<TableInfo> {
+  async renameTable(scope: CompanyScope, table: string, newName: string, audit?: AuditPlan<string>, before?: () => Promise<void>): Promise<TableInfo> {
     const row = await this.tableRow(scope, assertIdentifier(table, "table name"));
     const target = assertIdentifier(newName, "table name");
     const taken = await this.pool.query("SELECT 1 FROM kyoube_meta.tables WHERE company_id = $1 AND name = $2 AND status = 'active'", [scope.companyId, target]);
@@ -475,7 +483,7 @@ export class SchemaService {
         );
       }
       return target;
-    }, audit));
+    }, audit), before);
     return this.getTable(scope, target);
   }
 
