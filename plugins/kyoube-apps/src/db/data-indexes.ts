@@ -341,18 +341,35 @@ async function prepare(session: pg.Client, options: DataIndexOptions): Promise<v
 
 type Outcome = "built" | "rebuilt" | "already" | "replaced" | "invalid";
 
+/** How long a build after a change waits for another session's build of the same index to let go of its lock, and how often it looks. */
+const HOLDER_WAIT_MS = 60_000;
+const HOLDER_POLL_MS = 100;
+
 /**
  * Builds one index with `CREATE INDEX CONCURRENTLY`, on a session already in the table owner's role,
- * under the index's own lock: a build of it held elsewhere is `already`, as is a valid index of its
- * name, and an INVALID one (a build cut off before) is dropped and made again. The index made must be
- * on the table the build was asked for, and valid. A failed build throws what the database or the
- * connection threw, after dropping what it left (`dropIfInvalid`).
+ * under the index's own lock. A valid index of its name is `already`; an INVALID one (a build cut off
+ * before) is dropped and made again. The index made must be on the table the build was asked for,
+ * and valid. A failed build throws what the database or the connection threw, after dropping what it
+ * left (`dropIfInvalid`).
+ *
+ * With the lock held elsewhere, another session is building the index, or has just failed to and is
+ * dropping what it left. With `holderWaitMs` 0 (the start-up run) that is `already`. Otherwise (a
+ * build after a change) the build waits up to `holderWaitMs` for the lock and then looks for a valid
+ * index, as above; still held at the bound, the other build is a long one under way, and it is
+ * `already`. The lock is tried every 100 ms rather than waited for in one statement: a statement
+ * waiting keeps its snapshot, and the other session's build ends by waiting for every older snapshot
+ * to go, which would deadlock the two.
  */
-async function buildOne(session: pg.Client, target: DataIndexTarget): Promise<Outcome> {
+async function buildOne(session: pg.Client, target: DataIndexTarget, holderWaitMs = 0): Promise<Outcome> {
   const qualified = `${quoteIdent(target.schema)}.${quoteIdent(target.index)}`;
   const key = [LOCK, qualified];
-  const locked = await session.query<{ locked: boolean }>("SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked", key);
-  if (!locked.rows[0]?.locked) return "already";
+  const tryLock = async () => (await session.query<{ locked: boolean }>("SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked", key)).rows[0]?.locked === true;
+  let locked = await tryLock();
+  for (const until = Date.now() + holderWaitMs; !locked && Date.now() < until;) {
+    await new Promise((resolve) => setTimeout(resolve, HOLDER_POLL_MS));
+    locked = await tryLock();
+  }
+  if (!locked) return "already";
   try {
     const found = (await session.query<{ valid: boolean }>("SELECT i.indisvalid AS valid FROM pg_index i WHERE i.indexrelid = to_regclass($1)", [qualified])).rows[0];
     if (found?.valid === true) return "already";
@@ -568,7 +585,7 @@ export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataInde
       await session.query(`SET ROLE ${quoteIdent(target.role)}`);
       const built = session;
       const outcome = await retried(
-        () => gate.build(target.tableId, () => buildOne(built, target)),
+        () => gate.build(target.tableId, () => buildOne(built, target, HOLDER_WAIT_MS)),
         paused.pause,
         options.retryPauseMs ?? RETRY_PAUSE_MS,
         (error, tried) => log.info(retryMessage, { ...meta, attempt: tried, error: String(error) }),

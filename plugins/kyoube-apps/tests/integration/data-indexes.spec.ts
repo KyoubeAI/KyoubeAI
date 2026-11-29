@@ -559,6 +559,42 @@ describe("a schema change on a table while its index is built", () => {
     });
   });
 
+  it("a build asked for while another session holds the index's lock waits for it to let go, and builds the index if that session dropped it", async () => {
+    const changes = new SchemaService(db.pool, dataIndexBuilds(db.pool, recordingLog()));
+    await filled("handoff", changes);
+    const id = await tableId("handoff", near);
+    const index = dataIndexName(id, "updated_at_id");
+    // Another session's build of the same index, cut off: it left the index INVALID (a unique build
+    // over two rows made in one statement, which share their created_at) and, holding the index's
+    // lock, is about to drop it.
+    await withCompany(db.pool, near, async ({ client }) => { await client.query(`INSERT INTO "handoff" ("body") SELECT 'Twin ' || i FROM generate_series(1, 2) AS i`); });
+    const other = new pg.Client({ connectionString: db.url });
+    await other.connect();
+    const log = recordingLog();
+    const recording = recordingConnect();
+    const builds = dataIndexBuilds(db.pool, log, { connect: recording.connect });
+    try {
+      await other.query(`SET ROLE "${near.role}"`);
+      await other.query("SELECT pg_advisory_lock(7245902, hashtext($1))", [`"${near.schema}"."${index}"`]);
+      await expect(other.query(`CREATE UNIQUE INDEX CONCURRENTLY "${index}" ON "${near.schema}"."handoff" ("created_at")`)).rejects.toThrow();
+      const oid = (await db.pool.query<{ oid: string }>("SELECT to_regclass($1)::oid::text AS oid", [`${near.schema}.handoff`])).rows[0]!.oid;
+      builds.build({ companyId: NEAR, schema: near.schema, role: near.role, tableId: id, table: "handoff", tableOid: oid, kind: "updated_at_id", index });
+      let idle = false;
+      const done = builds.idle().then(() => { idle = true; });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(idle).toBe(false);
+      await other.query(`DROP INDEX CONCURRENTLY "${near.schema}"."${index}"`);
+      await other.query("SELECT pg_advisory_unlock(7245902, hashtext($1))", [`"${near.schema}"."${index}"`]);
+      await done;
+    } finally {
+      await other.end();
+    }
+    expect((await ownIndexes("handoff", near)).updated_at_id).toEqual({ valid: true, definition: "USING btree (updated_at, id)" });
+    expect(log.lines.map((line) => [line.level, line.message])).toEqual([["info", "data index built"]]);
+    // It looked again once it had the lock: no INVALID index of its name was left to drop.
+    expect(recording.statements.filter((sql) => /^(CREATE|DROP) INDEX/.test(sql))).toEqual([expect.stringMatching(/^CREATE INDEX CONCURRENTLY IF NOT EXISTS /)]);
+  });
+
   it("in the start-up run, a build that waited past its lock timeout is tried again, and built once the long transaction is over", async () => {
     await dropOwnIndexes(near);
     const holder = new pg.Client({ connectionString: db.url });
