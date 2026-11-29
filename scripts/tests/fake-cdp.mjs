@@ -79,9 +79,11 @@ export async function startFakeCdp({ onCommand = () => {} } = {}) {
  * `otherwise(message, connection)` for anything else.
  */
 export function answeringPageOpen(otherwise = () => {}) {
+  let pages = 0;
   return (message, connection) => {
-    if (message.method === "Target.createTarget") connection.reply({ id: message.id, result: { targetId: "target-1" } });
-    else if (message.method === "Target.attachToTarget") connection.reply({ id: message.id, result: { sessionId: "session-1" } });
+    // Each page gets a target and a session of its own, as in Chrome.
+    if (message.method === "Target.createTarget") connection.reply({ id: message.id, result: { targetId: `target-${++pages}` } });
+    else if (message.method === "Target.attachToTarget") connection.reply({ id: message.id, result: { sessionId: message.params.targetId.replace("target", "session") } });
     else if (["Page.enable", "Runtime.enable", "Network.enable", "Emulation.setDeviceMetricsOverride"].includes(message.method)) connection.reply({ id: message.id, result: {} });
     else otherwise(message, connection);
   };

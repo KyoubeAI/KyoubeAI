@@ -13,7 +13,8 @@
  * A browser that goes away or stops answering fails the check that drives it
  * instead of hanging it: a command waiting when the socket closes is rejected at
  * once, every command has a timeout (60 s unless `Cdp.connect` is told
- * otherwise) whose message carries the last page script error, and
+ * otherwise) whose message carries its page's last script error (until a later
+ * evaluate there succeeds), and
  * `withBrowser` closes Chrome however its callback ends.
  */
 import { spawn } from "node:child_process";
@@ -110,8 +111,11 @@ export class Cdp {
     this.listeners = new Set();
     this.closeHandlers = new Set();
     this.closed = false;
-    /** The last page script error Page.evaluate saw, for the message of a command that times out. */
-    this.lastEvaluateError = null;
+    /**
+     * Per page (session id): the error of that page's last Page.evaluate, while no later evaluate there
+     * has succeeded. A command of that page that times out names it.
+     */
+    this.evaluateErrors = new Map();
     ws.addEventListener("message", (event) => {
       const message = JSON.parse(typeof event.data === "string" ? event.data : Buffer.from(event.data).toString());
       if (message.id && this.pending.has(message.id)) {
@@ -145,7 +149,8 @@ export class Cdp {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        const last = this.lastEvaluateError ? `; the last page script error was: ${this.lastEvaluateError}` : "";
+        const pageError = sessionId ? this.evaluateErrors.get(sessionId) : undefined;
+        const last = pageError ? `; the last page script error was: ${pageError}` : "";
         reject(new Error(`${method} got no answer from the browser within ${this.commandTimeoutMs / 1000} s${last}`));
       }, this.commandTimeoutMs);
       this.pending.set(id, { method, resolve, reject, timer });
@@ -223,9 +228,10 @@ export class Page {
     const result = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails) {
       const description = result.exceptionDetails.exception?.description ?? result.exceptionDetails.text;
-      this.cdp.lastEvaluateError = description;
+      this.cdp.evaluateErrors.set(this.sessionId, description);
       throw new Error(`page script failed: ${description}`);
     }
+    this.cdp.evaluateErrors.delete(this.sessionId);
     return result.result.value;
   }
 

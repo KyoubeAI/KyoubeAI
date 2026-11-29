@@ -113,6 +113,52 @@ test("a command the browser never answers times out, and the message carries the
   }
 });
 
+test("a timeout does not name a page script error that a later evaluate on that page put behind it", BOUNDED, async () => {
+  let failNext = true;
+  const fake = await startFakeCdp({
+    onCommand: answeringPageOpen((message, connection) => {
+      if (message.method !== "Runtime.evaluate") return; // Page.captureScreenshot is never answered.
+      connection.reply({ id: message.id, result: failNext ? SCRIPT_ERROR : { result: { type: "boolean", value: true } } });
+      failNext = false;
+    }),
+  });
+  try {
+    const cdp = await Cdp.connect(fake.url, { commandTimeoutMs: 300 });
+    const page = await Page.open(cdp);
+    await assert.rejects(page.evaluate("missingThing"), /missingThing is not defined/);
+    assert.equal(await page.evaluate("true"), true);
+    await assert.rejects(page.screenshot(), (error) => {
+      assert.match(error.message, /^Page\.captureScreenshot got no answer from the browser within 0\.3 s$/);
+      return true;
+    });
+    cdp.close();
+  } finally {
+    await fake.close();
+  }
+});
+
+test("a timeout names only its own page's script error, not another page's", BOUNDED, async () => {
+  const fake = await startFakeCdp({
+    onCommand: answeringPageOpen((message, connection) => {
+      if (message.method === "Runtime.evaluate") connection.reply({ id: message.id, result: SCRIPT_ERROR });
+      // Page.captureScreenshot and Browser.getVersion are never answered.
+    }),
+  });
+  try {
+    const cdp = await Cdp.connect(fake.url, { commandTimeoutMs: 300 });
+    const failing = await Page.open(cdp);
+    const other = await Page.open(cdp);
+    assert.notEqual(failing.sessionId, other.sessionId);
+    await assert.rejects(failing.evaluate("missingThing"), /missingThing is not defined/);
+    await assert.rejects(other.screenshot(), /^Error: Page\.captureScreenshot got no answer from the browser within 0\.3 s$/);
+    await assert.rejects(cdp.send("Browser.getVersion"), /^Error: Browser\.getVersion got no answer from the browser within 0\.3 s$/);
+    await assert.rejects(failing.screenshot(), /the last page script error was: ReferenceError: missingThing is not defined$/);
+    cdp.close();
+  } finally {
+    await fake.close();
+  }
+});
+
 test("waitForFunction's timeout says what the page script last failed with", BOUNDED, async () => {
   const fake = await startFakeCdp({ onCommand: answeringPageOpen((message, connection) => { if (message.method === "Runtime.evaluate") connection.reply({ id: message.id, result: SCRIPT_ERROR }); }) });
   try {
