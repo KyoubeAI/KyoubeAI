@@ -100,6 +100,11 @@ on_error() { # exit-status line command: where a failed command stopped the smok
 cleanup() {
   local code=$? ended=$SECONDS
   trap - ERR
+  # The teardown runs to its end: a second signal (GitHub follows a cancel's SIGINT with SIGTERM 7.5 s
+  # later) is ignored here, by the commands below too, and the first one is what the run reports. A
+  # write to a reader that went away fails instead of stopping the shell, and set +e lets it fail.
+  trap '' INT TERM HUP PIPE
+  set +e
   if [[ -n "$SMOKE_SIGNAL" ]]; then
     echo "--- smoke interrupted by SIG$SMOKE_SIGNAL (exit $code) in \"${SECTION:-the set-up}\"; last app logs ---" >&2
     compose logs --tail 200 app >&2 || true
@@ -126,6 +131,11 @@ trap 'on_error $? $LINENO "$BASH_COMMAND"' ERR
 # when the signal goes to the whole process group, as both do); no ERR report comes first.
 trap 'SMOKE_SIGNAL=INT; exit 130' INT
 trap 'SMOKE_SIGNAL=TERM; exit 143' TERM
+# A terminal or ssh session that goes away, and a reader of the smoke's output that does (a `| tee` that
+# died): without these the EXIT trap would see status 0 here as well. On SIGPIPE the summary still goes
+# to stderr, which a failed run's summary always does.
+trap 'SMOKE_SIGNAL=HUP; exit 129' HUP
+trap 'SMOKE_SIGNAL=PIPE; exit 141' PIPE
 # --- harness: end
 
 post_json() { # url body -> prints body, stores status in HTTP_STATUS

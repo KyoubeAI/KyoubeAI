@@ -34,32 +34,64 @@ smoke_case() {
   run --separate-stderr bash "$WORK/case.sh"
 }
 
-# signal_case SIGNAL TARGET BODY: runs the harness and BODY as smoke_case does, but in a session of its
-# own, waits for BODY to write the shell's pid to $TMPDIR/ready, sends SIGNAL to that shell (TARGET
-# "shell") or to its whole process group (TARGET "group", as a CI cancel or Ctrl-C does), and leaves the
-# exit status in $status and the output in $output and $stderr. docker calls are logged to
-# $WORK/docker.log. A background job of a non-interactive shell starts with SIGINT ignored, and bash
-# cannot trap a signal ignored at entry, so the case starts with the default action restored.
+# signal_case SIGNAL TARGET BODY [SECOND STALL]: runs the harness and BODY as smoke_case does, but in a
+# session of its own, waits for BODY to write the shell's pid to $TMPDIR/ready, sends SIGNAL to that shell
+# (TARGET "shell") or to its whole process group (TARGET "group", as a CI cancel or Ctrl-C does), and
+# leaves the exit status in $status and the output in $output and $stderr. docker calls are logged to
+# $WORK/docker.log, each with a "done: " line when it returns. With SECOND, the docker call named STALL
+# ("logs" or "down") takes a second, and SECOND goes the same way while it runs, as GitHub's SIGTERM
+# follows its cancel's SIGINT. A background job of a non-interactive shell starts with SIGINT ignored,
+# and bash cannot trap a signal ignored at entry, so the case starts with every signal's default action.
 signal_case() {
-  local signal="$1" target="$2" pid i
+  local signal="$1" target="$2" second="${4:-}" stall="${5:-}" pid i
   [ -s "$WORK/harness.sh" ] || { echo "no harness block in scripts/smoke.sh"; return 1; }
   {
     echo '#!/usr/bin/env bash'
     cat "$WORK/harness.sh"
-    echo 'docker() { echo "$*" >>"$TMPDIR/docker.log"; }'
+    cat <<'STUB'
+docker() {
+  echo "$*" >>"$TMPDIR/docker.log"
+  if [[ -n "${STALL:-}" && " $* " == *" $STALL "* ]]; then : >"$TMPDIR/stalled"; sleep 1; fi
+  echo "done: $*" >>"$TMPDIR/docker.log"
+}
+STUB
     printf '%s\n' "$3"
   } >"$WORK/case.sh"
-  rm -f "$WORK/ready" "$WORK/docker.log"
-  setsid --wait env --default-signal=INT bash "$WORK/case.sh" >"$WORK/out" 2>"$WORK/err" &
+  rm -f "$WORK/ready" "$WORK/stalled" "$WORK/docker.log"
+  STALL="$stall" setsid --wait env --default-signal bash "$WORK/case.sh" >"$WORK/out" 2>"$WORK/err" &
   local job=$!
   for i in $(seq 1 100); do [ -s "$WORK/ready" ] && break; sleep 0.05; done
   pid="$(cat "$WORK/ready")"
-  if [ "$target" = group ]; then kill -s "$signal" -- "-$pid"; else kill -s "$signal" "$pid"; fi
+  send_signal "$signal" "$target" "$pid"
+  if [ -n "$second" ]; then
+    for i in $(seq 1 100); do [ -e "$WORK/stalled" ] && break; sleep 0.05; done
+    [ -e "$WORK/stalled" ] || { echo "the teardown never reached $stall"; return 1; }
+    send_signal "$second" "$target" "$pid"
+  fi
   status=0
   wait "$job" || status=$?
   output="$(cat "$WORK/out")"
   stderr="$(cat "$WORK/err")"
   mapfile -t stderr_lines <"$WORK/err"
+}
+
+send_signal() { # signal target pid
+  if [ "$2" = group ]; then kill -s "$1" -- "-$3"; else kill -s "$1" "$3"; fi
+}
+
+# torn_down: the teardown ran to its end, once, and the scratch folder is gone.
+torn_down() {
+  [ "$(grep -c -- '^done: .* down -v --remove-orphans$' "$WORK/docker.log")" -eq 1 ] || { cat "$WORK/docker.log"; return 1; }
+  [ "$(grep -c -- '^done: volume rm -f kyoube-smoke_paperclip-home$' "$WORK/docker.log")" -eq 1 ] || { cat "$WORK/docker.log"; return 1; }
+  [ -z "$(find "$WORK" -mindepth 1 -maxdepth 1 -type d -name 'tmp.*')" ]
+}
+
+# interrupted SIGNAL STATUS: the run reported being stopped by SIGNAL, once, on its last line.
+interrupted() {
+  [ "$(grep -c '^smoke FAILED' "$WORK/err")" -eq 1 ] || { cat "$WORK/err"; return 1; }
+  [[ "${stderr_lines[-1]}" == "smoke FAILED: interrupted by SIG$1 (exit $2) in \"a long section\" after "*" s; skipped before it: none" ]]
+  ! grep -q -- '--- smoke failed at ' "$WORK/err"
+  ! grep -q 'smoke passed' "$WORK/out" "$WORK/err"
 }
 
 # failed_at LINE: the one report the ERR trap gives for a failure at line LINE of the case's body
@@ -325,8 +357,8 @@ while :; do sleep 0.1; done'
   printf '%s\n' "${stderr_lines[@]}" | grep -Fx -- '--- smoke interrupted by SIGTERM (exit 143) in "a long section"; last app logs ---'
   printf '%s\n' "${stderr_lines[@]}" | grep -Eqx ' +[0-9]+ s  a long section \(stopped here\)'
   [[ "${stderr_lines[-1]}" == 'smoke FAILED: interrupted by SIGTERM (exit 143) in "a long section" after '*' s; skipped before it: none' ]]
-  [ "$(grep -c -- ' logs --tail 200 app$' "$WORK/docker.log")" -eq 1 ]
-  [ "$(grep -c -- ' down -v --remove-orphans$' "$WORK/docker.log")" -eq 1 ]
+  [ "$(grep -c -- '^compose .* logs --tail 200 app$' "$WORK/docker.log")" -eq 1 ]
+  [ "$(grep -c -- '^compose .* down -v --remove-orphans$' "$WORK/docker.log")" -eq 1 ]
   ! printf '%s\n' "${stderr_lines[@]}" | grep -F -- '--- smoke failed at '
 }
 
@@ -343,4 +375,96 @@ sleep 30'
   [ "$(cat "$kept/evidence")" = evidence ]
   ! grep -- ' down -v' "$WORK/docker.log"
   ! printf '%s\n' "${stderr_lines[@]}" | grep -F -- '--- smoke failed at '
+}
+
+@test "a second SIGTERM while the logs are printed does not cut the teardown short; the first signal is reported" {
+  signal_case TERM shell 'step "a long section"
+echo $$ >"$TMPDIR/ready"
+while :; do sleep 0.1; done' TERM logs
+  [ "$status" -eq 143 ]
+  torn_down
+  interrupted TERM 143
+}
+
+@test "SIGTERM after a cancel's SIGINT, as GitHub sends it, lands in the teardown and does not cut it short" {
+  signal_case INT group 'step "a long section"
+echo $$ >"$TMPDIR/ready"
+while :; do sleep 0.1; done' TERM down
+  [ "$status" -eq 130 ]
+  torn_down
+  interrupted INT 130
+}
+
+@test "SIGINT after SIGTERM while the logs are printed does not cut the teardown short either" {
+  signal_case TERM group 'step "a long section"
+echo $$ >"$TMPDIR/ready"
+while :; do sleep 0.1; done' INT logs
+  [ "$status" -eq 143 ]
+  torn_down
+  interrupted TERM 143
+}
+
+@test "a smoke stopped by SIGHUP (its terminal or ssh session went away) fails the same way" {
+  signal_case HUP shell 'step "a long section"
+echo $$ >"$TMPDIR/ready"
+while :; do sleep 0.1; done'
+  [ "$status" -eq 129 ]
+  torn_down
+  interrupted HUP 129
+}
+
+@test "a smoke whose output reader went away (SIGPIPE) fails, tears down, and says so on stderr" {
+  smoke_case 'true' # writes the harness
+  {
+    echo '#!/usr/bin/env bash'
+    cat "$WORK/harness.sh"
+    echo 'docker() { echo "$*" >>"$TMPDIR/docker.log"; echo "done: $*" >>"$TMPDIR/docker.log"; }'
+    echo 'step "a long section"'
+    echo 'for i in $(seq 1 200); do echo "line $i"; sleep 0.01; done'
+  } >"$WORK/case.sh"
+  rm -f "$WORK/docker.log"
+  set +e
+  env --default-signal bash "$WORK/case.sh" 2>"$WORK/err" | head -1 >/dev/null
+  status=${PIPESTATUS[0]}
+  set -e
+  mapfile -t stderr_lines <"$WORK/err"
+  [ "$status" -eq 141 ]
+  torn_down
+  touch "$WORK/out"
+  interrupted PIPE 141
+}
+
+@test "a smoke whose stdout and stderr reader went away (2>&1 | tee, and tee died) still tears down" {
+  smoke_case 'true' # writes the harness
+  {
+    echo '#!/usr/bin/env bash'
+    cat "$WORK/harness.sh"
+    echo 'docker() { echo "$*" >>"$TMPDIR/docker.log"; echo "done: $*" >>"$TMPDIR/docker.log"; }'
+    echo 'step "a long section"'
+    echo 'for i in $(seq 1 200); do echo "line $i"; sleep 0.01; done'
+  } >"$WORK/case.sh"
+  rm -f "$WORK/docker.log"
+  set +e
+  env --default-signal bash "$WORK/case.sh" 2>&1 | head -1 >/dev/null
+  status=${PIPESTATUS[0]}
+  set -e
+  [ "$status" -eq 141 ]
+  torn_down
+}
+
+@test "the weekly beta smoke checks its licence secret first, and opens an issue about the core only when the smoke failed" {
+  wf="$ROOT/.github/workflows/upstream-beta.yml"
+  check="$(awk '/^      - name: The smoke.s licence secret is set$/{on=1} on && /^        run: \|$/{getline; sub(/^ +/, ""); print; exit}' "$wf")"
+  [ -n "$check" ]
+  KYOUBE_SMOKE_LICENSE="" run bash -c "$check"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"KYOUBE_SMOKE_LICENSE repository secret is empty or missing"* ]]
+  KYOUBE_SMOKE_LICENSE="KYB1.x.y" run bash -c "$check"
+  [ "$status" -eq 0 ]
+  # The check runs before the smoke, the smoke step has an id, and the issue step depends on its outcome.
+  check_at="$(grep -n "^      - name: The smoke's licence secret is set$" "$wf" | cut -d: -f1)"
+  smoke_at="$(grep -n '^      - name: Smoke against the core image.s beta channel$' "$wf" | cut -d: -f1)"
+  [ "$check_at" -lt "$smoke_at" ]
+  sed -n "${smoke_at},\$p" "$wf" | grep -Fxm1 '        id: smoke'
+  sed -n '/^      - name: Open an issue on failure$/,/^        uses:/p' "$wf" | grep -Fx "        if: failure() && steps.smoke.outcome == 'failure'"
 }

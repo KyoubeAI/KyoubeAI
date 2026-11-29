@@ -19,6 +19,13 @@ jobs:
     # swallow the signal this workflow exists to raise).
     timeout-minutes: 60
     steps:
+      # A missing licence secret fails the run here, before the build, with a message of its own; the
+      # issue step below is about the core's beta, so it runs only when the smoke itself failed.
+      - name: The smoke's licence secret is set
+        env:
+          KYOUBE_SMOKE_LICENSE: ${{ secrets.KYOUBE_SMOKE_LICENSE }}
+        run: |
+          [ -n "$KYOUBE_SMOKE_LICENSE" ] || { echo "::error::The KYOUBE_SMOKE_LICENSE repository secret is empty or missing, so the weekly smoke cannot run its licensed parts. Set it and run this workflow again."; exit 1; }
       - uses: actions/checkout@v7
       - name: Free disk space
         run: |
@@ -27,6 +34,7 @@ jobs:
           docker system prune -af
           df -h /
       - name: Smoke against the core image's beta channel
+        id: smoke
         env:
           # The Studio design on the next core, for a person to look at.
           STUDIO_SHOTS_DIR: ${{ runner.temp }}/studio-shots
@@ -46,7 +54,7 @@ jobs:
           path: ${{ runner.temp }}/studio-shots
           if-no-files-found: ignore
       - name: Open an issue on failure
-        if: failure()
+        if: failure() && steps.smoke.outcome == 'failure'
         uses: actions/github-script@v9
         with:
           script: |
