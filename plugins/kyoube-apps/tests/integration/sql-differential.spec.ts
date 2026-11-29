@@ -53,6 +53,7 @@ let probe: PoolClient;
 let castFunctions: Set<number>;
 let regTypes: Set<number>;
 let allowedRelations: Set<number>;
+let tableColumns: Map<string, string[]>;
 const names = new Map<number, { schema: string; name: string }>();
 const operatorSchemas = new Map<number, string>();
 
@@ -66,6 +67,7 @@ beforeAll(async () => {
   const fields = [{ name: "v", kind: "text" }, { name: "name", kind: "text" }, { name: "title", kind: "text" }, { name: "amount", kind: "decimal" }];
   await schema.createTable(scope, { name: "t", fields }, { kind: "user", id: "u1" });
   await schema.createTable(other, { name: "t", fields }, { kind: "user", id: "u1" });
+  tableColumns = await schema.listTableColumns(scope);
   probe = await db.pool.connect();
   castFunctions = new Set((await probe.query<{ oid: number }>("SELECT DISTINCT castfunc::int AS oid FROM pg_cast WHERE castfunc <> 0")).rows.map((row) => row.oid));
   regTypes = new Set((await probe.query<{ oid: number }>(
@@ -177,7 +179,7 @@ async function judge(sql: string, check: (sql: string) => string): Promise<Verdi
   return { sql, accepted: true, statement, resolution: await resolve(statement) };
 }
 
-const validator = (sql: string): string => assertReadOnlySelect(sql, { allowedTables: TABLES });
+const validator = (sql: string): string => assertReadOnlySelect(sql, { allowedTables: TABLES, tableColumns });
 const parserOnly = (sql: string): string => assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
 const leaks = (verdicts: Verdict[]): Verdict[] => verdicts.filter((verdict) => verdict.accepted && (verdict.resolution?.outside.length ?? 0) > 0);
 const describeLeak = (verdict: Verdict): string => `${JSON.stringify(verdict.sql)} -> ${verdict.resolution!.outside.join(", ")}`;

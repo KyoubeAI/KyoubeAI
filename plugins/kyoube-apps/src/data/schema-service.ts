@@ -127,6 +127,34 @@ export class SchemaService {
     return rows.rows.map((row) => row.name);
   }
 
+  /**
+   * The company's active tables and each one's columns as Postgres itself has them: in physical
+   * order, without dropped columns (a trashed field's renamed column is still one). sql_select's
+   * validator accepts `t.name` only when `name` is among them (sql-columns.ts), and these are the
+   * columns Postgres resolves `t.name` against before it tries a function. Read with the pool, in
+   * one query: a company role cannot see `kyoube_meta`.
+   */
+  async listTableColumns(scope: CompanyScope): Promise<Map<string, string[]>> {
+    const rows = await this.pool.query<{ name: string; column: string | null }>(
+      `SELECT t.name, a.attname::text AS column
+         FROM kyoube_meta.tables t
+         LEFT JOIN pg_catalog.pg_class c
+           ON c.relname = t.name AND c.relkind = 'r'
+          AND c.relnamespace = (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname = $2)
+         LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        WHERE t.company_id = $1 AND t.status = 'active'
+        ORDER BY t.name, a.attnum`,
+      [scope.companyId, scope.schema],
+    );
+    const tables = new Map<string, string[]>();
+    for (const row of rows.rows) {
+      const columns = tables.get(row.name) ?? [];
+      if (row.column !== null) columns.push(row.column);
+      tables.set(row.name, columns);
+    }
+    return tables;
+  }
+
   async getTable(scope: CompanyScope, name: string): Promise<TableInfo> {
     const row = await this.tableRow(scope, assertIdentifier(name, "table name"));
     return this.hydrate(row);

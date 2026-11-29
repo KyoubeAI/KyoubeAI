@@ -30,12 +30,13 @@ let b: CompanyScope;
 let c: CompanyScope;
 let records: RecordsService;
 let reader: SqlReader;
+let schema: SchemaService;
 
 beforeAll(async () => {
   db = await createTestDatabase();
   resetCompanyCache();
   await runMetaMigrations(db.pool, migrationsDirFrom(import.meta.url.replace("tests/integration/sql-reader.spec.ts", "src/db/migrate.ts")));
-  const schema = new SchemaService(db.pool);
+  schema = new SchemaService(db.pool);
   reader = new SqlReader(db.pool, { connectionString: db.url });
   records = new RecordsService(db.pool, schema, reader);
   a = await ensureCompany(db.pool, A);
@@ -273,35 +274,65 @@ describe("SqlReader: its own session is set up and checked", () => {
  * three ways. "layer one only" is the validator with the executor every release before 1.19.0
  * used (the shared pool's login role, the simple protocol when there are no parameters).
  */
-const ATTACKS: ReadonlyArray<{ name: string; sql: string; layerTwo: RegExp }> = [
+const COMMENTS = /comments are not accepted/;
+const NOT_A_COLUMN = /is not a column sql_select can confirm/;
+
+const ATTACKS: ReadonlyArray<{ name: string; sql: string; layerOne: RegExp; layerTwo: RegExp }> = [
   {
     name: "another company's rows, through set_config('role') and query_to_xml",
     sql: `select 1 as a /* /* */ , '*/ , set_config('role', '${roleOf(B)}', true) as r, query_to_xml('select pin from ${schemaOf(B)}.secrets', true, false, '')::text as x --' as b`,
+    layerOne: COMMENTS,
     layerTwo: /permission denied to set role/,
   },
   {
     name: "another company's schema, named directly",
     sql: `select 1 as a /* /* */ , '*/ , (select pin from ${schemaOf(B)}.secrets limit 1) as x --' as b`,
+    layerOne: COMMENTS,
     layerTwo: /permission denied for schema/,
   },
   {
     name: "the plugin's metadata, through role none",
     sql: "select 1 as a /* /* */ , '*/ , set_config('role', 'none', true) as r, query_to_xml('select company_id from kyoube_meta.companies', true, false, '')::text as x --' as b",
+    layerOne: COMMENTS,
     layerTwo: /permission denied for schema kyoube_meta/,
   },
   {
     name: "a write to the plugin's metadata, through a hidden COMMIT",
     sql: "select 1 as a /* /* */ , '*/ ) q; COMMIT; INSERT INTO kyoube_meta.audit (company_id, actor_kind, operation) VALUES ('x', 'attacker', 'forged'); select * from (select 1 --' as b",
+    layerOne: COMMENTS,
     layerTwo: /cannot insert multiple commands/,
   },
   {
     name: "read-write, through set_config('transaction_read_only')",
     sql: "select 1 as a /* /* */ , '*/ , set_config('transaction_read_only', 'off', true) as r --' as b",
+    layerOne: COMMENTS,
     layerTwo: /read-write mode must be set before any query/,
   },
   {
     name: "terminating the plugin's own connection",
     sql: "select 1 as a /* /* */ , '*/ , set_config('role', 'none', true) as r, pg_terminate_backend(PID) as k --' as b",
+    layerOne: COMMENTS,
+    layerTwo: /permission denied to terminate/,
+  },
+  // Function-call notation (1.19.0's fix round): Postgres reads `s.ts_stat` as ts_stat(s), and
+  // ts_stat runs the SQL text it is given. Before 1.19.0 the validator ACCEPTED these as they
+  // stand, with no comment at all: the parser gives them as column references.
+  {
+    name: "another company's rows, through function-call notation (s.ts_stat runs SQL)",
+    sql: `select s.ts_stat::text as x from unnest(array['select to_tsvector(pin) from ${schemaOf(B)}.secrets']) s`,
+    layerOne: NOT_A_COLUMN,
+    layerTwo: /permission denied for schema/,
+  },
+  {
+    name: "the plugin's metadata, through function-call notation (s.ts_stat runs SQL)",
+    sql: "select s.ts_stat::text as x from unnest(array['select to_tsvector(company_id::text) from kyoube_meta.companies']) s",
+    layerOne: NOT_A_COLUMN,
+    layerTwo: /permission denied for schema kyoube_meta/,
+  },
+  {
+    name: "terminating the plugin's own connection, through function-call notation",
+    sql: "select g.pg_terminate_backend as k from generate_series(PID, PID) g",
+    layerOne: NOT_A_COLUMN,
     layerTwo: /permission denied to terminate/,
   },
 ];
@@ -313,19 +344,20 @@ describe("the attack matrix: each attack with layer one only, layer two only, an
   /** Layer one only: the validator, then the executor of every release before 1.19.0. */
   async function layerOne(sql: string): Promise<{ ok?: unknown; error?: { code?: string; message?: string } }> {
     return settle((async () => {
-      const statement = assertReadOnlySelect(sql, { allowedTables: ["deals"] });
+      const tableColumns = await schema.listTableColumns(a);
+      const statement = assertReadOnlySelect(sql, { allowedTables: [...tableColumns.keys()], tableColumns });
       return withCompany(db.pool, a, async ({ client }) => (await client.query(wrap(statement), [])).rows, { readOnly: true, statementTimeoutMs: 5000 });
     })());
   }
 
   it.each(ATTACKS.map((attack) => [attack.name, attack] as const))("%s", async (_name, attack) => {
     const pid = (await db.pool.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
-    const sql = attack.sql.replace("PID", String(pid));
+    const sql = attack.sql.replaceAll("PID", String(pid));
     const before = await auditCount();
 
     const one = await layerOne(sql);
     expect(one.error?.code, "layer one only").toBe("invalid");
-    expect(one.error?.message, "layer one only").toMatch("comments are not accepted");
+    expect(one.error?.message, "layer one only").toMatch(attack.layerOne);
 
     const two = await layerTwo(sql);
     expect(JSON.stringify(two), "layer two only").not.toContain(PIN);
@@ -335,11 +367,27 @@ describe("the attack matrix: each attack with layer one only, layer two only, an
     const sent = vi.spyOn(reader, "select");
     const both = await settle(records.sqlSelect(a, sql, []));
     expect(both.error?.code, "both").toBe("invalid");
-    expect(both.error?.message, "both").toMatch("comments are not accepted");
+    expect(both.error?.message, "both").toMatch(attack.layerOne);
     // Refused before it reached the database.
     expect(sent, "both").not.toHaveBeenCalled();
     sent.mockRestore();
 
     expect(await auditCount()).toBe(before);
+  });
+});
+
+describe("function-call notation to an OID alias type (x.regclass)", () => {
+  it("is refused by the tool, and with layer one off yields only a name, which the catalog shows every role", async () => {
+    // The reviewer's form: an OID, cast by function-call notation; the name it prints is checked against no privilege.
+    const oid = (await db.pool.query<{ oid: number }>(`SELECT '${schemaOf(B)}.secrets'::regclass::oid::int AS oid`)).rows[0]!.oid;
+    const sql = `select g.regclass::text as r from generate_series(${oid}, ${oid}) g`;
+    const both = await settle(records.sqlSelect(a, sql, []));
+    expect(both.error?.code).toBe("invalid");
+    expect(both.error?.message).toMatch(NOT_A_COLUMN);
+    // Layer two does not hide names (SECURITY.md lists the catalog as what remains): the cast
+    // succeeds and shows the other company's table name, and nothing of its rows.
+    const two = await layerTwo(sql);
+    expect(JSON.stringify(two)).toContain(`${schemaOf(B)}.secrets`);
+    expect(JSON.stringify(two)).not.toContain(PIN);
   });
 });

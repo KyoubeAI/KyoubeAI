@@ -76,6 +76,27 @@ export const ALLOWED_SQL_FUNCTIONS: ReadonlySet<string> = new Set([
 export const SQL_CALL_CONSTRUCTS: ReadonlySet<string> = new Set(["any", "all", "some", "exists", "row"]);
 
 /**
+ * The words Postgres's grammar reads as a value or a function call without parentheses (gram.y,
+ * `func_expr_common_subexpr`). They are reserved words, so in a statement they are never a column.
+ */
+export const SQL_FUNCTION_KEYWORDS: ReadonlySet<string> = new Set([
+  "current_date", "current_time", "current_timestamp", "localtime", "localtimestamp",
+  "current_role", "current_user", "session_user", "system_user", "user", "current_catalog", "current_schema",
+]);
+
+/**
+ * Of those, the ones sql_select accepts: Postgres 16 and 17 evaluate each itself
+ * (`SQLValueFunction` in the query tree, no function by name), and they read only the clock or the
+ * session's own role, schema and database names (tests/integration/sql-differential.spec.ts asks
+ * Postgres). `system_user` is a call to the function `system_user()`, which is not on the list, and
+ * pgsql-ast-parser gives it as a plain name, so sql-columns.ts refuses it there.
+ */
+export const ALLOWED_SQL_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
+  "current_date", "current_time", "current_timestamp", "localtime", "localtimestamp",
+  "current_role", "current_user", "session_user", "user", "current_catalog", "current_schema",
+]);
+
+/**
  * Postgres' OID alias types. A cast to one of these turns a plain string into a catalog
  * identifier (`'pg_class'::regclass`, `'pg_read_file(text)'::regprocedure`), which is a way to
  * ask the catalog a question without naming a catalog table or calling a catalog function — so

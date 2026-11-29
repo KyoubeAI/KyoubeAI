@@ -3,7 +3,14 @@ import { assertReadOnlySelect } from "../../src/data/sql-select.js";
 
 /** The company's active tables. Every call needs them, so this keeps the cases readable. */
 const TABLES = ["contacts", "deals", "t"];
-const check = (sql: string, allowedTables: readonly string[] = TABLES): string => assertReadOnlySelect(sql, { allowedTables });
+/** Their columns, as Postgres has them (since 1.19.0 `t.name` must be one: sql-columns.ts). */
+const SYSTEM = ["id", "created_at", "updated_at", "created_by_kind", "created_by_id"];
+const COLUMNS = new Map<string, string[]>([
+  ["contacts", [...SYSTEM, "name", "email"]],
+  ["deals", [...SYSTEM, "title", "amount", "contact"]],
+  ["t", [...SYSTEM, "v"]],
+]);
+const check = (sql: string, allowedTables: readonly string[] = TABLES): string => assertReadOnlySelect(sql, { allowedTables, tableColumns: COLUMNS });
 
 describe("assertReadOnlySelect", () => {
   it("accepts single SELECT statements, CTEs of selects, and unions", () => {

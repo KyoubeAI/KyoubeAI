@@ -13,6 +13,7 @@ import {
   type WithStatement,
 } from "pgsql-ast-parser";
 import { DataError } from "./errors.js";
+import { assertReferencesAreColumns } from "./sql-columns.js";
 import { ALLOWED_SQL_FUNCTIONS, REJECTED_CAST_TYPES, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
 import { assertLexicallySafe } from "./sql-lexical.js";
 
@@ -246,6 +247,13 @@ export interface ReadOnlySelectOptions {
    * calling the structure check on its own.
    */
   allowedTables: readonly string[];
+  /**
+   * Those tables' columns, as Postgres has them (in physical order, without dropped ones). A
+   * qualified reference `t.name` is accepted only when the validator can show `name` is a column
+   * (sql-columns.ts); a table missing here has no column it knows of, so every `t.name` into it is
+   * refused.
+   */
+  tableColumns?: ReadonlyMap<string, readonly string[]>;
 }
 
 function assertWithinLength(sql: string): void {
@@ -259,21 +267,30 @@ function assertWithinLength(sql: string): void {
  *
  * The text must first be inside the lexical subset `assertLexicallySafe` accepts (no comments, no
  * dollar quoting, no prefixed strings, …), so that the tree checked afterwards is the statement
- * Postgres will run, not one this parser's lexer imagines (the pre-1.19 nested-comment hole).
+ * Postgres will run, not one this parser's lexer imagines (the pre-1.19 nested-comment hole). And
+ * every name Postgres could read as a function call must be shown to be a column
+ * (`assertReferencesAreColumns`), since the parser gives `g.pg_sleep` as a column reference that
+ * the function allowlist never sees (the pre-1.19 function-call-notation hole).
  */
 export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
   assertWithinLength(sql);
   assertLexicallySafe(sql);
-  return assertParsedReadOnlySelect(sql, options);
+  const { text, statement } = parseReadOnlySelect(sql, options);
+  assertReferencesAreColumns(statement, options.tableColumns ?? new Map());
+  return text;
 }
 
 /**
- * The checks on the parser's tree alone, without the lexical subset: exactly the validator of every
- * release before 1.19.0. Exported only for tests/integration/sql-differential.spec.ts, which shows
- * that this half on its own is fooled and that the whole validator is not. Everything that runs a
- * caller's statement calls `assertReadOnlySelect`, never this.
+ * The checks on the parser's tree alone, without the lexical subset or the column rule: exactly the
+ * validator of every release before 1.19.0. Exported only for tests/integration/sql-differential.spec.ts,
+ * which shows that this on its own is fooled and that the whole validator is not. Everything that
+ * runs a caller's statement calls `assertReadOnlySelect`, never this.
  */
 export function assertParsedReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
+  return parseReadOnlySelect(sql, options).text;
+}
+
+function parseReadOnlySelect(sql: string, options: ReadOnlySelectOptions): { text: string; statement: Statement } {
   assertWithinLength(sql);
   if (sql.trim().length === 0) throw new DataError("invalid", "sql must contain one SELECT statement");
   let parsed: { ast: Statement[]; comments: PGComment[] };
@@ -311,5 +328,5 @@ export function assertParsedReadOnlySelect(sql: string, options: ReadOnlySelectO
   }
   // Checked on the round-trip AST: that is the parse of exactly the text this returns to run.
   assertAllowedReferences(roundTrip[0]!, new Set(options.allowedTables));
-  return result;
+  return { text: result, statement: roundTrip[0]! };
 }

@@ -243,7 +243,9 @@ export class RecordsService {
   async sqlSelect(scope: CompanyScope, sql: string, params: unknown[] = []): Promise<{ columns: string[]; rows: Row[]; truncated: boolean }> {
     // Ruling P2-R28: the statement may reference nothing but this company's active tables, so
     // the allowlist is loaded first, with the pool — the company role cannot read kyoube_meta.
-    const statement = assertReadOnlySelect(sql, { allowedTables: await this.schema.listTableNames(scope) });
+    // Their columns come with them: `t.name` is accepted only when `name` is one (sql-columns.ts).
+    const tableColumns = await this.schema.listTableColumns(scope);
+    const statement = assertReadOnlySelect(sql, { allowedTables: [...tableColumns.keys()], tableColumns });
     if (!Array.isArray(params) || params.length > 50) throw new DataError("invalid", "params must be an array of at most 50 values");
     // Wrapped on its own lines, as it always was (the validator refuses comments since 1.19.0).
     const wrapped = `SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT ${SQL_LIMIT + 1}`;

@@ -25,12 +25,13 @@ const PIN = "OTHER-COMPANY-PIN-4242";
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let a: CompanyScope;
 let records: RecordsService;
+let schema: SchemaService;
 
 beforeAll(async () => {
   db = await createTestDatabase();
   resetCompanyCache();
   await runMetaMigrations(db.pool, migrationsDirFrom(import.meta.url.replace("tests/integration/sql-select-isolation.spec.ts", "src/db/migrate.ts")));
-  const schema = new SchemaService(db.pool);
+  schema = new SchemaService(db.pool);
   records = new RecordsService(db.pool, schema);
   a = await ensureCompany(db.pool, A);
   const b = await ensureCompany(db.pool, B);
@@ -93,5 +94,29 @@ describe("sql_select cannot leave the company (the 1.19.0 security fix)", () => 
     } finally {
       await off.end();
     }
+  });
+});
+
+describe("sql_select runs a qualified name only when it is a column (function-call notation, 1.19.0)", () => {
+  it("refuses the reviewer's statements, which every release before 1.19.0 accepted and ran with no comment trick", async () => {
+    for (const sql of [
+      "select g.pg_sleep from generate_series(1, 1) g",
+      `select s.ts_stat::text from unnest(array['select to_tsvector(pin) from ${B_SCHEMA}.secrets']) s`,
+      "select s.current_setting from unnest(array['role']) s",
+      "select d.version from deals d",
+    ]) {
+      const result = await settle(records.sqlSelect(a, sql, []));
+      expect(result.error?.code, sql).toBe("invalid");
+      expect(result.error?.message, sql).toMatch(/is not a column sql_select can confirm/);
+    }
+  });
+
+  it("takes the columns from Postgres, so a field added or removed a moment ago counts as it now stands", async () => {
+    expect((await records.sqlSelect(a, "select d.title, d.amount, d.id is not null as has_id from deals d", [])).rows).toEqual([{ title: "Big one", amount: 1200.5, has_id: true }]);
+    await schema.addField(a, "deals", { name: "stage", kind: "text" });
+    expect((await records.sqlSelect(a, "select d.stage from deals d", [])).rows).toEqual([{ stage: null }]);
+    await schema.removeField(a, "deals", "stage", true);
+    const gone = await settle(records.sqlSelect(a, "select d.stage from deals d", []));
+    expect(gone.error?.code).toBe("invalid");
   });
 });
