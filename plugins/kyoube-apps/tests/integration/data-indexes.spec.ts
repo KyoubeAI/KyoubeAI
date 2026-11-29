@@ -285,10 +285,11 @@ describe("the start-up backfill", () => {
       await holder.query("SELECT 1");
       const recording = recordingConnect();
       const log = recordingLog();
-      const run = await startDataIndexes(db.pool, log, { connect: recording.connect, lockTimeout: "200ms" });
+      const run = await startDataIndexes(db.pool, log, { connect: recording.connect, lockTimeout: "200ms", retryPauseMs: 10 });
       expect(run.planned).toBeGreaterThan(2);
       expect(await run.done).toMatchObject({ built: 0, failed: 1, timedOut: true });
-      expect(recording.statements.filter((sql) => sql.startsWith("CREATE INDEX CONCURRENTLY"))).toHaveLength(1);
+      // Tried three times in all, the transaction still open at each.
+      expect(recording.statements.filter((sql) => sql.startsWith("CREATE INDEX CONCURRENTLY"))).toHaveLength(3);
       // Not left INVALID, for every write to the table to keep up until the next start.
       expect((await indexesOf(scope.schema)).filter((row) => row.name.startsWith("_kyoube_"))).toEqual([]);
       expect(log.lines.filter((line) => line.level === "warn").map((line) => [line.message, line.meta?.error])).toEqual([
@@ -517,5 +518,66 @@ describe("a schema change on a table while its index is built", () => {
     }
     await changes.renameTable(near, "slow", "slower");
     expect(Object.values(await ownIndexes("slower", near)).map((index) => index.valid)).toEqual([true, true]);
+  });
+
+  it("from elsewhere, deadlocks with the build, which is tried again once the change is done, and the index is built", async () => {
+    const log = recordingLog();
+    const late = afterWriter();
+    const recording = recordingConnect(late.before);
+    const builds = dataIndexBuilds(db.pool, log, { connect: recording.connect, retryPauseMs: 100 });
+    const changes = new SchemaService(db.pool, builds);
+    await filled("relay", changes);
+    await changes.addField(near, "relay", aiField("refund"));
+    const holder = await writer("relay");
+    // Another worker's change, or an operator's: not through this process's gate. Its own deadlock
+    // check is put off, so that the build's is the one that finds the deadlock.
+    const admin = new URL(process.env.KYOUBE_TEST_DATABASE_URL!);
+    admin.pathname = new URL(db.url).pathname;
+    const elsewhere = new pg.Client({ connectionString: admin.toString() });
+    await elsewhere.connect();
+    try {
+      await elsewhere.query("SET deadlock_timeout = '10s'");
+      await elsewhere.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await elsewhere.query("SELECT 1");
+      late.open();
+      await buildWaiting();
+      const altered = elsewhere.query(`ALTER TABLE "${near.schema}"."relay" ADD COLUMN "elsewhere" integer`);
+      await holder.query("COMMIT");
+      await altered;
+      await elsewhere.query("COMMIT");
+      await builds.idle();
+    } finally {
+      await elsewhere.end();
+      await holder.end();
+    }
+    expect(log.lines.filter((line) => line.level === "warn")).toEqual([]);
+    expect(log.lines.filter((line) => line.message.startsWith("data index build met a lock conflict")).map((line) => [line.meta?.attempt, line.meta?.error])).toEqual([[1, "error: deadlock detected"]]);
+    expect(recording.statements.filter((sql) => sql.startsWith("CREATE INDEX"))).toHaveLength(2);
+    expect(await ownIndexes("relay", near)).toEqual({
+      created_at: { valid: true, definition: "USING btree (created_at)" },
+      updated_at_id: { valid: true, definition: "USING btree (updated_at, id)" },
+    });
+  });
+
+  it("in the start-up run, a build that waited past its lock timeout is tried again, and built once the long transaction is over", async () => {
+    await dropOwnIndexes(near);
+    const holder = new pg.Client({ connectionString: db.url });
+    await holder.connect();
+    await holder.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+    await holder.query("SELECT 1");
+    let creates = 0;
+    const recording = recordingConnect(async (sql) => {
+      // The long transaction ends while the first build is paused before its second try.
+      if (sql.startsWith("CREATE INDEX CONCURRENTLY") && ++creates === 2) await holder.query("COMMIT");
+    });
+    const log = recordingLog();
+    try {
+      const run = await startDataIndexes(db.pool, log, { connect: recording.connect, lockTimeout: "200ms", retryPauseMs: 10 });
+      expect(await run.done).toMatchObject({ built: run.planned, failed: 0, timedOut: false });
+    } finally {
+      await holder.end();
+    }
+    expect(log.lines.filter((line) => line.level === "warn")).toEqual([]);
+    expect(log.lines.filter((line) => line.message.startsWith("data index build met a lock conflict")).map((line) => line.meta?.error)).toEqual(["error: canceling statement due to lock timeout"]);
   });
 });
