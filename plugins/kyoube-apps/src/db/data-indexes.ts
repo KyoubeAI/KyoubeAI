@@ -544,11 +544,11 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
 export interface DataIndexBuilds {
   /** What a schema change on a table goes through, to wait for a build of that table's index (and the start-up run's, when given the same gate). */
   readonly gate: DataIndexGate;
-  /** Builds one index in the background, on a connection of its own (`buildOne`); never throws. */
+  /** Builds one index in the background, on a connection of its own (`buildOne`), once the builds asked for before it are done; never throws. */
   build(target: DataIndexTarget): void;
   /** Settles once every build asked for so far is over. */
   idle(): Promise<void>;
-  /** Closes the connections of the builds in flight (each finishes or fails on the server) and waits for them. */
+  /** Drops the builds not yet started, closes the connection of the one in flight (it finishes or fails on the server) and waits for it. */
   stop(): Promise<void>;
 }
 
@@ -559,14 +559,22 @@ export interface DataIndexBuilds {
  * add nor anyone writing to the table waits for it; until it exists the fill job reads the table
  * without it, only slower. A build that deadlocks with a change to its table from elsewhere, or waits
  * past the lock timeout, is tried again (`retried`); one that still fails is logged and left to the
- * next start's run. Each
- * build goes through `gate`, so the plugin's own schema changes on its table wait for it instead
- * of deadlocking with it (DataIndexGate).
+ * next start's run. Each build goes through `gate`, so the plugin's own schema changes on its table
+ * wait for it instead of deadlocking with it (DataIndexGate).
+ *
+ * The builds run one at a time, in the order asked for, and an index asked for again while it waits
+ * its turn is queued once. Each build has a connection of its own outside the pool, and the server
+ * gives it up to two parallel workers more (max_parallel_maintenance_workers): one at a time, a burst
+ * of first AI columns on many tables costs the worker one such connection, beside the start-up run's,
+ * instead of one per table at once against the server's connection limit, and finishes little later,
+ * since builds side by side share the same disk and processors. Nothing waits for them but the fill
+ * job's speed and a change to the very table being built.
  */
 export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataIndexOptions = {}): DataIndexBuilds {
   const gate = options.gate ?? new DataIndexGate();
   const paused = pauses();
-  const running = new Set<Promise<void>>();
+  const queue: DataIndexTarget[] = [];
+  let draining: Promise<void> | null = null;
   const sessions = new Set<pg.Client>();
   let stopped = false;
   const close = (session: pg.Client) => {
@@ -601,22 +609,28 @@ export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataInde
       if (session) close(session);
     }
   };
+  // `one` never throws, so the queue goes on past any build.
+  const drain = async (): Promise<void> => {
+    while (queue.length > 0 && !stopped) await one(queue.shift()!);
+    draining = null;
+  };
   return {
     gate,
     build(target) {
       if (stopped) return;
-      const done = one(target);
-      running.add(done);
-      void done.then(() => running.delete(done));
+      if (queue.some((queued) => queued.schema === target.schema && queued.index === target.index)) return;
+      queue.push(target);
+      draining ??= drain();
     },
     async idle() {
-      await Promise.all([...running]);
+      while (draining) await draining;
     },
     async stop() {
       stopped = true;
+      queue.length = 0;
       paused.stop();
       for (const session of [...sessions]) close(session);
-      await Promise.all([...running]);
+      await draining;
     },
   };
 }

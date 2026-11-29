@@ -595,6 +595,56 @@ describe("a schema change on a table while its index is built", () => {
     expect(recording.statements.filter((sql) => /^(CREATE|DROP) INDEX/.test(sql))).toEqual([expect.stringMatching(/^CREATE INDEX CONCURRENTLY IF NOT EXISTS /)]);
   });
 
+  it("a burst of builds after changes runs one at a time, on one connection, and an index asked for again while queued is queued once", async () => {
+    let opened = 0;
+    let open = 0;
+    let most = 0;
+    const recording = recordingConnect();
+    const connect = async () => {
+      const client = await recording.connect();
+      opened += 1;
+      open += 1;
+      most = Math.max(most, open);
+      const end = client.end.bind(client);
+      (client as { end: unknown }).end = async () => {
+        open -= 1;
+        return end();
+      };
+      return client;
+    };
+    const log = recordingLog();
+    const builds = dataIndexBuilds(db.pool, log, { connect });
+    const changes = new SchemaService(db.pool, builds);
+    const tables = ["burst_a", "burst_b", "burst_c", "burst_d"];
+    for (const table of tables) await filled(table, changes);
+    // First AI columns added on four tables at once: four builds asked for together.
+    await Promise.all(tables.map((table) => changes.addField(near, table, aiField("refund"))));
+    await builds.idle();
+    expect(most).toBe(1);
+    expect(opened).toBe(4);
+    for (const table of tables) expect((await ownIndexes(table, near)).updated_at_id, table).toEqual({ valid: true, definition: "USING btree (updated_at, id)" });
+    expect(log.lines.filter((line) => line.message === "data index built").map((line) => line.meta?.table).sort()).toEqual(tables);
+
+    // The same index asked for three times while a build of another runs: queued once.
+    await withCompany(db.pool, near, async ({ client }) => {
+      for (const table of ["burst_a", "burst_b"]) await client.query(`DROP INDEX "${dataIndexName(await tableId(table, near), "updated_at_id")}"`);
+    });
+    const target = async (table: string): Promise<DataIndexTarget> => {
+      const id = await tableId(table, near);
+      const oid = (await db.pool.query<{ oid: string }>("SELECT to_regclass($1)::oid::text AS oid", [`${near.schema}.${table}`])).rows[0]!.oid;
+      return { companyId: NEAR, schema: near.schema, role: near.role, tableId: id, table, tableOid: oid, kind: "updated_at_id", index: dataIndexName(id, "updated_at_id") };
+    };
+    const [a, b] = [await target("burst_a"), await target("burst_b")];
+    opened = 0;
+    builds.build(a);
+    builds.build(b);
+    builds.build(b);
+    builds.build(b);
+    await builds.idle();
+    expect(opened).toBe(2);
+    expect(Object.values(await ownIndexes("burst_b", near)).every((index) => index.valid)).toBe(true);
+  });
+
   it("in the start-up run, a build that waited past its lock timeout is tried again, and built once the long transaction is over", async () => {
     await dropOwnIndexes(near);
     const holder = new pg.Client({ connectionString: db.url });
