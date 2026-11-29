@@ -1,6 +1,7 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import pg, { type Pool, type QueryConfig, type QueryResult } from "pg";
 import { DataError } from "../data/errors.js";
+import { quoteIdent } from "../data/identifiers.js";
 import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.js";
 
 /**
@@ -24,6 +25,13 @@ import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.j
  * This never falls back to the shared pool: if the reader cannot be provisioned, cannot log in or
  * is not what it should be, the call fails.
  */
+
+/**
+ * How long the statement's transaction waits for a lock: behind a schema change of a table it reads
+ * (which takes ACCESS EXCLUSIVE), most often. Past it the caller hears a retryable error, well
+ * before the statement's own time limit.
+ */
+const LOCK_TIMEOUT_MS = 2000;
 
 /** How many reader sessions one plugin process opens at a time; further calls wait. */
 const MAX_CONCURRENT = 4;
@@ -71,6 +79,30 @@ const SESSION_CHECK_SQL =
   "coalesce((SELECT array_agg(rolname::text ORDER BY rolname) FROM pg_roles WHERE rolname <> session_user AND pg_has_role(session_user, oid, 'USAGE')), '{}') AS inherits, " +
   "(SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname = session_user) AS powers";
 
+/**
+ * The reader's session, inside the statement's transaction and as the company's role, for a caller
+ * that builds the statement there (RecordsService.sqlSelect).
+ */
+export interface ReaderSession {
+  /**
+   * Takes ACCESS SHARE on each of the company's tables in `names` (the lock every SELECT takes, and
+   * one that conflicts only with the ACCESS EXCLUSIVE of a schema change), and then reads their
+   * columns, in physical order. The locks are held to the end of the call, so a schema change of
+   * these tables waits for it, and these are the columns Postgres will analyse the statement with.
+   * A table that is not there fails the call as the statement would (42P01).
+   */
+  lockTables(names: readonly string[]): Promise<Map<string, string[]>>;
+}
+
+/** The statement to run, or how to build it in the session that runs it. */
+export type ReaderStatement = string | ((session: ReaderSession) => Promise<string>);
+
+const LOCKED_COLUMNS_SQL =
+  "SELECT c.relname::text AS name, a.attname::text AS column FROM pg_catalog.pg_class c " +
+  "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = $1 " +
+  "LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped " +
+  "WHERE c.relkind = 'r' AND c.relname = ANY($2::text[]) ORDER BY c.relname, a.attnum";
+
 class Slots {
   private free: number;
   private readonly waiting: Array<() => void> = [];
@@ -117,11 +149,13 @@ export class SqlReader {
   }
 
   /**
-   * Runs `text` (one statement, as RecordsService.sqlSelect wraps it) with `params` as the
-   * company, in a read-only transaction of a session of the company's reader. Postgres errors
-   * reach the caller unchanged, for mapPgError.
+   * Runs `statement` (one statement, as RecordsService.sqlSelect wraps it, or a function that builds
+   * it in the session) with `params` as the company, in a read-only transaction of a session of the
+   * company's reader. Postgres errors reach the caller unchanged, for mapPgError, except a lock the
+   * transaction waited for in vain (55P03) or a deadlock it lost (40P01), each a retryable
+   * `provider_unavailable`.
    */
-  async select(scope: CompanyScope, text: string, params: unknown[], opts: { timeoutMs: number }): Promise<QueryResult> {
+  async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number }): Promise<QueryResult> {
     if (scope.schema !== schemaNameFor(scope.companyId) || scope.role !== roleNameFor(scope.companyId)) {
       throw new DataError("invalid", `company scope for "${scope.companyId}" does not match its derived schema/role`);
     }
@@ -140,7 +174,15 @@ export class SqlReader {
         throw error;
       }
       try {
-        return await this.run(client, scope, text, params, timeout);
+        return await this.run(client, scope, statement, params, timeout);
+      } catch (error) {
+        // 55P03: a lock waited for past LOCK_TIMEOUT_MS. 40P01: Postgres ended a deadlock (the call's
+        // locks and a schema change's, taken in opposite orders) by cancelling the call.
+        const code = (error as { code?: unknown }).code;
+        if (code === "55P03" || code === "40P01") {
+          throw new DataError("provider_unavailable", "sql_select waited too long for a table it reads, which is being changed just now (a field added, renamed or removed, or the table moved to the trash); try again in a moment", { cause: error });
+        }
+        throw error;
       } finally {
         await client.end().catch(() => {});
       }
@@ -204,14 +246,31 @@ export class SqlReader {
     return client;
   }
 
-  private async run(client: pg.Client, scope: CompanyScope, text: string, params: unknown[], timeout: number): Promise<QueryResult> {
+  private async run(client: pg.Client, scope: CompanyScope, statement: ReaderStatement, params: unknown[], timeout: number): Promise<QueryResult> {
     // standard_conforming_strings on: the validator reads a backslash in a plain string as an
     // ordinary character, and Postgres does too only while this is on. pg_temp last, so a temp
     // table can never shadow one of the company's.
     await client.query(
-      `BEGIN READ ONLY; SET LOCAL statement_timeout = ${timeout}; SET LOCAL standard_conforming_strings = on; ` +
-        `SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
+      `BEGIN READ ONLY; SET LOCAL statement_timeout = ${timeout}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
+        `SET LOCAL standard_conforming_strings = on; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
     );
+    const session: ReaderSession = {
+      lockTables: async (names) => {
+        const columns = new Map<string, string[]>();
+        if (names.length === 0) return columns;
+        await client.query(`LOCK TABLE ${names.map((name) => `"${scope.schema}".${quoteIdent(name)}`).join(", ")} IN ACCESS SHARE MODE`);
+        // Read after the lock is granted: Postgres takes a fresh catalog snapshot then, and no
+        // schema change of these tables can commit until this transaction ends.
+        const rows = (await client.query<{ name: string; column: string | null }>(LOCKED_COLUMNS_SQL, [scope.schema, [...names]])).rows;
+        for (const row of rows) {
+          const list = columns.get(row.name) ?? [];
+          if (row.column !== null) list.push(row.column);
+          columns.set(row.name, list);
+        }
+        return columns;
+      },
+    };
+    const text = typeof statement === "string" ? statement : await statement(session);
     // The extended protocol takes exactly one command, with or without parameters. node-pg has
     // the option; its type definitions do not.
     const result = await client.query({ text, values: params, queryMode: "extended" } as QueryConfig);

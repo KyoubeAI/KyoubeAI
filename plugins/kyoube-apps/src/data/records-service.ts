@@ -7,7 +7,7 @@ import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
 import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
 import { quoteIdent, SYSTEM_COLUMNS } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
-import { assertReadOnlySelect } from "./sql-select.js";
+import { assertReadOnlySelect, referencedTables } from "./sql-select.js";
 
 export type Row = Record<string, unknown>;
 
@@ -245,16 +245,29 @@ export class RecordsService {
     // the allowlist is loaded first, with the pool — the company role cannot read kyoube_meta.
     // Their columns come with them: `t.name` is accepted only when `name` is one (sql-columns.ts).
     const tableColumns = await this.schema.listTableColumns(scope);
-    const statement = assertReadOnlySelect(sql, { allowedTables: [...tableColumns.keys()], tableColumns });
+    const allowedTables = [...tableColumns.keys()];
+    // A first check, before a session is opened: most refusals need none.
+    const checked = assertReadOnlySelect(sql, { allowedTables, tableColumns });
     if (!Array.isArray(params) || params.length > 50) throw new DataError("invalid", "params must be an array of at most 50 values");
-    // Wrapped on its own lines, as it always was (the validator refuses comments since 1.19.0).
-    const wrapped = `SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT ${SQL_LIMIT + 1}`;
+    const allowed = new Set(allowedTables);
+    const named = referencedTables(checked).filter((name) => allowed.has(name));
     // Layer two: not the shared pool, but a read-only session of the company's own reader role,
     // which can take no role but the company's (src/db/sql-reader.ts). It pins
     // standard_conforming_strings on, which the validator's reading of a backslash relies on.
+    //
+    // The check that counts is made in that session (fix round 2 of 1.19.0): the tables the
+    // statement names are locked there, their columns read under the lock, and the statement
+    // validated against those, so a field removed or renamed since the first check cannot turn an
+    // accepted `t.name` into the function call `name(t)`. The lock makes a schema change of those
+    // tables wait for the call (sql-reader.ts LOCK_TIMEOUT_MS bounds the call's own wait).
     let result: Awaited<ReturnType<SqlReader["select"]>>;
     try {
-      result = await this.reader.select(scope, wrapped, params, { timeoutMs: 5000 });
+      result = await this.reader.select(scope, async (session) => {
+        const columns = await session.lockTables(named);
+        const statement = assertReadOnlySelect(sql, { allowedTables, tableColumns: columns });
+        // Wrapped on its own lines, as it always was (the validator refuses comments since 1.19.0).
+        return `SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT ${SQL_LIMIT + 1}`;
+      }, params, { timeoutMs: 5000 });
     } catch (error) {
       throw mapPgError(error, { authoredSql: true }) ?? error;
     }

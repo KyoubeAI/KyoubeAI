@@ -308,6 +308,17 @@ export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions
 }
 
 /**
+ * The names of the tables `statement` (text `assertReadOnlySelect` returned) reads, its CTEs' names
+ * among them: what sql_select locks before it reads their columns and validates the statement again
+ * in the session that runs it (RecordsService.sqlSelect).
+ */
+export function referencedTables(statement: string): string[] {
+  const every: CollectedNodes = { tables: [], calls: [], casts: [] };
+  collectNodes(parse(statement), every);
+  return [...new Set(every.tables.filter((name) => name.schema === undefined).map((name) => name.name))];
+}
+
+/**
  * The checks on the parser's tree alone, without the lexical subset or the column rule: exactly the
  * validator of every release before 1.19.0. Exported only for tests/integration/sql-differential.spec.ts,
  * which shows that this on its own is fooled and that the whole validator is not. Everything that
