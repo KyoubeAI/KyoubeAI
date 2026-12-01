@@ -147,6 +147,32 @@ ships them until the owner decides:
 | A `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>` line on agents' commits | the bundled core skill `skills/paperclip/SKILL.md` and its two frozen releases `skills-releases/paperclip/{v0,v7-roster}/SKILL.md`, which tell every agent to add it |
 | Agents told to install upstream's CLI from `https://paperclip.ing/install.sh`: the core skill sends every agent to `doc/CLI.md` ("See `doc/CLI.md` for the full safe/unsafe matrix"), and that file's recommended installation downloads and runs upstream's installer; an agent may run it or quote it to a person | `doc/CLI.md` (the installer lines), pointed to by `skills/paperclip/SKILL.md` and `skills/paperclip/references/company-skills.md` |
 
+**A text file that sniffs as binary** (`binaries skipped` above 0, and the build stops with
+`N text file(s) sniff as binary (a NUL byte in the first 8000), so the transform could not rewrite
+them: <paths>`). A file with an extension the transform rewrites (`.js`, `.md`, `.json`, …), in a tree
+it rewrites, has a NUL byte in its first 8000 bytes, so the rules cannot treat it as text and it would
+ship as upstream wrote it. Look at each named file in the core image:
+
+```bash
+docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:<version> \
+  -c 'file /app/<path>; head -c 64 /app/<path> | od -c | head -4'
+```
+
+- **Text in another encoding.** UTF-16 or UTF-32 text has a NUL in almost every other byte and
+  usually opens with a byte-order mark (`377 376` or `376 377` for UTF-16), and `file` reports
+  `UTF-16 … text`. The rules read UTF-8 only. Decode it (`iconv -f UTF-16 -t UTF-8`) and look for the
+  name. If it carries none, exclude the file from the rewrite set with a filter on its `ROOTS` entry
+  in `lib/files.mjs` and a comment saying why. If it carries text a person sees, the transform has to
+  learn that encoding (a code change with a fixture); excluding the file would ship the upstream name.
+- **A real binary with a text extension** (a compressed or compiled blob named `.js` or `.json`, a
+  WebAssembly module, a database snapshot): `file` names its format, and the rules could never
+  rewrite it. Find what reads it and whether the name is in it (`strings /app/<path> | grep
+  Paperclip`). If no person sees it, exclude it with a `ROOTS` filter and the reason, as the Muse kit is
+  excluded. If a person does see it, it needs a step of its own, as the SVG lockup has.
+
+Never strip the NUL bytes or re-encode the file in place to make the build pass: whatever reads it
+expects those bytes.
+
 A moved lockup or loading icon means updating the anchor in `docker/rebrand/lib/svg.mjs` (and its
 fixture in `docker/rebrand/tests/svg.spec.mjs`).
 
