@@ -9,6 +9,13 @@ export const input = "rounded border px-2 py-1 text-sm bg-background";
 
 /** How often the open folder is re-listed so an agent's changes show up without a click. */
 export const POLL_MS = 5_000;
+/** The longest wait between two listings while they keep failing. */
+export const MAX_POLL_MS = 60_000;
+
+/** The wait before the next listing after `failures` failed ones in a row: 5 s, 5 s, then 10, 20, 40 and at most 60 s. */
+export function pollDelay(failures: number): number {
+  return failures < 2 ? POLL_MS : Math.min(POLL_MS * 2 ** (failures - 1), MAX_POLL_MS);
+}
 
 /**
  * The open file fills the screen below the host page's header and tab bar
@@ -39,6 +46,17 @@ export interface Listing {
   path: string;
   exists: boolean;
   entries: Entry[];
+  /** The folder has more entries than the worker sends (TAB_LIST_MAX_ENTRIES); only the first are here. */
+  cut?: boolean;
+}
+
+/** Whether two answers for a folder show the same thing, so a poll that changed nothing redraws nothing. */
+export function sameListing(a: Listing | null, b: Listing): boolean {
+  if (a === null || a.path !== b.path || a.exists !== b.exists || (a.cut === true) !== (b.cut === true) || a.entries.length !== b.entries.length) return false;
+  return a.entries.every((entry, index) => {
+    const other = b.entries[index]!;
+    return entry.name === other.name && entry.path === other.path && entry.kind === other.kind && entry.size === other.size && entry.mtimeMs === other.mtimeMs;
+  });
 }
 
 export interface WorkspaceInfo {
@@ -128,6 +146,7 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
   const { projectId, workspace, access, notify, layout } = props;
   const scope = useMemo(() => ({ projectId, workspaceId: workspace.id }), [projectId, workspace.id]);
   const list = usePluginAction("files.list");
+  const stat = usePluginAction("files.stat");
   const create = usePluginAction("files.create");
   const upload = usePluginAction("files.upload");
   const rename = usePluginAction("files.rename");
@@ -142,27 +161,57 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
   const [busy, setBusy] = useState(false);
   const uploadInput = useRef<HTMLInputElement | null>(null);
   const [tick, setTick] = useState(0);
+  /** Listings that failed in a row, for the wait before the next one; while it is above 0, `listError` is shown. */
+  const failures = useRef(0);
+  /** The listing on screen, so an answer that would show the same thing sets no state at all. */
+  const shown = useRef<Listing | null>(null);
 
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 
+  // The folder is listed now, and again POLL_MS after each answer (longer while listings keep
+  // failing), while the page is visible. A poll lists without a state change of its own, and an
+  // answer that shows what is already shown sets nothing, so an unchanged folder is not redrawn.
   useEffect(() => {
     let cancelled = false;
-    list({ ...scope, path: dir })
-      .then((result) => { if (!cancelled) { setListing(result as Listing); setListError(null); } })
-      .catch((error) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const pollAfter = (ms: number) => {
+      if (typeof document === "undefined") return;
+      timer = setTimeout(function due() {
         if (cancelled) return;
-        // A folder an agent removed under us: go up rather than show a dead end.
-        if (errorCodeFrom(error) === "not_found" && dir) { setDir(parentOf(dir)); return; }
-        setListError(errorText(error));
-      });
-    return () => { cancelled = true; };
+        if (document.visibilityState === "visible") load();
+        else timer = setTimeout(due, ms);
+      }, ms);
+    };
+    const load = () => {
+      list({ ...scope, path: dir })
+        .then((result) => {
+          if (cancelled) return;
+          const next = result as Listing;
+          if (failures.current > 0) {
+            failures.current = 0;
+            setListError(null);
+          }
+          if (!sameListing(shown.current, next)) {
+            shown.current = next;
+            setListing(next);
+          }
+          pollAfter(POLL_MS);
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          // A folder an agent removed under us: go up rather than show a dead end.
+          if (errorCodeFrom(error) === "not_found" && dir) { setDir(parentOf(dir)); return; }
+          failures.current += 1;
+          setListError(errorText(error));
+          pollAfter(pollDelay(failures.current));
+        });
+    };
+    load();
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
   }, [list, scope, dir, tick]);
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const timer = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [refresh]);
 
   const run = useCallback(async (work: () => Promise<unknown>, success: string) => {
     setBusy(true);
@@ -179,12 +228,25 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
     }
   }, [notify, refresh]);
 
+  /** Whether `name` is already in the open folder: in the list, or, when the list was cut, on disk. */
+  const existsHere = async (name: string): Promise<boolean> => {
+    if (listing?.entries.some((entry) => entry.name === name)) return true;
+    if (listing?.cut !== true) return false;
+    try {
+      await stat({ ...scope, path: joinPath(dir, name) });
+      return true;
+    } catch {
+      // Not there, or not known: the upload then refuses to replace a file that is.
+      return false;
+    }
+  };
+
   const onUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     for (const file of Array.from(files)) {
       if (file.size > access.limits.maxUploadBytes) { notify(`${file.name} is ${formatBytes(file.size)}; uploads are limited to ${formatBytes(access.limits.maxUploadBytes)}`, "error"); continue; }
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const exists = listing?.entries.some((entry) => entry.name === file.name) ?? false;
+      const exists = await existsHere(file.name);
       if (exists && typeof window !== "undefined" && !window.confirm(`${file.name} already exists. Replace it?`)) continue;
       await run(() => upload({ ...scope, dir, name: file.name, contentBase64: bytesToBase64(bytes), overwrite: exists }), `Uploaded ${file.name}`);
     }
@@ -283,6 +345,11 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
           {listing && listing.exists && entries.length === 0 && <li className="px-2 py-3 text-foreground/60">Empty folder.</li>}
           {!listing && !listError && <li className="px-2 py-3 text-foreground/60">Loading…</li>}
         </ul>
+        {listing?.cut && (
+          <div className="rounded border p-3 text-sm text-foreground/60">
+            This folder has more than {entries.length.toLocaleString("en-US")} entries; only the first {entries.length.toLocaleString("en-US")} are listed here. Use the Terminal or ask an agent to work with the rest.
+          </div>
+        )}
       </section>
       <section className="min-w-0 flex-1">
         {selected ? (
@@ -350,6 +417,9 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
   const [preview, setPreview] = useState(html || svg);
   const [image, setImage] = useState<string | null>(null);
   const imageType = imageTypeOf(name);
+  // A PNG, JPEG and the like is never text, so it is read once, as bytes, for the preview; an SVG
+  // is text and opens in the editor or its own preview.
+  const raster = imageType !== null && !svg;
   const dirty = file !== null && file.encoding === "utf8" && draft !== file.content;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -358,12 +428,15 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
 
   /** `background` is the poll's reload: it must not replace what the person typed while it was on its way. */
   const load = useCallback(async (background = false) => {
-    const result = (await read({ ...scope, path })) as ReadResult;
+    const answer = (await read(raster ? { ...scope, path, encoding: "base64" } : { ...scope, path })) as ReadResult;
     if (background && dirtyRef.current) {
       // Keep the text and the mtime it was loaded with, so a save is still checked against the disk.
       setChangedOnDisk(true);
       return;
     }
+    // An image's bytes are for the preview only, never the editor's.
+    const bytes = raster && answer.encoding === "base64" ? answer.content : null;
+    const result = raster ? { ...answer, content: null } : answer;
     const text = result.encoding === "utf8" && result.content !== null ? result.content : null;
     setFile(text === null ? result : { ...result, content: toEditorText(text) });
     setLineEnding(text === null ? "\n" : lineEndingOf(text));
@@ -372,11 +445,14 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
     setChangedOnDisk(false);
     setDeletedOnDisk(false);
     setError(null);
-    if (imageType && result.encoding !== "utf8" && result.size <= access.limits.maxDownloadBytes) {
+    if (bytes) {
+      setImage(`data:${imageType};base64,${bytes}`);
+    } else if (imageType && !raster && result.encoding !== "utf8" && result.size <= access.limits.maxDownloadBytes) {
+      // An SVG that is not text, or too large for the editor: its bytes, for the preview.
       const raw = (await read({ ...scope, path, encoding: "base64" })) as ReadResult;
       if (raw.content) setImage(`data:${imageType};base64,${raw.content}`);
     }
-  }, [read, scope, path, imageType, access.limits.maxDownloadBytes]);
+  }, [read, scope, path, imageType, raster, access.limits.maxDownloadBytes]);
 
   useEffect(() => {
     let cancelled = false;

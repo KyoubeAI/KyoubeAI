@@ -69,6 +69,9 @@ function companyOf(context: PluginPerformActionContext, params: Params): string 
 /** The two lookups of a project's folders the plugin asks the core for. */
 export type ProjectFolders = Pick<PluginContext["projects"], "getPrimaryWorkspace" | "listWorkspaces">;
 
+/** The Files tab's list of one folder is cut to this many entries; the answer says so (`cut`) and the tab says that more are not shown. */
+export const TAB_LIST_MAX_ENTRIES = 2_000;
+
 /** How long the core's answer about one project's folders serves every request about that project. */
 export const WORKSPACE_MEMO_MS = 3_000;
 
@@ -305,7 +308,7 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
 
       ctx.actions.register("files.list", async (params, context) => {
         const auth = await authorize(context, params, "read");
-        return auth.files.list(params.path);
+        return auth.files.list(params.path, { maxEntries: TAB_LIST_MAX_ENTRIES });
       });
 
       ctx.actions.register("files.stat", async (params, context) => {

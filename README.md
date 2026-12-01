@@ -377,7 +377,8 @@ delete.
 An HTML file opens as the page it is, rendered in a sandboxed frame with no network, with the
 stylesheets, scripts and images it references from the same folder inlined. A **View/Edit source**
 toggle shows the markup. The listing and any open file refresh themselves every few seconds, so an
-agent's changes appear as they land. A save carries the modification time the file had when it was
+agent's changes appear as they land. A folder with more than 2,000 entries lists the first 2,000 and
+says so. A save carries the modification time the file had when it was
 opened and is refused if an agent changed it since, with a choice to reload or overwrite. Symbolic
 links are listed but never followed, and no path can leave the project folder.
 

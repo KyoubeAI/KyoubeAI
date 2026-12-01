@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { Profiler, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -256,6 +256,31 @@ describe("the open file in the editor", () => {
     expect(writes(calls)).toEqual([expect.objectContaining({ path: "notes.txt", content: "still mine", mustCreate: true })]);
   });
 
+  it("opens a PNG with one read, as bytes, and an SVG as text", async () => {
+    const png = { name: "logo.png", path: "logo.png", kind: "file", size: 4, mtimeMs: 1000 };
+    const svg = { name: "icon.svg", path: "icon.svg", kind: "file", size: 11, mtimeMs: 1000 };
+    const calls = await openNotes({
+      "files.list": () => ({ path: "", exists: true, entries: [fileEntry(1000), png, svg] }),
+      "files.stat": (params) => (params.path === "logo.png" ? png : svg),
+      "files.read": (params) => params.path === "logo.png"
+        ? (params.encoding === "base64" ? { ...png, encoding: "base64", content: "iVBORw==", binary: false, tooLarge: false } : { ...png, encoding: "none", content: null, binary: true, tooLarge: false })
+        : params.path === "icon.svg" ? { ...svg, encoding: "utf8", content: "<svg></svg>", binary: false, tooLarge: false } : readResult("notes", 1000),
+    });
+    const reads = () => calls.filter((call) => call.action === "files.read").map((call) => `${call.params.path}:${call.params.encoding ?? "utf8"}`);
+    const before = reads().length;
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[title="logo.png"]')!.click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(reads().slice(before)).toEqual(["logo.png:base64"]);
+    expect(container.querySelector<HTMLImageElement>('img[alt="logo.png"]')!.src).toBe("data:image/png;base64,iVBORw==");
+    // An agent rewrites it: the poll reloads it with one read too.
+    png.mtimeMs = 2000;
+    await poll();
+    expect(reads().slice(before)).toEqual(["logo.png:base64", "logo.png:base64"]);
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[title="icon.svg"]')!.click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(reads().slice(before + 2)).toEqual(["icon.svg:utf8"]);
+  });
+
   it("saves a file loaded with CRLF line endings with CRLF line endings", async () => {
     const calls = await openNotes({
       "files.stat": () => fileEntry(1000),
@@ -265,5 +290,115 @@ describe("the open file in the editor", () => {
     await type("one\ntwo\nthree\n");
     await act(async () => { button("Save")!.click(); });
     expect(writes(calls)).toEqual([expect.objectContaining({ content: "one\r\ntwo\r\nthree\r\n" })]);
+  });
+});
+
+describe("the folder list", () => {
+  let container: HTMLElement;
+  let root: Root;
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  const entries = (count: number) => Array.from({ length: count }, (_, index) => ({ name: `f${String(index).padStart(5, "0")}.txt`, path: `f${String(index).padStart(5, "0")}.txt`, kind: "file", size: 1, mtimeMs: 1000 }));
+
+  /** Mounts the Files tab with `handlers`, counting every commit React makes under it. */
+  async function mount(handlers: Record<string, Handler>) {
+    vi.useFakeTimers();
+    const calls = installActions({ "files.workspaces": () => access, ...handlers });
+    const commits = { count: 0 };
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root.render(createElement(Profiler, { id: "files", onRender: () => { commits.count += 1; } }, createElement(ProjectFiles, { projectId: "p1", layout: "wide" }))));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    return { calls, commits };
+  }
+  /** `seconds` passing one at a time, so React renders between timers as a browser would. */
+  async function wait(seconds: number) {
+    for (let second = 0; second < seconds; second += 1) await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  }
+  const rows = () => container.querySelectorAll('ul[aria-label="Files"] > li').length;
+  const listCalls = (calls: Array<{ action: string }>) => calls.filter((call) => call.action === "files.list").length;
+
+  it("shows all of a folder of 2,000 entries, and says so when the worker cut a larger one at 2,000", async () => {
+    await mount({ "files.list": () => ({ path: "", exists: true, entries: entries(2_000), cut: false }) });
+    expect(rows()).toBe(2_000);
+    expect(container.textContent).not.toContain("only the first");
+    act(() => root.unmount());
+    container.remove();
+    await mount({ "files.list": () => ({ path: "", exists: true, entries: entries(2_000), cut: true }) });
+    expect(rows()).toBe(2_000);
+    expect(container.textContent).toContain("This folder has more than 2,000 entries; only the first 2,000 are listed here. Use the Terminal or ask an agent to work with the rest.");
+  });
+
+  it("redraws nothing when a poll finds the folder unchanged, and shows a change at the next poll", async () => {
+    let listing = { path: "", exists: true, entries: entries(3), cut: false };
+    // A new object for every answer, as the bridge's JSON gives.
+    const { calls, commits } = await mount({ "files.list": () => structuredClone(listing) });
+    const before = commits.count;
+    await wait(15);
+    expect(listCalls(calls)).toBe(4);
+    expect(commits.count).toBe(before);
+    listing = { ...listing, entries: [...entries(3), { name: "new.txt", path: "new.txt", kind: "file", size: 2, mtimeMs: 3000 }] };
+    await wait(5);
+    expect(commits.count).toBeGreaterThan(before);
+    expect(container.querySelector('button[title="new.txt"]')).not.toBeNull();
+  });
+
+  it("waits longer between listings while they keep failing, and every 5 s again after one succeeds", async () => {
+    let fail = true;
+    const { calls } = await mount({
+      "files.list": () => {
+        if (fail) throw rejection("forbidden: this project's folder is a system folder of the server");
+        return { path: "", exists: true, entries: entries(1), cut: false };
+      },
+    });
+    // Two minutes of failures: listings at 0, 5, 15, 35 and 75 s, not every 5 s.
+    await wait(120);
+    expect(listCalls(calls)).toBe(5);
+    expect(container.textContent).toContain("this project's folder is a system folder of the server");
+    fail = false;
+    await wait(15); // the next listing, a minute after the fifth failure
+    expect(listCalls(calls)).toBe(6);
+    expect(rows()).toBe(1);
+    await wait(10);
+    expect(listCalls(calls)).toBe(8);
+  });
+
+  it("lists nothing while the page is hidden and lists again once it is shown", async () => {
+    const { calls } = await mount({ "files.list": () => ({ path: "", exists: true, entries: entries(1), cut: false }) });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await wait(60);
+    expect(listCalls(calls)).toBe(1);
+    visibility.mockReturnValue("visible");
+    await wait(5);
+    expect(listCalls(calls)).toBe(2);
+  });
+
+  it("asks the disk whether an uploaded name is taken when the list was cut, and offers to replace it", async () => {
+    const { calls } = await mount({
+      "files.list": () => ({ path: "", exists: true, entries: entries(2_000), cut: true }),
+      "files.stat": (params) => {
+        if (params.path === "zz-last.txt") return { name: "zz-last.txt", path: "zz-last.txt", kind: "file", size: 1, mtimeMs: 1000 };
+        throw rejection("not_found: no zz-new.txt");
+      },
+      "files.upload": () => ({ path: "x", size: 1 }),
+    });
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Upload files"]')!;
+    for (const name of ["zz-last.txt", "zz-new.txt"]) {
+      Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], name)] });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    }
+    vi.unstubAllGlobals();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith("zz-last.txt already exists. Replace it?");
+    expect(calls.filter((call) => call.action === "files.upload").map((call) => [call.params.name, call.params.overwrite])).toEqual([["zz-last.txt", true], ["zz-new.txt", false]]);
   });
 });

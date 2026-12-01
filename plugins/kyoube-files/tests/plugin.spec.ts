@@ -192,6 +192,20 @@ describe("files actions", () => {
     expect(await act("files.read", { path: "log.txt", encoding: "base64" })).toMatchObject({ encoding: "base64", tooLarge: false });
   });
 
+  it("lists a folder of 2,000 entries whole for the Files tab, and cuts one of 2,001 at 2,000, saying so", async () => {
+    const { act } = await setup();
+    await mkdir(path.join(root, "big"));
+    for (let i = 0; i < 2_000; i += 1) await writeFile(path.join(root, "big", `f${String(i).padStart(4, "0")}`), "");
+    const whole = await act<{ entries: unknown[]; cut: boolean }>("files.list", { path: "big" });
+    expect(whole.cut).toBe(false);
+    expect(whole.entries).toHaveLength(2_000);
+    await writeFile(path.join(root, "big", "f2000"), "");
+    const cut = await act<{ entries: Array<{ name: string }>; cut: boolean }>("files.list", { path: "big" });
+    expect(cut.cut).toBe(true);
+    expect(cut.entries).toHaveLength(2_000);
+    expect(cut.entries.at(-1)!.name).toBe("f1999");
+  });
+
   it("treats a configured download limit above 64 MiB as 64 MiB", async () => {
     const { act } = await setup({ maxDownloadMb: 500 });
     expect(await act("files.workspaces", {})).toMatchObject({ limits: { maxDownloadBytes: 64 * 1024 * 1024 } });
