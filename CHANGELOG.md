@@ -263,10 +263,12 @@ tool could reach, who may delete a company, and what need-to-know hides.
 - **Read-only SQL opens a database session per call.** Since each call logs in as the company's
   reader (see Security), it opens at most 4 sessions at a time per server, at most 3 of them for one
   company, and at most 8 per company at the database. A session that comes free goes first to a
-  company with nothing running, so one company's slow statements cannot hold up every other
-  company's calls for longer than one call's time. When the database takes no new session (every `max_connections` slot taken, the
-  reader at its limit, the server starting or stopping), the call answers `provider_unavailable`
-  (HTTP 503 on `POST /sql`), says which, and says to try again in a moment. The call also locks
+  company with nothing running, in the order such companies came to wait, so however many calls
+  other companies have queued, such a company waits only for the companies ahead of it
+  ([docs/operations.md](docs/operations.md#how-long-a-call-waits-for-a-session)). When no session
+  comes free within 10 seconds, or the database takes no new session (every `max_connections` slot
+  taken, the reader at its limit, the server starting or stopping), the call answers
+  `provider_unavailable` (HTTP 503 on `POST /sql`), says which, and says to try again in a moment. The call also locks
   the tables it names against a schema change while it runs. Adding, renaming or removing a field
   of such a table waits for it, at most its 5 seconds, and a call that waits more than 2 seconds
   for a table being changed answers `provider_unavailable` the same way

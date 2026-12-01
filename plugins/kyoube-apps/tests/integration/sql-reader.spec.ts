@@ -560,4 +560,94 @@ describe("SqlReader's sessions, shared by every company the process serves, unde
     const results = await calls;
     expect(results.every((result) => result.error?.code === "57014")).toBe(true);
   }, 120_000);
+
+  // Fix round 4: the fourth review's shapes. Four companies each hold one session and have a
+  // backlog; under round 3's rule each took its own session back, and a fifth company's `select 1`
+  // waited 6.2 s behind backlogs of 8 and 25.3 s behind backlogs of 20 (1.5 s statements).
+  const MORE = ["4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d", "5e5e5e5e-5e5e-4e5e-8e5e-5e5e5e5e5e5e", "6f6f6f6f-6f6f-4f6f-8f6f-6f6f6f6f6f6f", "7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a"];
+  let w: CompanyScope;
+  let x: CompanyScope;
+  let y: CompanyScope;
+  let z: CompanyScope;
+  beforeAll(async () => {
+    [w, x, y, z] = await Promise.all(MORE.map((id) => ensureCompany(db.pool, id))) as [CompanyScope, CompanyScope, CompanyScope, CompanyScope];
+    for (const scope of [w, x, y, z]) await reader.select(scope, "SELECT 1 AS one", [], { timeoutMs: 5000 });
+  }, 60_000);
+  /** Sessions open per reader role just now. */
+  async function sessions(): Promise<number[]> {
+    return (await db.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename LIKE 'kyoube_r_%' GROUP BY usename ORDER BY 1")).rows.map((row) => row.n);
+  }
+  /** A flood call ran to its statement_timeout, or waited for a session past the queue's deadline and was withdrawn. */
+  const floodOutcomes = (results: Array<{ error?: { code?: string } }>): string[] => [...new Set(results.map((result) => result.error?.code ?? "ok"))].sort();
+
+  for (const backlog of [8, 20]) {
+    it(`starts a fifth company's call within one statement's time while four companies each hold a session and a backlog of ${backlog}`, async () => {
+      const calls = Promise.all([w, x, y, z].flatMap((scope) => Array.from({ length: backlog }, () => slow(scope))));
+      // w's first three and x's first end, and from then on each of the four holds one session.
+      await pause(STATEMENT_MS * 2 + 400);
+      measured[`backlog${backlog}SessionsWhenFifthArrived`] = (await sessions()).join("+") as unknown as number;
+      const other = await timed(b);
+      expect(other.rows).toEqual([{ one: 1 }]);
+      measured[`backlog${backlog}FifthCompanyMs`] = Math.round(other.ms);
+      // It is the only company waiting with nothing running, so the first session to come free is its.
+      expect(other.ms, `backlog ${backlog}`).toBeLessThan(STATEMENT_MS + 500);
+      const results = await calls;
+      // The flood was real: every call ran to its time limit, or waited ten seconds and was withdrawn.
+      expect(floodOutcomes(results).every((code) => code === "57014" || code === "provider_unavailable"), floodOutcomes(results).join(",")).toBe(true);
+      expect(results.filter((result) => result.error?.code === "57014").length).toBeGreaterThanOrEqual(8);
+    }, 180_000);
+  }
+
+  it("starts every one of five companies that arrive together behind two flooding ones within one statement's time", async () => {
+    const calls = Promise.all([...Array.from({ length: 12 }, () => slow(a)), ...Array.from({ length: 12 }, () => slow(c))]);
+    await pause(300);
+    // More companies with nothing running than sessions: the four sessions that come free go to four
+    // of them, in the order they came, and the fifth takes the first of those to come free again.
+    const arrived = await Promise.all([b, w, x, y, z].map((scope) => timed(scope)));
+    measured.fiveTogetherMs = arrived.map((each) => Math.round(each.ms)) as unknown as number;
+    for (const each of arrived) {
+      expect(each.rows).toEqual([{ one: 1 }]);
+      expect(each.ms).toBeLessThan(STATEMENT_MS + 500);
+    }
+    await calls;
+  }, 120_000);
+
+  it("never opens a session for a call that waited past the queue's deadline, and answers it busy", async () => {
+    // One session and a short deadline, so the call behind a slow statement is withdrawn.
+    const tight = new SqlReader(db.pool, { connectionString: db.url, maxConcurrent: 1, queueDeadlineMs: 300 });
+    const logins: string[] = [];
+    // Every login, the pool's own among them (which pass a callback), counted and let through.
+    const connect = pg.Client.prototype.connect as (this: pg.Client, ...args: unknown[]) => unknown;
+    const spy = vi.spyOn(pg.Client.prototype, "connect").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      logins.push((this as unknown as { user?: string }).user ?? "");
+      return connect.apply(this, args);
+    } as typeof pg.Client.prototype.connect);
+    try {
+      const holding = settle(tight.select(a, wrap(SLOW), [], { timeoutMs: STATEMENT_MS }));
+      await pause(100);
+      const start = performance.now();
+      const abandoned = await settle(tight.select(b, wrap("select 1 as one"), [], { timeoutMs: 5000 }));
+      const waited = performance.now() - start;
+      expect(abandoned.error?.code).toBe("provider_unavailable");
+      expect(abandoned.error?.message).toMatch(/sql_select could not get a database session within 0.3 seconds: every session it may use was busy with other calls; try again in a moment/);
+      expect(waited).toBeGreaterThanOrEqual(290);
+      expect(waited).toBeLessThan(STATEMENT_MS - 200);
+      // The session comes free, and stays free: the withdrawn call does not take it.
+      expect((await holding).error?.code).toBe("57014");
+      await pause(500);
+      expect(logins.filter((user) => user === readerRoleFor(B))).toEqual([]);
+      expect(logins.filter((user) => user === readerRoleFor(A)).length).toBe(1);
+      // The same through the tool, and the caller may simply try again.
+      const viaTool = new RecordsService(db.pool, schema, tight);
+      const blocking = settle(tight.select(a, wrap(SLOW), [], { timeoutMs: STATEMENT_MS }));
+      await pause(100);
+      const refused = await settle(viaTool.sqlSelect(b, "select 1 as one", []));
+      expect(refused.error?.code).toBe("provider_unavailable");
+      await blocking;
+      expect((await viaTool.sqlSelect(b, "select 1 as one", [])).rows).toEqual([{ one: 1 }]);
+      expect(logins.filter((user) => user === readerRoleFor(B)).length).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 60_000);
 });

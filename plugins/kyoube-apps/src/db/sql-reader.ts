@@ -35,6 +35,21 @@ const LOCK_TIMEOUT_MS = 2000;
 
 /** How many reader sessions one plugin process opens at a time; further calls wait, by company in turn (ReaderSlots). */
 const MAX_CONCURRENT = 4;
+/**
+ * How long a call waits for one of those sessions before it is answered busy. The core gives a call
+ * into the plugin 30 seconds (its host-to-worker RPC, for a tool, the REST route and an action
+ * alike) and then answers the caller itself, while the worker carries on. A call given a session
+ * needs at most 10 s to log in (the connection timeout), 2 s for a table lock and 5 s for the
+ * statement, so with 10 s of waiting it has answered, or been withdrawn from the queue, before the
+ * core gives up: a call nobody is waiting for never takes a session.
+ */
+const QUEUE_DEADLINE_MS = 10_000;
+/**
+ * How many calls of one company may wait at a time. More than this cannot all be served before
+ * their deadline unless every statement is quick, and each waiting call holds its statement (up to
+ * 20 KB) and parameters; one more is answered busy at once.
+ */
+const MAX_WAITING_PER_COMPANY = 64;
 /** Per reader role, at the database, whatever the plugin's processes do. */
 const CONNECTION_LIMIT = 8;
 const SCRAM_ITERATIONS = 4096;
@@ -50,6 +65,9 @@ export interface SqlReaderOptions {
    */
   connectionString: string | undefined;
   maxConcurrent?: number;
+  /** How long a call waits for a session, and how many of one company may wait (tests shorten both). */
+  queueDeadlineMs?: number;
+  maxWaitingPerCompany?: number;
 }
 
 /** A SCRAM-SHA-256 verifier, so the password itself never travels to the server or its log. */
@@ -105,44 +123,109 @@ const LOCKED_COLUMNS_SQL =
 
 /**
  * The reader sessions one plugin process opens at a time, shared by every company it serves, and
- * who gets the next one (fix round 3 of 1.19.0). Until then this was one queue in arrival order, so
- * one company's calls held every slot and every other company's waited behind all of them: the third
+ * who gets the next one. Until fix round 3 of 1.19.0 this was one queue in arrival order, so one
+ * company's calls held every slot and every other company's waited behind all of them: the third
  * review measured a `select 1` waiting 5.1 s behind four 5 s statements of another company, and
- * 15.6 s behind twelve.
+ * 15.6 s behind twelve. Round 3's rule ranked a company with nothing running by the arrival of its
+ * oldest waiting call, so a company that held one slot and had older calls waiting took its own slot
+ * back each time, and with four such companies a fifth company's first call waited for a whole
+ * backlog to drain (the fourth review: 3, 8 and 48 slots came free first, 25 s with 1.5 s statements).
  *
- * - At most `total` calls run at once (the plugin's MAX_CONCURRENT), and no company runs more than
- *   `total - 1` of them, so no company ever holds every slot.
- * - A slot that comes free goes first to a call of a company with nothing running, the one that has
- *   waited longest; so such a call waits for at most one slot to be released, however many calls
- *   other companies have queued, unless other companies with nothing running came first (each of
- *   which takes one slot).
- * - Otherwise the companies with calls waiting take turns: the one given a slot longest ago first,
- *   among those below their share. A company can still keep its share busy for as long as it sends
- *   calls.
+ * The rule (fix round 4). At most `total` calls run at once, and no company runs more than
+ * `total - 1` of them. A slot that is free goes to a company that has a call waiting and nothing
+ * running, and among those to the one that has been in that state longest: since its call arrived
+ * while it had nothing running, or since its last running call ended with calls still waiting. Only
+ * when there is no such company does the slot go to one that already has a call running and is below
+ * its share, the one given a slot longest ago first. A call that has waited for `deadlineMs` is
+ * withdrawn and answered busy, and a call whose company already has `maxWaitingPerCompany` waiting
+ * is answered busy at once.
+ *
+ * What follows, and what tests/unit/sql-reader-slots.spec.ts holds it to:
+ * - No company ever holds every slot.
+ * - A company that comes to have a call waiting and nothing running, when m other companies are
+ *   already waiting with nothing running, is given a slot no later than the (m + 1)th slot to come
+ *   free: each slot goes to one of those m or to it, never to a company that came to wait later, nor
+ *   to one that has a call running, however many calls anyone has queued. With m = 0 that is the
+ *   first slot to come free. m counts companies, never calls, so no company can be starved.
+ * - There is no bound of one slot when more companies wait than slots come free: a running call is
+ *   never stopped to make room, so the (m + 1)th company waits for m + 1 of them.
+ * - A call that was withdrawn never takes a slot, and no call waits longer than its deadline.
  */
+export interface ReaderSlotsOptions {
+  /** How many calls of one company may wait at a time; one more is refused at once. */
+  maxWaitingPerCompany?: number;
+}
+
+interface Waiter { arrived: number; grant: () => void; timer?: ReturnType<typeof setTimeout> }
+
+function busy(message: string): DataError {
+  return new DataError("provider_unavailable", `${message}; try again in a moment`);
+}
+
 export class ReaderSlots {
   private readonly perCompany: number;
+  private readonly maxWaiting: number;
   private running = 0;
   private readonly runningBy = new Map<string, number>();
   /** Calls waiting, per company, in arrival order. */
-  private readonly waiting = new Map<string, Array<{ arrived: number; grant: () => void }>>();
+  private readonly waiting = new Map<string, Waiter[]>();
+  /** Since when each company with a call waiting and nothing running has been so. */
+  private readonly waitingSince = new Map<string, number>();
   /** When each company with a call running or waiting was last given a slot. */
   private readonly lastServed = new Map<string, number>();
-  private arrivals = 0;
-  private grants = 0;
+  /** Orders arrivals, grants and releases. */
+  private clock = 0;
 
-  constructor(private readonly total: number) {
+  constructor(private readonly total: number, options: ReaderSlotsOptions = {}) {
     this.perCompany = Math.max(1, total - 1);
+    this.maxWaiting = options.maxWaitingPerCompany ?? Number.POSITIVE_INFINITY;
   }
 
-  /** Waits for a slot for a call of `companyId`; the function it resolves to gives the slot back (once). */
-  take(companyId: string): Promise<() => void> {
-    return new Promise((resolve) => {
+  /**
+   * Waits for a slot for a call of `companyId`; the function it resolves to gives the slot back
+   * (once). Rejects with a retryable DataError when the company has too many calls waiting already,
+   * or when `deadlineMs` passes first: the call has then left the queue for good.
+   */
+  take(companyId: string, options: { deadlineMs?: number } = {}): Promise<() => void> {
+    return new Promise((resolve, reject) => {
       const queue = this.waiting.get(companyId) ?? [];
-      queue.push({ arrived: this.arrivals++, grant: () => resolve(this.releaser(companyId)) });
+      if (queue.length >= this.maxWaiting) {
+        reject(busy(`${queue.length} sql_select calls of this company are already waiting for a database session`));
+        return;
+      }
+      const waiter: Waiter = {
+        arrived: this.clock++,
+        grant: () => {
+          if (waiter.timer !== undefined) clearTimeout(waiter.timer);
+          resolve(this.releaser(companyId));
+        },
+      };
+      queue.push(waiter);
       this.waiting.set(companyId, queue);
+      if (!this.runningBy.has(companyId) && !this.waitingSince.has(companyId)) this.waitingSince.set(companyId, waiter.arrived);
       this.dispatch();
+      const { deadlineMs } = options;
+      if (deadlineMs !== undefined && queue.includes(waiter)) {
+        waiter.timer = setTimeout(() => {
+          this.withdraw(companyId, waiter);
+          const seconds = Math.round(deadlineMs / 100) / 10;
+          reject(busy(`sql_select could not get a database session within ${seconds} second${seconds === 1 ? "" : "s"}: every session it may use was busy with other calls`));
+        }, deadlineMs);
+        waiter.timer.unref?.();
+      }
     });
+  }
+
+  /** Takes a call that will not be served out of the queue; its company keeps its place while other calls of it wait. */
+  private withdraw(companyId: string, waiter: Waiter): void {
+    const queue = this.waiting.get(companyId);
+    const index = queue?.indexOf(waiter) ?? -1;
+    if (!queue || index < 0) return;
+    queue.splice(index, 1);
+    if (queue.length > 0) return;
+    this.waiting.delete(companyId);
+    this.waitingSince.delete(companyId);
+    if (!this.runningBy.has(companyId)) this.lastServed.delete(companyId);
   }
 
   private releaser(companyId: string): () => void {
@@ -153,8 +236,13 @@ export class ReaderSlots {
       this.running -= 1;
       const left = (this.runningBy.get(companyId) ?? 1) - 1;
       if (left > 0) this.runningBy.set(companyId, left);
-      else this.runningBy.delete(companyId);
-      if (left <= 0 && !this.waiting.has(companyId)) this.lastServed.delete(companyId);
+      else {
+        this.runningBy.delete(companyId);
+        // Nothing running now: with calls waiting, the company waits from this moment, behind
+        // every company that was already waiting with nothing running.
+        if (this.waiting.has(companyId)) this.waitingSince.set(companyId, this.clock++);
+        else this.lastServed.delete(companyId);
+      }
       this.dispatch();
     };
   }
@@ -168,19 +256,20 @@ export class ReaderSlots {
       if (queue.length === 0) this.waiting.delete(company);
       this.running += 1;
       this.runningBy.set(company, (this.runningBy.get(company) ?? 0) + 1);
-      this.lastServed.set(company, this.grants++);
+      this.waitingSince.delete(company);
+      this.lastServed.set(company, this.clock++);
       call.grant();
     }
   }
 
-  /** The company whose call gets the next slot, by the rules above; undefined when none may have one. */
+  /** The company whose call gets the next slot, by the rule above; undefined when none may have one. */
   private next(): string | undefined {
     let best: string | undefined;
     let bestKey: readonly number[] | undefined;
     for (const [company, queue] of this.waiting) {
       const running = this.runningBy.get(company) ?? 0;
       if (running >= this.perCompany) continue;
-      const key = running === 0 ? [0, queue[0]!.arrived, 0] : [1, this.lastServed.get(company) ?? -1, queue[0]!.arrived];
+      const key = running === 0 ? [0, this.waitingSince.get(company) ?? queue[0]!.arrived, 0] : [1, this.lastServed.get(company) ?? -1, queue[0]!.arrived];
       if (bestKey === undefined || key[0]! < bestKey[0]! || (key[0] === bestKey[0] && (key[1]! < bestKey[1]! || (key[1] === bestKey[1] && key[2]! < bestKey[2]!)))) {
         best = company;
         bestKey = key;
@@ -197,7 +286,7 @@ export class SqlReader {
   private readonly secret: string;
 
   constructor(private readonly pool: Pool, private readonly options: SqlReaderOptions) {
-    this.slots = new ReaderSlots(options.maxConcurrent ?? MAX_CONCURRENT);
+    this.slots = new ReaderSlots(options.maxConcurrent ?? MAX_CONCURRENT, { maxWaitingPerCompany: options.maxWaitingPerCompany ?? MAX_WAITING_PER_COMPANY });
     // The reader's password is derived from the login role's, so every process of the plugin
     // derives the same one and none of them has to store it. A process sets it when it first
     // provisions a reader, and again when a login fails: `kyoube harden-apps-db` removes every
@@ -222,7 +311,8 @@ export class SqlReader {
    * it in the session) with `params` as the company, in a read-only transaction of a session of the
    * company's reader. Postgres errors reach the caller unchanged, for mapPgError, except a lock the
    * transaction waited for in vain (55P03) or a deadlock it lost (40P01), each a retryable
-   * `provider_unavailable`.
+   * `provider_unavailable`; a call that could not be given a session in time (ReaderSlots) is
+   * answered the same way, without having opened one.
    */
   async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number }): Promise<QueryResult> {
     if (scope.schema !== schemaNameFor(scope.companyId) || scope.role !== roleNameFor(scope.companyId)) {
@@ -230,7 +320,8 @@ export class SqlReader {
     }
     if (!this.options.connectionString) throw new Error("sql_select needs the database's connection string (KYOUBE_DATABASE_URL) to open its own session");
     const timeout = Math.max(100, Math.floor(opts.timeoutMs));
-    const release = await this.slots.take(scope.companyId);
+    // Rejects with a retryable error when no session came free in time: the call then opens none.
+    const release = await this.slots.take(scope.companyId, { deadlineMs: this.options.queueDeadlineMs ?? QUEUE_DEADLINE_MS });
     try {
       let client: pg.Client;
       try {

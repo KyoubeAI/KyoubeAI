@@ -754,8 +754,8 @@ many there are:
 
 - **4 at a time per server, at most 3 of them for one company.** The core runs one worker process
   for the Apps plugin, and that worker runs at most four statements at once, for all companies
-  together. Further calls wait, and a session that comes free goes first to a company with nothing
-  running (the one waiting longest); otherwise the companies with calls waiting take turns.
+  together. Further calls wait, at most 64 for one company and at most 10 seconds each
+  ([How long a call waits for a session](#how-long-a-call-waits-for-a-session)).
 - **8 per company**, at the database, however many servers share it: each reader role has
   `CONNECTION LIMIT 8`.
 - **The database's `max_connections`**, which these share with the core's connections and the
@@ -768,6 +768,12 @@ route), and a retry after a moment works once the cause has passed. The message 
   just now: the database has no free connection; try again in a moment`;
 - the server is starting up or shutting down: `… just now: the database is starting up or shutting
   down; try again in a moment`.
+
+A call that waited 10 seconds for one of the four sessions answers the same way, without having
+opened one: `sql_select could not get a database session within 10 seconds: every session it may use
+was busy with other calls; try again in a moment`. So does a call whose company already has 64
+waiting: `64 sql_select calls of this company are already waiting for a database session; try again
+in a moment`.
 
 A session also locks the company tables its statement names (`ACCESS SHARE`, which conflicts only
 with a schema change) for as long as the call runs, at most its 5 seconds. So adding, renaming or
@@ -787,36 +793,59 @@ docker compose exec db psql -U kyoubeai -d postgres -c \
 
 ### How long a call waits for a session
 
-Since 1.19.0 one company cannot hold all four sessions, so a call from a company with nothing
-running waits for at most one session to come free, however many calls other companies have queued.
-A session is held for one call:
-- logging in and checking the reader;
-- waiting for the tables it reads (at most 2 seconds);
-- the statement (at most 5 seconds).
+The four sessions are shared by this rule:
 
-So the wait is at most one call's remaining time, which is usually 5 seconds or less.
+- No company runs more than three statements at once, so one company never holds every session. A
+  company working alone gets three, not four: a running statement is never stopped to make room.
+- A session that is free goes to a company that has a call waiting and nothing running. Among such
+  companies it goes to the one that has been waiting with nothing running the longest (since its call
+  arrived, or since its last running call ended with more calls waiting).
+- Only when no such company is waiting does a session go to a company that already has a call
+  running, the one given a session longest ago first.
+- A call that has waited 10 seconds is withdrawn and answers `provider_unavailable`. It never takes
+  a session afterwards. The core stops waiting for a call into the plugin after 30 seconds; 10
+  seconds of waiting, then at most 10 to log in, 2 for a table lock and 5 for the statement, end
+  before that.
 
-Measured with the tool's 5-second statements on Postgres 17:
-- a `select 1` from another company took 9 to 11 ms while one company kept 4 or 12 slow statements
-  going;
-- it took 4.9 s while two companies kept 12 each going.
+What this guarantees, and the tests hold it to (`tests/unit/sql-reader-slots.spec.ts`, and on
+Postgres 16 and 17 `tests/integration/sql-reader.spec.ts`):
 
-A company working alone gets three sessions, not four: one is always left for a company that has
-nothing running, because a running statement cannot be stopped to make room.
+- **A company with nothing running comes before every company that has a call running, however many
+  calls anyone has queued.** If m other companies were already waiting with nothing running when it
+  came to wait, its call starts no later than the (m + 1)th session to come free. With no such
+  company (m = 0), that is the first session to come free.
+- **m counts companies, not calls**, so no company is left out: with seven companies waiting, each
+  is given a session every seventh time at the latest.
+- **There is no bound of one session when more companies wait than sessions come free.** The fifth
+  of five companies that arrive together waits for the fifth session to come free.
+
+In time: a session is held for one call, which is logging in and checking the reader, waiting for
+the tables it reads (at most 2 seconds) and the statement (at most 5 seconds). All four sessions
+come free within one call's time, so with up to three companies ahead (m ≤ 3) the call starts within
+one call's time, usually 5 seconds or less; with more ahead it can take a second round, and at 10
+seconds it is withdrawn.
+
+Measured with 1.5-second statements on Postgres 16 and 17:
+- a `select 1` from another company took 10 to 13 ms while one company kept 4 or 12 slow statements
+  going, and 1.3 s while two companies kept 12 each going;
+- it took 1.4 s while four companies each held one session and had 8 or 20 more calls waiting
+  (before 1.19.0's last fix: 6.2 s and 30 s);
+- five companies that arrived together behind two flooding ones each started within 1.3 s.
 
 What remains:
-- **Turns between busy companies.** A company that keeps sending slow statements keeps its three
-  sessions busy, and the other companies share the fourth. While two companies do that, every call of
-  a third waits for one session to come free, up to one call's time.
-- **Several new companies at once.** When more companies with nothing running arrive at the same
-  moment than there are free sessions, they are served in arrival order, one session each. The fifth
-  of five such companies can wait for a second session to come free.
-- **Once a company has a call running,** its next calls take turns with the other companies' calls.
-  The bound above is for its first call.
-- **No limit on waiting.** Nothing limits how many calls wait or for how long: a call waits for its
-  turn however long the queue is, and the agent or app that sent it waits with it.
-- **Per server.** The four sessions are per server: servers that share one database each have their
-  own four, and only `CONNECTION LIMIT 8` and `max_connections` bound them together.
+- **Busy companies keep their share.** A company that keeps sending slow statements keeps a session
+  busy each time its turn comes, and three while no other company is waiting. Every other company's
+  call then waits for a session to come free, up to one call's time for each company ahead of it.
+- **Once a company has a call running,** its further calls wait until no company with nothing
+  running is waiting, and then take turns with the other companies' further calls. The guarantee
+  above is for a company with nothing running.
+- **A call can be refused for being busy.** Under a flood, a call that has waited 10 seconds is
+  answered `provider_unavailable`, to try again.
+- **A caller that gives up sooner is not noticed.** The plugin cannot see an agent or an HTTP
+  client close its connection, so such a call still takes its turn within its 10 seconds.
+- **Per server.** The four sessions, the 64 waiting calls and the 10 seconds are per server:
+  servers that share one database each have their own, and only `CONNECTION LIMIT 8` and
+  `max_connections` bound them together.
 
 ## Resource limits
 

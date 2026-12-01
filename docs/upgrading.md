@@ -125,7 +125,8 @@ to a `json` field is stored.
     not a proof: four reviews of 1.19.0 before its release each found a way past it, and each way was
     closed. Each call is one Postgres login,
     which adds about 8 ms. When the database has no free connection, or is starting up or shutting
-    down, the call answers `provider_unavailable`, to retry.
+    down, or no session comes free within 10 seconds (the plugin opens four at a time, three for one
+    company), the call answers `provider_unavailable`, to retry.
   - **The table lock.** The call locks the tables it names against a schema change while it runs. A
     field added, renamed or removed meanwhile waits for it (at most its 5 seconds). A call that
     waits more than 2 seconds for a table being changed answers `provider_unavailable` too.
