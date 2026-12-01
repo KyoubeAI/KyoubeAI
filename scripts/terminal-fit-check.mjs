@@ -40,7 +40,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { dumpDom, findChrome } from "./lib/headless-chrome.mjs";
+import { readAttrVerdict, requireChrome, runShapes } from "./lib/check-kit.mjs";
+import { dumpDom } from "./lib/headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_DIR = path.join(ROOT, "plugins", "kyoube-terminal");
@@ -164,14 +165,6 @@ function pageFor(shape, bundle) {
   ].join("\n");
 }
 
-/** The checker's verdict, read back off the attribute it set on `<html>`. */
-function readVerdict(dom) {
-  const match = /data-kyoube-fit="([^"]*)"/.exec(dom);
-  if (!match) throw new Error("the checker script did not run (no data-kyoube-fit attribute in the dumped DOM)");
-  const decoded = match[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
-  return JSON.parse(decoded);
-}
-
 function summarise(values) {
   if (values.length <= 6) return values.join(", ");
   return `${values.slice(0, 3).join(", ")} … ${values.slice(-3).join(", ")}`;
@@ -200,39 +193,19 @@ function problemsFor(verdict) {
 }
 
 async function main() {
-  const chrome = findChrome();
-  if (!chrome) {
-    // A CI runner ships Chrome, so a check that cannot find it there has stopped checking: fail.
-    if (/^(1|true)$/i.test(process.env.CI ?? "")) {
-      console.log("FAIL: no Chrome found on a CI runner (CI=true); the terminal fit check cannot run (set CHROME_PATH)");
-      return 2;
-    }
-    console.log("SKIPPED: no Chrome found (set CHROME_PATH to run the terminal fit check)");
-    return 0;
-  }
+  const { chrome, exitCode } = requireChrome("terminal fit check");
+  if (!chrome) return exitCode;
   console.log(`terminal-fit-check: ${chrome}`);
   const bundle = await bundleTerminal();
   const dir = await mkdtemp(path.join(tmpdir(), "kyoube-fit-check-"));
   const profile = await mkdtemp(path.join(tmpdir(), "kyoube-chrome-profile-"));
   let failures = 0;
   try {
-    for (const [index, shape] of SHAPES.entries()) {
+    failures = await runShapes(SHAPES, async (shape, index) => {
       const file = path.join(dir, `shape-${index}.html`);
       await writeFile(file, pageFor(shape, bundle), "utf8");
-      let problems;
-      try {
-        problems = problemsFor(readVerdict(dumpDom(chrome, profile, file)));
-      } catch (error) {
-        problems = [error instanceof Error ? error.message : String(error)];
-      }
-      if (problems.length === 0) {
-        console.log(`  ok    ${shape.name}`);
-      } else {
-        failures += 1;
-        console.log(`  FAIL  ${shape.name}`);
-        for (const problem of problems) console.log(`          ${problem}`);
-      }
-    }
+      return problemsFor(readAttrVerdict(dumpDom(chrome, profile, file), "data-kyoube-fit"));
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(profile, { recursive: true, force: true }).catch(() => {});
