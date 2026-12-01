@@ -112,7 +112,8 @@ same package.
 A person's action in a Kyoube page (`DataPage`, `AppsPage`, `DataAccessSettingsPage`, the terminal page)
 calls a core UI hook (`usePluginAction`), which the host routes to the plugin worker's matching
 `ctx.actions.register` handler — for example `data.create_table`, `data.insert`, `apps.publish`,
-`terminal.open` (see the `action(...)` calls in `plugins/kyoube-apps/src/plugin.ts` and the
+`terminal.open` (see the `register*Actions` modules in `plugins/kyoube-apps/src/` — `data/actions.ts`,
+`apps/actions.ts` and their siblings, registered through `actionRegistrar` in `action-runtime.ts` — and the
 `ctx.actions.register(...)` calls in `plugins/kyoube-terminal/src/plugin.ts`). The host resolves the actor
 (`{type: user|agent, userId, agentId, runId, companyId}`) from the signed-in session *before* the call
 reaches the plugin; `actorFromAction` narrows it to `{kind: "user"|"agent", id, runId}` and never trusts a
