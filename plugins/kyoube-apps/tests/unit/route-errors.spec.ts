@@ -31,7 +31,8 @@ const ROUTES: Record<string, { family: Family; params?: Record<string, string>; 
   "skills.install": { family: "skills", body: { companyId: COMPANY } },
   "access.me": { family: "data" },
   "tables.list": { family: "data" },
-  "tables.create": { family: "data", body: { companyId: COMPANY, name: "contacts", fields: [{ name: "name", kind: "text" }] } },
+  // A null description is the one place a REST body is looser than its data tool (createTableBody).
+  "tables.create": { family: "data", body: { companyId: COMPANY, name: "contacts", description: null, fields: [{ name: "name", kind: "text" }] } },
   "tables.get": { family: "data", params: { table: "contacts" } },
   "tables.rename": { family: "data", params: { table: "contacts" }, body: { companyId: COMPANY, newName: "people" } },
   "tables.drop": { family: "data", params: { table: "contacts" }, body: { companyId: COMPANY } },
@@ -249,6 +250,11 @@ describe("every route, every error class (onApiRequest)", () => {
     const bad: Array<[string, unknown, PluginApiResponse]> = [
       ["tables.create", { companyId: COMPANY, name: 5 }, { status: 400, body: { error: "invalid: name Invalid input: expected string, received number; fields Invalid input: expected array, received undefined", code: "invalid" } }],
       ["tables.rename", { companyId: COMPANY }, { status: 400, body: { error: "invalid: newName Invalid input: expected string, received undefined", code: "invalid" } }],
+      // The bodies are the data tools' own schemas, so a name is refused where the tool refuses it, before the service.
+      ["tables.create", { companyId: COMPANY, name: "", fields: [] }, { status: 400, body: { error: "invalid: name Too small: expected string to have >=1 characters", code: "invalid" } }],
+      ["tables.rename", { companyId: COMPANY, newName: "x".repeat(64) }, { status: 400, body: { error: "invalid: newName Too big: expected string to have <=63 characters", code: "invalid" } }],
+      ["fields.add", { companyId: COMPANY, field: { name: "owner", kind: "relation", options: { relationTable: "" } } }, { status: 400, body: { error: "invalid: field.options.relationTable Too small: expected string to have >=1 characters", code: "invalid" } }],
+      ["indexes.create", { companyId: COMPANY, fields: [""] }, { status: 400, body: { error: "invalid: fields.0 Too small: expected string to have >=1 characters", code: "invalid" } }],
       ["fields.add", { companyId: COMPANY, field: { name: "x", kind: "nope" } }, { status: 400, body: { error: expect.stringMatching(/^invalid: field\.kind Invalid option: expected one of /), code: "invalid" } }],
       ["fields.update", { companyId: COMPANY, displayName: 5 }, { status: 400, body: { error: "invalid: displayName Invalid input: expected string, received number", code: "invalid" } }],
       ["indexes.create", { companyId: COMPANY, fields: [] }, { status: 400, body: { error: "invalid: fields Too small: expected array to have >=1 items", code: "invalid" } }],

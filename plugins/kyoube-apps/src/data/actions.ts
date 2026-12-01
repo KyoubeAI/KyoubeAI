@@ -1,5 +1,6 @@
 import type { PluginContext } from "@paperclipai/plugin-sdk";
 import { str, type Params, type RegisterAction } from "../action-runtime.js";
+import { parseBody } from "../api-routes.js";
 import { guardFrom } from "../decisions/guardrail.js";
 import type { SkillInstaller } from "../skills/install.js";
 import { parseLevel, type DataActor } from "./permissions.js";
@@ -10,7 +11,15 @@ export interface DataActionDeps {
   skills: SkillInstaller;
 }
 
-/** The Data pages' reads and actions, and the Data-access page's. */
+/**
+ * The Data pages' reads and actions, and the Data-access page's. A read or action that a data
+ * route also serves takes its params as that route does: the table (and the field) by name, the
+ * rest through the route's body schema, which is its data tool's own (api-routes.ts, `parseBody`),
+ * so a param of the wrong type is refused as `invalid` before the service is reached. The host's
+ * own keys (`companyId`, `userId`, the page's `q`) are not part of any schema and go no further.
+ */
+const parsed = <K extends Parameters<typeof parseBody>[0]>(key: K, p: Params) => parseBody(key, p, "params");
+
 export function registerDataActions(ctx: PluginContext, action: RegisterAction, deps: DataActionDeps): void {
   const { dataService, skills } = deps;
 
@@ -31,10 +40,15 @@ export function registerDataActions(ctx: PluginContext, action: RegisterAction, 
   const readActor = (params: Params): DataActor => ({ kind: "user", id: typeof params.userId === "string" ? params.userId : null, runId: null });
   ctx.data.register("data.tables", async (params) => dataService.listTables(str(params, "companyId"), readActor(params)));
   ctx.data.register("data.table", async (params) => dataService.describeTable(str(params, "companyId"), readActor(params), str(params, "table")));
-  ctx.data.register("data.rows", async (params) => dataService.query(str(params, "companyId"), readActor(params), str(params, "table"), {
-    where: params.where, orderBy: params.orderBy as never, limit: params.limit as number | undefined, offset: params.offset as number | undefined,
-  }));
-  ctx.data.register("data.count", async (params) => ({ count: await dataService.count(str(params, "companyId"), readActor(params), str(params, "table"), params.where) }));
+  ctx.data.register("data.rows", async (p) => {
+    const [companyId, table] = [str(p, "companyId"), str(p, "table")];
+    const b = parsed("rows.query", p);
+    return dataService.query(companyId, readActor(p), table, { where: b.where, orderBy: b.orderBy, limit: b.limit, offset: b.offset, fields: b.fields });
+  });
+  ctx.data.register("data.count", async (p) => {
+    const [companyId, table] = [str(p, "companyId"), str(p, "table")];
+    return { count: await dataService.count(companyId, readActor(p), table, parsed("rows.count", p).where) };
+  });
   ctx.data.register("data.ai_cells", async (params) => dataService.aiCells(str(params, "companyId"), readActor(params), str(params, "table"),
     Array.isArray(params.rowIds) ? params.rowIds.filter((id): id is string => typeof id === "string") : []));
   ctx.data.register("data.access", async (params) => {
@@ -50,16 +64,40 @@ export function registerDataActions(ctx: PluginContext, action: RegisterAction, 
   });
 
   // ---- UI actions ----
-  action("data.create_table", (c, a, p) => dataService.createTable(c, a, { name: str(p, "name"), displayName: p.displayName as string | undefined, description: p.description as string | undefined, fields: Array.isArray(p.fields) ? p.fields : [] }));
-  action("data.add_field", (c, a, p) => dataService.addField(c, a, str(p, "table"), p.field));
-  action("data.update_field", (c, a, p) => dataService.updateField(c, a, str(p, "table"), str(p, "field"), { displayName: p.displayName as string | undefined, description: p.description as string | null | undefined, required: p.required as boolean | undefined, choices: p.choices as string[] | undefined, decision: p.decision }));
+  action("data.create_table", (c, a, p) => {
+    const b = parsed("tables.create", p);
+    return dataService.createTable(c, a, { name: b.name, displayName: b.displayName, description: b.description, fields: b.fields });
+  });
+  action("data.add_field", (c, a, p) => {
+    const table = str(p, "table");
+    return dataService.addField(c, a, table, parsed("fields.add", p).field);
+  });
+  action("data.update_field", (c, a, p) => {
+    const [table, field] = [str(p, "table"), str(p, "field")];
+    const b = parsed("fields.update", p);
+    return dataService.updateField(c, a, table, field, { displayName: b.displayName, description: b.description, required: b.required, choices: b.choices, decision: b.decision });
+  });
   action("data.remove_field", (c, a, p) => dataService.removeField(c, a, str(p, "table"), str(p, "field"), guardFrom(p)));
   action("data.drop_table", (c, a, p) => dataService.dropTable(c, a, str(p, "table"), guardFrom(p)));
-  action("data.rename_table", (c, a, p) => dataService.renameTable(c, a, str(p, "table"), str(p, "newName"), guardFrom(p)));
+  action("data.rename_table", (c, a, p) => {
+    const table = str(p, "table");
+    return dataService.renameTable(c, a, table, parsed("tables.rename", p).newName, guardFrom(p));
+  });
   action("data.refill_ai_column", (c, a, p) => dataService.refillAiColumn(c, a, str(p, "table"), str(p, "field")));
-  action("data.insert", (c, a, p) => dataService.insert(c, a, str(p, "table"), Array.isArray(p.rows) ? p.rows : []));
-  action("data.update", (c, a, p) => dataService.update(c, a, str(p, "table"), { ids: p.ids as string[] | undefined, where: p.where }, (p.patch ?? {}) as Record<string, unknown>, undefined, guardFrom(p)));
-  action("data.delete", (c, a, p) => dataService.delete(c, a, str(p, "table"), { ids: p.ids as string[] | undefined, where: p.where }, undefined, guardFrom(p)));
+  action("data.insert", (c, a, p) => {
+    const table = str(p, "table");
+    return dataService.insert(c, a, table, parsed("rows.insert", p).rows);
+  });
+  action("data.update", (c, a, p) => {
+    const table = str(p, "table");
+    const b = parsed("rows.update", p);
+    return dataService.update(c, a, table, { ids: b.ids, where: b.where }, b.patch, undefined, guardFrom(p));
+  });
+  action("data.delete", (c, a, p) => {
+    const table = str(p, "table");
+    const b = parsed("rows.delete", p);
+    return dataService.delete(c, a, table, { ids: b.ids, where: b.where }, undefined, guardFrom(p));
+  });
   action("data.sql_select", (c, a, p) => dataService.sqlSelect(c, a, str(p, "sql"), Array.isArray(p.params) ? p.params : [], { caller: "host" }));
   action("data.grants", async (c, a) => {
     const [settings, grants, agents] = await Promise.all([dataService.getSettings(c, a), dataService.listAgentGrants(c, a), ctx.agents.list({ companyId: c })]);

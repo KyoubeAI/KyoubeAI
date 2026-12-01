@@ -1,10 +1,10 @@
 import type { PluginApiRequestInput, PluginApiResponse, PluginApiRouteDeclaration } from "@paperclipai/plugin-sdk";
 import { z } from "zod";
 import { DataError, type DataErrorCode } from "./data/errors.js";
-import { FIELD_KINDS } from "./data/field-kinds.js";
 import type { DataActor } from "./data/permissions.js";
 import type { DataService } from "./data/service.js";
 import { guardFrom } from "./decisions/guardrail.js";
+import { DATA_TOOL_PARAMS, dataToolParams } from "./tools.js";
 import { formatIssues } from "./zod-issues.js";
 
 type Method = "GET" | "POST";
@@ -49,26 +49,27 @@ export const API_ROUTES: PluginApiRouteDeclaration[] = [
   route("fields.refill", "POST", "/tables/:table/fields/:field/refill"),
 ];
 
-const fieldSpec = z.object({
-  name: z.string(),
-  kind: z.enum(FIELD_KINDS),
-  displayName: z.string().optional(),
-  description: z.string().optional(),
-  required: z.boolean().optional(),
-  options: z.object({ choices: z.array(z.string()).optional(), relationTable: z.string().optional(), decision: z.unknown().optional() }).optional(),
-});
+/**
+ * The REST bodies: each is its data tool's own parameters (tools.ts) without what the route's path
+ * carries (`table`, `field`) and without the guard's two ids, which `guardFrom` reads from the body
+ * as it does on the routes that take no other body. The Data pages' actions and reads parse the same
+ * schemas (data/actions.ts). One differs from its tool: over REST and from the Data pages a new
+ * table's description may be null (`createTableBody`), as it always could.
+ */
+const createTableBody = DATA_TOOL_PARAMS.createTable.extend({ description: z.string().nullable().optional() });
+const GUARD_KEYS = { issueId: true, confirmationId: true } as const;
 const bodies = {
-  "tables.create": z.object({ name: z.string(), displayName: z.string().optional(), description: z.string().nullable().optional(), fields: z.array(fieldSpec).max(100) }),
-  "tables.rename": z.object({ newName: z.string() }),
-  "fields.add": z.object({ field: fieldSpec }),
-  "fields.update": z.object({ displayName: z.string().optional(), description: z.string().nullable().optional(), required: z.boolean().optional(), choices: z.array(z.string()).optional(), decision: z.unknown().optional() }),
-  "indexes.create": z.object({ fields: z.array(z.string()).min(1).max(4), unique: z.boolean().optional() }),
-  "rows.insert": z.object({ rows: z.array(z.record(z.string(), z.unknown())).min(1).max(500) }),
-  "rows.query": z.object({ where: z.unknown().optional(), orderBy: z.array(z.object({ field: z.string(), direction: z.enum(["asc", "desc"]).optional() })).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), fields: z.array(z.string()).optional() }),
-  "rows.count": z.object({ where: z.unknown().optional() }),
-  "rows.update": z.object({ ids: z.array(z.string()).max(500).optional(), where: z.unknown().optional(), patch: z.record(z.string(), z.unknown()) }),
-  "rows.delete": z.object({ ids: z.array(z.string()).max(500).optional(), where: z.unknown().optional() }),
-  "sql.select": z.object({ sql: z.string().min(1).max(20_000), params: z.array(z.unknown()).max(50).optional() }),
+  "tables.create": createTableBody,
+  "tables.rename": DATA_TOOL_PARAMS.renameTable.omit({ table: true, ...GUARD_KEYS }),
+  "fields.add": DATA_TOOL_PARAMS.addField.omit({ table: true }),
+  "fields.update": DATA_TOOL_PARAMS.updateField.omit({ table: true, field: true }),
+  "indexes.create": DATA_TOOL_PARAMS.createIndex.omit({ table: true }),
+  "rows.insert": DATA_TOOL_PARAMS.insert.omit({ table: true }),
+  "rows.query": DATA_TOOL_PARAMS.query.omit({ table: true }),
+  "rows.count": dataToolParams("data_count").omit({ table: true }),
+  "rows.update": DATA_TOOL_PARAMS.update.omit({ table: true, ...GUARD_KEYS }),
+  "rows.delete": DATA_TOOL_PARAMS.delete.omit({ table: true, ...GUARD_KEYS }),
+  "sql.select": dataToolParams("data_sql_select"),
 } as const;
 
 // Invariant (Ruling P2-R23): the actor is narrowed to "user" | "agent" from
@@ -162,9 +163,13 @@ export async function handleRoute(
   }
 }
 
-function parseBody<K extends keyof typeof bodies>(key: K, body: unknown): z.infer<(typeof bodies)[K]> {
+/**
+ * A data route's body, or a Data page action's params (`root` "params"), parsed by its schema above;
+ * refused as `invalid`, naming each field that does not parse.
+ */
+export function parseBody<K extends keyof typeof bodies>(key: K, body: unknown, root = "body"): z.infer<(typeof bodies)[K]> {
   const parsed = bodies[key].safeParse(body ?? {});
-  if (!parsed.success) throw new DataError("invalid", formatIssues(parsed.error, "body"));
+  if (!parsed.success) throw new DataError("invalid", formatIssues(parsed.error, root));
   return parsed.data as z.infer<(typeof bodies)[K]>;
 }
 
@@ -205,7 +210,8 @@ async function dispatch(service: DataService, input: PluginApiRequestInput, comp
     case "rows.get": return service.get(companyId, actor, param(input, "table"), param(input, "id"));
     case "rows.update": { const b = parseBody("rows.update", input.body); return service.update(companyId, actor, param(input, "table"), { ids: b.ids, where: b.where }, b.patch, undefined, guardFrom(input.body)); }
     case "rows.delete": { const b = parseBody("rows.delete", input.body); return service.delete(companyId, actor, param(input, "table"), { ids: b.ids, where: b.where }, undefined, guardFrom(input.body)); }
-    case "sql.select": { const b = parseBody("sql.select", input.body); return service.sqlSelect(companyId, actor, b.sql, b.params ?? [], { caller: "host" }); }
+    // The SQL tool's schema is read by name (dataToolParams), so its output is untyped here; it has checked both.
+    case "sql.select": { const b = parseBody("sql.select", input.body); return service.sqlSelect(companyId, actor, b.sql as string, (b.params as unknown[] | undefined) ?? [], { caller: "host" }); }
     case "tables.review": {
       const field = typeof input.query.field === "string" && input.query.field ? input.query.field : null;
       const number = (key: string) => (typeof input.query[key] === "string" && /^\d+$/.test(input.query[key] as string) ? Number(input.query[key]) : undefined);
