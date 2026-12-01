@@ -962,6 +962,34 @@ What remains:
   servers that share one database each have their own, and only `CONNECTION LIMIT 8` and
   `max_connections` bound them together.
 
+### How much one statement reads
+
+The 1,000 rows and 4 MiB of rows that `sql_select` answers with are cut in the database, inside the
+statement's own session: Postgres reads the statement's rows up to the one after the cut and no
+further, so a statement whose rows add up to gigabytes costs the database a few of them, and the
+worker receives at most 4 MiB. A single row over 4 MiB is measured but never sent. The stop is a
+window's run condition, which Postgres 16 and 17 both plan, so nothing here differs between them.
+
+To keep the cut's rows in memory, the session raises `work_mem` to 16 MB for its own transaction
+(`SET LOCAL`, and never below what the server, database or reader role already gives). At the
+default 4 MB, rows over 2 MiB would spill to temporary files, and the spilled window would then copy
+the whole rest of the statement's input to disk. The statement's own sorts, hashes and windows get
+the same 16 MB each before they spill (hashes twice that, by Postgres's `hash_mem_multiplier`),
+against 4 MB by default, for the at most 5 seconds the statement runs.
+
+Measured through the reader's own session on one machine, two or three runs each. The 500 MB value
+takes its length from a row: the validator refuses a constant that Postgres would fold to over
+1.5 MB before it runs, so `select repeat('x', 500000000)` never reaches the database.
+
+| Statement | 1.19.0 (no byte cut) | Postgres 16.15 | Postgres 17.11 |
+|---|---|---|---|
+| `select repeat('x', g) as big from generate_series(500000000, 500000000) as g` | 1 row, 500 MB sent; worker peak heap +476 to +954 MiB, RSS up to +1.4 GiB; 3.5–3.7 s | 0 rows, `truncated: true`; no row sent; peak heap +2.4 MiB; 1.1 s | same; 1.1 s |
+| 1,001 rows of 1 MB | 1,000 rows, 955 MiB sent; peak heap +956 to +964 MiB; 3.2–3.6 s | 4 rows, `truncated: true`; 3.8 MiB sent; peak heap +8 MiB; 110–120 ms | same; 90–130 ms |
+
+None of them wrote a temporary file. The cut bounds what the worker receives, not what the database
+makes: the 500 MB value is still made once, and the backend that made it peaked at 980 MiB, against
+1.45 GiB in 1.19.0, which also sent it.
+
 ## Read-only SQL's check of every statement
 
 Before a `data_sql_select` or `POST /sql` statement runs, Postgres analyses it in the reader's

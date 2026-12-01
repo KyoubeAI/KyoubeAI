@@ -73,8 +73,10 @@ export const WRAPPER_COLUMNS = 2;
  * becomes the second window's run condition: the first row with a crossing row before it ends the scan, so
  * a statement of many large rows makes, sizes and renders only its first few, and rows past the cut
  * are never computed, as rows past the row limit never were (a statement that would fail on one of
- * them answers its first rows). Both frames end a row before the current one, so neither window reads
- * ahead. Turning a row into text costs far more than reading its stored size, so a row over the cap
+ * them answers its first rows). The count is `count(*) FILTER (…)`, not `count(CASE … END)`: Postgres
+ * 16 takes a run condition from `count(*)` alone (its support function), and only 17 from
+ * `count(expression)`; on 16 the other form became a filter over every row up to the 1,001st. Both
+ * frames end a row before the current one, so neither window reads ahead. Turning a row into text costs far more than reading its stored size, so a row over the cap
  * as stored keeps its stored size and is never rendered; a row over the cap loses its data before
  * the windows, so a single huge value costs one size check and is never carried or sent.
  *
@@ -106,7 +108,7 @@ export function cappedSelect(statement: string, tag: string): string {
   const past = `kyoube_${tag}_p`;
   return [
     "SELECT kyoube_k.* FROM (",
-    `  SELECT kyoube_c.*, count(CASE WHEN kyoube_c.${bytes} > ${cap} THEN 1 END) OVER (${before}) AS ${past} FROM (`,
+    `  SELECT kyoube_c.*, count(*) FILTER (WHERE kyoube_c.${bytes} > ${cap}) OVER (${before}) AS ${past} FROM (`,
     `    SELECT kyoube_e.*, coalesce(sum(kyoube_n.kyoube_size) OVER (${before}), 0) + kyoube_n.kyoube_size AS ${bytes} FROM (`,
     `      SELECT ${STATEMENT_ALIAS}.* FROM (`,
     statement,
