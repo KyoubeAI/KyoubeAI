@@ -102,7 +102,8 @@ export const KEYWORDS_READ_AS_VALUES: ReadonlySet<string> = new Set([...SQL_FUNC
  * (`SQLValueFunction` in the query tree, no function by name), and they read only the clock or the
  * session's own role, schema and database names (tests/integration/sql-differential.spec.ts asks
  * Postgres). `system_user` is a call to the function `system_user()`, which is not on the list, and
- * pgsql-ast-parser gives it as a plain name, so sql-columns.ts refuses it there.
+ * pgsql-ast-parser gives it as a plain name, so sql-columns.ts refuses it there unless the statement
+ * writes it only in double quotes, where it is a column of that name.
  */
 export const ALLOWED_SQL_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
   "current_date", "current_time", "current_timestamp", "localtime", "localtimestamp",

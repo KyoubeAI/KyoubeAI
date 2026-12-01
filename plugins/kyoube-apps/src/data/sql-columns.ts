@@ -45,8 +45,9 @@ import { unquotedWords } from "./sql-lexical.js";
  * as a FROM item; after AS and after a dot Postgres reads them as names. As a bare expression this
  * parser gives the value functions as keyword nodes, accepted only for the words Postgres evaluates
  * itself, and `system_user`, a call to the function system_user(), as a plain name, which is refused
- * unless the statement writes the word only in double quotes (a field of that name). As a FROM item it gives `current_schema` and `system_user` as a table, which the
- * third review of 1.19.0 turned into function-call notation: with a WITH query named "current_schema"
+ * unless the statement writes the word only in double quotes (a field of that name). As a FROM item
+ * it gives `current_schema` and `system_user` as a table, which the third review of 1.19.0 turned
+ * into function-call notation: with a WITH query named "current_schema"
  * in scope, `"current_schema".to_regnamespace` was a column of that query here and the call
  * to_regnamespace(current_schema) in Postgres, which reads the FROM item as the value. So none of
  * these words may name anything a statement declares, and a FROM item spelled as one without quotes
