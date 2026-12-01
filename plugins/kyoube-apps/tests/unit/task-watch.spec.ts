@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { visibilityUndecided } from "../../src/tasks/service.js";
 import { TASK_WATCH, createTaskWatcher } from "../../src/ui/apps/task-watch.js";
 
-/** Hand-driven timers and clock: `tick()` fires every live interval once, as five seconds passing would. */
+/**
+ * Hand-driven timers, clock and page: `tick()` fires every live interval once, as five seconds
+ * passing would; `hide()` and `show()` switch the page as a tab going to the background and back.
+ */
 function harness(poll: (id: string) => Promise<unknown>) {
   const clock = { at: 0 };
   let next = 1;
@@ -10,6 +13,7 @@ function harness(poll: (id: string) => Promise<unknown>) {
   const posted: Array<Record<string, unknown>> = [];
   const ended: string[] = [];
   const polls: string[] = [];
+  const page = { hidden: false, listeners: new Set<() => void>() };
   const watcher = createTaskWatcher({
     poll: (id) => { polls.push(id); return poll(id); },
     post: (task) => { posted.push(task); },
@@ -17,6 +21,8 @@ function harness(poll: (id: string) => Promise<unknown>) {
     setInterval: (fn, ms) => { const handle = next++; intervals.set(handle, { fn, ms }); return handle; },
     clearInterval: (handle) => { intervals.delete(handle as number); },
     now: () => clock.at,
+    isHidden: () => page.hidden,
+    onShown: (listener) => { page.listeners.add(listener); return () => { page.listeners.delete(listener); }; },
   });
   const flush = () => new Promise<void>((resolve) => { setImmediate(resolve); });
   const tick = async () => {
@@ -24,7 +30,13 @@ function harness(poll: (id: string) => Promise<unknown>) {
     for (const entry of [...intervals.values()]) entry.fn();
     await flush();
   };
-  return { watcher, posted, ended, polls, intervals, clock, flush, tick };
+  const hide = () => { page.hidden = true; };
+  const show = async () => {
+    page.hidden = false;
+    for (const listener of [...page.listeners]) listener();
+    await flush();
+  };
+  return { watcher, posted, ended, polls, intervals, clock, flush, tick, hide, show, page };
 }
 
 const task = (status: string, updatedAt = "2026-10-11T10:00:00Z", result: string | null = null, id = "t1") => ({ id, status, updatedAt, result, template: "s", rowId: null });
@@ -137,15 +149,89 @@ describe("TaskWatcher", () => {
     });
     h.watcher.start("t1");
     await h.flush();
-    // 25 s of failures: six polls, far more than a 10–15 s blip.
+    // 25 s of failures: polls at 0, 5 and 15 s, the wait doubling from the second failure in a row.
     for (let i = 0; i < 5; i += 1) await h.tick();
-    expect(h.polls).toHaveLength(6);
+    expect(h.polls).toHaveLength(3);
     expect(h.ended).toEqual([]);
     expect(h.posted).toEqual([]);
     fail = false;
+    // The next poll, 20 s after the third failure, finds the update.
+    await h.tick();
     await h.tick();
     expect(h.posted).toEqual([task("done", "2026-10-11T10:05:00Z", "All done")]);
     expect(h.ended).toEqual(["t1"]);
+  });
+
+  it("waits longer while polls keep failing: 10 s after two failures in a row, then 20 s, 40 s and at most a minute, and 5 s again after one succeeds", async () => {
+    let fail = true;
+    const at: number[] = [];
+    let clock = { at: 0 };
+    const h = harness(async () => {
+      at.push(clock.at);
+      if (fail) throw { code: "TIMEOUT", message: "timeout: the worker took too long" };
+      return task("working");
+    });
+    clock = h.clock;
+    h.watcher.start("t1");
+    await h.flush();
+    for (let i = 0; i < 60; i += 1) await h.tick();
+    expect(at).toEqual([0, 5_000, 15_000, 35_000, 75_000, 135_000, 195_000, 255_000]);
+    fail = false;
+    for (let i = 0; i < 7; i += 1) await h.tick();
+    // The poll a minute after the last failure succeeds; from then on every 5 s.
+    expect(at.slice(8)).toEqual([315_000, 320_000, 325_000, 330_000, 335_000]);
+    expect(h.ended).toEqual([]);
+  });
+
+  it("polls 33 times over a whole 30-minute watch that keeps failing, not 360", async () => {
+    const h = harness(async () => { throw { code: "WORKER_ERROR", message: "worker restarting" }; });
+    h.watcher.start("t1");
+    await h.flush();
+    for (let i = 0; i < 30 * 12; i += 1) await h.tick();
+    expect(h.ended).toEqual(["t1"]);
+    expect(h.polls).toHaveLength(33);
+  });
+
+  it("polls nothing while the page is hidden, once when it is shown again, and every 5 s from that poll", async () => {
+    const h = harness(async () => task("working"));
+    h.watcher.start("t1");
+    await h.flush();
+    h.hide();
+    for (let i = 0; i < 24; i += 1) await h.tick(); // two minutes in a background tab
+    expect(h.polls).toHaveLength(1);
+    const [before] = [...h.intervals.keys()];
+    h.clock.at += 2_000;
+    await h.show();
+    expect(h.polls).toHaveLength(2);
+    // The interval starts again from the poll on show, so the next one is a full interval later.
+    expect([...h.intervals.keys()]).not.toContain(before);
+    expect(h.intervals.size).toBe(1);
+    await h.tick();
+    expect(h.polls).toHaveLength(3);
+  });
+
+  it("polls nothing extra when the page is shown again before a tick was skipped", async () => {
+    const h = harness(async () => task("working"));
+    h.watcher.start("t1");
+    await h.flush();
+    h.hide();
+    await h.show();
+    expect(h.polls).toHaveLength(1);
+    await h.tick();
+    expect(h.polls).toHaveLength(2);
+  });
+
+  it("still ends a watch at 30 minutes in a hidden page, and stops listening for the page once nothing is watched", async () => {
+    const h = harness(async () => task("working"));
+    h.watcher.start("t1");
+    await h.flush();
+    expect(h.page.listeners.size).toBe(1);
+    h.hide();
+    for (let i = 0; i < 30 * 12; i += 1) await h.tick();
+    expect(h.ended).toEqual(["t1"]);
+    expect(h.polls).toHaveLength(1);
+    expect(h.intervals.size).toBe(0);
+    expect(h.page.listeners.size).toBe(0);
   });
 
   it("treats a timeout as transient too", async () => {
@@ -170,6 +256,8 @@ describe("TaskWatcher", () => {
     expect(h.ended).toEqual([]);
     expect(h.intervals.size).toBe(1);
     fail = false;
+    // Three failures in a row: the next poll is 20 s after the last.
+    await h.tick();
     await h.tick();
     expect(h.posted).toEqual([task("done", "2026-10-11T10:05:00Z", "All done")]);
     expect(h.ended).toEqual(["t1"]);

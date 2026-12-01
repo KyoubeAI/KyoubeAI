@@ -279,7 +279,8 @@ kyoube.tasks.watch(id, (task) => …)                 // → stop()
 - `kyoube.ready()` returns `tasks: { available, templates: [{ key, table, inputs, writes }] }`. Hide
   the button when `available` is false. It means the installation supports tasks and this version
   declares templates; it is not a per-viewer permission, so a start can still be refused.
-- `watch` calls back with the task now and whenever it changes. The host checks every 5 seconds and
+- `watch` calls back with the task now and whenever it changes. The host checks every 5 seconds (not
+  while the page is in a background tab, and less often while checks keep failing) and
   stops at `done` or `cancelled`, after 30 minutes, when the app closes, or when the task can no longer
   be read (`not_found`, `forbidden` or `disabled`); passing failures are waited out. That last stop
   is silent, so keep showing the last status you saw. At most 10 watches per running app frame (one

@@ -119,6 +119,13 @@ function AppFrame(props: AppRunnerProps) {
       setInterval: (fn, ms) => window.setInterval(fn, ms),
       clearInterval: (handle) => { window.clearInterval(handle as number); },
       now: () => Date.now(),
+      // A background tab polls nothing; it polls once when it is shown again.
+      isHidden: () => document.visibilityState === "hidden",
+      onShown: (listener) => {
+        const changed = () => { if (document.visibilityState !== "hidden") listener(); };
+        document.addEventListener("visibilitychange", changed);
+        return () => { document.removeEventListener("visibilitychange", changed); };
+      },
     });
     // Downloads belong to the mount like the watcher: a save waiting for the viewer is this frame's,
     // and ends (as `disabled`) when the runner stops or unmounts.
