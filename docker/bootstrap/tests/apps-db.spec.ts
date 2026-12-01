@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -7,9 +8,11 @@ import {
   appsSqlIsolationDoctorCheck,
   clearReaderPasswords,
   hardenAppsDb,
+  judgeProblems,
   REVOKED_FUNCTION_NAMES,
   roleProblems,
   runHardenAppsDb,
+  SQL_JUDGE_POSTGRES_MAJORS,
   superuserUrlForAppsDb,
   type AppsDbClient,
 } from "../src/apps-db.js";
@@ -30,6 +33,8 @@ function fakeClient(answers: Array<[RegExp, unknown[]]>, fail?: RegExp): AppsDbC
 }
 
 const FNS = [{ fn: "pg_catalog.set_config(text,text,boolean)", public: true }, { fn: "pg_catalog.pg_sleep(double precision)", public: true }];
+/** The server as the shipped compose file has it: Postgres 17, PUBLIC with TEMPORARY on the database and USAGE on the language sql. */
+const SERVER_ANSWER: [RegExp, unknown[]] = [/server_version_num/, [{ version: 170011, name: "17.11", database: "kyoube", temp: true, sql: true }]];
 
 describe("hardenAppsDb", () => {
   it("grants the login role every function before it revokes any from PUBLIC, in one transaction", async () => {
@@ -63,10 +68,11 @@ describe("runHardenAppsDb", () => {
     const lines: string[] = [];
     const urls: string[] = [];
     const env = { DATABASE_URL: "postgres://kyoubeai:p%40ss@db:5432/kyoubeai", KYOUBE_DATABASE_URL: "postgres://kyoube:x@db:5432/kyoube" };
-    expect(await runHardenAppsDb(env, { log: (line) => lines.push(line), connect: async (url, fn) => { urls.push(url); return fn(fakeClient([[/rolsuper/, [{ s: true }]], [/count\(\*\)::int AS n FROM pg_roles/, [{ n: 1 }]], [/regprocedure/, FNS]])); } })).toBe(0);
+    expect(await runHardenAppsDb(env, { log: (line) => lines.push(line), connect: async (url, fn) => { urls.push(url); return fn(fakeClient([[/rolsuper/, [{ s: true }]], [/count\(\*\)::int AS n FROM pg_roles/, [{ n: 1 }]], [/regprocedure/, FNS], SERVER_ANSWER])); } })).toBe(0);
     expect(urls).toEqual(["postgres://kyoubeai:p%40ss@db:5432/kyoube"]);
     expect(lines).toEqual([
       "kyoube: apps database: 2 built-in functions sql_select must not reach are revoked from PUBLIC in kyoube (the login role kyoube keeps them)",
+      "kyoube: apps database: sql_select checks every statement against Postgres's own analysis of it (Postgres 17.11)",
       "kyoube: apps database: removed the passwords of 0 sql_select reader roles; each gets the one derived from KYOUBE_DB_PASSWORD at its company's next sql_select",
     ]);
   });
@@ -74,12 +80,25 @@ describe("runHardenAppsDb", () => {
   it("logs a failure to remove the readers' passwords as its own line, and still exits 0", async () => {
     const lines: string[] = [];
     const env = { DATABASE_URL: "postgres://kyoubeai:x@db:5432/kyoubeai", KYOUBE_DATABASE_URL: "postgres://kyoube:x@db:5432/kyoube" };
-    const client = fakeClient([[/rolsuper/, [{ s: true }]], [/count\(\*\)::int AS n FROM pg_roles/, [{ n: 1 }]], [/regprocedure/, FNS]], /FROM pg_authid/);
+    const client = fakeClient([[/rolsuper/, [{ s: true }]], [/count\(\*\)::int AS n FROM pg_roles/, [{ n: 1 }]], [/regprocedure/, FNS], SERVER_ANSWER], /FROM pg_authid/);
     expect(await runHardenAppsDb(env, { log: (line) => lines.push(line), connect: async (_url, fn) => fn(client) })).toBe(0);
     expect(lines).toEqual([
       expect.stringMatching(/^kyoube: apps database: 2 built-in functions/),
+      expect.stringMatching(/^kyoube: apps database: sql_select checks every statement/),
       expect.stringMatching(/^kyoube: apps database: could not remove the sql_select readers' passwords \(refused: .*\); a reader keeps its old password until its company's next sql_select/),
     ]);
+  });
+
+  it("says at the start when sql_select's check of every statement cannot run here, and still exits 0", async () => {
+    const env = { DATABASE_URL: "postgres://kyoubeai:x@db:5432/kyoubeai", KYOUBE_DATABASE_URL: "postgres://kyoube:x@db:5432/kyoube" };
+    const start = async (server: unknown[]): Promise<string[]> => {
+      const lines: string[] = [];
+      const client = fakeClient([[/rolsuper/, [{ s: true }]], [/count\(\*\)::int AS n FROM pg_roles/, [{ n: 1 }]], [/regprocedure/, FNS], [/server_version_num/, server]]);
+      expect(await runHardenAppsDb(env, { log: (line) => lines.push(line), connect: async (_url, fn) => fn(client) })).toBe(0);
+      return lines;
+    };
+    expect((await start([{ version: 180002, name: "18.2", database: "kyoube", temp: true, sql: true }]))[1]).toMatch(/^kyoube: apps database: this database runs Postgres 18\.2, and sql_select can check statements against Postgres's own analysis on Postgres 16 and 17 only: it refuses every call/);
+    expect((await start([{ version: 170011, name: "17.11", database: "kyoube", temp: false, sql: true }]))[1]).toBe('kyoube: apps database: PUBLIC may not create temporary objects in kyoube, which sql_select\'s check of every statement needs: it refuses every call until a superuser runs GRANT TEMPORARY ON DATABASE "kyoube" TO PUBLIC');
   });
 
   it("never fails the start: a failure is one line, and exit 0", async () => {
@@ -112,15 +131,18 @@ describe("appsSqlIsolationCheck (doctor)", () => {
   const R = `kyoube_r_${"a".repeat(32)}`;
   const OTHER = `kyoube_c_${"b".repeat(32)}`;
   const good = [{ name: C, login: false, powers: [], member_of: [] }, { name: R, login: true, powers: [], member_of: [C] }, { name: OTHER, login: false, powers: [], member_of: [] }];
-  const answers = (over: { fns?: unknown[]; roles?: unknown[]; grants?: unknown[]; ready?: boolean } = {}): Array<[RegExp, unknown[]]> => [
+  const SERVER = { version: 170011, name: "17.11", database: "kyoube", temp: true, sql: true };
+  const answers = (over: { fns?: unknown[]; roles?: unknown[]; grants?: unknown[]; ready?: boolean; server?: unknown[] } = {}): Array<[RegExp, unknown[]]> => [
     [/to_regnamespace/, [{ ready: over.ready ?? true }]],
     [/regprocedure/, over.fns ?? FNS.map((row) => ({ ...row, public: false }))],
     [/pg_auth_members/, over.roles ?? good],
     [/has_schema_privilege/, over.grants ?? []],
+    [/server_version_num/, over.server ?? [SERVER]],
   ];
 
   it("passes when every function is held back and every role holds only its own company", async () => {
-    expect(await appsSqlIsolationCheck(fakeClient(answers()))).toEqual({ name: "apps sql isolation", ok: true, detail: "2 built-in functions revoked from PUBLIC; 2 company roles, 1 readers (made at each company's first sql_select), none with more than its own company" });
+    expect(await appsSqlIsolationCheck(fakeClient(answers()))).toEqual({ name: "apps sql isolation", ok: true, detail: "2 built-in functions revoked from PUBLIC; 2 company roles, 1 readers (made at each company's first sql_select), none with more than its own company; every statement is checked against Postgres's own analysis of it (Postgres 17.11)" });
+    expect((await appsSqlIsolationCheck(fakeClient(answers({ server: [{ ...SERVER, version: 160015, name: "16.15 (Debian 16.15-1.pgdg13+2)" }] })))).detail).toMatch(/checked against Postgres's own analysis of it \(Postgres 16\.15 \(Debian 16\.15-1\.pgdg13\+2\)\)$/);
     expect(await appsSqlIsolationCheck(fakeClient(answers({ ready: false })))).toMatchObject({ ok: true, detail: "no Apps data yet (the plugin has not started)" });
   });
 
@@ -146,6 +168,35 @@ describe("appsSqlIsolationCheck (doctor)", () => {
   it("fails on a schema privilege across companies", async () => {
     const check = await appsSqlIsolationCheck(fakeClient(answers({ grants: [{ role: C, schema: `c_${"b".repeat(32)}` }] })));
     expect(check).toMatchObject({ ok: false, detail: expect.stringContaining(`${C} may use schema c_${"b".repeat(32)}`) });
+  });
+
+  it("fails on a Postgres version sql_select's judge does not know, naming it and what to do", async () => {
+    for (const [version, name, major] of [[180001, "18.1", 18], [150010, "15.10", 15], [190000, "19beta1", 19]] as const) {
+      const check = await appsSqlIsolationCheck(fakeClient(answers({ server: [{ ...SERVER, version, name }] })));
+      expect(check).toEqual({
+        name: "apps sql isolation", ok: false,
+        detail: `this database runs Postgres ${name}, and sql_select can check statements against Postgres's own analysis on Postgres 16 and 17 only: it refuses every call until the database runs one of those or KyoubeAI is updated to a release that supports ${major} (docs/upgrading.md)`,
+      });
+    }
+  });
+
+  it("fails when PUBLIC may not create temporary objects or use the language sql, and when the server gives no version", async () => {
+    const noTemp = await appsSqlIsolationCheck(fakeClient(answers({ server: [{ ...SERVER, temp: false }] })));
+    expect(noTemp).toMatchObject({ ok: false, detail: `PUBLIC may not create temporary objects in kyoube, which sql_select's check of every statement needs: it refuses every call until a superuser runs GRANT TEMPORARY ON DATABASE "kyoube" TO PUBLIC` });
+    const noSql = await appsSqlIsolationCheck(fakeClient(answers({ server: [{ ...SERVER, sql: false }] })));
+    expect(noSql).toMatchObject({ ok: false, detail: expect.stringContaining("GRANT USAGE ON LANGUAGE sql TO PUBLIC") });
+    expect(await appsSqlIsolationCheck(fakeClient(answers({ server: [] })))).toMatchObject({ ok: false, detail: expect.stringContaining("did not say which Postgres version") });
+    // Beside another failure, both are said.
+    const both = await appsSqlIsolationCheck(fakeClient(answers({ fns: FNS, server: [{ ...SERVER, temp: false }] })));
+    expect(both.detail).toMatch(/still PUBLIC's in this database .*\. PUBLIC may not create temporary objects/);
+    expect((await judgeProblems(fakeClient(answers()))).problems).toEqual([]);
+  });
+
+  it("knows the same Postgres versions as the plugin's judge", () => {
+    const source = readFileSync(new URL("../../../plugins/kyoube-apps/src/data/sql-judge.ts", import.meta.url), "utf8");
+    const declared = source.match(/export const SUPPORTED_POSTGRES_MAJORS: readonly number\[\] = \[([\d, ]+)\];/);
+    expect(declared).not.toBeNull();
+    expect(declared![1]!.split(",").map((major) => Number(major.trim()))).toEqual([...SQL_JUDGE_POSTGRES_MAJORS]);
   });
 
   it("fails when the database cannot be read", async () => {
@@ -237,7 +288,42 @@ describe.skipIf(!ADMIN_URL)("the kyoube database, hardened (real Postgres)", () 
     expect(await hardenAppsDb(superuser, login)).toBe(count);
 
     const after = await appsSqlIsolationCheck(asLogin);
-    expect(after).toMatchObject({ ok: true, detail: `${count} built-in functions revoked from PUBLIC; 2 company roles, 1 readers (made at each company's first sql_select), none with more than its own company` });
+    const version = (await asLogin.query<{ server_version: string }>("SHOW server_version")).rows[0]!.server_version;
+    expect(SQL_JUDGE_POSTGRES_MAJORS).toContain(Number(version.split(".")[0]));
+    expect(after).toEqual({ name: "apps sql isolation", ok: true, detail: `${count} built-in functions revoked from PUBLIC; 2 company roles, 1 readers (made at each company's first sql_select), none with more than its own company; every statement is checked against Postgres's own analysis of it (Postgres ${version})` });
+  });
+
+  it("leaves PUBLIC what sql_select's check of every statement needs, says so at the start, and fails doctor when it is taken away", async () => {
+    // After the start step a company's role can still make the temporary function the check uses, and nothing of it outlives the transaction.
+    const client = await asLogin.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`SET LOCAL ROLE ${companyA}`);
+      await client.query("CREATE FUNCTION pg_temp.kyoube_probe() RETURNS void LANGUAGE sql BEGIN ATOMIC SELECT 1; END");
+      expect((await client.query("SELECT prosqlbody IS NOT NULL AS stored FROM pg_proc WHERE proname = 'kyoube_probe' AND pronamespace = pg_my_temp_schema()")).rows).toEqual([{ stored: true }]);
+      await client.query("ROLLBACK");
+      expect((await client.query("SELECT 1 FROM pg_proc WHERE proname = 'kyoube_probe'")).rowCount).toBe(0);
+    } finally {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+    }
+    const env = { DATABASE_URL: ADMIN_URL, KYOUBE_DATABASE_URL: (() => { const url = new URL(ADMIN_URL!); url.pathname = `/${dbName}`; url.username = login; url.password = "test"; return url.toString(); })() };
+    const lines: string[] = [];
+    expect(await runHardenAppsDb(env, { log: (line) => lines.push(line) })).toBe(0);
+    expect(lines.join("\n")).toMatch(/kyoube: apps database: sql_select checks every statement against Postgres's own analysis of it \(Postgres \d+\.\d+/);
+
+    await superuser.query(`REVOKE TEMPORARY ON DATABASE ${dbName} FROM PUBLIC`);
+    try {
+      const without = await appsSqlIsolationCheck(asLogin);
+      expect(without).toMatchObject({ ok: false, detail: `PUBLIC may not create temporary objects in ${dbName}, which sql_select's check of every statement needs: it refuses every call until a superuser runs GRANT TEMPORARY ON DATABASE "${dbName}" TO PUBLIC` });
+      expect(await asRole(companyA, "CREATE FUNCTION pg_temp.f() RETURNS void LANGUAGE sql BEGIN ATOMIC SELECT 1; END")).toMatch(/permission denied|read-only/);
+      const said: string[] = [];
+      await runHardenAppsDb(env, { log: (line) => said.push(line) });
+      expect(said.join("\n")).toContain(`kyoube: apps database: PUBLIC may not create temporary objects in ${dbName}`);
+    } finally {
+      await superuser.query(`GRANT TEMPORARY ON DATABASE ${dbName} TO PUBLIC`);
+    }
+    expect((await appsSqlIsolationCheck(asLogin)).ok).toBe(true);
   });
 
   it("refuses those functions to a company's role, in a statement and in SQL a statement hands on", async () => {

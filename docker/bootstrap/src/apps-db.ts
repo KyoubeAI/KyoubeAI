@@ -22,6 +22,12 @@ import type { Check } from "./commands/doctor.js";
  * large object, a sequence, an index summary) even in a read-only transaction. The rest of what
  * PUBLIC may run reads only (settings, sizes, statistics, privileges) or checks a privilege of its
  * own (replication, binary upgrade, superuser); SECURITY.md lists what that still shows.
+ *
+ * Two things the start step leaves as Postgres makes them, and checks: PUBLIC's TEMPORARY on the
+ * database and its USAGE on the language sql. sql_select's third layer has Postgres analyse every
+ * statement as the body of a temporary function before it runs (plugins/kyoube-apps/src/db/sql-probe.ts),
+ * which needs both; without them sql_select refuses every call, and so it does on a Postgres major
+ * version its judge does not know (SQL_JUDGE_POSTGRES_MAJORS). Doctor's line says which holds.
  */
 export const REVOKED_FUNCTION_NAMES: readonly string[] = [
   // Change the session's settings, the role among them.
@@ -55,6 +61,41 @@ export const REVOKED_FUNCTIONS_SQL =
   "(p.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')) AS public " +
   "FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace " +
   "AND (p.proname = ANY($1::text[]) OR replace(p.oid::regprocedure::text, ' ', '') = ANY($2::text[])) ORDER BY 1";
+
+/**
+ * The Postgres major versions sql_select's judge reads a statement's analysed tree on: the plugin's
+ * own list (plugins/kyoube-apps/src/data/sql-judge.ts SUPPORTED_POSTGRES_MAJORS), which this package
+ * cannot import; tests/apps-db.spec.ts holds the two equal.
+ */
+export const SQL_JUDGE_POSTGRES_MAJORS: readonly number[] = [16, 17];
+
+/** The server's version, and whether PUBLIC holds what the probe needs in this database. */
+const JUDGE_SQL =
+  "SELECT current_setting('server_version_num')::int AS version, current_setting('server_version') AS name, current_database()::text AS database, " +
+  "has_database_privilege('public', current_database(), 'TEMPORARY') AS temp, has_language_privilege('public', 'sql', 'USAGE') AS sql";
+
+interface JudgeRow { version: number; name: string; database: string; temp: boolean; sql: boolean }
+
+/**
+ * Why sql_select's check of every statement cannot run in this database, as plain sentences (none
+ * when it can), and the server's version as it names itself.
+ */
+export async function judgeProblems(client: AppsDbClient): Promise<{ problems: string[]; version: string }> {
+  const row = (await client.query<JudgeRow>(JUDGE_SQL)).rows[0];
+  if (!row) return { problems: ["the server did not say which Postgres version it is, so sql_select's check of every statement cannot be confirmed"], version: "?" };
+  const problems: string[] = [];
+  const major = Math.floor(Number(row.version) / 10000);
+  if (!SQL_JUDGE_POSTGRES_MAJORS.includes(major)) {
+    problems.push(`this database runs Postgres ${row.name}, and sql_select can check statements against Postgres's own analysis on Postgres ${SQL_JUDGE_POSTGRES_MAJORS.join(" and ")} only: it refuses every call until the database runs one of those or KyoubeAI is updated to a release that supports ${major} (docs/upgrading.md)`);
+  }
+  if (!row.temp) {
+    problems.push(`PUBLIC may not create temporary objects in ${row.database}, which sql_select's check of every statement needs: it refuses every call until a superuser runs GRANT TEMPORARY ON DATABASE ${quoteIdent(row.database)} TO PUBLIC`);
+  }
+  if (!row.sql) {
+    problems.push("PUBLIC may not use the language sql, which sql_select's check of every statement needs: it refuses every call until a superuser runs GRANT USAGE ON LANGUAGE sql TO PUBLIC");
+  }
+  return { problems, version: row.name };
+}
 
 /** The subset of a pool these need; a test passes a fake. */
 export interface AppsDbClient {
@@ -149,6 +190,14 @@ export async function runHardenAppsDb(env: NodeJS.ProcessEnv, overrides: Partial
     await deps.connect(superuserUrlForAppsDb(coreUrl, database), async (client) => {
       const count = await hardenAppsDb(client, loginRole);
       deps.log(`kyoube: apps database: ${count} built-in functions sql_select must not reach are revoked from PUBLIC in ${database} (the login role ${loginRole} keeps them)`);
+      // What sql_select's check of every statement needs is left as Postgres makes it, and said when it is not there.
+      try {
+        const { problems, version } = await judgeProblems(client);
+        if (problems.length === 0) deps.log(`kyoube: apps database: sql_select checks every statement against Postgres's own analysis of it (Postgres ${version})`);
+        else for (const problem of problems) deps.log(`kyoube: apps database: ${problem}`);
+      } catch (error) {
+        deps.log(`kyoube: apps database: could not confirm that sql_select can check statements here (${error instanceof Error ? error.message : String(error)}); \`kyoube doctor\` says`);
+      }
       try {
         const cleared = await clearReaderPasswords(client);
         deps.log(`kyoube: apps database: removed the passwords of ${cleared} sql_select reader roles; each gets the one derived from KYOUBE_DB_PASSWORD at its company's next sql_select`);
@@ -205,8 +254,10 @@ function listed(items: string[], max = 5): string {
  * Doctor's "apps sql isolation" line, read as the login role: fails when a built-in function
  * above is still PUBLIC's in the kyoube database, when a company role can log in or belongs to
  * another role, when a reader holds more than its own company's role (and that without
- * inheriting it), or when either kind has any privilege on another company's schema or on
- * kyoube_meta.
+ * inheriting it), when either kind has any privilege on another company's schema or on
+ * kyoube_meta, or when sql_select's check of every statement cannot run here (a Postgres major
+ * version its judge does not know, or PUBLIC without TEMPORARY on the database or USAGE on the
+ * language sql). When it passes it says that the check is active, and on which version.
  */
 export async function appsSqlIsolationCheck(client: AppsDbClient): Promise<Check> {
   const name = "apps sql isolation";
@@ -219,15 +270,17 @@ export async function appsSqlIsolationCheck(client: AppsDbClient): Promise<Check
   const roles = (await client.query<RoleRow>(ROLES_SQL)).rows;
   const grants = (await client.query<{ role: string; schema: string }>(SCHEMA_GRANTS_SQL)).rows.map((row) => `${row.role} may use schema ${row.schema}`);
   const problems = [...roleProblems(roles), ...grants];
+  const judge = await judgeProblems(client);
   const failures: string[] = [];
   if (open.length > 0) {
     failures.push(`${open.length} built-in functions sql_select must not reach are still PUBLIC's in this database (${listed(open, 3)}): the start step \`kyoube harden-apps-db\` has not run or could not (it needs DATABASE_URL's superuser; see the app container's log), so restart the app container`);
   }
   if (problems.length > 0) failures.push(`roles hold more than KyoubeAI grants them, so sql_select refuses to run for those companies: ${listed(problems)}`);
+  failures.push(...judge.problems);
   if (failures.length > 0) return { name, ok: false, detail: failures.join(". ") };
   const companies = roles.filter((row) => row.name.startsWith("kyoube_c_")).length;
   const readers = roles.length - companies;
-  return { name, ok: true, detail: `${functions.length} built-in functions revoked from PUBLIC; ${companies} company roles, ${readers} readers (made at each company's first sql_select), none with more than its own company` };
+  return { name, ok: true, detail: `${functions.length} built-in functions revoked from PUBLIC; ${companies} company roles, ${readers} readers (made at each company's first sql_select), none with more than its own company; every statement is checked against Postgres's own analysis of it (Postgres ${judge.version})` };
 }
 
 /** Doctor's line, with the connection; an error reading the database fails the line. */
