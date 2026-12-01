@@ -1995,10 +1995,10 @@ people browsing, not the agent runtime (see [Trust zones](#trust-zones)).
 **Limits.** The editor opens files up to `maxEditableKb` (1 MiB by default; larger files are download-
 only, never truncated — a truncated file that was then saved would be a destroyed file), a single upload
 is capped at `maxUploadMb` (5 MiB by default, clamped to 7 because the core's 10 MB JSON body limit is
-the ceiling for a base64 payload), and a download at `maxDownloadMb` (25 MiB). A save carries the
-modification time the file had when it was opened and is refused (`conflict`) if the file changed
-since, so a person and an agent editing the same file cannot silently overwrite each other; the person
-chooses to reload or overwrite.
+the ceiling for a base64 payload), and a download at `maxDownloadMb` (25 MiB by default, clamped to
+64). A save carries the modification time the file had when it was opened and is refused (`conflict`)
+if the file changed since, so a person and an agent editing the same file cannot silently overwrite
+each other; the person chooses to reload or overwrite.
 
 **HTML preview.** An HTML file opens rendered, in an `<iframe sandbox="allow-scripts allow-forms
 allow-modals">` (no `allow-same-origin`: an opaque origin with no cookies, no storage and no host DOM)

@@ -52,7 +52,7 @@ const manifest: PaperclipPluginManifestV1 = {
       },
       maxEditableKb: { type: "number", title: "Largest file the editor opens (KiB); larger files are download-only", default: 1024, minimum: 1 },
       maxUploadMb: { type: "number", title: "Largest single upload (MiB)", default: 5, minimum: 1, maximum: 7 },
-      maxDownloadMb: { type: "number", title: "Largest single download (MiB)", default: 25, minimum: 1 },
+      maxDownloadMb: { type: "number", title: "Largest single download (MiB)", default: 25, minimum: 1, maximum: 64 },
     },
   },
   ui: {

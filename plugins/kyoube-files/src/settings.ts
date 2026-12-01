@@ -23,6 +23,15 @@ export const DEFAULT_SETTINGS: FilesSettings = {
  */
 export const MAX_UPLOAD_MB = 7;
 
+/**
+ * A download (and an image preview) travels base64-encoded inside the action's
+ * JSON answer, and the worker, the host and the browser each hold the whole of
+ * it while it passes. A larger configured value is clamped so that one download
+ * cannot hold hundreds of megabytes in each of them; larger files belong in the
+ * Terminal or with an agent.
+ */
+export const MAX_DOWNLOAD_MB = 64;
+
 function positiveNumber(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
@@ -42,6 +51,6 @@ export function resolveSettings(raw: Record<string, unknown> | null | undefined)
     writeRoles: roleList(source.writeRoles, DEFAULT_SETTINGS.writeRoles),
     maxEditableKb: positiveNumber(source.maxEditableKb, DEFAULT_SETTINGS.maxEditableKb),
     maxUploadMb: Math.min(MAX_UPLOAD_MB, positiveNumber(source.maxUploadMb, DEFAULT_SETTINGS.maxUploadMb)),
-    maxDownloadMb: positiveNumber(source.maxDownloadMb, DEFAULT_SETTINGS.maxDownloadMb),
+    maxDownloadMb: Math.min(MAX_DOWNLOAD_MB, positiveNumber(source.maxDownloadMb, DEFAULT_SETTINGS.maxDownloadMb)),
   };
 }

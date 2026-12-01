@@ -192,6 +192,14 @@ describe("files actions", () => {
     expect(await act("files.read", { path: "log.txt", encoding: "base64" })).toMatchObject({ encoding: "base64", tooLarge: false });
   });
 
+  it("treats a configured download limit above 64 MiB as 64 MiB", async () => {
+    const { act } = await setup({ maxDownloadMb: 500 });
+    expect(await act("files.workspaces", {})).toMatchObject({ limits: { maxDownloadBytes: 64 * 1024 * 1024 } });
+    await writeFile(path.join(root, "big.bin"), "");
+    await fsp.truncate(path.join(root, "big.bin"), 64 * 1024 * 1024 + 1);
+    expect(await act("files.read", { path: "big.bin", encoding: "base64" })).toMatchObject({ tooLarge: true, content: null, size: 64 * 1024 * 1024 + 1 });
+  });
+
   it("reports a save conflict when the file changed since it was read", async () => {
     const { act } = await setup();
     await writeFile(path.join(root, "shared.txt"), "v1");
