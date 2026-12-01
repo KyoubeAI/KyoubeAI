@@ -42,9 +42,12 @@ await mkdir("dist", { recursive: true });
 await writeGuardedBundle(manifest, writeFile);
 
 // Worker bundle: the runtime dependencies stay external (shipped via pnpm
-// deploy); @kyoube/license is a workspace devDependency, bundled in so
-// `pnpm deploy --prod` needs no copy of it. It still needs the `.md` loader: the worker
-// imports the manifest module, which inlines the skill markdown.
+// deploy); @kyoube/license, @kyoube/visibility and @kyoube/plugin-kit are
+// workspace devDependencies, bundled in so `pnpm deploy --prod` needs no copy
+// of them. dist/manifest.js may reach the kit's worker entry too: its modules
+// import only Node's built-ins, so the manifest guard has nothing to refuse
+// there. It still needs the `.md` loader: the worker imports the manifest
+// module, which inlines the skill markdown.
 await esbuild.build({
   entryPoints: { worker: "src/worker.ts" },
   outdir: "dist",
