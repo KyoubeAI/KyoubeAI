@@ -121,25 +121,39 @@ function eventBytes(event: TerminalStreamEvent): number {
  * so a single stream event never exceeds the 64 KiB event-size limit. Splitting on
  * `string.length` alone would over-count multibyte text (a `.length` of MAX_EVENT_BYTES
  * can be far more than MAX_EVENT_BYTES bytes) and could sever a UTF-16 surrogate pair
- * mid-character; iterating the string with `for...of` walks whole Unicode code points
- * (a surrogate pair is one step), so a chunk boundary never lands inside one.
+ * mid-character. So the string is walked by whole Unicode code points (a surrogate
+ * pair is one step), each one's UTF-8 length worked out from its value, and every part
+ * is cut with `slice` at a code point boundary, so a boundary never lands inside a pair.
  */
 function chunk(data: string): string[] {
   if (Buffer.byteLength(data, "utf8") <= MAX_EVENT_BYTES) return [data];
   const parts: string[] = [];
-  let current: string[] = [];
+  let start = 0;
   let currentBytes = 0;
-  for (const codePoint of data) {
-    const bytes = Buffer.byteLength(codePoint, "utf8");
+  let index = 0;
+  while (index < data.length) {
+    const unit = data.charCodeAt(index);
+    let units = 1;
+    let bytes: number;
+    if (unit < 0x80) bytes = 1;
+    else if (unit < 0x800) bytes = 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < data.length && (data.charCodeAt(index + 1) & 0xfc00) === 0xdc00) {
+      // A surrogate pair: one code point above U+FFFF, four bytes.
+      bytes = 4;
+      units = 2;
+    } else {
+      // The rest of the BMP, and a lone surrogate, which UTF-8 encoding replaces with U+FFFD (three bytes).
+      bytes = 3;
+    }
     if (currentBytes + bytes > MAX_EVENT_BYTES) {
-      parts.push(current.join(""));
-      current = [];
+      parts.push(data.slice(start, index));
+      start = index;
       currentBytes = 0;
     }
-    current.push(codePoint);
     currentBytes += bytes;
+    index += units;
   }
-  if (current.length > 0) parts.push(current.join(""));
+  if (start < data.length) parts.push(data.slice(start));
   return parts;
 }
 

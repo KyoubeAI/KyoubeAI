@@ -171,6 +171,28 @@ describe("SessionManager", () => {
     expect(parts.join("")).toBe(input);
   });
 
+  it("splits a 4 MiB burst of mixed text in under 50 ms", () => {
+    // ASCII, two-, three- and four-byte characters, as a build log or `cat` of a source tree prints them.
+    const line = "ls -la\r\n\u001b[32mdrwxr-xr-x\u001b[0m café 漢字 \u{1F600}\n";
+    const input = line.repeat(Math.ceil((4 * 1024 * 1024) / Buffer.byteLength(line, "utf8")));
+    const timings: number[] = [];
+    let parts: string[] = [];
+    // The best of five, the first of which also warms the code up: one slow run on a busy machine is not the split's cost.
+    for (let run = 0; run < 5; run += 1) {
+      const { open, spawner, manager, flush } = setup({ scrollbackBytes: 8 * 1024 * 1024 });
+      const { session } = open();
+      spawner.ptys[0]!.emitData(input);
+      const started = performance.now();
+      flush();
+      timings.push(performance.now() - started);
+      parts = manager.attach(session.id, "u1", "c1", 0).events.map((e) => (e as { data: string }).data);
+    }
+    expect(Buffer.byteLength(input, "utf8")).toBeGreaterThanOrEqual(4 * 1024 * 1024);
+    expect(Math.min(...timings)).toBeLessThan(50);
+    expect(parts.every((part) => Buffer.byteLength(part, "utf8") <= MAX_EVENT_BYTES)).toBe(true);
+    expect(parts.join("")).toBe(input);
+  });
+
   it("trims the scrollback buffer and reports truncation", () => {
     const { open, spawner, manager, flush } = setup({ scrollbackBytes: 10 });
     const { session } = open();
