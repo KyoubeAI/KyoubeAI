@@ -24,7 +24,9 @@ export function buildTextRules(brand) {
     { kind: "url", from: /https:\/\/paperclip\.ing\/feedback\b/g, to: urls.feedback },
     { kind: "url", from: /https:\/\/paperclip\.ing\/tos\b/g, to: urls.tos },
     { kind: "url", from: /https:\/\/paperclip\.ing\/ee\b/g, to: urls.home },
-    { kind: "url", from: /https:\/\/github\.com\/paperclipai\/paperclip(?:\/[A-Za-z0-9./_#?=%-]*)?/g, to: urls.repo },
+    // The core's repo, not another upstream repo whose name starts with its name (paperclip-cloud,
+    // paperclip-evals): after `paperclip` comes a path, the end, `.git` or a character no repo name has.
+    { kind: "url", from: /https:\/\/github\.com\/paperclipai\/paperclip(?=$|[^A-Za-z0-9_.-]|\.git(?![A-Za-z0-9_.-])|\.(?![A-Za-z0-9_-]))(?:\/[A-Za-z0-9./_#?=%-]*)?/g, to: urls.repo },
     { kind: "url", from: /https:\/\/paperclip\.ing(?=["'`)}\]\s,]|$)/g, to: urls.home },
   );
   rules.push({ kind: "name", from: NAME_RE, to: brand.name });

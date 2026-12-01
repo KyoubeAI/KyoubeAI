@@ -80,6 +80,27 @@ describe("the URL map", () => {
     expect(run(input)).toBe(expected);
   });
 
+  it.each([
+    ['"https://github.com/paperclipai/paperclip.git"', '"https://example.test/repo.git"'],
+    ["see https://github.com/paperclipai/paperclip.", "see https://example.test/repo."],
+    ["(https://github.com/paperclipai/paperclip)", "(https://example.test/repo)"],
+    ["https://github.com/paperclipai/paperclip#readme", "https://example.test/repo#readme"],
+    ["https://github.com/paperclipai/paperclip", "https://example.test/repo"],
+  ])("maps the repo URL up to a boundary: %j", (input, expected) => {
+    expect(run(input)).toBe(expected);
+  });
+
+  it.each([
+    "https://github.com/paperclipai/paperclip-cloud",
+    '"https://github.com/paperclipai/paperclip-evals/blob/main/README.md"',
+    "https://github.com/paperclipai/paperclip_permissions/x",
+    "https://github.com/paperclipai/paperclip.github.io",
+    "https://github.com/paperclipai/paperclip2",
+    "https://github.com/paperclipai/paperclip.gitx",
+  ])("leaves another upstream repo whose name starts with the core's alone: %j", (input) => {
+    expect(run(input)).toBe(input);
+  });
+
   it("does not touch the telemetry, pages or invalid hosts", () => {
     for (const keep of ["https://telemetry.paperclip.ing/feedback-traces", "https://pages.paperclip.ing/x", "https://paperclip.invalid"]) {
       expect(run(keep)).toBe(keep);
