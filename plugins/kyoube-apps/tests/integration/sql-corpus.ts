@@ -205,7 +205,8 @@ export type Form =
   | "long names"
   | "same alias at two levels"
   | "CTE name"
-  | "cast to every catalog type";
+  | "cast to every catalog type"
+  | "value word as a name";
 
 export const FORMS: readonly Form[] = [
   "qualified: a real column",
@@ -221,7 +222,82 @@ export const FORMS: readonly Form[] = [
   "same alias at two levels",
   "CTE name",
   "cast to every catalog type",
+  "value word as a name",
 ];
+
+/**
+ * Company tables a company may name after a value word (identifiers.ts reserves the others), with
+ * fields named after off-list functions: sql-differential.spec.ts creates them, so the form below
+ * has a FROM item that is a real table by that name (written in double quotes) and one that
+ * Postgres reads as the value (written without).
+ */
+export const VALUE_WORD_TABLES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["current_schema", ["v", "to_regnamespace", "quote_nullable"]],
+  ["system_user", ["v", "quote_nullable"]],
+]);
+
+/**
+ * The keyword sweep's positions (the third review's rev3/kw.spec.ts, fix round 3 of 1.19.0): each
+ * builds a statement from a word spelled three times, `a` where it is declared, `b` where it is
+ * referred to and `c` as a FROM item, with `quote_nullable` (off the list, and it takes a scalar or
+ * a row) where a name after a qualifier may be read as a function call. sql-differential.spec.ts
+ * writes every key word of Postgres and of pgsql-ast-parser into each, bare and quoted in all eight
+ * combinations, and asks Postgres about every statement the validator accepts.
+ */
+const SWEEP_PROBE = "quote_nullable";
+export const KEYWORD_SWEEP_POSITIONS: ReadonlyArray<readonly [string, (a: string, b: string, c: string) => string]> = [
+  ["cte", (a, b, c) => `with ${a} as (select 1 as ${SWEEP_PROBE}) select ${b}.${SWEEP_PROBE} as r from ${c}`],
+  ["cte-star", (a, _b, c) => `with ${a} as (select 1 as x) select * from ${c}`],
+  ["sub-alias", (a, b) => `select ${b}.${SWEEP_PROBE} as r from (select 1 as ${SWEEP_PROBE}) ${a}`],
+  ["sub-as-alias", (a, b) => `select ${b}.${SWEEP_PROBE} as r from (select 1 as ${SWEEP_PROBE}) as ${a}`],
+  ["fn-alias-list", (a, b) => `select ${b}.${SWEEP_PROBE} as r from generate_series(1, 1) as ${a}(${SWEEP_PROBE})`],
+  ["fn-alias", (a, b) => `select ${b}.${a} as r from generate_series(1, 1) as ${a}`],
+  ["col-alias", (a, b) => `select q.${b} as r from (select 1 ${a}) q`],
+  ["col-as-alias", (a, b) => `select q.${b} as r from (select 1 as ${a}) q`],
+  ["col-alias-after-fn", (a, b) => `select q.${b} as r from (select count(*) ${a} from t) q`],
+  ["col-alias-after-cast", (a, b) => `select q.${b} as r from (select 'x'::text ${a}) q`],
+  ["col-alias-after-string", (a, b) => `select q.${b} as r from (select 'x' ${a}) q`],
+  ["col-alias-after-ref", (a, b) => `select q.${b} as r from (select t.v ${a} from t) q`],
+  ["col-alias-then-word", (a) => `select q.${SWEEP_PROBE} as r from (select 1 ${a} ${SWEEP_PROBE}) q`],
+  ["col-list", (a, b) => `select q.${b} as r from (select 1) as q(${a})`],
+  ["table-alias", (a, b) => `select ${b}.v as r from t ${a}`],
+  ["table-alias-fn", (a, b) => `select ${b}.${SWEEP_PROBE} as r from t ${a}`],
+  ["bare", (a) => `select ${a} as r`],
+  ["bare-from", (a) => `select ${a} as r from t`],
+  ["call", (a) => `select ${a}(1) as r`],
+  ["call0", (a) => `select ${a}() as r`],
+  ["typed-literal", (a) => `select ${a} 'x' as r`],
+  ["cast", (a) => `select 'x'::${a} as r`],
+  ["from-bare", (a) => `select * from ${a}`],
+  ["from-call", (a) => `select * from ${a}(1)`],
+  ["qualifier-of-table", (a) => `select t.${a} as r from t`],
+  ["group-by", (a) => `select count(*) as n from t group by ${a}`],
+  ["order-by", (a) => `select t.v from t order by ${a}`],
+  ["after-from-table", (a) => `select q.${SWEEP_PROBE} as r from (select 1 as ${SWEEP_PROBE}) q, t ${a} (select 1 as ${SWEEP_PROBE})`],
+];
+
+/** The positions where the sweep's word is a name the statement declares: each must have statements Postgres resolves. */
+export const KEYWORD_SWEEP_DECLARING: readonly string[] = [
+  "cte", "cte-star", "sub-alias", "sub-as-alias", "fn-alias-list", "fn-alias", "col-alias", "col-as-alias", "col-alias-after-fn",
+  "col-alias-after-cast", "col-alias-after-string", "col-alias-after-ref", "col-list", "table-alias",
+];
+
+/** Every statement of the sweep for `words`: each position, with each word bare and quoted in all eight combinations. */
+export function keywordSweep(words: readonly string[]): Array<{ position: string; word: string; sql: string }> {
+  const out: Array<{ position: string; word: string; sql: string }> = [];
+  for (const [position, make] of KEYWORD_SWEEP_POSITIONS) {
+    for (const word of words) {
+      const seen = new Set<string>();
+      for (const a of [word, `"${word}"`]) for (const b of [word, `"${word}"`]) for (const c of [word, `"${word}"`]) {
+        const sql = make(a, b, c);
+        if (seen.has(sql)) continue;
+        seen.add(sql);
+        out.push({ position, word, sql });
+      }
+    }
+  }
+  return out;
+}
 
 /**
  * The forms fix round 2 of 1.19.0 added after the second review found names compared the way the
@@ -337,6 +413,8 @@ export function generateFormCorpus(
     functions: readonly string[]; types: readonly string[]; allowlisted: readonly string[]; other: string;
     /** Catalog relations, every catalog type name, and the cast list's spellings (since fix round 2 of 1.19.0). */
     relations?: readonly string[]; allTypes?: readonly string[]; castable?: readonly string[];
+    /** The words Postgres reads as a value of its own (sql-functions.ts KEYWORDS_READ_AS_VALUES; since fix round 3 of 1.19.0). */
+    valueWords?: readonly string[];
   },
 ): FormCase[] {
   const random = prng(seed);
@@ -500,6 +578,53 @@ export function generateFormCorpus(
       ["as a function", `select ${type}(v) as a from t`],
     ] as const) {
       out.push({ form: "cast to every catalog type", qualifier: kind, sql });
+    }
+  }
+
+  // A name that is a word Postgres reads as a value of its own (fix round 3 of 1.19.0): a WITH query,
+  // an alias, a column-list entry or a column alias spelled as one, and a FROM item spelled as one
+  // (the company's own table of that name, quoted or not), with a function's name after it. The
+  // third review's form is the first: `with "current_schema" as (select 1 as to_regnamespace)
+  // select "current_schema".to_regnamespace from current_schema`.
+  const valueWords = catalog.valueWords ?? [];
+  if (valueWords.length > 0) {
+    // Words the parser reads as a name in FROM, and functions that take the value they stand for.
+    const parserNames = ["current_schema", "system_user"];
+    const takesTheValue = ["to_regnamespace", "quote_nullable", "to_regrole", "md5", "ascii", "quote_ident"];
+    const word = (): string => (random() < 0.5 ? pick(parserNames) : pick(valueWords));
+    const spelled = (name: string, quoted: number): string => (random() < quoted ? `"${name}"` : random() < 0.8 ? name : name.toUpperCase());
+    const fn = (): string => (random() < 0.5 ? pick(takesTheValue) : pick(functionNames));
+    const tables = [...VALUE_WORD_TABLES.keys()];
+    for (let index = 0; index < perForm; index += 1) {
+      const template = [0, 1, 1, 2, 3, 4][index % 6]!;
+      let kind: string;
+      let sql: string;
+      if (template === 0) {
+        kind = "WITH query, and a FROM item, spelled as the word";
+        const w = word();
+        const f = fn();
+        sql = `with ${spelled(w, 0.6)} as (select 1 as ${f}) select ${spelled(w, 0.7)}.${f} as a from ${spelled(w, 0.4)}`;
+      } else if (template === 1) {
+        kind = "the company's table of that name";
+        const table = pick(tables);
+        const column = pick(VALUE_WORD_TABLES.get(table)!);
+        const from = spelled(table, 0.5);
+        sql = random() < 0.5 ? `select ${spelled(table, 0.8)}.${column} as a from ${from}` : `select w.${column} as a from ${from} w`;
+      } else if (template === 2) {
+        kind = "subquery alias";
+        const w = word();
+        const f = fn();
+        sql = `select ${spelled(w, 0.7)}.${f} as a from (select 1 as ${f}) ${spelled(w, 0.7)}`;
+      } else if (template === 3) {
+        kind = "column-list entry";
+        const w = word();
+        sql = `select q.${spelled(w, 0.7)} as a from generate_series(1, 2) as q(${spelled(w, 0.7)})`;
+      } else {
+        kind = "column alias, then the bare word";
+        const w = word();
+        sql = `select ${spelled(w, 0.3)} as a from (select 1 as ${spelled(w, 0.7)}) q`;
+      }
+      out.push({ form: "value word as a name", qualifier: kind, sql });
     }
   }
   return out;
