@@ -10,4 +10,5 @@ export { sha256Hex } from "./hash.js";
 export { paramReaders, SCOPE_MISMATCH_MESSAGE, type ParamReaderOptions, type ParamReaders } from "./params.js";
 export { isManagerRole, RoleResolver, type AccessMemberRow, type AccessMembersLike } from "./roles.js";
 export { RULES_TOKEN_PATH, rulesTokenMatches } from "./rules-token.js";
+export { isPlainAbsolutePath, refusedRootReason, withoutTrailingSlash } from "./workspace-roots.js";
 export { isPlainObject, UUID_RE } from "../shared/values.js";

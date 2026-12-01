@@ -19,6 +19,7 @@ import { visibilityDoctorChecks } from "../visibility/doctor.js";
 import { feedbackSharingDoctorCheck } from "../feedback-share.js";
 import { runnerDoctorCheck } from "./runner-default.js";
 import { appsSqlIsolationDoctorCheck } from "../apps-db.js";
+import { refusedRootReason, withoutTrailingSlash } from "@kyoube/plugin-kit/worker";
 
 export interface Check { name: string; ok: boolean; detail: string; /** Printed as WARN; doesn't fail doctor. */ warn?: boolean }
 
@@ -147,15 +148,6 @@ export async function pushTestEndpointCheck(home: string, env: NodeJS.ProcessEnv
   return { name: "push test endpoint", ok: true, warn: true, detail: `${file} exists, so notifications may also go to a test receiver; delete it unless this is the smoke test` };
 }
 
-/** `p` without one trailing slash; `/` stays `/`. */
-function withoutTrailingSlash(p: string): string {
-  return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
-}
-
-function sameId(segment: string | undefined, id: string): boolean {
-  return id !== "" && segment !== undefined && segment.toLowerCase() === id.toLowerCase();
-}
-
 /**
  * Whether the Files plugin refuses `folder` as the folder of project `projectId` in `companyId`:
  * a path that is not plain (absolute, no `.`/`..` or empty segment but one trailing slash); `/`;
@@ -163,23 +155,11 @@ function sameId(segment: string | undefined, id: string): boolean {
  * or a folder above it; `<home>/kyoube`; a hidden folder directly under the home;
  * `<home>/instances` except `<home>/instances/<id>/projects/<companyId>/<projectId>/…` (the names
  * under the home and the ids compared without regard to case), each with what is inside it.
- * A copy of `refusedRootReason` in plugins/kyoube-files/src/workspace-roots.ts; both are held to
- * plugins/kyoube-files/tests/fixtures/workspace-root-cases.json.
+ * The plugin's own rule, `refusedRootReason` from @kyoube/plugin-kit, which is held to
+ * packages/plugin-kit/tests/fixtures/workspace-root-cases.json.
  */
 export function refusedProjectFolder(folder: string, home: string, companyId: string, projectId: string): boolean {
-  if (!path.posix.isAbsolute(folder) || withoutTrailingSlash(path.posix.normalize(folder)) !== withoutTrailingSlash(folder)) return true;
-  const target = withoutTrailingSlash(folder);
-  const base = path.posix.resolve(home);
-  if (target === "/" || ["/proc", "/sys", "/dev", "/etc", "/run"].some((system) => target === system || target.startsWith(`${system}/`))) return true;
-  if (["/app", "/opt/kyoube"].some((program) => target === program || target.startsWith(`${program}/`) || program.startsWith(`${target}/`))) return true;
-  if (target === base || base.startsWith(`${target}/`)) return true;
-  const inside = path.posix.relative(base, target);
-  if (inside === ".." || inside.startsWith("../")) return false;
-  const segments = inside.split("/");
-  const first = segments[0]!.toLowerCase();
-  if (first === "kyoube" || first.startsWith(".")) return true;
-  if (first !== "instances") return false;
-  return !(segments.length >= 5 && segments[2]!.toLowerCase() === "projects" && sameId(segments[3], companyId) && sameId(segments[4], projectId));
+  return refusedRootReason(folder, home, companyId, projectId) !== null;
 }
 
 /**

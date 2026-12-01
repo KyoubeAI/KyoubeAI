@@ -407,7 +407,7 @@ describe("licenceCheck", () => {
 
 /** The case table the Files plugin's rule (plugins/kyoube-files/src/workspace-roots.ts) is held to: doctor's copy must agree with it. */
 interface RootCase { path: string; companyId: string; projectId: string; home: string; refused: boolean; why: string }
-const rootCases = JSON.parse(readFileSync(new URL("../../../plugins/kyoube-files/tests/fixtures/workspace-root-cases.json", import.meta.url), "utf8")) as RootCase[];
+const rootCases = JSON.parse(readFileSync(new URL("../../../packages/plugin-kit/tests/fixtures/workspace-root-cases.json", import.meta.url), "utf8")) as RootCase[];
 
 describe("refusedProjectFolder", () => {
   it.each(rootCases)("'$path' for project '$projectId' of company '$companyId' in $home: refused=$refused ($why)", (rootCase) => {
