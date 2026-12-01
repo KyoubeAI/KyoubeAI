@@ -13,8 +13,9 @@ import { createTestDatabase } from "./setup.js";
  * What sql_select sends on the reader's own session (src/db/sql-reader.ts), read off that session's
  * connection (reader-wire.ts): Postgres prepares the statement as the session validated it, alone;
  * it analyses, for the judge, that statement inside the byte cap's wrapper (sql-wrapper.ts), and the
- * text that runs is that same text and nothing more; and the session raises work_mem after its
- * preamble, before the locks, the analysis and the run.
+ * text that runs is that same text and nothing more; the session raises work_mem after its
+ * preamble, before the locks, the analysis and the run; and a statement the lexer refuses opens no
+ * session at all.
  */
 const C = "4b4b4b4b-4b4b-4b4b-8b4b-4b4b4b4b4b4b";
 
@@ -93,5 +94,22 @@ describe("sql_select on the reader's own session", () => {
     expect(run - readOnly).toBe(1);
     // Through SET, a command: set_config, the function, is one kyoube harden-apps-db takes from PUBLIC.
     expect(sent.some((message) => message.text.includes("set_config"))).toBe(false);
+  });
+
+  it("refuses a comment, a dollar quote or an unclosed quote before any session opens, so Postgres never sees the text", async () => {
+    for (const sql of [
+      "select title from deals -- a trailing comment",
+      "select title from deals /* unterminated",
+      "select title /* a */ from deals",
+      "select 'unclosed from deals",
+      'select "unclosed from deals',
+      "select $$dollar$$ as s",
+      "select $q$dollar$q$ as s",
+    ]) {
+      wire.reset();
+      const refused = await records.sqlSelect(scope, sql).then(() => "resolved", (error: unknown) => error);
+      expect(refused, sql).toMatchObject({ code: "invalid" });
+      expect(wire.sessions(), sql).toBe(0);
+    }
   });
 });
