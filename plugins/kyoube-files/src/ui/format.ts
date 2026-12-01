@@ -47,6 +47,25 @@ export function imageTypeOf(name: string): string | null {
   return IMAGE_TYPES[extensionOf(name)] ?? null;
 }
 
+/**
+ * Whether these bytes (base64, as `files.read` gives them; only the first 12 are decoded) begin as
+ * one of the raster images `imageTypeOf` names: PNG, JPEG, GIF, WebP, BMP, ICO or AVIF. A file
+ * named like one is read once, as bytes, for its preview; bytes that are not such an image (a text
+ * file under that name, an empty file) send it back to being opened as any other file is.
+ */
+export function startsAsRasterImage(base64: string): boolean {
+  let head: string;
+  try {
+    head = atob(base64.slice(0, 16));
+  } catch {
+    return false;
+  }
+  const at = (offset: number, text: string) => head.startsWith(text, offset);
+  return at(0, "\x89PNG") || at(0, "\xFF\xD8\xFF") || at(0, "GIF87a") || at(0, "GIF89a")
+    || (at(0, "RIFF") && at(8, "WEBP")) || at(0, "BM") || at(0, "\0\0\x01\0")
+    || (at(4, "ftyp") && ["avif", "avis", "mif1", "msf1"].some((brand) => at(8, brand)));
+}
+
 export function isMarkdown(name: string): boolean {
   const ext = extensionOf(name);
   return ext === "md" || ext === "markdown" || ext === "mdx";

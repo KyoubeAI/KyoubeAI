@@ -7,7 +7,7 @@ import { ProjectFiles } from "../src/ui/ProjectFiles.js";
 import { ProjectFilesTab } from "../src/ui/ProjectFilesTab.js";
 import { GlobalFilesButton, issueRefFromPath, TaskFilesPanel } from "../src/ui/GlobalFilesButton.js";
 import { filesTabPath, ProjectSidebarItem } from "../src/ui/ProjectSidebarItem.js";
-import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, toEditorText, withLineEnding } from "../src/ui/format.js";
+import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, startsAsRasterImage, toEditorText, withLineEnding } from "../src/ui/format.js";
 import { bridgeErrorMessage, errorCodeFrom, errorText } from "../src/ui/error-code.js";
 
 type BridgeGlobal = typeof globalThis & { __paperclipPluginBridge__?: { sdkUi?: Record<string, unknown> } };
@@ -127,6 +127,30 @@ describe("format helpers", () => {
   it("base64-encodes bytes in chunks", () => {
     const bytes = new Uint8Array(70_000).map((_, index) => index % 251);
     expect(bytesToBase64(bytes)).toBe(Buffer.from(bytes).toString("base64"));
+  });
+  it("tells the bytes of a raster image from other bytes by how they begin", () => {
+    const b64 = (head: number[] | string, rest = 64) => Buffer.concat([Buffer.from(typeof head === "string" ? Buffer.from(head, "latin1") : head), Buffer.alloc(rest, 7)]).toString("base64");
+    const images = {
+      png: b64([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      jpeg: b64([0xff, 0xd8, 0xff, 0xe0]),
+      gif87: b64("GIF87a"),
+      gif89: b64("GIF89a"),
+      webp: b64("RIFF\x10\0\0\0WEBPVP8 "),
+      bmp: b64("BM\x36\0\0\0"),
+      ico: b64([0, 0, 1, 0, 1, 0]),
+      avif: b64("\0\0\0\x1cftypavif"),
+      tiny: b64([0x89, 0x50, 0x4e, 0x47], 0),
+    };
+    for (const [kind, bytes] of Object.entries(images)) expect(startsAsRasterImage(bytes), kind).toBe(true);
+    const others = {
+      text: b64("not a picture\n"),
+      empty: "",
+      riffNotWebp: b64("RIFF\x10\0\0\0WAVEfmt "),
+      ftypNotImage: b64("\0\0\0\x1cftypisom"),
+      pdf: b64("%PDF-1.7"),
+      notBase64: "%%%%",
+    };
+    for (const [kind, bytes] of Object.entries(others)) expect(startsAsRasterImage(bytes), kind).toBe(false);
   });
 });
 
@@ -279,6 +303,50 @@ describe("the open file in the editor", () => {
     await act(async () => { container.querySelector<HTMLButtonElement>('button[title="icon.svg"]')!.click(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(reads().slice(before + 2)).toEqual(["icon.svg:utf8"]);
+  });
+
+  it("opens a file named as an image whose bytes are not that image as it did before the one-read change: text in the editor, other bytes as they are", async () => {
+    // Bytes on disk, by name: a real JPEG, a text file named .png, an empty .gif, and a .webp that is neither text nor an image.
+    const disk: Record<string, string> = { "photo.jpg": "/9j/4AAQ", "notes.png": btoa("not a picture\n"), "empty.gif": "", "odd.webp": "AAECAw==" };
+    const entry = (name: string) => ({ name, path: name, kind: "file", size: atob(disk[name]!).length, mtimeMs: 1000 });
+    const calls = await openNotes({
+      "files.list": () => ({ path: "", exists: true, entries: [fileEntry(1000), ...Object.keys(disk).map(entry)] }),
+      "files.stat": (params) => entry(String(params.path)),
+      "files.read": (params) => {
+        const name = String(params.path);
+        if (!(name in disk)) return readResult("notes", 1000);
+        if (params.encoding === "base64") return { ...entry(name), encoding: "base64", content: disk[name], binary: false, tooLarge: false };
+        const text = atob(disk[name]!);
+        return /[\0-\x08]/.test(text) || name === "photo.jpg"
+          ? { ...entry(name), encoding: "none", content: null, binary: true, tooLarge: false }
+          : { ...entry(name), encoding: "utf8", content: text, binary: false, tooLarge: false };
+      },
+    });
+    const reads = () => calls.filter((call) => call.action === "files.read").map((call) => `${call.params.path}:${call.params.encoding ?? "utf8"}`);
+    const open = async (name: string) => {
+      const before = reads().length;
+      await act(async () => { container.querySelector<HTMLButtonElement>(`button[title="${name}"]`)!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      return reads().slice(before);
+    };
+    const contents = (name: string) => container.querySelector<HTMLTextAreaElement>(`textarea[aria-label="Contents of ${name}"]`);
+    const picture = (name: string) => container.querySelector<HTMLImageElement>(`img[alt="${name}"]`);
+
+    expect(await open("photo.jpg")).toEqual(["photo.jpg:base64"]);
+    expect(picture("photo.jpg")!.src).toBe("data:image/jpeg;base64,/9j/4AAQ");
+
+    expect(await open("notes.png")).toEqual(["notes.png:base64", "notes.png:utf8"]);
+    expect(contents("notes.png")!.value).toBe("not a picture\n");
+    expect(picture("notes.png")).toBeNull();
+    expect(button("Save")).not.toBeNull();
+
+    expect(await open("empty.gif")).toEqual(["empty.gif:base64", "empty.gif:utf8"]);
+    expect(contents("empty.gif")!.value).toBe("");
+    expect(container.textContent).not.toContain("This is a binary file.");
+
+    expect(await open("odd.webp")).toEqual(["odd.webp:base64", "odd.webp:utf8"]);
+    expect(picture("odd.webp")!.src).toBe("data:image/webp;base64,AAECAw==");
+    expect(contents("odd.webp")).toBeNull();
   });
 
   it("saves a file loaded with CRLF line endings with CRLF line endings", async () => {

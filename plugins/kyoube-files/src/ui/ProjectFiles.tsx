@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarkdownBlock, usePluginAction, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import { errorCodeFrom, errorText } from "./error-code.js";
-import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, toEditorText, withLineEnding, type LineEnding } from "./format.js";
+import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, startsAsRasterImage, toEditorText, withLineEnding, type LineEnding } from "./format.js";
 import { buildPreviewSrcdoc, imageMimeOf, inlineHtmlAssets, isHtml, isSvg } from "./html-preview.js";
 
 export const button = "rounded border px-2 py-1 text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -417,8 +417,8 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
   const [preview, setPreview] = useState(html || svg);
   const [image, setImage] = useState<string | null>(null);
   const imageType = imageTypeOf(name);
-  // A PNG, JPEG and the like is never text, so it is read once, as bytes, for the preview; an SVG
-  // is text and opens in the editor or its own preview.
+  // A PNG, JPEG and the like is read once, as bytes, for the preview (unless its bytes are not such an
+  // image: see load); an SVG is text and opens in the editor or its own preview.
   const raster = imageType !== null && !svg;
   const dirty = file !== null && file.encoding === "utf8" && draft !== file.content;
   const dirtyRef = useRef(dirty);
@@ -428,15 +428,21 @@ function FileView(props: { scope: { projectId: string; workspaceId: string }; pa
 
   /** `background` is the poll's reload: it must not replace what the person typed while it was on its way. */
   const load = useCallback(async (background = false) => {
-    const answer = (await read(raster ? { ...scope, path, encoding: "base64" } : { ...scope, path })) as ReadResult;
+    let answer = (await read(raster ? { ...scope, path, encoding: "base64" } : { ...scope, path })) as ReadResult;
+    // An image's bytes are for the preview only, never the editor's.
+    let bytes = raster && answer.encoding === "base64" ? answer.content : null;
+    if (bytes !== null && !startsAsRasterImage(bytes)) {
+      // Named like an image but not one (a text file under that name, an empty file): read as text, as
+      // every file is; if it is not text either, the preview shows the bytes already in hand.
+      answer = (await read({ ...scope, path })) as ReadResult;
+      if (answer.encoding === "utf8") bytes = null;
+    }
     if (background && dirtyRef.current) {
       // Keep the text and the mtime it was loaded with, so a save is still checked against the disk.
       setChangedOnDisk(true);
       return;
     }
-    // An image's bytes are for the preview only, never the editor's.
-    const bytes = raster && answer.encoding === "base64" ? answer.content : null;
-    const result = raster ? { ...answer, content: null } : answer;
+    const result = raster && answer.encoding !== "utf8" ? { ...answer, content: null } : answer;
     const text = result.encoding === "utf8" && result.content !== null ? result.content : null;
     setFile(text === null ? result : { ...result, content: toEditorText(text) });
     setLineEnding(text === null ? "\n" : lineEndingOf(text));
