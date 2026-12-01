@@ -753,6 +753,20 @@ jq -e 'length == 2' "$TMP/inserted.json" >/dev/null
 api_post "/tables/smoke_contacts/rows/query" "{\"companyId\":\"$COMPANY_ID\",\"where\":{\"field\":\"stage\",\"op\":\"eq\",\"value\":\"customer\"}}" \
   | jq -e '.rows | length == 1 and .[0].name == "Grace"' >/dev/null
 api_post "/sql" "{\"companyId\":\"$COMPANY_ID\",\"sql\":\"select count(*)::int as n from smoke_contacts\"}" | jq -e '.rows[0].n == 2' >/dev/null
+# sql_select's layer two in a real container: the statement runs in a session of the company's
+# reader (kyoube_r_<hex>), as the company's role (kyoube_c_<hex>), never as the login role.
+api_post "/sql" "{\"companyId\":\"$COMPANY_ID\",\"sql\":\"select session_user::text as s, current_user::text as u\"}" >"$TMP/sql-reader.json"
+jq -e '(.rows[0].s | startswith("kyoube_r_")) and (.rows[0].u | startswith("kyoube_c_"))' "$TMP/sql-reader.json" >/dev/null \
+  || { echo "POST /sql did not run as the company's reader in the company's role: $(cat "$TMP/sql-reader.json")" >&2; exit 1; }
+# Layer one: ways past earlier validators are refused before they reach Postgres (HTTP 400): a
+# quoted name the parser trimmed (fix round 2 of 1.19.0), and a WITH query named like a value
+# Postgres reads in FROM (fix round 3).
+for SQL in 'with " pg_class" as (select 1 as x) select relname from pg_class' \
+  'with "current_schema" as (select 1 as to_regnamespace) select "current_schema".to_regnamespace::text as r from current_schema'; do
+  STATUS="$(curl -sS -o "$TMP/sql-attack.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -X POST "$API/sql" --data "$(jq -nc --arg companyId "$COMPANY_ID" --arg sql "$SQL" '{companyId: $companyId, sql: $sql}')")"
+  [[ "$STATUS" == "400" ]] || { echo "expected 400 for a statement sql_select refuses, got $STATUS $(cat "$TMP/sql-attack.json"): $SQL" >&2; exit 1; }
+done
 # A non-SELECT never reaches Postgres: the read-only validator raises
 # DataError("invalid"), which api-routes.ts maps to HTTP 400.
 STATUS="$(curl -sS -o "$TMP/sql-write.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -2332,6 +2346,9 @@ grep -q "kyoube.files@${FILES_SHIPPED}=ready" "$TMP/doctor.log" \
 grep -q "kyoube.agent-rules@${AGENT_RULES_SHIPPED}=ready" "$TMP/doctor.log" \
   || { echo "kyoube doctor did not report kyoube.agent-rules@${AGENT_RULES_SHIPPED}=ready:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +agent rules +in force in ' "$TMP/doctor.log" || { echo "doctor did not report the agent rules in force:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
+# The restored stack's start step ran (kyoube harden-apps-db) and no role holds more than it should.
+grep -Eq '^ok +apps sql isolation +[0-9]+ built-in functions revoked from PUBLIC' "$TMP/doctor.log" \
+  || { echo "doctor did not report apps sql isolation ok after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +licence enforcement +active' "$TMP/doctor.log" || { echo "doctor did not report the licence enforcement active after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +licence +Free: 1 of 5 users' "$TMP/doctor.log" || { echo "doctor did not report Free: 1 of 5 users after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 [[ "$(compose exec -T app cat /kyoubeai/kyoube/instance-id | tr -d '\r')" == "$INSTANCE_ID_BEFORE" ]] || { echo "the instance ID changed across backup and restore" >&2; exit 1; }
