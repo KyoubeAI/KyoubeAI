@@ -350,6 +350,20 @@ describe("kyoube layout", () => {
     ]);
   });
 
+  it("logs the same failure again after a pass that only waited for the core", async () => {
+    const core = new FakeCore(["a"]);
+    core.failSetClassic = true;
+    let n = 0;
+    // Pass 1 fails, pass 2 finds the core not ready, pass 3 fails the same way, pass 4 gets through.
+    const sleep = async () => { n += 1; if (n === 1) core.ready = false; if (n === 2) core.ready = true; if (n === 3) core.failSetClassic = false; };
+    await runLayout({ watch: true }, {}, deps(core, { maxPasses: 4, sleep }));
+    expect(lines).toEqual([
+      "kyoube: layout: could not put new people on the Classic layout: write failed",
+      "kyoube: layout: could not put new people on the Classic layout: write failed",
+      "kyoube: layout: put 1 person on the Classic layout (their own choice stands from now on)",
+    ]);
+  });
+
   it("with KYOUBE_CLASSIC_LAYOUT=off reads and writes nothing, in --watch and --once", async () => {
     const core = new FakeCore(["a"]);
     let opened = 0;

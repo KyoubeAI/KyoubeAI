@@ -1,6 +1,7 @@
 import { coreDatabaseUrl } from "../license/core-db.js";
 import { openLayoutDb, type LayoutDb } from "../layout/core-db.js";
 import { readRecord, resolveRecordPath, writeRecord, type LayoutRecord, type RecordFs } from "../layout/record.js";
+import { watch } from "../watch.js";
 import { kyoubeDir, WAIT_NOTICE_PASSES } from "./license.js";
 
 export const LAYOUT_INTERVAL_MS = 60_000;
@@ -96,11 +97,19 @@ export async function runLayout(
     return 0;
   }
   if (flags.watch === true) {
-    let lastError: string | null = null;
     let lastWarning: string | null = null;
     let waitingPasses = 0;
-    for (let pass = 1; deps.maxPasses === undefined || pass <= deps.maxPasses; pass += 1) {
-      try {
+    let passes = 0;
+    const passesUsed = () => deps.maxPasses !== undefined && passes >= deps.maxPasses;
+    await watch({
+      intervalMs: LAYOUT_INTERVAL_MS,
+      sleep: deps.sleep,
+      // A failure is said once while it repeats; a pass that gets through ends it.
+      log: (message) => deps.log(`kyoube: layout: could not put new people on the Classic layout: ${message}`),
+      pass: async () => {
+        // maxPasses (tests only): when the last pass allowed threw, the loop ends here, one wait later.
+        if (passesUsed()) return "done";
+        passes += 1;
         const result = await layoutPass(deps.openDb(), resolveRecordPath(await deps.dir()), deps.now(), deps.recordFs);
         if (result.status === "waiting") {
           // Quiet at first (a first start polls before the core's migrations finish); once, if it never ends,
@@ -115,15 +124,9 @@ export async function runLayout(
           if (result.warning) lastWarning = result.warning;
           else if (result.recorded > 0) lastWarning = null;
         }
-        lastError = null;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message !== lastError) deps.log(`kyoube: layout: could not put new people on the Classic layout: ${message}`);
-        lastError = message;
-      }
-      if (deps.maxPasses !== undefined && pass === deps.maxPasses) break;
-      await deps.sleep(LAYOUT_INTERVAL_MS);
-    }
+        return passesUsed() ? "done" : "retry";
+      },
+    });
     return 0;
   }
 
