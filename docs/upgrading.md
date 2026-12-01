@@ -875,6 +875,20 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   A warning that the bundle no longer calls `register("/sw.js")` does not stop the build:
   **Turn on** (Home card and Notifications page) registers the worker itself. See
   [`mobile.md`](mobile.md), and never relax a check to make the build pass.
+- **The image build stops at the visibility handle check** with a line beginning
+  `visibility handle check:` that names a handle (the database, a transaction or a savepoint) and a
+  property. The need-to-know decision leaves a read running after it has answered only on the core's
+  pooled database, never on a transaction its caller may already have ended, and it tells the two
+  apart by drizzle's shapes: `$client` on the database alone, `rollback` on a transaction alone
+  (`outsideTransaction` in `packages/visibility/src/core-entry.ts`).
+  `docker/visibility/handle-shape.mjs` makes the new core's own database with its `createDb`, and a
+  transaction and a savepoint through it, without a network or a database, and checks both shapes;
+  `visibility handle shapes ok` in the build log is the check passing. When it fails, read the new
+  core's `createDb` (`packages/db/src/client.ts`) and drizzle's `postgres-js/driver.js` and
+  `pg-core/session.js`, change `outsideTransaction` so that it again takes nothing but the database
+  for the database, and change the check's expectations with it
+  (`scripts/tests/visibility-handle-shape.test.mjs` tests the check). Never weaken the check to make
+  the build pass: a transaction taken for the database lets a read outlive its transaction.
 - **The visibility suite fails `core route classes`** (`core-routes-<version>.json is missing`). Every
   route the core serves needs a need-to-know class (`packages/visibility/tests/core-routes.spec.ts`):
   1. Unpack the new core and write `tests/fixtures/core-routes-<version>.json` with `scripts/extract-core-routes.mjs` (its header has the commands); when it fails, fix the script, never the fixture.

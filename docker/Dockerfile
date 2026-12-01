@@ -292,6 +292,16 @@ COPY --from=kyoube-build /out/adapters /opt/kyoube/adapters
 COPY --from=kyoube-build /out/license /opt/kyoube/license
 COPY --from=kyoube-build /out/visibility /opt/kyoube/visibility
 RUN gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/visibility/decide.mjs"); for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "routeGate", "coreLookups"]) if (typeof m[k] !== "function") process.exit(1); console.log("visibility ok")'
+# The need-to-know decision starts a read nobody waits for only on the core's pooled database, never
+# on a transaction (`outsideTransaction` in packages/visibility/src/core-entry.ts), and tells them
+# apart by drizzle's shapes: `$client` on the database alone, `rollback` on a transaction alone.
+# docker/visibility/handle-shape.mjs makes the core's own database with its `createDb` (loaded as
+# the server loads it, through tsx) and a transaction and a savepoint through it, with no network
+# and no database, and fails the build when either shape changed or the decision would take a
+# transaction for the database. The mount adds nothing to the image.
+RUN --network=none \
+    --mount=type=bind,source=docker/visibility/handle-shape.mjs,target=/tmp/kyoube-check/handle-shape.mjs \
+    cd /app && gosu node node --import ./server/node_modules/tsx/dist/loader.mjs /tmp/kyoube-check/handle-shape.mjs /opt/kyoube/visibility/decide.mjs /app/server
 COPY docker/kyoube /usr/local/bin/kyoube
 COPY docker/entrypoint.sh /usr/local/bin/kyoube-entrypoint.sh
 RUN chmod +x /usr/local/bin/kyoube /usr/local/bin/kyoube-entrypoint.sh \

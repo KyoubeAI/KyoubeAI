@@ -178,9 +178,11 @@ function prune(at: number): void {
  * (drizzle-orm 0.45.2, postgres-js) the database (`PostgresJsDatabase`) has `select` and
  * `transaction` methods, a `$client` that `drizzle()` sets on it alone, and no `rollback`; a
  * transaction or savepoint (`PostgresJsTransaction`, a `PgTransaction`) has `rollback()` and no
- * `$client`. Anything not plainly the database counts as a transaction.
+ * `$client`. Anything not plainly the database counts as a transaction. Exported for the image
+ * build's check of those shapes on the core's own handles (docker/visibility/handle-shape.mjs), which
+ * fails the build when a core bump changes them; nothing else calls it from outside.
  */
-function outsideTransaction(db: unknown): boolean {
+export function outsideTransaction(db: unknown): boolean {
   if (typeof db !== "object" || db === null) return false;
   const handle = db as { $client?: unknown; select?: unknown; transaction?: unknown };
   return handle.$client !== undefined && handle.$client !== null && typeof handle.select === "function" && typeof handle.transaction === "function" && !("rollback" in handle);
