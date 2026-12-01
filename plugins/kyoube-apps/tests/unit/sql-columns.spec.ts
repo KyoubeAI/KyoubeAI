@@ -97,7 +97,8 @@ describe("sql_select's rule for qualified names (function-call notation)", () =>
 
   it("accepts the documented columns of the set-returning functions in FROM, and alias column lists", () => {
     expect(check("select g.g from generate_series(1, 3) g")).toContain("g.g");
-    expect(check("select generate_series.generate_series from generate_series(1, 3)")).toContain("generate_series.generate_series");
+    // Without an alias the relation has no name the statement gave it (sql-from-names.spec.ts).
+    expect(() => check("select generate_series.generate_series from generate_series(1, 3)")).toThrow("needs an alias");
     expect(check("select g.n from generate_series(1, 3) as g(n)")).toContain("g(n)");
     expect(check("select g.n, g.i from generate_series(1, 3) with ordinality as g(n, i)")).toContain("ordinality");
     expect(check("select g.g, g.ordinality from generate_series(1, 3) with ordinality g")).toContain("g.ordinality");

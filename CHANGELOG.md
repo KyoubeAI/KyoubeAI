@@ -81,6 +81,9 @@ tool could reach, who may delete a company, and what need-to-know hides.
     with the tables locked against a schema change. Give a subquery's computed column or a function
     in FROM a name (`(select count(*) as n from deals) q`, `generate_series(1, 3) as g(n)`) and use
     that. It also refuses `system_user`.
+  - **A function in FROM needs an alias.** `from generate_series(1, 3)` is refused; write
+    `from generate_series(1, 3) as g`. Postgres names a function in FROM without an alias itself,
+    and not always as it is written (`trim(…)` is called `btrim`).
   - **Value words.** The fifteen words Postgres reads as a value of its own (`current_date`,
     `user`, `current_schema`, `true` and the rest) may not name a WITH query, an alias or a column,
     quoted or not. A company table named `current_schema`, `current_catalog` or `system_user` must

@@ -101,6 +101,8 @@ Example `POST /tables` body:
   at most 63 characters either way. Numbers are decimal digits (`100000`, `1.5`, not `1e5`, `0x1F` or `1_000`).
   The validator refuses everything else, since those are forms its parser and Postgres were found to read
   differently; text that needs it goes in a `$n` parameter.
+  A function in FROM always takes an alias: `from generate_series(1, 3) as g`, never `from generate_series(1, 3)`,
+  which is refused (as is a subquery or a VALUES list without one).
   A qualified name (`d.title`, `q.n`) must be a column: a table's own, or one the statement names. Name what a
   subquery computes or a function in FROM returns (`(select count(*) as n from deals) q`,
   `generate_series(1, 3) as g(n)`, `unnest($1::text[]) as u(tag)`) and select that; `q.count` or `u.u` is refused,

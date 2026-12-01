@@ -13,7 +13,7 @@ import {
   type WithStatement,
 } from "pgsql-ast-parser";
 import { DataError } from "./errors.js";
-import { assertNoValueKeywordNames, assertReferencesAreColumns } from "./sql-columns.js";
+import { assertFromItemsAreNamed, assertNoValueKeywordNames, assertReferencesAreColumns } from "./sql-columns.js";
 import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
 import { assertLexicallySafe } from "./sql-lexical.js";
 
@@ -174,7 +174,7 @@ function assertNoIntervalFieldAlias(node: SelectFromStatement): void {
  * tables: an unqualified *function* name resolves against `pg_catalog` too (`pg_read_file`,
  * `current_setting`, `pg_relation_size`), and a cast to an OID alias type turns a string into a
  * catalog identifier. So every `call` must name an allowlisted function (a table function like
- * `from generate_series(1, 3)` is a call, not a table reference, and is allowlisted by name like
+ * `from generate_series(1, 3) as g` is a call, not a table reference, and is allowlisted by name like
  * any other), and every `cast` must target a type on the cast list (`assertAllowedCastType`).
  *
  * CTE names are tracked per scope rather than collected up front, because a CTE only shadows a
@@ -300,13 +300,17 @@ function assertWithinLength(sql: string): void {
  * the function allowlist never sees (the pre-1.19 function-call-notation hole). Before that, no name
  * the statement declares may be a word Postgres reads as a value of its own, and no FROM item may be
  * spelled as one without quotes (`assertNoValueKeywordNames`): Postgres reads `from current_schema`
- * as the value, where the parser reads a WITH query or a table of that name.
+ * as the value, where the parser reads a WITH query or a table of that name. And everything in FROM
+ * but a table or a WITH query must carry an alias (`assertFromItemsAreNamed`): Postgres names an
+ * unaliased function in FROM itself (`trim(…)` is `btrim`), and a qualifier is judged by the names
+ * the validator knows.
  */
 export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
   assertWithinLength(sql);
   assertLexicallySafe(sql);
   const { text, statement } = parseReadOnlySelect(sql, options);
   assertNoValueKeywordNames(statement, text);
+  assertFromItemsAreNamed(statement);
   assertReferencesAreColumns(statement, options.tableColumns ?? new Map());
   return text;
 }

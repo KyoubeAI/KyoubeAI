@@ -118,8 +118,12 @@ describe("the words Postgres reads as a value of its own", () => {
     expect(check(`select "current_catalog".v from "current_catalog"`)).toContain("current_catalog");
   });
 
-  it("refuses a FROM function named by one of them without an alias, which would be called by that name", () => {
-    expect(() => check(`select * from "current_schema"()`)).toThrow(/Postgres reads .* as a value of its own|is not allowed/);
+  it("refuses a FROM function named by one of them, with or without an alias", () => {
+    expect(() => check(`select * from "current_schema"()`)).toThrow("is not allowed");
+    // current_time is a listed function's name, and CURRENT_TIME(3) a value of its own to Postgres:
+    // without an alias the relation would be called by a name the statement never wrote.
+    expect(() => check("select * from current_time(3)")).toThrow("needs an alias");
+    expect(() => check(`select * from current_time(3) as "current_time"`)).toThrow(/Postgres reads .* as a value of its own/);
   });
 
   it("still accepts the values themselves where Postgres reads them as values", () => {

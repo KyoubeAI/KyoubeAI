@@ -24,6 +24,19 @@ import { unquotedWords } from "./sql-lexical.js";
  * accepted: it is never a call. A three-part name (`schema.table.column`) is refused, as every
  * schema-qualified name is.
  *
+ * "Every relation the statement calls `q`" is only as good as the validator's knowledge of what each
+ * relation is called, and it has none beyond what the statement writes. Until fix round 4 of 1.19.0
+ * a function in FROM without an alias was bound here under the name written, and Postgres names such
+ * a relation after the function its grammar resolves: `from trim(' x ')` is a relation called `btrim`
+ * (gram.y turns TRIM(…) into a call of btrim). With a subquery aliased `btrim` elsewhere in the
+ * statement, `btrim.quote_nullable` was a column of that subquery here and the call
+ * quote_nullable(btrim(' x ')) in Postgres (the fourth review). So everything in FROM but a table or a
+ * WITH query must carry an alias (`assertFromItemsAreNamed`), which is its one name to both sides,
+ * and a table or a WITH query is called what the statement wrote, alias or name. The model below
+ * binds a function or a subquery under its alias and under nothing else.
+ * sql-differential.spec.ts asks Postgres what it calls every FROM item of every statement accepted
+ * there, and which columns it gives each, and both must be what this model holds.
+ *
  * Unqualified names: Postgres reads a bare name as a column, or failing that as a whole-row reference
  * to a relation of that name, and never as a function call (`transformColumnRef`, case 1). That holds
  * for names. The words its grammar reads as a value of its own (sql-functions.ts
@@ -63,11 +76,12 @@ const NONE: Columns = { names: new Set(), ordered: null };
 
 /**
  * Set-returning functions in FROM whose columns, without an alias column list, are known: "alias"
- * for a function returning one scalar column, which takes the relation's name (its alias, or the
- * function's own name); a list for a function with OUT parameters, whose names those are. Every other
- * function in FROM (`unnest` among them: it returns the element type of its array, which may be a
- * row) has no known columns until the statement names them (`unnest(…) AS u(x)`).
- * tests/integration/sql-differential.spec.ts checks each entry against Postgres.
+ * for a function returning one scalar column, which Postgres names after the relation's alias (and
+ * every function in FROM has one, `assertFromItemsAreNamed`); a list for a function with OUT
+ * parameters, whose names those are. Every other function in FROM (`unnest` among them: it returns
+ * the element type of its array, which may be a row) has no known columns until the statement names
+ * them (`unnest(…) AS u(x)`). tests/integration/sql-differential.spec.ts checks each entry against
+ * Postgres, with an alias, a column list and WITH ORDINALITY.
  */
 export const FROM_FUNCTION_COLUMNS: ReadonlyMap<string, "alias" | readonly string[]> = new Map<string, "alias" | readonly string[]>([
   ["generate_series", "alias"],
@@ -107,10 +121,15 @@ function concat(parts: Columns[]): Columns {
   return { names, ordered };
 }
 
+/**
+ * What the statement calls a FROM item: a table or a WITH query by its alias or else its name, as
+ * Postgres does (the name written is the relation's), and a subquery, a VALUES list or a function by
+ * its alias alone. Without one it has no name here, whatever Postgres would invent for it.
+ */
 function bindingName(item: From): string | undefined {
   if (item.type === "table") return item.name.alias ?? item.name.name;
   if (item.type === "statement") return item.alias;
-  return item.alias?.name ?? item.function.name;
+  return item.alias?.name;
 }
 
 /** Every object node in the tree, depth first. */
@@ -184,7 +203,7 @@ class ColumnModel {
     if (item.type === "statement") return renamed(this.statement(item.statement), item.columnNames?.map((column) => column.name));
     const known = item.function.schema === undefined ? FROM_FUNCTION_COLUMNS.get(item.function.name) : undefined;
     let base: Columns;
-    if (known === "alias") base = fromColumns([item.alias?.name ?? item.function.name]);
+    if (known === "alias") base = item.alias ? fromColumns([item.alias.name]) : NONE;
     else if (known) base = fromColumns(known);
     else base = NONE;
     if (item.withOrdinality) base = base.ordered ? fromColumns([...base.ordered, "ordinality"]) : NONE;
@@ -287,9 +306,36 @@ export function assertNoValueKeywordNames(statement: Statement, text: string): v
         declared(item.alias, "an alias");
         for (const column of item.columnNames ?? []) declared(column.name, "a column name");
       } else {
-        // A function in FROM without an alias is called by its own name.
-        declared(item.alias?.name ?? item.function.name, item.alias ? "an alias" : "the name of a function in FROM without an alias");
+        declared(item.alias?.name, "an alias");
         for (const column of item.alias?.columns ?? []) declared(column.name, "a column name");
+      }
+    }
+  });
+}
+
+/**
+ * Throws DataError("invalid") unless every FROM item of `statement` that is not a table or a WITH
+ * query carries an alias: a function of any kind (the set-returning ones whose columns are known
+ * among them), a subquery, a VALUES list. Postgres gives an item without one a name of its own
+ * making, which is not always the one written (`trim(…)` is `btrim`, an unaliased VALUES list is
+ * `*VALUES*`), and a qualifier is judged by the names the validator knows (see the header). With an
+ * alias the validator never has to know what Postgres would have called the item. The alias is a
+ * name like any other: the lexical subset holds it to the forms both sides read alike, and
+ * `assertNoValueKeywordNames` to words that are names. A JOIN cannot be given an alias at all:
+ * pgsql-ast-parser@12.0.2 parses neither `(a join b on …) as j` nor `join b using (…) as j`.
+ */
+export function assertFromItemsAreNamed(statement: Statement): void {
+  walk(statement, (record) => {
+    if (record.type !== "select") return;
+    for (const item of (record.from ?? []) as From[]) {
+      if (item.type === "table") continue;
+      if (item.type === "statement") {
+        if (item.alias === undefined) throw new DataError("invalid", 'a subquery or a VALUES list in FROM needs an alias in sql_select: write "from (select …) as q" and refer to its columns as q.name');
+        continue;
+      }
+      if (item.alias === undefined) {
+        const name = item.function.name;
+        throw new DataError("invalid", `${name}(…) in FROM needs an alias in sql_select: write "from ${name}(…) as g", or name its columns too, "from ${name}(…) as g(n)". Postgres names a function in FROM without an alias itself, and not always as it is written (trim(…) is called btrim), so sql_select reads only the names a statement gives`);
       }
     }
   });

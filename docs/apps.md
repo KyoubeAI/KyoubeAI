@@ -681,6 +681,11 @@ any function this way. So name what you select through a qualifier (`select q.n 
 count(*) as n from deals) q`, `select g.n from generate_series(1, 3) as g(n)`); `q.count`, or `u.u`
 over `unnest(…) u`, is refused. `system_user` is refused too.
 
+A function in FROM needs an alias: `from generate_series(1, 3) as g`, not `from generate_series(1,
+3)`, which is refused. Postgres names a function in FROM without an alias itself, and not always as
+it is written (`trim(…)` is called `btrim`), so the validator reads only the names a statement
+gives. A table or a WITH query needs none.
+
 Fifteen words are a value of their own to Postgres wherever they stand without quotes:
 - `current_date`, `current_time`, `current_timestamp`, `localtime` and `localtimestamp`;
 - `current_user`, `session_user`, `user`, `current_role`, `system_user`, `current_schema` and

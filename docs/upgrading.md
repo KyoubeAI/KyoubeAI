@@ -144,6 +144,14 @@ to a `json` field is stored.
       `B''`, `X''` and `N''` strings, two strings joined across a line break, control characters,
       and characters outside ASCII outside a quoted string are refused. Remove a trailing `-- note`,
       and pass text such as a `$$…$$` string or `'José'` itself as a `$n` parameter.
+    - **A function in FROM without an alias.** `select * from generate_series(1, 3)` is refused, and
+      so is every other function written in FROM with no alias (`unnest(…)`, `jsonb_each(…)`,
+      `jsonb_array_elements(…)`, `regexp_matches(…)`), also after a comma, `LATERAL` or `JOIN`.
+      Agents write this form often. Add an alias, one word: `from generate_series(1, 3) as g`. Its
+      value is then `g` (or `g.g`); name its columns with `as g(n)` to choose. Postgres names a
+      function in FROM without an alias itself, and not always as it is written (`trim(…)` is called
+      `btrim`), so the validator reads only the names a statement gives. A table or a WITH query
+      needs no alias.
     - **Unconfirmed qualified columns.** A qualified name the validator cannot confirm as a column
       is refused: a subquery's unnamed column (`q.count` over `(select count(*) from deals) q`), or
       a function's default column name (`u.u` over `unnest(array[1, 2]) u`). Name it

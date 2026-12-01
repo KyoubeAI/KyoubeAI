@@ -103,8 +103,9 @@ describe("assertReadOnlySelect table allowlist (P2-R28)", () => {
     // reference to the CTE, not to the catalog.
     expect(check("with pg_class as (select 1 as n) select n from pg_class")).toContain("from pg_class");
   });
-  it("accepts a table function, which is not a table reference", () => {
-    expect(check("select * from generate_series(1, 3)")).toBe("select * from generate_series(1, 3)");
+  it("accepts a table function, which is not a table reference, under the alias the statement gives it", () => {
+    expect(check("select * from generate_series(1, 3) as g")).toBe("select * from generate_series(1, 3) as g");
+    expect(() => check("select * from generate_series(1, 3)")).toThrow("needs an alias");
   });
   it("rejects an unregistered table in every position the parser can put one", () => {
     for (const sql of [
@@ -205,7 +206,7 @@ describe("assertReadOnlySelect function allowlist (P4-R11)", () => {
       "select row_to_json(c) from contacts c",
       "select array_length(array[1], 1), array_to_string(array[1], ','), string_to_array('a,b', ','), cardinality(array[1])",
       "select array_position(array[1], 1), array_remove(array[1], 1), array_append(array[1], 2), unnest(array[1])",
-      "select * from generate_series(1, 3)",
+      "select * from generate_series(1, 3) as g",
       // misc
       "select gen_random_uuid(), md5('x'), encode('x'::bytea, 'hex'), decode('78', 'hex'), quote_literal('x'), quote_ident('x')",
       // window functions

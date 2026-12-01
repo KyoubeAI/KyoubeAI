@@ -337,7 +337,8 @@ Since 1.19.0 its text may hold no comments, dollar quoting or prefixed strings (
 `X''`, …); pass such text as a `$n` parameter. Its names must be plain, or quoted printable ASCII
 with no space at either end, at most 63 characters. These are the forms the validator and Postgres
 can read differently. A qualified name must be a column the validator can show, since a `q.name`
-that is not a column is the function call `name(q)` to Postgres.
+that is not a column is the function call `name(q)` to Postgres. A function in FROM needs an alias
+(`from generate_series(1, 3) as g`).
 
 The query runs as the company's own reader role, which can take no other company's role, so no
 query reaches another company's rows or the plugin's metadata, whatever the validator misses. The
