@@ -71,10 +71,12 @@ export async function probeHarness(spec: HarnessSpec, home: string, deps: ProbeD
   return { spec, path: binPath, origin: harnessOrigin(binPath, home), version: await deps.version(binPath) };
 }
 
+/**
+ * Probes every harness at once (each probe keeps its own timeouts, so the slowest one bounds the
+ * whole call) and answers in the order of `specs`.
+ */
 export async function probeHarnesses(home: string, deps: ProbeDeps, specs: readonly HarnessSpec[] = HARNESSES): Promise<HarnessStatus[]> {
-  const statuses: HarnessStatus[] = [];
-  for (const spec of specs) statuses.push(await probeHarness(spec, home, deps));
-  return statuses;
+  return Promise.all(specs.map((spec) => probeHarness(spec, home, deps)));
 }
 
 export function describeHarness(status: HarnessStatus): string {

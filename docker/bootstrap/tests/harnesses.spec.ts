@@ -59,6 +59,33 @@ describe("probeHarnesses and describeHarness", () => {
     expect(describeHarness(byName.get("hermes")!)).toBe("does not run — reinstall: kyoube harness install hermes — yours (/kyoubeai/.local/bin/hermes)");
     expect(describeHarness(byName.get("pi")!)).toBe("not installed");
   });
+
+  it("probes every harness at once and still answers in catalogue order", async () => {
+    // Each probe waits until every other one has started: run one after another, the first would wait for ever.
+    let started = 0;
+    let allStarted!: () => void;
+    const everyoneIn = new Promise<void>((resolve) => { allStarted = resolve; });
+    const finished: string[] = [];
+    const probe: ProbeDeps = {
+      async which(name) {
+        started += 1;
+        if (started === HARNESSES.length) allStarted();
+        await everyoneIn;
+        // Later catalogue entries answer first.
+        await new Promise((resolve) => setTimeout(resolve, (HARNESSES.length - HARNESSES.findIndex((spec) => spec.name === name)) * 2));
+        finished.push(name);
+        return `/usr/local/bin/${name}`;
+      },
+      async version(binPath) { return `${binPath} 1.0`; },
+    };
+    const statuses = await Promise.race([
+      probeHarnesses("/kyoubeai", probe),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`only ${started} of ${HARNESSES.length} probes started together`)), 1000)),
+    ]);
+    expect(finished).not.toEqual(HARNESSES.map((spec) => spec.name));
+    expect(statuses.map((status) => status.spec.name)).toEqual(HARNESSES.map((spec) => spec.name));
+    expect(statuses.map((status) => status.version)).toEqual(HARNESSES.map((spec) => `/usr/local/bin/${spec.name} 1.0`));
+  });
 });
 
 describe("missingHarnesses", () => {
