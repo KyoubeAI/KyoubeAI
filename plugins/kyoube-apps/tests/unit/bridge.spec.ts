@@ -188,6 +188,27 @@ describe("handleAppMessage", () => {
     expect(frame.opened).toEqual([]);
     expect(frame.posted).toEqual([]);
   });
+  // Every branch answers through one helper: a callback that throws is the app's error, never a
+  // reply that does not come (which would hang the app's promise until the SDK's 30 s timeout).
+  it("answers a toast, an openApp and a task watch whose callback throws with the error", async () => {
+    const thrown = new Error("the host could not do that");
+    const frame = fakeFrame({
+      onToast: () => { throw thrown; },
+      onOpenApp: () => { throw thrown; },
+      onWatch: () => { throw thrown; },
+    });
+    await expect(frame.send({ kyoube: 1, id: "t5", method: "ui.toast", params: { title: "Saved" }, nonce: NONCE })).resolves.toBeUndefined();
+    await expect(frame.send({ kyoube: 1, id: "o5", method: "ui.openApp", params: { slug: "crm" }, nonce: NONCE })).resolves.toBeUndefined();
+    await expect(frame.send({ kyoube: 1, id: "w5", method: "tasks.watch", params: { id: "issue-1" }, nonce: NONCE })).resolves.toBeUndefined();
+    await expect(frame.send({ kyoube: 1, id: "u5", method: "tasks.unwatch", params: { id: "issue-1" }, nonce: NONCE })).resolves.toBeUndefined();
+    const error = { code: "error", message: "the host could not do that" };
+    expect(frame.posted).toEqual([
+      { kyoube: 1, id: "t5", error },
+      { kyoube: 1, id: "o5", error },
+      { kyoube: 1, id: "w5", error },
+      { kyoube: 1, id: "u5", error },
+    ]);
+  });
 });
 
 // Ruling P4-R18: the runner mints a nonce per mount and inlines it ahead of the

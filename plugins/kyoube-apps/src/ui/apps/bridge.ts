@@ -271,6 +271,14 @@ const SPEND_MAX: Readonly<Record<SpendKind, number>> = {
   download: APP_BUDGET.downloads,
 };
 
+/** What a call its own budget refuses is told (`answer` in `handleAppMessage`); a toast over its budget is dropped instead. */
+const OVER_BUDGET = {
+  download: "limit: too many downloads",
+  decision: "limit: too many decisions",
+  connection: "limit: too many connection calls",
+  taskStart: "limit: too many task starts",
+} as const satisfies Partial<Record<SpendKind, string>>;
+
 /**
  * The per-mount state the bridge keeps for one running app: the handshake
  * nonce it must see on every request, the call budgets, and the strike counts
@@ -505,146 +513,111 @@ export async function handleAppMessage(event: AppMessageEvent, target: AppMessag
     reply({ error: { code: "limit", message: "limit: too many requests" } });
     return;
   }
+  /**
+   * Every branch that runs a callback answers through here, in one order: the branch's own budget
+   * (`spendKind`, refused with `limit`), then whether this runner offers the call at all (`run`
+   * absent: `disabled`, naming `unavailable`), then the call, whose value is the reply's result and
+   * whose throw is the app's error (`appErrorPayload`, handed to `onError` first). Nothing a callback
+   * throws goes unanswered: a reply the app never gets would hang its promise until the SDK's own
+   * 30 s timeout. `reply` no-ops if the runner unmounted while a call was in flight, so a late
+   * resolution cannot post into a discarded frame.
+   */
+  const answer = async (
+    spendKind: keyof typeof OVER_BUDGET | null,
+    run: (() => unknown) | undefined,
+    unavailable = "",
+    onError?: (payload: { code: string; message: string }) => void,
+  ): Promise<void> => {
+    if (spendKind !== null && !callbacks.guard.spend(spendKind)) {
+      reply({ error: { code: "limit", message: OVER_BUDGET[spendKind] } });
+      return;
+    }
+    if (!run) {
+      reply({ error: { code: "disabled", message: `disabled: ${unavailable} are not available here` } });
+      return;
+    }
+    try {
+      reply({ result: await run() });
+    } catch (error) {
+      const payload = appErrorPayload(error);
+      onError?.(payload);
+      reply({ error: payload });
+    }
+  };
   const routed = routeAppRequest(request);
   switch (routed.kind) {
     case "hello":
       if (callbacks.isLive()) postAppReady(target, callbacks.context());
       return;
+    case "reject":
+      reply({ error: { code: routed.code, message: routed.message } });
+      return;
     case "toast":
       // An over-budget toast is dropped, not refused: the app is still answered
       // (a reply it never gets would hang its promise until the SDK's own 30 s
       // timeout), it simply does not reach the viewer's screen.
-      if (callbacks.guard.spend("toast")) callbacks.onToast(routed.title, routed.tone);
-      reply({ result: null });
-      return;
+      return answer(null, () => {
+        if (callbacks.guard.spend("toast")) callbacks.onToast(routed.title, routed.tone);
+        return null;
+      });
     case "openApp":
-      callbacks.onOpenApp(routed.slug);
-      reply({ result: null });
-      return;
-    case "download":
-      if (!callbacks.guard.spend("download")) {
-        reply({ error: { code: "limit", message: "limit: too many downloads" } });
-        return;
-      }
-      if (!callbacks.onDownload) {
-        reply({ error: { code: "disabled", message: "disabled: downloads are not available here" } });
-        return;
-      }
-      try {
-        await callbacks.onDownload({ filename: routed.filename, mime: routed.mime, bytes: routed.bytes });
-        reply({ result: null });
-      } catch (error) {
-        reply({ error: appErrorPayload(error) });
-      }
-      return;
-    case "reject":
-      reply({ error: { code: routed.code, message: routed.message } });
-      return;
-    case "decide":
-      if (!callbacks.guard.spend("decision")) {
-        reply({ error: { code: "limit", message: "limit: too many decisions" } });
-        return;
-      }
-      if (!callbacks.onDecide) {
-        reply({ error: { code: "disabled", message: "disabled: typed decisions are not available here" } });
-        return;
-      }
-      try {
-        reply({ result: await callbacks.onDecide(routed.set, routed.input) });
-      } catch (error) {
-        reply({ error: appErrorPayload(error) });
-      }
-      return;
+      return answer(null, () => {
+        callbacks.onOpenApp(routed.slug);
+        return null;
+      });
+    case "download": {
+      const onDownload = callbacks.onDownload;
+      return answer("download", onDownload && (async () => {
+        await onDownload({ filename: routed.filename, mime: routed.mime, bytes: routed.bytes });
+        return null;
+      }), "downloads");
+    }
+    case "decide": {
+      const onDecide = callbacks.onDecide;
+      return answer("decision", onDecide && (() => onDecide(routed.set, routed.input)), "typed decisions");
+    }
     case "connection": {
-      if (!callbacks.guard.spend("connection")) {
-        reply({ error: { code: "limit", message: "limit: too many connection calls" } });
-        return;
-      }
-      if (!callbacks.onConnection) {
-        reply({ error: { code: "disabled", message: "disabled: connections are not available here" } });
-        return;
-      }
-      try {
-        reply({ result: await callbacks.onConnection(routed.name, routed.request) });
-      } catch (error) {
-        const payload = appErrorPayload(error);
+      const onConnection = callbacks.onConnection;
+      return answer("connection", onConnection && (() => onConnection(routed.name, routed.request)), "connections", (payload) => {
         // Once per connection per mount: an app that polls a switched-off connection must not flood the screen.
         if (payload.code === "disabled" && callbacks.guard.firstDisabled(routed.name)) callbacks.onToast(`The ${routed.name} connection is turned off.`, "warn");
-        reply({ error: payload });
-      }
-      return;
+      });
     }
-    case "outcome":
-      if (!callbacks.onDecisionOutcome) {
-        reply({ error: { code: "disabled", message: "disabled: typed decisions are not available here" } });
-        return;
-      }
-      try {
-        reply({ result: await callbacks.onDecisionOutcome(routed.decisionId, routed.question, routed.value) });
-      } catch (error) {
-        reply({ error: appErrorPayload(error) });
-      }
-      return;
+    case "outcome": {
+      const onDecisionOutcome = callbacks.onDecisionOutcome;
+      return answer(null, onDecisionOutcome && (() => onDecisionOutcome(routed.decisionId, routed.question, routed.value)), "typed decisions");
+    }
     case "task": {
-      if (routed.op === "start" && !callbacks.guard.spend("taskStart")) {
-        reply({ error: { code: "limit", message: "limit: too many task starts" } });
-        return;
-      }
-      if (!callbacks.onTask) {
-        reply({ error: { code: "disabled", message: "disabled: app tasks are not available here" } });
-        return;
-      }
-      try {
-        reply({ result: await callbacks.onTask(routed.op, routed.params) });
-      } catch (error) {
-        reply({ error: appErrorPayload(error) });
-      }
-      return;
+      const onTask = callbacks.onTask;
+      return answer(routed.op === "start" ? "taskStart" : null, onTask && (() => onTask(routed.op, routed.params)), "app tasks");
     }
-    case "taskOpen":
+    case "taskOpen": {
       if (!callbacks.guard.openAllowed()) {
         reply({ error: { code: "limit", message: "limit: one task open per 10 seconds" } });
         return;
       }
-      if (!callbacks.onTaskOpen) {
-        reply({ error: { code: "disabled", message: "disabled: app tasks are not available here" } });
-        return;
-      }
-      try {
-        await callbacks.onTaskOpen(routed.id);
-        reply({ result: null });
-      } catch (error) {
-        reply({ error: appErrorPayload(error) });
-      }
-      return;
-    case "taskWatch":
-      if (!callbacks.onWatch) {
-        reply({ error: { code: "disabled", message: "disabled: app tasks are not available here" } });
-        return;
-      }
-      if (!routed.on) {
-        callbacks.guard.watchEnd(routed.id);
-        callbacks.onWatch(routed.id, false);
-        reply({ result: null });
-        return;
-      }
-      if (!callbacks.guard.watchStart(routed.id)) {
+      const onTaskOpen = callbacks.onTaskOpen;
+      return answer(null, onTaskOpen && (async () => {
+        await onTaskOpen(routed.id);
+        return null;
+      }), "app tasks");
+    }
+    case "taskWatch": {
+      const onWatch = callbacks.onWatch;
+      // The ceiling is checked only where a watch could start; a runner without watches says so first.
+      if (onWatch && routed.on && !callbacks.guard.watchStart(routed.id)) {
         reply({ error: { code: "limit", message: `limit: at most ${APP_BUDGET.watches} watched tasks at once` } });
         return;
       }
-      // The polls that follow are the host's, outside this budget; the watcher ends them on its own
-      // at a final status or after 30 minutes, and the runner ends them all when it stops.
-      callbacks.onWatch(routed.id, true);
-      reply({ result: null });
-      return;
+      // The polls that follow a watch are the host's, outside this budget; the watcher ends them on its
+      // own at a final status or after 30 minutes, and the runner ends them all when it stops.
+      return answer(null, onWatch && (() => {
+        if (!routed.on) callbacks.guard.watchEnd(routed.id);
+        onWatch(routed.id, routed.on);
+        return null;
+      }), "app tasks");
+    }
     case "data":
-      try {
-        // `reply` no-ops if the runner unmounted while this was in flight, so a
-        // late resolution cannot post into a discarded frame.
-        reply({ result: await callbacks.onData(routed.method, routed.params) });
-      } catch (error) {
-        reply({ error: appErrorPayload(error) });
-      }
-      return;
+      return answer(null, () => callbacks.onData(routed.method, routed.params));
   }
 }
