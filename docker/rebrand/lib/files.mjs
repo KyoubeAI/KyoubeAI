@@ -189,6 +189,11 @@ const SWEEP_PREFIXES = [...SWEEP_ALLOWLIST].sort((a, b) => b.length - a.length);
 /**
  * Files the sweep counts and prints but does not fail on, with the reason each
  * cannot be rewritten. Narrow patterns, so a residual anywhere else still fails.
+ *
+ * An entry with a `host` covers less than a whole file: only that upstream host
+ * where it sits inside `text` in the files `pattern` names. The rest of each
+ * file is swept as usual, for the name and for any other host, so the same text
+ * in another file, or the host anywhere else in the same file, still fails.
  */
 export const SWEEP_KNOWN_RESIDUALS = [
   {
@@ -226,11 +231,107 @@ export const SWEEP_KNOWN_RESIDUALS = [
     reason:
       "a teams-catalog entry's license notice: its copyright line names upstream, and a license text keeps the name of its licensor (the same reason as skills/*/LICENSE and the root LICENSE)",
   },
+  {
+    // 2026.1117: the agents' git identity, owner decision pending (docs/branding.md).
+    pattern: /^packages\/adapter-utils\/src\/git-workspace-sync\.ts$/,
+    host: "paperclip.ing",
+    text: /"user\.email=noreply@paperclip\.ing"/,
+    reason:
+      "owner decision pending: the workspace sync authors the merge and graft commits it makes in a project's repository as `KyoubeAI <noreply@paperclip.ing>` (GIT_SYNC_COMMIT_IDENTITY_ARGS), an address at upstream's domain that anyone reading that history sees. Changing it changes what the core does (a patch or a rule for live code); the server environment's GIT_AUTHOR_*/GIT_COMMITTER_* would take precedence, but docker-compose.yml passes none",
+  },
+  {
+    // 2026.1117: the agents' git identity, owner decision pending (docs/branding.md).
+    pattern: /^packages\/adapter-utils\/src\/github-launcher\.ts$/,
+    host: "paperclip.ing",
+    text: /\\temail = noreply@paperclip\.ing\\n/,
+    reason:
+      "owner decision pending: the managed git launcher writes `KyoubeAI <noreply@paperclip.ing>` as the default author of every commit an agent makes without a connected GitHub identity or a repository identity, an address at upstream's domain in a project's history. Changing it changes what the core does (a patch or a rule for live code)",
+  },
+  {
+    // 2026.1117: the core skill's co-author instruction, owner decision pending (docs/branding.md).
+    pattern: /^(?:skills\/paperclip|skills-releases\/paperclip\/(?:v0|v7-roster))\/SKILL\.md$/,
+    host: "paperclip.ing",
+    text: /Co-Authored-By: [^<`\n]*<noreply@paperclip\.ing>/,
+    reason:
+      "owner decision pending: the bundled core skill, and the two frozen releases of it a company can pin, tell every agent to end each commit message with `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`, so agents' commits in a project's repository carry upstream's address. Changing it changes what agents are told to do",
+  },
 ];
 
-/** The reason this path is a known residual, or undefined if it is not one. */
+/**
+ * Hosts under upstream's domain the image keeps on purpose. An entry without
+ * `files` holds anywhere; one with `files` only in those files, so the same host
+ * anywhere else still fails. The sweep fails on any `paperclip.ing` host outside
+ * the allowlisted trees that is on neither this list nor a host entry of
+ * SWEEP_KNOWN_RESIDUALS: a URL the rules missed, or one a core bump added.
+ */
+export const HOST_ALLOWLIST = [
+  {
+    host: "telemetry.paperclip.ing",
+    reason: "upstream's telemetry and feedback-export endpoints the server calls; off in this image (DO_NOT_TRACK=1), and pointing them at a host we do not run would only turn silence into errors",
+  },
+  {
+    host: "pages.paperclip.ing",
+    reason: "upstream's announcements feed the server fetches (DEFAULT_ANNOUNCEMENT_FEED_URL, overridable with PAPERCLIP_ANNOUNCEMENTS_FEED_URL; docker-compose.yml turns announcements off); rewriting it would point at a feed that does not exist",
+  },
+  {
+    host: "paperclip.ing",
+    files: ["README.md"],
+    reason: "upstream's README at the image root (its Cloud waitlist and careers links): the server serves only ui/dist, no route reaches the image root, and nothing in server/dist or packages reads it (a company export's README.md is generated, not this file)",
+  },
+  {
+    host: "paperclip.ing",
+    files: ["doc/CLI.md", "doc/INSTALLING.md"],
+    reason: "upstream's installer (paperclip.ing/install.sh and its checksum), a real upstream endpoint, in upstream's install docs; the server serves no doc file, and KyoubeAI installs with its own install.sh",
+  },
+  {
+    host: "paperclip.ing",
+    files: ["doc/connections/BROWSER-USE.md"],
+    reason: "upstream's notes on a browser-use test session that visited its own website; the server serves no doc file",
+  },
+  {
+    host: "paperclip.ing",
+    files: ["doc/execution-github-identity.md"],
+    reason: "upstream's description of the agents' default git identity (the identity itself is a known residual, owner decision pending); the server serves no doc file",
+  },
+  {
+    host: "paperclip.ing",
+    files: [".agents/skills/doc-maintenance/SKILL.md", ".agents/skills/paperclip-page/README.md", ".agents/skills/prepare-paperclip-pr/SKILL.md"],
+    reason: "upstream's own development skills (its co-author line, its Cloudflare zone): the server reads .agents/skills only inside a project's workspace (PROJECT_SCAN_DIRECTORY_ROOTS), never at the image root, and bundled skills come from skills/, so no agent is handed these",
+  },
+  {
+    host: "id.paperclip.ing",
+    files: ["doc/connections/BRAINTRUST.md", "doc/connections/CONNECTOR-PLAYBOOK.md", "doc/connections/DAYTONA.md", "doc/connections/README.md", "doc/connections/UNIKRAFT.md"],
+    reason: "upstream's hosted sign-in service, described in its connector design docs; nothing in the image calls it and the server serves no doc file (the UI's Braintrust note names doc/connections/BRAINTRUST.md as text, without showing or linking it)",
+  },
+  {
+    host: "connect.paperclip.ing",
+    files: ["doc/connections/CONNECTOR-PLAYBOOK.md", "doc/connections/GLOSSARY.md"],
+    reason: "upstream's hosted connector relay, described in its connector design docs; nothing in the image calls it and the server serves no doc file",
+  },
+];
+
+/** A host under upstream's domain, read whole (`x.paperclip.ingest` is not one). */
+export const PAPERCLIP_HOST_RE = /(?<![A-Za-z0-9-])((?:[A-Za-z0-9-]+\.)*paperclip\.ing)(?![A-Za-z0-9-])/gi;
+
+/** Whether HOST_ALLOWLIST keeps this host in this file. */
+export function hostAllowlisted(relToRoot, host) {
+  return HOST_ALLOWLIST.some((entry) => entry.host === host && (!entry.files || entry.files.includes(relToRoot)));
+}
+
+/** The reason a host at `index` of `line` in this file is a known residual, or undefined. */
+export function knownHostResidualReason(relToRoot, host, line, index) {
+  for (const entry of SWEEP_KNOWN_RESIDUALS) {
+    if (entry.host !== host || !entry.pattern.test(relToRoot)) continue;
+    for (const match of line.matchAll(new RegExp(entry.text.source, "g"))) {
+      if (index >= match.index && index < match.index + match[0].length) return entry.reason;
+    }
+  }
+  return undefined;
+}
+
+/** The reason this whole file is a known residual, or undefined if it is not one (a host entry covers only its host). */
 export function knownResidualReason(relToRoot) {
-  return SWEEP_KNOWN_RESIDUALS.find((entry) => entry.pattern.test(relToRoot))?.reason;
+  return SWEEP_KNOWN_RESIDUALS.find((entry) => !entry.host && entry.pattern.test(relToRoot))?.reason;
 }
 
 const SWEEP_SKIP_DIRS = new Set(["node_modules", ".git", "__tests__"]);

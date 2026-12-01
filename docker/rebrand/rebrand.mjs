@@ -18,7 +18,7 @@ import { readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generationHash, hashContent, planRenames, rewriteReferences } from "./lib/assets.mjs";
-import { SWEEP_ALLOWLIST, collectFiles, collectSweepFiles, isBinary, isCodeFile, knownResidualReason, sweepArea } from "./lib/files.mjs";
+import { PAPERCLIP_HOST_RE, SWEEP_ALLOWLIST, collectFiles, collectSweepFiles, hostAllowlisted, isBinary, isCodeFile, knownHostResidualReason, knownResidualReason, sweepArea } from "./lib/files.mjs";
 import { markPathFrom, parseSvgElements, renderFaviconSvg, renderManifest, renderThinkingSvg, replaceLockup, replaceThinkingIcon } from "./lib/svg.mjs";
 import { NAME_RE, buildTextRules, displayMatches, findResidual, rewriteCode, rewriteText } from "./lib/text-rules.mjs";
 
@@ -125,22 +125,52 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   // transform just cleaned, so it can never find the gap that matters: a tree
   // the file set never entered. This walks *everything* under --root and
   // counts what the name rule would still match, grouped into rows, and fails
-  // the build for any row that is not a known source-not-executed tree.
+  // the build for any row that is not a known source-not-executed tree. In the
+  // same trees it reads every `paperclip.ing` host, and fails the build on one
+  // that is on neither HOST_ALLOWLIST nor a host entry of SWEEP_KNOWN_RESIDUALS.
   const sweep = new Map();
   const sweepContexts = new Map();
   const knownResiduals = [];
+  const hostResiduals = [];
+  const hostsAllowlisted = {};
+  let hostsKnownResidual = 0;
   for (const file of await collectSweepFiles(root)) {
     const raw = await readFile(file);
     if (isBinary(raw)) continue;
     const text = raw.toString("utf8");
-    if (!text.includes("Paperclip")) continue;
+    const hasName = text.includes("Paperclip");
+    const hasHost = /paperclip\.ing/i.test(text);
+    if (!hasName && !hasHost) continue;
     const rel = path.relative(root, file).replace(/\\/g, "/");
     const knownReason = knownResidualReason(rel);
     if (knownReason) {
-      knownResiduals.push(`${rel} (${[...text.matchAll(NAME_RE)].length}): ${knownReason}`);
+      if (hasName) knownResiduals.push(`${rel} (${[...text.matchAll(NAME_RE)].length}): ${knownReason}`);
       continue;
     }
     const area = sweepArea(rel);
+    if (hasHost && !SWEEP_ALLOWLIST.includes(area)) {
+      const known = new Map();
+      for (const [index, line] of text.split("\n").entries()) {
+        for (const match of line.matchAll(PAPERCLIP_HOST_RE)) {
+          const host = match[1].toLowerCase();
+          const reason = hostAllowlisted(rel, host) ? null : knownHostResidualReason(rel, host, line, match.index);
+          if (reason === null) {
+            hostsAllowlisted[host] = (hostsAllowlisted[host] ?? 0) + 1;
+          } else if (reason) {
+            hostsKnownResidual += 1;
+            const key = `${host}\0${reason}`;
+            known.set(key, (known.get(key) ?? 0) + 1);
+          } else {
+            hostResiduals.push({ rel, line: index + 1, text: `${rel}:${index + 1}: ${host}: ${line.trim().slice(0, 140)}` });
+          }
+        }
+      }
+      for (const [key, n] of known) {
+        const [host, reason] = key.split("\0");
+        knownResiduals.push(`${rel} (${host} x${n}): ${reason}`);
+      }
+    }
+    if (!hasName) continue;
     // Bare identifiers in `packages` code are not residuals: `rewriteCode`
     // leaves them on purpose and reports them as code-shaped.
     const code = isCodeFile(rel);
@@ -158,6 +188,8 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   }
   const sweepRows = [...sweep.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const sweepFailures = sweepRows.filter(([area]) => !SWEEP_ALLOWLIST.includes(area));
+  hostResiduals.sort((a, b) => a.rel.localeCompare(b.rel) || a.line - b.line);
+  const hostLines = hostResiduals.map((entry) => entry.text);
 
   // 5. Verify.
   const problems = [];
@@ -168,6 +200,9 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   if (skippedBinary.length > 0) problems.push(`${skippedBinary.length} text file(s) sniff as binary (a NUL byte in the first 8000), so the transform could not rewrite them: ${[...skippedBinary].sort().join(", ")}`);
   for (const [area, n] of sweepFailures) {
     problems.push(`sweep: ${area} still carries ${n} display match(es) of the upstream name and is not a source-only tree:\n  ${(sweepContexts.get(area) ?? []).join("\n  ")}`);
+  }
+  if (hostLines.length > 0) {
+    problems.push(`sweep: ${hostLines.length} paperclip.ing host(s) on neither the host allowlist nor the known residuals (HOST_ALLOWLIST, SWEEP_KNOWN_RESIDUALS in lib/files.mjs); classify each as docs/branding.md ("After a core bump") says:\n  ${hostLines.slice(0, 40).join("\n  ")}${hostLines.length > 40 ? `\n  … and ${hostLines.length - 40} more` : ""}`);
   }
   if (await exists(manifestPath)) {
     const manifestName = JSON.parse(await readFile(manifestPath, "utf8")).name;
@@ -223,7 +258,9 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   const result = {
     counts, renamed: renames.size, references, filesTouched, residual, anchors, skippedBinary,
     skippedSymlinks: collected.skippedSymlinks, codeShaped, notUtf8,
-    sweep: Object.fromEntries(sweepRows), sweepFailures: sweepFailures.map(([area]) => area), knownResiduals, problems,
+    sweep: Object.fromEntries(sweepRows), sweepFailures: sweepFailures.map(([area]) => area), knownResiduals,
+    hostResiduals: hostLines, hostsAllowlisted: Object.fromEntries(Object.entries(hostsAllowlisted).sort(([a], [b]) => a.localeCompare(b))),
+    hostsKnownResidual, problems,
   };
   if (report) {
     log(`rebrand: ${filesTouched} files rewritten (${Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(", ")}), ${renames.size} assets renamed, ${references} references rewritten`);
@@ -234,6 +271,10 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
     if (sweepRows.length === 0) log("rebrand:   (every tree clean)");
     for (const [area, n] of sweepRows) log(`rebrand:   ${SWEEP_ALLOWLIST.includes(area) ? "*" : " "} ${area.padEnd(24)} ${n}`);
     for (const known of knownResiduals) log(`rebrand:   ! known residual ${known}`);
+    const allowlistedTotal = Object.values(result.hostsAllowlisted).reduce((sum, n) => sum + n, 0);
+    const perHost = Object.entries(result.hostsAllowlisted).map(([host, n]) => `${host} ${n}`).join(", ");
+    log(`rebrand: paperclip.ing hosts: allowlisted ${allowlistedTotal}${perHost ? ` (${perHost})` : ""}, known residual ${hostsKnownResidual}, on neither list ${hostLines.length}`);
+    for (const host of hostLines) log(`rebrand:   ? host ${host}`);
     for (const problem of problems) log(`rebrand: WARNING ${problem}`);
   }
   return result;

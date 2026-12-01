@@ -355,6 +355,110 @@ describe("runRebrand", () => {
       }
     });
 
+    describe("paperclip.ing hosts", () => {
+      const NEITHER = /sweep: \d+ paperclip\.ing host\(s\) on neither the host allowlist nor the known residuals/;
+      // What the image carries today (core 2026.1117.0), each where it was classified.
+      const CLASSIFIED = {
+        "packages/shared/src/telemetry/client.ts": 'const ENDPOINTS = ["https://telemetry.paperclip.ing/ingest"];\n',
+        "packages/shared/src/announcements.ts": 'export const FEED = "https://pages.paperclip.ing/announcements/v1/current.json";\n',
+        "README.md": '<a href="https://paperclip.ing/waitlist/">Sign up</a>\n\n**[We are hiring](https://paperclip.ing/about/#careers)**\n',
+        "doc/INSTALLING.md": "curl -fsSLO https://paperclip.ing/install.sh\n",
+        "doc/connections/README.md": "Sign-in tokens are never reused; id.paperclip.ing never holds them.\n",
+        "doc/connections/GLOSSARY.md": "| Connector service | a relay at `connect.paperclip.ing` |\n",
+        ".agents/skills/prepare-paperclip-pr/SKILL.md": "`Co-Authored-By: Paperclip <noreply@paperclip.ing>`\n",
+      };
+      // The agents' git identity and the core skill's co-author line: owner decision pending.
+      const SKILL_LINE = "- **Commit Co-author**: add EXACTLY `Co-Authored-By: Paperclip <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: Paperclip <noreply@paperclip.ing>`.\n";
+      const PINNED = {
+        "packages/adapter-utils/src/git-workspace-sync.ts": 'export const GIT_SYNC_COMMIT_IDENTITY_ARGS = [\n  "-c",\n  "user.name=Paperclip",\n  "-c",\n  "user.email=noreply@paperclip.ing",\n] as const;\n',
+        "packages/adapter-utils/src/github-launcher.ts": "    fs.writeFileSync(path.join(configDirectory, 'gitconfig'), '[user]\\n\\tname = Paperclip\\n\\temail = noreply@paperclip.ing\\n', { mode: 0o600 });\n",
+        "skills/paperclip/SKILL.md": SKILL_LINE,
+        "skills-releases/paperclip/v0/SKILL.md": SKILL_LINE,
+        "skills-releases/paperclip/v7-roster/SKILL.md": SKILL_LINE,
+      };
+
+      it("passes on what the image carries today: allowlisted hosts counted per host, the owner's pending decisions printed as known residuals", async () => {
+        const { root, brandDir } = await makeTree({ ...CLASSIFIED, ...PINNED });
+        const lines = [];
+        const result = await runRebrand({ root, brandDir, verify: true, report: true, log: (line) => lines.push(line) });
+        expect(result.hostResiduals).toEqual([]);
+        expect(result.hostsAllowlisted).toEqual({
+          "connect.paperclip.ing": 1, "id.paperclip.ing": 1, "pages.paperclip.ing": 1, "paperclip.ing": 4, "telemetry.paperclip.ing": 1,
+        });
+        expect(result.hostsKnownResidual).toBe(8);
+        const out = lines.join("\n");
+        expect(out).toContain("rebrand: paperclip.ing hosts: allowlisted 8 (connect.paperclip.ing 1, id.paperclip.ing 1, pages.paperclip.ing 1, paperclip.ing 4, telemetry.paperclip.ing 1), known residual 8, on neither list 0");
+        for (const [rel, n] of [["packages/adapter-utils/src/git-workspace-sync.ts", 1], ["packages/adapter-utils/src/github-launcher.ts", 1], ["skills/paperclip/SKILL.md", 2], ["skills-releases/paperclip/v0/SKILL.md", 2], ["skills-releases/paperclip/v7-roster/SKILL.md", 2]]) {
+          expect(out).toMatch(new RegExp(`rebrand: {3}! known residual ${rel.replace(/[.]/g, "\\.")} \\(paperclip\\.ing x${n}\\): owner decision pending: `));
+          // Pinned to the host on that line only: the rest of the file is still swept for the name.
+          expect(knownResidualReason(rel)).toBeUndefined();
+        }
+        // Left as upstream ships it, but for the brand name the rules rewrite as everywhere else.
+        expect(await read(root, "skills/paperclip/SKILL.md")).toContain("`Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`");
+      });
+
+      it("fails on a host on neither list, naming its file and line: a planted evil.paperclip.ing, and noreply@paperclip.ing in a new file", async () => {
+        const planted = {
+          "packages/shared/src/evil.ts": 'export const SINK = "https://evil.paperclip.ing/collect";\n',
+          "packages/adapter-utils/src/other-git.ts": 'const args = ["-c", "user.email=noreply@paperclip.ing"];\n',
+          "skills/other/SKILL.md": "Add `Co-Authored-By: Paperclip <noreply@paperclip.ing>` to each commit.\n",
+          "skills-releases/paperclip/v8/SKILL.md": SKILL_LINE,
+          "server/dist/services/mail.js": 'const FROM = "noreply@paperclip.ing";\n',
+        };
+        const listed = await makeTree(planted);
+        const result = await runRebrand({ ...listed, verify: false, report: false, log: () => {} });
+        expect(result.hostResiduals).toEqual([
+          'packages/adapter-utils/src/other-git.ts:1: paperclip.ing: const args = ["-c", "user.email=noreply@paperclip.ing"];',
+          'packages/shared/src/evil.ts:1: evil.paperclip.ing: export const SINK = "https://evil.paperclip.ing/collect";',
+          'server/dist/services/mail.js:1: paperclip.ing: const FROM = "noreply@paperclip.ing";',
+          "skills-releases/paperclip/v8/SKILL.md:1: paperclip.ing: - **Commit Co-author**: add EXACTLY `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: ",
+          "skills-releases/paperclip/v8/SKILL.md:1: paperclip.ing: - **Commit Co-author**: add EXACTLY `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: ",
+          "skills/other/SKILL.md:1: paperclip.ing: Add `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>` to each commit.",
+        ]);
+        for (const [rel, content] of Object.entries(planted)) {
+          const one = await makeTree({ [rel]: content });
+          await expect(runRebrand({ ...one, verify: true, report: false, log: () => {} })).rejects.toThrow(new RegExp(`${NEITHER.source}[\\s\\S]*${rel.replace(/[.]/g, "\\.")}:1: `));
+        }
+      });
+
+      it("allows a classified host only in the files classified for it, and a pinned residual only on its own line", async () => {
+        const misplaced = [
+          ["doc/connections/GLOSSARY.md", "Sign in at id.paperclip.ing.\n"],
+          ["doc/connections/NEW-CONNECTOR.md", "A relay at connect.paperclip.ing.\n"],
+          ["docs/install.md", "curl -fsSLO https://paperclip.ing/install.sh\n"],
+          ["doc/OTHER.md", "Join the waitlist at https://paperclip.ing/waitlist/.\n"],
+          ["skills/paperclip/SKILL.md", `${SKILL_LINE}Questions go to support@paperclip.ing.\n`],
+          ["packages/adapter-utils/src/git-workspace-sync.ts", `${PINNED["packages/adapter-utils/src/git-workspace-sync.ts"]}const HELP = "https://paperclip.ing/help";\n`],
+        ];
+        for (const [rel, content] of misplaced) {
+          const one = await makeTree({ ...CLASSIFIED, ...PINNED, [rel]: content });
+          const result = await runRebrand({ ...one, verify: false, report: false, log: () => {} });
+          expect(result.hostResiduals).toHaveLength(1);
+          expect(result.hostResiduals[0]).toMatch(new RegExp(`^${rel.replace(/[.]/g, "\\.")}:\\d+: `));
+          await expect(runRebrand({ ...(await makeTree({ ...CLASSIFIED, ...PINNED, [rel]: content })), verify: true, report: false, log: () => {} })).rejects.toThrow(NEITHER);
+        }
+      });
+
+      it("prints each host on neither list under --report", async () => {
+        const { root, brandDir } = await makeTree({ "packages/shared/src/evil.ts": 'export const SINK = "https://evil.paperclip.ing/collect";\n' });
+        const lines = [];
+        await runRebrand({ root, brandDir, verify: false, report: true, log: (line) => lines.push(line) });
+        expect(lines).toContain("rebrand: paperclip.ing hosts: allowlisted 0, known residual 0, on neither list 1");
+        expect(lines).toContain('rebrand:   ? host packages/shared/src/evil.ts:1: evil.paperclip.ing: export const SINK = "https://evil.paperclip.ing/collect";');
+      });
+
+      it("reads a host whole, and does not look in an allowlisted source-only tree or a whole-file known residual", async () => {
+        const { root, brandDir } = await makeTree({
+          "scripts/publish-announcements.ts": 'const SITE = "https://store.paperclip.ing";\n',
+          "doc/plans/module-system.md": "A store at store.paperclip.ing.\n",
+          "packages/db/src/migrations/0001_init.sql": "-- see https://store.paperclip.ing\n",
+          "packages/shared/src/x.ts": 'const a = "paperclip.ingest.example"; const b = "my-paperclip.ing.test";\n',
+        });
+        const result = await runRebrand({ root, brandDir, verify: true, report: false, log: () => {} });
+        expect(result.hostResiduals).toEqual([]);
+      });
+    });
+
     it("still fails on a preview page or root file nobody has triaged", async () => {
       const preview = await makeTree({ "ui/other-preview.html": "<title>Paperclip preview</title>\n" });
       await expect(runRebrand({ ...preview, verify: true, report: false, log: () => {} })).rejects.toThrow(/sweep: ui still carries 1 display match/);
