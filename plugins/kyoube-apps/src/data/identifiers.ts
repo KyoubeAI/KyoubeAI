@@ -1,6 +1,12 @@
 import { DataError } from "./errors.js";
 
 export const IDENTIFIER_RE = /^[a-z][a-z0-9_]{0,62}$/;
+/**
+ * A row id. Here rather than in records-service.ts: the manifest bundle reaches apps/service.ts,
+ * which needs this, and records-service.ts reaches `pg` (through db/sql-reader.ts), which must
+ * not be inlined into the manifest (build.mjs).
+ */
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const SYSTEM_COLUMNS = ["id", "created_at", "updated_at", "created_by_kind", "created_by_id"] as const;
 const RESERVED_PREFIXES = ["kyoube_", "pg_", "_trash_"];
 const RESERVED_WORDS = new Set([

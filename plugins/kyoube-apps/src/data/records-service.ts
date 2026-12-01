@@ -5,7 +5,7 @@ import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError, type MapPgErrorOptions } from "./errors.js";
 import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
 import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
-import { quoteIdent, SYSTEM_COLUMNS } from "./identifiers.js";
+import { quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
 import { assertReadOnlySelect, referencedTables } from "./sql-select.js";
 
@@ -21,7 +21,6 @@ const MAX_AFFECTED = 1000;
 const SQL_LIMIT = 1000;
 const MAX_TARGET_IDS = 500;
 const MAX_BIND_PARAMS = 5000;
-export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Ruling P4-R14: the row caps alone do not bound the *statement* — 500 rows on a 100-column
