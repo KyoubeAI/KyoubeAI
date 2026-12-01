@@ -15,7 +15,9 @@ The Studio design (colours, sidebar, Home, label renames such as Dashboard → H
    packages** (`packages/**`), the built-in skills including the scripts they ship, the CLI's `dist`
    and the shipped docs, it applies three rules in order:
    exact phrase overrides (`docker/brand/brand.json` → `phrases`), a map of upstream URLs to ours
-   (`urls`), and the generic name rule — `Paperclip`, case-sensitive, not preceded by
+   (`urls`; the core's repository URL is mapped only up to a boundary, so upstream's other
+   repositories whose names start with the core's, such as `paperclip-cloud`, keep their URLs), and
+   the generic name rule — `Paperclip`, case-sensitive, not preceded by
    `[A-Za-z0-9_$-]` and not followed by `[A-Za-z0-9_$]`, becomes the brand name. Capitalised
    `Paperclip` is display text; lowercase and camelCase forms are identifiers the core compares
    against, and they are left alone.
@@ -25,10 +27,12 @@ The Studio design (colours, sidebar, Home, label renames such as Dashboard → H
    every `@paperclipai/*` package's `exports` map points at `./src/*.ts` (three packages ship no
    `dist` at all). That source is where the agent prompts, the adapter config labels, the Skills-tab
    origin labels and the `[paperclip]` log prefixes live. Code files there (`.ts .tsx .js .mjs .cjs`)
-   go through a code-aware path: the phrase and URL rules apply unconditionally, and the name rule is
-   held back only where a match is both outside any string or comment on its line *and*
-   identifier-shaped (`import { Paperclip }`, `<Paperclip …>`, `icon: Paperclip`). Those are printed
-   as `code-shaped matches left alone` rather than rewritten; on core 2026.916.1 there are **none**.
+   go through a code-aware path: the URL rules and most phrases apply unconditionally; a phrase that
+   is also valid code (`[paperclip]`, which outside a string is an array literal or a member access)
+   applies only inside a string or comment; and the name rule is held back only where a match is
+   both outside any string or comment on its line *and* identifier-shaped (`import { Paperclip }`,
+   `<Paperclip …>`, `icon: Paperclip`). What is held back is printed as `code-shaped matches left
+   alone` rather than rewritten; on core 2026.916.1 there are **none**.
    `.sql` is deliberately excluded — see the residual record below.
 2. **Artwork.** Favicons and PWA icons come from `docker/brand/icons/`; `favicon.svg` and the
    loading animation (`/kyoubeai-thinking.svg`) are rendered from `docker/brand/mark.svg`; the
@@ -40,7 +44,10 @@ The Studio design (colours, sidebar, Home, label renames such as Dashboard → H
 4. **Verification.** After rewriting, the name rule must match nothing in the files it touched, the
    two SVG anchors must have matched exactly once, `index.html` must carry the brand title and keep
    upstream's runtime-branding marker block, `site.webmanifest` must carry the brand name, every
-   file must survive a UTF-8 round trip, and every asset reference must resolve.
+   file must survive a UTF-8 round trip, no text file may sniff as binary (a NUL byte in its first
+   8000, which the rules cannot rewrite, so it fails rather than shipping unbranded), and every asset
+   reference must resolve. Verification is on by default and a failed check exits 1; `--no-verify`
+   turns it off for a run that only wants to see what the rules would do, never for a build.
 5. **A whole-image sweep.** Item 4's residual check only re-reads the files the rules just cleaned,
    so on its own it can never find the gap that matters: a tree the file set never entered — which
    is where every gap found in acceptance and review actually lived. So the transform also walks
@@ -95,7 +102,8 @@ Four places outside the kit do name the brand literally, and a rename has to cha
 
 Read the `rebrand:` block in the build log, in this order:
 
-1. `residual 0` and `anchors lockup=1 thinking=1` — the text rules and the two SVG anchors held.
+1. `residual 0`, `anchors lockup=1 thinking=1` and `binaries skipped 0` — the text rules and the two
+   SVG anchors held, and every text file was text.
 2. **The sweep table.** Every row must be one of the `*`-marked allowlisted trees. An unmarked row
    fails the build and names the files; decide whether the new tree is executed (extend the file set
    in `docker/rebrand/lib/files.mjs`) or is more upstream source (extend `SWEEP_ALLOWLIST`, with the

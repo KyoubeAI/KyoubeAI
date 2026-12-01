@@ -857,6 +857,12 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   design relies on; nothing was written. `docs/theme.md` ("After a core bump") says what to change for
   each message. Never relax a rule's `expect` to make the build pass. When it passes, look at the
   `studio-screenshots` the smoke leaves (CI artifact, or `STUDIO_SHOTS_DIR` locally).
+- **The image build stops at the `rebrand` step** with `rebrand verification failed:` and one or more
+  lines: a sweep row that is not allowlisted, an anchor that matched other than once, a text file that
+  sniffs as binary, a dangling asset reference. The core changed something the brand transform relies
+  on. `docs/branding.md` ("After a core bump") says how to read the `rebrand:` block and what to change
+  for each. Verification is the transform's default; never pass `--no-verify`, and never add an
+  allowlist entry without a reason that holds, to make the build pass.
 - **The image build stops at the `pwa` step** with `pwa verification failed:` and one or more lines.
   The core changed something the installable app and push notifications rely on; nothing was written.
   Each line names the file; read the new one in the core before changing anything:

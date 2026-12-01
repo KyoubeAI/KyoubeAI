@@ -4,7 +4,11 @@
  * pristine upstream layer (never on its own output), so a core bump is
  * re-branded by construction and drift fails the build:
  *
- *   node rebrand.mjs --root /app --brand /opt/kyoube/brand --verify --report
+ *   node rebrand.mjs --root /app --brand /opt/kyoube/brand --report
+ *
+ * Verification is on unless `--no-verify` turns it off (a run that only wants
+ * to see what the rules would do); a failed check exits 1. `--verify` is still
+ * accepted. The JS API's `verify` defaults to true as well.
  *
  * Steps: text rules over the spec's file set → static artwork → the two SVGs
  * inside the main bundle → re-hash /assets and rewrite references → verify.
@@ -236,16 +240,17 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
 }
 
 function parseArgs(argv) {
-  const opts = { verify: false, report: false };
+  const opts = { verify: true, report: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--root") opts.root = argv[++i];
     else if (arg === "--brand") opts.brandDir = argv[++i];
     else if (arg === "--verify") opts.verify = true;
+    else if (arg === "--no-verify") opts.verify = false;
     else if (arg === "--report") opts.report = true;
     else throw new Error(`unknown argument ${arg}`);
   }
-  if (!opts.root || !opts.brandDir) throw new Error("usage: rebrand.mjs --root <dir> --brand <dir> [--verify] [--report]");
+  if (!opts.root || !opts.brandDir) throw new Error("usage: rebrand.mjs --root <dir> --brand <dir> [--no-verify] [--report]");
   return opts;
 }
 

@@ -242,15 +242,16 @@ RUN gosu node node /opt/kyoube/theme/theme.mjs --root /app --theme /opt/kyoube/t
 # ---------------------------------------------------------------------------
 # KyoubeAI branding. The upstream layer above says "Paperclip" in its UI
 # bundle, server messages, agent skills and artwork; docker/rebrand/rebrand.mjs
-# rewrites those surfaces in place (see docs/branding.md) and --verify fails
-# this build if anything upstream changed shape: a moved lockup, a new display
-# string the rule cannot classify, a dangling asset reference. It runs as `node` because /app is node-owned and
+# rewrites those surfaces in place (see docs/branding.md) and its verification
+# (on unless --no-verify) fails this build if anything upstream changed shape: a
+# moved lockup, a new display string the rule cannot classify, a dangling asset
+# reference. It runs as `node` because /app is node-owned and
 # nothing here should change ownership. --report leaves the counts in the log.
 # ---------------------------------------------------------------------------
 COPY docker/brand /opt/kyoube/brand
 COPY docker/rebrand/rebrand.mjs /opt/kyoube/rebrand/rebrand.mjs
 COPY docker/rebrand/lib /opt/kyoube/rebrand/lib
-RUN gosu node node /opt/kyoube/rebrand/rebrand.mjs --root /app --brand /opt/kyoube/brand --verify --report \
+RUN gosu node node /opt/kyoube/rebrand/rebrand.mjs --root /app --brand /opt/kyoube/brand --report \
  && grep -q '<title>KyoubeAI</title>' /app/ui/dist/index.html \
  && grep -qE '/assets/kyoube-theme-[0-9a-f]{8}\.css' /app/ui/dist/index.html \
  && test -f /app/ui/dist/kyoubeai-thinking.svg \

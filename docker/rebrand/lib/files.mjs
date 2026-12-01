@@ -67,7 +67,7 @@ export function isCodeFile(relToRoot) {
 /**
  * Trees (and a few single files) the build-time sweep is allowed to find the
  * upstream name in: material shipped in the image that the running product
- * never reads. Everything else must be zero after the transform, or `--verify`
+ * never reads. Everything else must be zero after the transform, or verification
  * fails the build. Determined empirically by running the sweep against
  * `ghcr.io/paperclipai/paperclip:2026.831.1` and triaging every row (and again
  * on each core bump; entries marked 2026.916 were added for that release).

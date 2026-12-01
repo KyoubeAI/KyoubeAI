@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { collectFiles, isBinary, knownResidualReason } from "../lib/files.mjs";
 import { RebrandError, runRebrand } from "../rebrand.mjs";
@@ -481,7 +483,7 @@ describe("runRebrand", () => {
     expect(await read(listed.root, "packages/shared/dist/vendored.js")).toBe(overrides["packages/shared/dist/vendored.js"]);
   });
 
-  it("without --verify still rewrites and returns the residual list instead of throwing", async () => {
+  it("with verification off (--no-verify) still rewrites and returns the residual list instead of throwing", async () => {
     const { root, brandDir } = await makeTree({ "ui/dist/assets/index-BHbrFFmp.js": `${THINKING_JS};\n//# sourceMappingURL=index-BHbrFFmp.js.map` });
     const result = await runRebrand({ root, brandDir, verify: false, report: false, log: () => {} });
     expect(result.anchors.lockup).toBe(0);
@@ -505,5 +507,43 @@ describe("runRebrand", () => {
   it("fails verification when sourceMappingURL names a map file that was never shipped", async () => {
     const { root, brandDir } = await makeTree({ "ui/dist/assets/index-BHbrFFmp.js.map": null });
     await expect(runRebrand({ root, brandDir, verify: true, report: false, log: () => {} })).rejects.toThrow(/index-BHbrFFmp\.js\.map/);
+  });
+});
+
+describe("the command line", () => {
+  const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "rebrand.mjs");
+  const cli = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 60_000 });
+  // A core whose lockup moved: only verification can catch it.
+  const movedLockup = () => makeTree({ "ui/dist/assets/index-BHbrFFmp.js": `${THINKING_JS};var a="Paperclip";\n//# sourceMappingURL=index-BHbrFFmp.js.map` });
+
+  it("verifies by default: a failed check exits 1 and says why", async () => {
+    const { root, brandDir } = await movedLockup();
+    const run = cli(["--root", root, "--brand", brandDir]);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/rebrand verification failed:[\s\S]*lockup anchor matched 0 times/);
+  });
+
+  it("still takes --verify, which is the default", async () => {
+    const { root, brandDir } = await movedLockup();
+    const run = cli(["--root", root, "--brand", brandDir, "--verify"]);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/lockup anchor matched 0 times/);
+  });
+
+  it("--no-verify switches verification off: the same tree is rewritten and exits 0, the problems printed under --report", async () => {
+    const { root, brandDir } = await movedLockup();
+    const run = cli(["--root", root, "--brand", brandDir, "--no-verify", "--report"]);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(/rebrand: WARNING lockup anchor matched 0 times/);
+    expect(await read(root, "ui/dist/index.html")).toContain("<title>KyoubeAI</title>");
+  });
+
+  it("names --no-verify in its usage line, and refuses an argument it does not know", () => {
+    const usage = cli(["--root", "/nowhere"]);
+    expect(usage.status).toBe(1);
+    expect(usage.stderr).toContain("usage: rebrand.mjs --root <dir> --brand <dir> [--no-verify] [--report]");
+    const unknown = cli(["--root", "/nowhere", "--brand", "/nowhere", "--skip-verify"]);
+    expect(unknown.status).toBe(1);
+    expect(unknown.stderr).toContain("unknown argument --skip-verify");
   });
 });
