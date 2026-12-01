@@ -6,6 +6,7 @@ import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { buildRunEnv } from "../src/env.js";
 import { execute, refreshModels, testEnvironment } from "../src/index.js";
 
 type RunInput = Omit<Parameters<typeof execute>[0], "onLog" | "runtime"> & { runtime?: Parameters<typeof execute>[0]["runtime"] };
@@ -14,6 +15,8 @@ interface EnvCase {
   name: string;
   server: (tmp: string) => Record<string, string>;
   run: (tmp: string, agy: string) => RunInput;
+  /** The server variables the run inherits, before its own are added. */
+  inherited: string[];
   expected: Record<string, string>;
 }
 
@@ -31,6 +34,7 @@ const ENV_CASES: EnvCase[] = [
       config: { command: agy, model: MODEL, cwd: `${tmp}/ws` },
       context: {},
     }),
+    inherited: ["HOME", "PATH", "LANG"],
     expected: {
       HOME: "/home/srv",
       LANG: "C.UTF-8",
@@ -114,6 +118,7 @@ const ENV_CASES: EnvCase[] = [
         paperclipWorkspaces: [{ cwd: `${tmp}/core-ws` }],
       },
     }),
+    inherited: ["HOME", "PATH", "LANG", "PAPERCLIP_LISTEN_HOST", "PAPERCLIP_LISTEN_PORT", "PAPERCLIP_RUNTIME_API_URL", "GEMINI_API_KEY", "KEEP_ME"],
     expected: {
       HOME: "<tmp>/agent-home",
       PATH: "<tmp>/agent-home/.local/bin:/home/srv/.local/bin:/srv/bin:/usr/bin",
@@ -175,6 +180,7 @@ const ENV_CASES: EnvCase[] = [
         paperclipWorkspaces: [],
       },
     }),
+    inherited: ["HOME", "HOST"],
     expected: {
       HOME: "/home/srv",
       HOST: "::1",
@@ -203,6 +209,7 @@ const ENV_CASES: EnvCase[] = [
       config: { command: agy, model: MODEL, workspaceDir: `${tmp}/wsdir` },
       context: { workspaceCwd: `${tmp}/ctx-ws`, issueId: "ISS-7", paperclipWorkspaces: [{ cwd: "x" }] },
     }),
+    inherited: ["HOME", "PATH", "HOST", "PORT"],
     expected: {
       HOME: "/home/srv",
       PATH: "/home/srv/.local/bin:/home/srv/.local/bin:/usr/bin",
@@ -267,6 +274,17 @@ describe("the environment a run hands agy", () => {
     expect(result.exitCode).toBe(0);
     const received = JSON.parse(await readFile(path.join(tmp, "env.json"), "utf8")) as Record<string, string>;
     expect(withPlaceholders(received, tmp)).toEqual(envCase.expected);
+  });
+
+  it.each(ENV_CASES.map((c) => [c.name, c] as const))("is what buildRunEnv builds: %s", async (_name, envCase) => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-runenv-"));
+    const server = envCase.server(tmp);
+    const ctx = { runtime: NO_SESSION, ...envCase.run(tmp, path.join(tmp, "fake-agy")), onLog: async () => {} };
+    const built = await withServerEnv(server, async () => buildRunEnv(ctx, ctx.config));
+    expect(withPlaceholders(built.env, tmp)).toEqual(envCase.expected);
+    expect(built.inheritedEnv).toEqual(Object.fromEntries(envCase.inherited.map((k) => [k, server[k]])));
+    expect(built.searchPath.split(tmp).join("<tmp>")).toBe(envCase.expected.PATH);
+    expect(built.workspaceCwd.split(tmp).join("<tmp>")).toBe(envCase.expected.PAPERCLIP_WORKSPACE_CWD);
   });
 });
 

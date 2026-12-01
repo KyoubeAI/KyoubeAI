@@ -7,7 +7,7 @@ import {
   DEFAULT_TIMEOUT_SEC,
   SIGN_IN_HINT,
 } from "./constants.js";
-import { antigravitySearchPath, isServerOnlyEnvKey } from "./env.js";
+import { buildRunEnv } from "./env.js";
 import { detectModel, inferProviderFromModel, resolveModelId } from "./models.js";
 import {
   detectAntigravityAuthRequired,
@@ -16,18 +16,18 @@ import {
 } from "./parse.js";
 import { runChildProcess } from "./process.js";
 import { buildPrompt } from "./prompt.js";
-import { reconcileAntigravitySkills, resolveAntigravityHome } from "./skills.js";
+import { reconcileAntigravitySkills } from "./skills.js";
 import { findExecutable, resolveAntigravityCommand } from "./test-env.js";
 import { asNonEmptyString, asObject } from "./values.js";
 import type {
   AdapterExecutionContext,
   AdapterExecutionResult,
-  AdapterRuntimeToolAccess,
 } from "./types.js";
 
 // The run's seams live in files of their own; what other files and the tests import from here stays here.
 export { buildPrompt, renderTemplate } from "./prompt.js";
 export { runChildProcess, type RunProcessResult } from "./process.js";
+export { buildPaperclipEnv, buildRuntimeToolsEnv } from "./env.js";
 
 const SENSITIVE_ENV_KEY = /(key|token|secret|password|passwd|authorization|cookie)/i;
 const REDACTED_VALUE = "***REDACTED***";
@@ -107,43 +107,6 @@ export function redactEnvForLogs(env: Record<string, string>): Record<string, st
     out[key] = SENSITIVE_ENV_KEY.test(key) ? REDACTED_VALUE : redactUrlPasswords(value);
   }
   return out;
-}
-
-export function buildPaperclipEnv(agent: { id: string; companyId: string }): Record<string, string> {
-  const resolveHostForUrl = (rawHost: string): string => {
-    const host = rawHost.trim();
-    if (!host || host === "0.0.0.0" || host === "::") return "localhost";
-    if (host.includes(":") && !host.startsWith("[") && !host.endsWith("]")) return `[${host}]`;
-    return host;
-  };
-  const runtimeHost = resolveHostForUrl(
-    process.env.PAPERCLIP_LISTEN_HOST ?? process.env.HOST ?? "localhost",
-  );
-  const runtimePort = process.env.PAPERCLIP_LISTEN_PORT ?? process.env.PORT ?? "3100";
-  const apiUrl =
-    process.env.PAPERCLIP_API_URL ??
-    process.env.PAPERCLIP_RUNTIME_API_URL ??
-    `http://${runtimeHost}:${runtimePort}`;
-  return {
-    PAPERCLIP_AGENT_ID: agent.id,
-    PAPERCLIP_COMPANY_ID: agent.companyId,
-    PAPERCLIP_API_URL: apiUrl,
-  };
-}
-
-export function buildRuntimeToolsEnv(
-  access: AdapterRuntimeToolAccess | null | undefined,
-): Record<string, string> {
-  if (!access) return {};
-  return {
-    PAPERCLIP_RUNTIME_TOOLS_MCP_URL: access.mcpEndpoint,
-    PAPERCLIP_RUNTIME_TOOLS_TOKEN: access.bearerToken,
-    PAPERCLIP_RUNTIME_TOOLS_EXPIRES_AT: access.expiresAt,
-    PAPERCLIP_RUNTIME_TOOLS_CONNECTIONS_SEARCH_URL: access.rest.connectionsSearch,
-    PAPERCLIP_RUNTIME_TOOLS_CONNECTION_REQUEST_URL: access.rest.connectionRequest,
-    PAPERCLIP_RUNTIME_TOOLS_AVAILABLE: access.tools.join(","),
-    PAPERCLIP_RUNTIME_TOOLS_GUIDANCE: access.guidance,
-  };
 }
 
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
@@ -229,52 +192,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   }
 
   // 3. Build environment
-  const mergedPath = antigravitySearchPath(resolveAntigravityHome(config));
-
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v !== "string") continue;
-    if (
-      k.startsWith("PAPERCLIP_") &&
-      k !== "PAPERCLIP_RUNTIME_API_URL" &&
-      k !== "PAPERCLIP_LISTEN_HOST" &&
-      k !== "PAPERCLIP_LISTEN_PORT"
-    ) {
-      continue;
-    }
-    if (isServerOnlyEnvKey(k)) continue;
-    env[k] = v;
-  }
-  const inheritedEnv = { ...env };
-
-  Object.assign(env, buildPaperclipEnv(ctx.agent));
-  Object.assign(env, buildRuntimeToolsEnv(ctx.runtimeTools));
-
-  const workspaceObj = asObject(context.paperclipWorkspace);
-  // As the upstream local adapters (Claude's among them): the core's workspace wins over
-  // config.cwd, except that an agent's own home folder gives way to a configured folder.
-  const configuredCwd = asNonEmptyString(config.cwd);
-  const coreWorkspaceCwd =
-    asNonEmptyString(workspaceObj.source) === "agent_home" && configuredCwd
-      ? undefined
-      : asNonEmptyString(workspaceObj.cwd) || asNonEmptyString(context.workspaceCwd);
-  const workspaceCwd =
-    coreWorkspaceCwd || configuredCwd || asNonEmptyString(config.workspaceDir) || process.cwd();
-
-  const workspaceMappings: Array<[string, string | null]> = [
-    ["PAPERCLIP_WORKSPACE_CWD", workspaceCwd],
-    ["PAPERCLIP_WORKSPACE_SOURCE", asNonEmptyString(workspaceObj.source) ?? asNonEmptyString(context.workspaceSource)],
-    ["PAPERCLIP_WORKSPACE_STRATEGY", asNonEmptyString(workspaceObj.strategy) ?? asNonEmptyString(context.workspaceStrategy)],
-    ["PAPERCLIP_WORKSPACE_ID", asNonEmptyString(workspaceObj.workspaceId) ?? asNonEmptyString(context.workspaceId)],
-    ["PAPERCLIP_WORKSPACE_REPO_URL", asNonEmptyString(workspaceObj.repoUrl) ?? asNonEmptyString(context.workspaceRepoUrl)],
-    ["PAPERCLIP_WORKSPACE_REPO_REF", asNonEmptyString(workspaceObj.repoRef) ?? asNonEmptyString(context.workspaceRepoRef)],
-    ["PAPERCLIP_WORKSPACE_BRANCH", asNonEmptyString(workspaceObj.branchName) ?? asNonEmptyString(context.workspaceBranch)],
-    ["PAPERCLIP_WORKSPACE_WORKTREE_PATH", asNonEmptyString(workspaceObj.worktreePath) ?? asNonEmptyString(context.workspaceWorktreePath)],
-    ["AGENT_HOME", asNonEmptyString(context.agentHome)],
-  ];
-  for (const [key, val] of workspaceMappings) {
-    if (val) env[key] = val;
-  }
+  const { env, inheritedEnv, workspaceCwd, searchPath: mergedPath } = buildRunEnv(ctx, config);
 
   // A conversation's files and paths belong to the directory it started in; resume it only there.
   const savedCwd = asNonEmptyString(sessionParams.cwd);
@@ -288,37 +206,6 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       `[antigravity] Conversation "${savedSessionId}" started in ${savedCwd}, not ${workspaceCwd}; starting a fresh one.\n`,
     );
   }
-  if (Array.isArray(context.paperclipWorkspaces) && context.paperclipWorkspaces.length > 0) {
-    env.PAPERCLIP_WORKSPACES_JSON = JSON.stringify(context.paperclipWorkspaces);
-  }
-
-  const userEnv = asObject(config.env);
-  for (const [k, v] of Object.entries(userEnv)) {
-    if (typeof v !== "string") continue;
-    if (k === "PAPERCLIP_API_KEY" || k === "PAPERCLIP_WAKE_PAYLOAD_JSON") continue;
-    if (k.startsWith("PAPERCLIP_") && k in env) continue;
-    env[k] = v;
-  }
-
-  if (ctx.runId) env.PAPERCLIP_RUN_ID = ctx.runId;
-  delete env.PAPERCLIP_API_KEY;
-  delete env.PAPERCLIP_WAKE_PAYLOAD_JSON;
-  if (ctx.authToken) env.PAPERCLIP_API_KEY = ctx.authToken;
-
-  const envTaskId =
-    asNonEmptyString(context.taskId) || asNonEmptyString(context.issueId) || asNonEmptyString(config.taskId);
-  if (envTaskId) env.PAPERCLIP_TASK_ID = envTaskId;
-  const envWakeReason = asNonEmptyString(context.wakeReason) || asNonEmptyString(config.wakeReason);
-  if (envWakeReason) env.PAPERCLIP_WAKE_REASON = envWakeReason;
-  const envCommentId =
-    asNonEmptyString(context.commentId) ||
-    asNonEmptyString(context.wakeCommentId) ||
-    asNonEmptyString(config.commentId);
-  if (envCommentId) env.PAPERCLIP_WAKE_COMMENT_ID = envCommentId;
-
-  env.PATH = mergedPath;
-  env.TERM = "xterm-256color";
-  env.NO_BROWSER = "1";
 
   try {
     if (path.isAbsolute(workspaceCwd)) {
