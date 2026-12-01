@@ -107,15 +107,31 @@ function pageNumber(value: unknown, min: number): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= min ? value : null;
 }
 
-/** How long a role and a company's task snapshot are trusted. */
+/**
+ * How long a role and a company's task snapshot are trusted, counted from the moment the read that
+ * gave them started: no decision ever uses a value read longer ago than this.
+ */
 const CACHE_MS = 2_000;
+/**
+ * From this age a trusted value starts one read of its successor in the background and keeps
+ * answering while it runs, so that under steady use no decision waits for a read: the read has
+ * CACHE_MS - REFRESH_MS to come in before the value stops being trusted.
+ */
+const REFRESH_MS = 1_750;
+/** Entries this old are dropped (they stopped being trusted long before), looked for at most this often. */
+const PRUNE_MS = 60_000;
 /** How often an open live-events socket re-decides whether its person is restricted. */
 const LIVE_RECHECK_MS = 30_000;
 const FAILURE_LOG_MS = 60_000;
 
 interface Cached<T> {
+  /** When the read that gives `value` started. */
   at: number;
   value: Promise<T>;
+  /** The read succeeded. */
+  resolved: boolean;
+  /** While this entry's read runs, the entry it is replacing, which answers while it is still trusted. */
+  previous: Cached<T> | null;
 }
 
 /** Every task of a company, by id, with the columns `taskVisible` judges. */
@@ -124,19 +140,59 @@ type Snapshot = Map<string, TaskFacts>;
 let reader: PolicyReader = createPolicyReader();
 let now: () => number = Date.now;
 let lastFailureLogAt = Number.NEGATIVE_INFINITY;
+let lastPruneAt = Number.NEGATIVE_INFINITY;
 const memberships = new Map<string, Cached<Membership | null>>();
 const snapshots = new Map<string, Cached<Snapshot>>();
 
-/** Concurrent decisions share one query; a failed one is forgotten so the next decision asks again. */
-function cached<T>(cache: Map<string, Cached<T>>, key: string, load: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key);
-  if (hit !== undefined && now() - hit.at < CACHE_MS) return hit.value;
-  const entry: Cached<T> = { at: now(), value: load() };
+/** Starts `load` as the newest entry for `key`; a failed read is forgotten, putting back the entry it was replacing. */
+function track<T>(cache: Map<string, Cached<T>>, key: string, at: number, load: () => Promise<T>, previous: Cached<T> | null): Cached<T> {
+  const entry: Cached<T> = { at, value: load(), resolved: false, previous };
   cache.set(key, entry);
-  entry.value.catch(() => {
-    if (cache.get(key) === entry) cache.delete(key);
-  });
-  return entry.value;
+  entry.value.then(
+    () => {
+      entry.resolved = true;
+      entry.previous = null;
+    },
+    () => {
+      if (cache.get(key) !== entry) return;
+      if (entry.previous !== null) cache.set(key, entry.previous);
+      else cache.delete(key);
+    },
+  );
+  return entry;
+}
+
+function prune(at: number): void {
+  if (at - lastPruneAt < PRUNE_MS) return;
+  lastPruneAt = at;
+  for (const cache of [memberships, snapshots] as Array<Map<string, Cached<unknown>>>) {
+    for (const [key, entry] of cache) if (at - entry.at >= PRUNE_MS) cache.delete(key);
+  }
+}
+
+/**
+ * The value for `key`, always from a read that started less than CACHE_MS ago. A trusted value
+ * answers at once; with none, the decision waits for a new read, which concurrent decisions share,
+ * and a read that fails refuses (the callers' catch answers closed). The first decision to find the
+ * value REFRESH_MS old starts one read of its successor in the background and is answered with the
+ * value, as is every decision while that read runs, until the value is CACHE_MS old; from then on
+ * they wait for that read, and a read that is itself CACHE_MS old is given up for a new one. A read
+ * that fails is forgotten, so the next decision asks again, and the value it was to replace still
+ * answers only until it is CACHE_MS old.
+ */
+function cached<T>(cache: Map<string, Cached<T>>, key: string, load: () => Promise<T>): Promise<T> {
+  const at = now();
+  prune(at);
+  const latest = cache.get(key);
+  if (latest !== undefined && at - latest.at < CACHE_MS) {
+    if (!latest.resolved) {
+      const previous = latest.previous;
+      return previous !== null && at - previous.at < CACHE_MS ? previous.value : latest.value;
+    }
+    if (at - latest.at >= REFRESH_MS) track(cache, key, at, load, latest);
+    return latest.value;
+  }
+  return track(cache, key, at, load, null).value;
 }
 
 function reportFailure(error: unknown): void {
@@ -416,8 +472,13 @@ export const _internals = {
     reader = createPolicyReader();
     now = Date.now;
     lastFailureLogAt = Number.NEGATIVE_INFINITY;
+    lastPruneAt = Number.NEGATIVE_INFINITY;
     memberships.clear();
     snapshots.clear();
+  },
+  /** How many roles and company snapshots are held. */
+  cacheSizes(): { memberships: number; snapshots: number } {
+    return { memberships: memberships.size, snapshots: snapshots.size };
   },
   setReader(next: PolicyReader): void {
     reader = next;

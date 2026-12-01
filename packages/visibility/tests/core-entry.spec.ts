@@ -198,12 +198,168 @@ describe("decideBoard", () => {
     now = 2_001;
     expect(await decideBoard({ actor: board("ann"), action: "company_scope:read", resource: {}, companyId: C, helpers: h.helpers })).toMatchObject({ reason: "deny_kyoube_visibility" });
   });
-  it("loads the company's tasks once per two seconds, with the involvement columns, and nothing per person", async () => {
+  it("loads the company's tasks once for everyone, with the involvement columns, and nothing per person, and once more from 1.75 s on, while that load still answers", async () => {
+    let now = 0;
+    _internals.setNow(() => now);
     const h = helpers(roles);
-    for (const userId of ["ann", "bob"]) {
-      for (const id of ["r", "c", "g", "h", "v"]) await decideBoard({ actor: board(userId), action: "issue:read", resource: { issueId: id }, companyId: C, helpers: h.helpers });
+    const load = { columns: "assigneeUserId,conversationUserId,createdByUserId,id,parentId,projectId,responsibleUserId", byId: false };
+    const everyone = async () => {
+      for (const userId of ["ann", "bob"]) {
+        for (const id of ["r", "c", "g", "h", "v"]) await decideBoard({ actor: board(userId), action: "issue:read", resource: { issueId: id }, companyId: C, helpers: h.helpers });
+      }
+    };
+    await everyone();
+    now = 1_749;
+    await everyone();
+    expect(h.queries).toEqual([load]);
+    now = 1_750;
+    await everyone();
+    expect(h.queries).toEqual([load, load]);
+    // The load started at 1 750 answers until it is 1.75 s old in turn.
+    now = 3_499;
+    await everyone();
+    expect(h.queries).toEqual([load, load]);
+  });
+
+  /**
+   * The company's task read in `h`, counted, and made to fail or to wait until released: what a
+   * database that is down or stuck does to the read the snapshot needs. A read of one task by id
+   * (a task the snapshot does not know) is left alone.
+   */
+  function troubled(h: ReturnType<typeof helpers>, clock: () => number) {
+    const reads: number[] = [];
+    const state = { fail: false, hold: false, held: [] as Array<() => void> };
+    const db = { select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: Cond) => {
+      if (!byId(cond)) {
+        reads.push(clock());
+        if (state.fail) throw new Error("db down");
+        if (state.hold) await new Promise<void>((resolve) => { state.held.push(resolve); });
+      }
+      return h.helpers.db.select(cols).from().where(cond);
+    } }) }) };
+    return { reads, state, helpers: { ...h.helpers, db } };
+  }
+  /** Lets every promise that can settle now settle. */
+  const settle = () => new Promise<void>((resolve) => { setImmediate(resolve); });
+
+  it("sees a change of a person's role, or of the people a task names, within 2 s of it, however busy the company keeps the caches", async () => {
+    let now = 0;
+    _internals.setNow(() => now);
+    const roles2: Record<string, string | null> = { ann: "admin", bob: "operator" };
+    const tasks = TASKS.map((task) => ({ ...task }));
+    const h = helpers(roles2, [], tasks);
+    const ask = (userId: string, action: string, resource: Record<string, unknown>) => decideBoard({ actor: board(userId), action, resource, companyId: C, helpers: h.helpers });
+    // Ann is demoted from admin to operator at 3 025 ms; at 7 330 ms she is given "h", in a project
+    // she does not see. Both people decide something every 50 ms throughout, so the role and the
+    // snapshot are always being reloaded in the background.
+    const DEMOTED = 3_025;
+    const GIVEN = 7_330;
+    for (; now <= 12_000; now += 50) {
+      if (now >= DEMOTED) roles2.ann = "operator";
+      if (now >= GIVEN) tasks.find((task) => task.id === "h")!.assigneeUserId = "ann";
+      const scope = await ask("ann", "company_scope:read", { type: "company", companyId: C });
+      if (now < DEMOTED) expect(scope, `at ${now}`).toBeNull();
+      if (now >= DEMOTED + 2_000) expect(scope, `at ${now}`).toMatchObject({ reason: "deny_kyoube_visibility" });
+      const given = await ask("ann", "issue:read", { issueId: "h" });
+      if (now >= DEMOTED + 2_000 && now < GIVEN) expect(given, `at ${now}`).toMatchObject({ reason: "deny_kyoube_visibility" });
+      if (now >= GIVEN + 2_000) expect(given, `at ${now}`).toBeNull();
+      expect(await ask("bob", "issue:read", { issueId: "h" })).toBeNull();
     }
-    expect(h.queries).toEqual([{ columns: "assigneeUserId,conversationUserId,createdByUserId,id,parentId,projectId,responsibleUserId", byId: false }]);
+    // Reloaded every 1.75 to 2 s along the way, never waited for in between.
+    expect(h.queries.filter((query) => !query.byId).length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("a refresh that fails: the last snapshot answers until it is 2 s old, then a covered action is refused until a read succeeds", async () => {
+    let now = 0;
+    _internals.setNow(() => now);
+    const t = troubled(helpers(roles), () => now);
+    const ask = (issueId: string) => decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId }, companyId: C, helpers: t.helpers });
+    expect(await ask("v")).toBeNull();
+    expect(await ask("h")).toMatchObject({ reason: "deny_kyoube_visibility" });
+    t.state.fail = true;
+    // Each decision from 1 750 ms tries one refresh, which fails and is forgotten; the snapshot read at 0 answers.
+    for (now = 1_750; now < 2_000; now += 50) {
+      expect(await ask("v"), `at ${now}`).toBeNull();
+      expect(await ask("h"), `at ${now}`).toMatchObject({ reason: "deny_kyoube_visibility" });
+      await settle();
+    }
+    expect(t.reads[0]).toBe(0);
+    expect(t.reads.slice(1).every((at) => at >= 1_750 && at < 2_000)).toBe(true);
+    // 2 s after it was read, the snapshot no longer answers: the read the decision waits for fails, and it is refused.
+    now = 2_000;
+    expect(await ask("v")).toEqual({ reason: "deny_kyoube_visibility_unavailable", explanation: expect.any(String) });
+    now = 5_000;
+    expect(await ask("v")).toEqual({ reason: "deny_kyoube_visibility_unavailable", explanation: expect.any(String) });
+    t.state.fail = false;
+    now = 5_050;
+    expect(await ask("v")).toBeNull();
+  });
+
+  it("a refresh that hangs: the last snapshot answers until it is 2 s old, then decisions wait for that read, which the next decision gives up for a new one once it is 2 s old itself", async () => {
+    let now = 0;
+    _internals.setNow(() => now);
+    const t = troubled(helpers(roles), () => now);
+    const ask = (issueId: string) => decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId }, companyId: C, helpers: t.helpers });
+    expect(await ask("v")).toBeNull();
+    t.state.hold = true;
+    now = 1_800;
+    expect(await ask("v")).toBeNull(); // starts the refresh, which hangs; the snapshot read at 0 answers
+    now = 1_999;
+    expect(await ask("v")).toBeNull();
+    expect(t.reads).toEqual([0, 1_800]);
+    now = 2_000;
+    let answered = false;
+    const waiting = ask("v").then((decision) => { answered = true; return decision; });
+    await settle();
+    expect(answered).toBe(false); // waits for the refresh that started at 1 800, as for any read under 2 s old
+    now = 3_799;
+    const alsoWaiting = ask("h");
+    await settle();
+    expect(t.reads).toEqual([0, 1_800]);
+    // At 3 800 that read is 2 s old: the next decision starts a new one, and is answered by it.
+    now = 3_800;
+    t.state.hold = false;
+    expect(await ask("v")).toBeNull();
+    expect(t.reads).toEqual([0, 1_800, 3_800]);
+    // The decisions that waited on the stuck read are answered when it is.
+    for (const release of t.state.held) release();
+    expect(await waiting).toBeNull();
+    expect(await alsoWaiting).toMatchObject({ reason: "deny_kyoube_visibility" });
+  });
+
+  it("answers concurrent decisions during one refresh from one read, and as they were answered before it", async () => {
+    let now = 0;
+    _internals.setNow(() => now);
+    const h = helpers(roles);
+    const everything = () => Promise.all(["ann", "bob"].flatMap((userId) => ["r", "c", "g", "h", "v", "a"].map((issueId) => decideBoard({ actor: board(userId), action: "issue:read", resource: { issueId }, companyId: C, helpers: h.helpers }))));
+    const first = await everything(); // twelve at once, before anything is loaded: one load
+    expect(h.queries.filter((query) => !query.byId)).toHaveLength(1);
+    now = 1_800;
+    const during = await everything(); // twelve at once, as the snapshot turns 1.75 s old: one refresh
+    expect(h.queries.filter((query) => !query.byId)).toHaveLength(2);
+    now = 2_100;
+    const after = await everything(); // the refreshed snapshot answers: no further load
+    expect(h.queries.filter((query) => !query.byId)).toHaveLength(2);
+    expect(during).toEqual(first);
+    expect(after).toEqual(first);
+    expect(first.filter((decision) => decision === null)).toHaveLength(9); // Ann: r, c, g, v, a; Bob: g, h, v, a
+  });
+
+  it("drops roles and snapshots a minute after they were read, looking at most once a minute", async () => {
+    let now = 0;
+    _internals.setNow(() => now);
+    const people = Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`person-${index}`, "operator"]));
+    const h = helpers({ ...roles, ...people });
+    const ask = (userId: string) => decideBoard({ actor: board(userId), action: "issue:read", resource: { issueId: "v" }, companyId: C, helpers: h.helpers });
+    for (const userId of Object.keys(people)) await ask(userId);
+    expect(_internals.cacheSizes()).toEqual({ memberships: 50, snapshots: 1 });
+    now = 59_999;
+    await ask("ann");
+    expect(_internals.cacheSizes()).toEqual({ memberships: 51, snapshots: 1 });
+    now = 60_000;
+    await ask("bob");
+    // The fifty read at 0 are gone; Ann's role and the snapshot, read at 59 999, and Bob's are kept.
+    expect(_internals.cacheSizes()).toEqual({ memberships: 2, snapshots: 1 });
   });
   it("never throws: a failing helper is closed for a covered action and no opinion for an uncovered one, logged once a minute", async () => {
     let now = 0;
