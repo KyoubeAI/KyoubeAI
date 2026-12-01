@@ -447,6 +447,51 @@ describe("the folder list", () => {
     expect(listCalls(calls)).toBe(2);
   });
 
+  it("lists once, at once, when the page is shown again after it skipped a listing, also while waiting out failures", async () => {
+    const { calls } = await mount({ "files.list": () => { throw rejection("unavailable: the worker is restarting"); } });
+    await wait(80); // listings at 0, 5, 15, 35 and 75 s; the next is due at 135 s
+    expect(listCalls(calls)).toBe(5);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const show = async () => {
+      visibility.mockReturnValue("visible");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    };
+    // Hidden and shown before a listing came due: nothing was skipped, so nothing is listed early.
+    await wait(10);
+    await show();
+    expect(listCalls(calls)).toBe(5);
+    visibility.mockReturnValue("hidden");
+    await wait(50); // to 140 s: the listing due at 135 s is skipped
+    expect(listCalls(calls)).toBe(5);
+    await show();
+    expect(listCalls(calls)).toBe(6);
+    // Not again a moment later: the next one waits out the failures, counted from this listing.
+    await wait(59);
+    expect(listCalls(calls)).toBe(6);
+    await wait(1);
+    expect(listCalls(calls)).toBe(7);
+    visibility.mockRestore();
+  });
+
+  it("lists a folder opened while listings were failing at once, and waits after its own failures as for a first one", async () => {
+    let failing = false;
+    const { calls } = await mount({
+      "files.list": (params) => {
+        if (params.path === "" && !failing) return { path: "", exists: true, entries: [{ name: "sub", path: "sub", kind: "dir", size: 0, mtimeMs: 1000 }], cut: false };
+        throw rejection("unavailable: the worker is restarting");
+      },
+    });
+    failing = true;
+    await wait(41); // the root fails at 5, 10, 20 and 40 s: four in a row
+    const sub = () => calls.filter((call) => call.action === "files.list" && call.params.path === "sub").length;
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[title="sub"]')!.click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(sub()).toBe(1);
+    await wait(5);
+    expect(sub()).toBe(2);
+  });
+
   it("asks the disk whether an uploaded name is taken when the list was cut, and offers to replace it", async () => {
     const { calls } = await mount({
       "files.list": () => ({ path: "", exists: true, entries: entries(2_000), cut: true }),

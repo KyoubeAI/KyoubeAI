@@ -165,22 +165,48 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
   const failures = useRef(0);
   /** The listing on screen, so an answer that would show the same thing sets no state at all. */
   const shown = useRef<Listing | null>(null);
+  /** The folder `failures` counts for. */
+  const listedDir = useRef(dir);
 
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 
   // The folder is listed now, and again POLL_MS after each answer (longer while listings keep
-  // failing), while the page is visible. A poll lists without a state change of its own, and an
-  // answer that shows what is already shown sets nothing, so an unchanged folder is not redrawn.
+  // failing: pollDelay, back to POLL_MS after one succeeds), while the page is visible. While it is
+  // hidden nothing is listed; a listing that came due meanwhile is made as soon as the page is shown,
+  // and the next one counts from it. A poll lists without a state change of its own, and an answer
+  // that shows what is already shown sets nothing, so an unchanged folder is not redrawn. Another
+  // folder starts with no failures counted: they were the last folder's.
   useEffect(() => {
+    if (listedDir.current !== dir) {
+      listedDir.current = dir;
+      if (failures.current > 0) {
+        failures.current = 0;
+        setListError(null);
+      }
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    /** A listing came due while the page was hidden. */
+    let missed = false;
     const pollAfter = (ms: number) => {
       if (typeof document === "undefined") return;
       timer = setTimeout(function due() {
         if (cancelled) return;
-        if (document.visibilityState === "visible") load();
-        else timer = setTimeout(due, ms);
+        if (document.visibilityState === "visible") {
+          missed = false;
+          load();
+        } else {
+          missed = true;
+          timer = setTimeout(due, ms);
+        }
       }, ms);
+    };
+    const onShown = () => {
+      if (cancelled || !missed || document.visibilityState !== "visible") return;
+      missed = false;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      load();
     };
     const load = () => {
       list({ ...scope, path: dir })
@@ -207,9 +233,11 @@ function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: A
         });
     };
     load();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onShown);
     return () => {
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onShown);
     };
   }, [list, scope, dir, tick]);
 
