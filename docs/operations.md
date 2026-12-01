@@ -826,10 +826,10 @@ one call's time, usually 5 seconds or less; with more ahead it can take a second
 seconds it is withdrawn.
 
 Measured with 1.5-second statements on Postgres 16 and 17:
-- a `select 1` from another company took 10 to 13 ms while one company kept 4 or 12 slow statements
+- a `select 1` from another company took 10 to 18 ms while one company kept 4 or 12 slow statements
   going, and 1.3 s while two companies kept 12 each going;
-- it took 1.4 s while four companies each held one session and had 8 or 20 more calls waiting
-  (before 1.19.0's last fix: 6.2 s and 30 s);
+- it took up to 1.4 s while four companies each held one session and had 8 or 20 more calls
+  waiting (before 1.19.0's last fix: 6.2 s and 30 s);
 - five companies that arrived together behind two flooding ones each started within 1.3 s.
 
 What remains:
