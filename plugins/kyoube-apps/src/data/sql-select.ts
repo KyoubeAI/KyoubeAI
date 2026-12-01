@@ -13,7 +13,7 @@ import {
   type WithStatement,
 } from "pgsql-ast-parser";
 import { DataError } from "./errors.js";
-import { assertReferencesAreColumns } from "./sql-columns.js";
+import { assertNoValueKeywordNames, assertReferencesAreColumns } from "./sql-columns.js";
 import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
 import { assertLexicallySafe } from "./sql-lexical.js";
 
@@ -297,12 +297,16 @@ function assertWithinLength(sql: string): void {
  * Postgres will run, not one this parser's lexer imagines (the pre-1.19 nested-comment hole). And
  * every name Postgres could read as a function call must be shown to be a column
  * (`assertReferencesAreColumns`), since the parser gives `g.pg_sleep` as a column reference that
- * the function allowlist never sees (the pre-1.19 function-call-notation hole).
+ * the function allowlist never sees (the pre-1.19 function-call-notation hole). Before that, no name
+ * the statement declares may be a word Postgres reads as a value of its own, and no FROM item may be
+ * spelled as one without quotes (`assertNoValueKeywordNames`): Postgres reads `from current_schema`
+ * as the value, where the parser reads a WITH query or a table of that name.
  */
 export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
   assertWithinLength(sql);
   assertLexicallySafe(sql);
   const { text, statement } = parseReadOnlySelect(sql, options);
+  assertNoValueKeywordNames(statement, text);
   assertReferencesAreColumns(statement, options.tableColumns ?? new Map());
   return text;
 }

@@ -77,12 +77,25 @@ export const SQL_CALL_CONSTRUCTS: ReadonlySet<string> = new Set(["any", "all", "
 
 /**
  * The words Postgres's grammar reads as a value or a function call without parentheses (gram.y,
- * `func_expr_common_subexpr`). They are reserved words, so in a statement they are never a column.
+ * `func_expr_common_subexpr`), both as a bare expression and as a FROM item (`func_table`). None is
+ * a plain name to Postgres where it is written without quotes (all are reserved but current_schema,
+ * which is reserved for types and functions), so `from current_schema` is the value current_schema,
+ * whatever a statement or a company names "current_schema". tests/integration/sql-value-keywords.spec.ts
+ * asks Postgres which of its key words read so, and the answer must be this list.
  */
 export const SQL_FUNCTION_KEYWORDS: ReadonlySet<string> = new Set([
   "current_date", "current_time", "current_timestamp", "localtime", "localtimestamp",
   "current_role", "current_user", "session_user", "system_user", "user", "current_catalog", "current_schema",
 ]);
+
+/**
+ * Every word Postgres reads as a value of its own where a name could stand: the value functions
+ * above, and the constants true, false and null (gram.y `AexprConst`), which read so as a bare
+ * expression. Asked of Postgres 16 and 17 by tests/integration/sql-value-keywords.spec.ts, over
+ * every key word it has. sql_select refuses each as any name a statement declares, and refuses a
+ * FROM item spelled as one without quotes (sql-columns.ts, `assertNoValueKeywordNames`).
+ */
+export const KEYWORDS_READ_AS_VALUES: ReadonlySet<string> = new Set([...SQL_FUNCTION_KEYWORDS, "true", "false", "null"]);
 
 /**
  * Of those, the ones sql_select accepts: Postgres 16 and 17 evaluate each itself

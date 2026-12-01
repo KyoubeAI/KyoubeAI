@@ -132,6 +132,32 @@ function assertAgreedQuotedName(quoted: string): void {
 }
 
 /**
+ * The words `sql` writes without quotes, in lower case, as Postgres folds them: every `{identifier}`
+ * token outside a quoted string or a quoted name. For text inside the subset `assertLexicallySafe`
+ * accepts (in which the two lexers end every token at the same character), so the scan is that one's.
+ */
+export function unquotedWords(sql: string): Set<string> {
+  const words = new Set<string>();
+  let index = 0;
+  while (index < sql.length) {
+    const ch = sql[index]!;
+    if (ch === "'" || ch === '"') {
+      index = scanQuoted(sql, index, ch);
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch) && !continuesName(sql[index - 1])) {
+      let next = index + 1;
+      while (next < sql.length && /[A-Za-z0-9_]/.test(sql[next]!)) next += 1;
+      words.add(sql.slice(index, next).toLowerCase());
+      index = next;
+      continue;
+    }
+    index += 1;
+  }
+  return words;
+}
+
+/**
  * Throws DataError("invalid") unless `sql` is inside the lexical subset above. Runs before the
  * parser, on exactly the text that will be run.
  */

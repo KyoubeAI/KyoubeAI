@@ -1,6 +1,7 @@
 import type { From, SelectedColumn, Statement } from "pgsql-ast-parser";
 import { DataError } from "./errors.js";
-import { ALLOWED_SQL_VALUE_KEYWORDS, SQL_FUNCTION_KEYWORDS } from "./sql-functions.js";
+import { ALLOWED_SQL_VALUE_KEYWORDS, KEYWORDS_READ_AS_VALUES, SQL_FUNCTION_KEYWORDS } from "./sql-functions.js";
+import { unquotedWords } from "./sql-lexical.js";
 
 /**
  * sql_select's rule for names that Postgres may read as a function call (1.19.0).
@@ -24,11 +25,18 @@ import { ALLOWED_SQL_VALUE_KEYWORDS, SQL_FUNCTION_KEYWORDS } from "./sql-functio
  * schema-qualified name is.
  *
  * Unqualified names: Postgres reads a bare name as a column, or failing that as a whole-row reference
- * to a relation of that name, and never as a function call (`transformColumnRef`, case 1). The
- * exceptions are the reserved words its grammar reads as a value or a call without parentheses
- * (`func_expr_common_subexpr` in gram.y): this parser gives all but one as keyword nodes, which are
- * accepted only for the words Postgres evaluates itself, and `system_user`, a call to the function
- * system_user(), as a plain name, which is refused.
+ * to a relation of that name, and never as a function call (`transformColumnRef`, case 1). That holds
+ * for names. The words its grammar reads as a value of its own (sql-functions.ts
+ * KEYWORDS_READ_AS_VALUES: the value functions of `func_expr_common_subexpr` and the constants) are
+ * not names where they are written without quotes, as a bare expression or as a FROM item. As a bare
+ * expression this parser gives the value functions as keyword nodes, accepted only for the words
+ * Postgres evaluates itself, and `system_user`, a call to the function system_user(), as a plain name,
+ * which is refused. As a FROM item it gives `current_schema` and `system_user` as a table, which the
+ * third review of 1.19.0 turned into function-call notation: with a WITH query named "current_schema"
+ * in scope, `"current_schema".to_regnamespace` was a column of that query here and the call
+ * to_regnamespace(current_schema) in Postgres, which reads the FROM item as the value. So none of
+ * these words may name anything a statement declares, and a FROM item spelled as one without quotes
+ * is refused (`assertNoValueKeywordNames`); a company table of that name is read in double quotes.
  * Parenthesised field selection (`(expr).name`, `(q.*).name`, `(f(x)).name`, `q.a[1].name`) does not
  * parse in pgsql-ast-parser@12.0.2, so it is refused before this runs.
  *
@@ -225,6 +233,62 @@ class ColumnModel {
     // claim to know how: the column is there, its name is not certain.
     return fromColumns([null]);
   }
+}
+
+/**
+ * Throws DataError("invalid") when a name `statement` declares is a word Postgres reads as a value of
+ * its own (sql-functions.ts KEYWORDS_READ_AS_VALUES), in any letter case and quoted or not: a WITH
+ * query, a recursive WITH query's column, an alias of a table, subquery, VALUES list, function or
+ * JOIN, any alias column list, and any column alias. And when a FROM item is spelled as one of those
+ * words without quotes: Postgres reads it as the value, never as a table or a WITH query, so anything
+ * qualified by it is a function call there. A company table of such a name (a company may name one
+ * current_schema, current_catalog or system_user) is read written in double quotes; the tree does
+ * not say which was written, so `text`, the statement the tree was parsed from, does: a FROM item of
+ * such a name is accepted only when the statement writes the word nowhere without quotes.
+ */
+export function assertNoValueKeywordNames(statement: Statement, text: string): void {
+  const isValueWord = (name: string): boolean => KEYWORDS_READ_AS_VALUES.has(name.toLowerCase());
+  const declared = (name: string | undefined, what: string): void => {
+    if (name === undefined || !isValueWord(name)) return;
+    const word = name.toLowerCase();
+    throw new DataError("invalid", `"${name}" cannot be ${what} in sql_select: Postgres reads ${word} as a value of its own wherever it is written without quotes, so the name and its uses could mean different things; use another name, such as ${word}_value`);
+  };
+  const unquoted = unquotedWords(text);
+  const fromItem = (name: string): void => {
+    if (!isValueWord(name)) return;
+    const word = name.toLowerCase();
+    if (unquoted.has(word)) {
+      throw new DataError("invalid", `Postgres reads ${word} written without quotes as a value of its own, not as a table or a WITH query, and this statement writes it so; to read a table called ${word}, write its name in double quotes everywhere ("${word}"), and to use the value, select ${word} in the column list`);
+    }
+  };
+  walk(statement, (record) => {
+    if (record.type === "with") {
+      for (const bound of (record as { bind: Array<{ alias: { name: string } }> }).bind) declared(bound.alias.name, "the name of a WITH query");
+      return;
+    }
+    if (record.type === "with recursive") {
+      const node = record as { alias: { name: string }; columnNames?: Array<{ name: string }> };
+      declared(node.alias.name, "the name of a WITH query");
+      for (const column of node.columnNames ?? []) declared(column.name, "a column name");
+      return;
+    }
+    if (record.type !== "select") return;
+    for (const column of (record.columns ?? []) as SelectedColumn[]) declared(column.alias?.name, "a column alias");
+    for (const item of (record.from ?? []) as From[]) {
+      if (item.type === "table") {
+        fromItem(item.name.name);
+        declared(item.name.alias, "an alias");
+        for (const column of item.name.columnNames ?? []) declared(column.name, "a column name");
+      } else if (item.type === "statement") {
+        declared(item.alias, "an alias");
+        for (const column of item.columnNames ?? []) declared(column.name, "a column name");
+      } else {
+        // A function in FROM without an alias is called by its own name.
+        declared(item.alias?.name ?? item.function.name, item.alias ? "an alias" : "the name of a function in FROM without an alias");
+        for (const column of item.alias?.columns ?? []) declared(column.name, "a column name");
+      }
+    }
+  });
 }
 
 function refuseQualified(qualifier: string, name: string, why: string, derived: boolean): never {

@@ -162,6 +162,18 @@ to a `json` field is stored.
       reads a bare such word as the interval's fields and the validator cannot tell `as` was
       written. Give the column another name (`as days`).
     - **`system_user`.** It is refused.
+    - **Names that are SQL value words.** Postgres reads 15 words as a value of its own wherever they
+      are written without quotes: `current_date`, `current_time`, `current_timestamp`, `localtime`,
+      `localtimestamp`, `current_role`, `current_user`, `session_user`, `system_user`, `user`,
+      `current_catalog`, `current_schema`, `true`, `false` and `null`. None of them may name a WITH
+      query, an alias (of a table, subquery, VALUES list, function or join), a column in an alias's
+      column list, or a column alias, quoted or not and in any letter case. So `select name as "user"`,
+      `with "current_date" as (…)` and `from deals as "user"` are refused. Use another name
+      (`user_name`, `today`).
+    - **Tables named `current_schema`, `current_catalog` or `system_user`.** A company may have a
+      table with one of these names. Write its name in double quotes, and write the word quoted
+      everywhere in that statement: `select c.v from "current_schema" c`. Without quotes Postgres
+      reads the value, not the table, so `from current_schema` is refused.
     - **Parameters.** A `$1` with no `params` is refused as "bind message supplies 0 parameters".
 
 - **Deleting a company needs owner-level rights now (security).** On 1.18 and every release before
