@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -172,18 +172,19 @@ test("studio-live-check against the fake: signs in, hands the browser the sessio
   }
 });
 
-test("onboarding-live-check against the fake: makes its company with the board token before Chrome starts, reports a refused sign-in and exits 1", BOUNDED, async () => {
+test("onboarding-live-check against the fake: makes its company with the board token before Chrome starts, reports a refused sign-in and exits 1, with no screenshot of a page that never signed in", BOUNDED, async () => {
   const stack = await startStack({ signIn: "refuse" });
+  const shots = path.join(work, "onboarding-refused-shots");
+  await mkdir(shots);
   try {
-    const result = await runWithFakeChrome("onboarding-live-check.mjs", [stack.base, "smoke@kyoube.local", "pw-2", "token-2"], "pages");
+    const result = await runWithFakeChrome("onboarding-live-check.mjs", [stack.base, "smoke@kyoube.local", "pw-2", "token-2"], "pages", { STUDIO_SHOTS_DIR: shots });
     assert.equal(result.stdout, "onboarding-live-check: FAIL\n  sign-in failed: 401 invalid email or password\n", result.stderr);
     assert.equal(result.status, 1);
     assert.deepEqual(stack.seen, [
       { method: "POST", url: "/api/companies", authorization: "Bearer token-2", origin: stack.base, body: JSON.stringify({ name: "Onboarding Check" }) },
       { method: "POST", url: "/api/auth/sign-in/email", authorization: null, origin: stack.base, body: JSON.stringify({ email: "smoke@kyoube.local", password: "pw-2" }) },
     ]);
-    assert.deepEqual(methods(result.commands).slice(0, PAGE_OPEN.length), PAGE_OPEN);
-    assert.ok(!methods(result.commands).includes("Network.setCookie"));
+    assert.deepEqual(methods(result.commands), PAGE_OPEN);
   } finally {
     await stack.close();
   }
@@ -194,8 +195,8 @@ test("onboarding-live-check against the fake: signs in, opens the new company's 
   const shots = path.join(work, "onboarding-shots");
   try {
     const result = await runWithFakeChrome("onboarding-live-check.mjs", [stack.base, "smoke@kyoube.local", "pw-2", "token-2"], "pages", { STUDIO_SHOTS_DIR: shots });
-    // The failure screenshot's own error is reported too: its .catch is on the file write, not the screenshot.
-    assert.equal(result.stdout, "onboarding-live-check: FAIL\n  the fake Chrome does not do Page.navigate (-32601)\n  the fake Chrome does not do Page.captureScreenshot (-32601)\n", result.stderr);
+    // A failure screenshot that cannot be taken is not reported.
+    assert.equal(result.stdout, "onboarding-live-check: FAIL\n  the fake Chrome does not do Page.navigate (-32601)\n", result.stderr);
     assert.equal(result.status, 1);
     assert.deepEqual(methods(result.commands), [...PAGE_OPEN, "Network.setCookie", "Page.navigate", "Page.captureScreenshot"]);
     assert.deepEqual(result.commands[PAGE_OPEN.length].params, { name: "better-auth.session_token", value: "tok-123.sig", url: stack.base });
