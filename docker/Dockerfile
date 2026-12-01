@@ -267,7 +267,11 @@ RUN gosu node node /opt/kyoube/pwa/pwa.mjs --root /app --pwa /opt/kyoube/pwa --r
 # `ready`. The `window,"kyoube"` grep proves the apps UI bundle actually inlines the built
 # `@kyoube/app-sdk` output (build.mjs's `define: { __KYOUBE_APP_SDK__ }`), not just its own code —
 # that string is `Object.defineProperty(window, "kyoube", ...)` from the SDK's own runtime,
-# minified.
+# minified. Every plugin's `dist/manifest.js` is then imported as the runtime user, as
+# `kyoube ensure-plugins` and the host import it, from a real ES module (`--input-type=module`;
+# in plain `-e` eval mode `require` is a global, and a manifest that inlined a CommonJS package,
+# such as the Apps manifest built at d6666b3 with pg, would pass there and still fail at
+# install with `Dynamic require of "events" is not supported`).
 COPY --from=kyoube-build /out/bootstrap /opt/kyoube/bootstrap
 COPY --from=kyoube-build /out/plugins /opt/kyoube/plugins
 COPY --from=kyoube-build /out/adapters /opt/kyoube/adapters
@@ -297,6 +301,7 @@ RUN chmod +x /usr/local/bin/kyoube /usr/local/bin/kyoube-entrypoint.sh \
  && test -f /opt/kyoube/plugins/license/dist/manifest.js \
  && test -f /opt/kyoube/plugins/license/dist/worker.js \
  && test -f /opt/kyoube/plugins/license/dist/ui/index.js \
+ && gosu node node --input-type=module -e 'import { readdirSync } from "node:fs"; for (const p of readdirSync("/opt/kyoube/plugins")) { const m = await import(`/opt/kyoube/plugins/${p}/dist/manifest.js`); if (typeof m.default?.id !== "string" || m.default.id === "" || typeof m.default.version !== "string") throw new Error(`${p}: dist/manifest.js has no default export with an id and a version`); } console.log("plugin manifests ok")' \
  && gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/license/enforce.mjs"); const r = await m.checkSeat({ countUsers: async () => 0 }); if (!r.ok || r.limit !== 5) process.exit(1); console.log("licence check ok")' \
  && gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/adapters/antigravity/dist/index.js"); if (m.createServerAdapter().type !== "antigravity_local") process.exit(1); console.log("antigravity adapter ok")' \
  && test -f /opt/kyoube/adapters/antigravity/dist/ui-parser.js \
