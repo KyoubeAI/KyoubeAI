@@ -530,6 +530,27 @@ describe("what analysing a statement runs", () => {
   });
 });
 
+describe("a database where roles may not create temporary objects", () => {
+  it("refuses every call as switched off, naming what is missing, and works again once it is back", async () => {
+    // The probe's function is a temporary object; PUBLIC holds the right by default, and here it is taken away.
+    const database = new URL(db.url).pathname.slice(1);
+    await admin.query(`REVOKE TEMPORARY ON DATABASE "${database}" FROM PUBLIC`);
+    try {
+      const ranBefore = reader.counters.ran;
+      const result = await settle(records.sqlSelect(a, "select title from deals", []));
+      expect(result.error?.code).toBe("disabled");
+      expect(result.error?.message).toBe("disabled: sql_select is switched off on this database: its roles may not create temporary objects, which the check of every statement needs (TEMP on the database, which PUBLIC holds by default); run kyoube doctor");
+      // Not run unchecked: nothing ran at all.
+      expect(reader.counters.ran).toBe(ranBefore);
+      // The other data tools do not need it.
+      expect((await records.query(a, "deals", {})).rows).toHaveLength(1);
+    } finally {
+      await admin.query(`GRANT TEMPORARY ON DATABASE "${database}" TO PUBLIC`);
+    }
+    expect((await records.sqlSelect(a, "select title from deals", [])).rows).toEqual([{ title: "Big one" }]);
+  });
+});
+
 describe("a server whose version the judge does not know", () => {
   it("refuses every call, naming the version and what to do, and never runs the statement", async () => {
     logged.length = 0;

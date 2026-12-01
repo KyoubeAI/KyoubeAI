@@ -89,6 +89,8 @@ import { createTestDatabase } from "./setup.js";
  * have stopped what each rule above stops. And with the validator on, the judge must accept every
  * statement the validator accepts and Postgres resolves, but for the one kind sql-judge-probe.spec.ts
  * lists (a system column), so that the tool accepts what it accepted before (`refusedByTheJudge`).
+ * And whatever Postgres stores for any statement here, the judge's reader must know every node and
+ * field of it (`unreadable`): the node inventory is held to all of these trees, some 80,000 a version.
  * The oracle stays what it was, a search of the stored tree's text for OIDs, and so independent of
  * the judge's reader; its one change is the constant rule, which now knows the two types a constant
  * may have beyond the cast list (CONSTANT_ONLY_TYPES) and that a null constant ran no input function.
@@ -262,6 +264,9 @@ async function analyse(statement: string, client: PoolClient = probe, withJudge 
 /** Asks Postgres what `statement` (as the validator returned it) calls and reads; see the header. */
 async function resolve(statement: string, client: PoolClient = probe, validated = true): Promise<Resolution> {
   const { refused, notAnalysable, tree, judge } = await analyse(statement, client, true);
+  // Whatever Postgres stored for a statement of this corpus, under any checker or none, the reader must
+  // know: every node and every field. One it does not know, or text it cannot read, fails the tests below.
+  if (/^refused: (unknown-node|unknown-field|malformed) /.test(judge ?? "")) unreadable.push(`${JSON.stringify(statement)} -> ${judge}`);
   if (refused !== undefined) return { refused, outside: [], misread: [], judge: judge! };
   // Postgres would run the statement (it prepared it) but will not store it as a function body
   // (a constant of the type regrole, say): what it reaches cannot be read, so it counts as outside.
@@ -289,6 +294,8 @@ const judged = { resolved: 0, accepted: 0, reachingOutside: 0, acceptedWithEvery
 let castListWidened = false;
 /** Statements the judge accepted that reach something outside the lists. Must stay empty through every test. */
 const pastTheJudge: string[] = [];
+/** Statements whose stored tree holds a node or a field the judge's inventory does not have. Must stay empty likewise. */
+const unreadable: string[] = [];
 
 /** One entry of a query's range table as Postgres stored it: what it calls the relation, its kind, and the columns it gives it. */
 interface PostgresRelation { name: string; kind: number; columns: string[] }
@@ -752,6 +759,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(leaksPastTheJudge(raw)).toEqual([]);
     expect(leaksPastTheJudge(before)).toEqual([]);
     expect(pastTheJudge).toEqual([]);
+    expect(unreadable).toEqual([]);
     expect(refusedByTheJudge(verdicts)).toEqual([]);
     expect(reachingOutside(raw)).toBeGreaterThan(GENERATED / 100);
     // Not vacuous: a good share of the corpus is accepted and resolved by Postgres, and the same
@@ -859,11 +867,12 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
         leakSampleWithoutKeywordRule: sampleOf("keyword rule"), leakSampleWithoutFromAliasRule: sampleOf("alias rule"),
         fromCalls: { calls: calls.length, takenByPostgres: calls.filter((call) => call.postgres !== null).length, namedOtherwise: calls.filter((call) => call.postgres !== null && call.postgres !== call.written) },
         unnamedColumns: madeUp,
-        judge: { ...judgeTally, refusedOfAccepted, pastTheJudge: pastTheJudge.length, everyCheckerSoFar: { ...judged } },
+        judge: { ...judgeTally, refusedOfAccepted, pastTheJudge: pastTheJudge.length, unreadable: unreadable.length, everyCheckerSoFar: { ...judged } },
       }, null, 2));
     }
     // The judge: nothing it accepted, under the validator, under each rule switched off or with no check at all, reaches outside the lists; and it refuses nothing the validator accepts.
     expect(pastTheJudge).toEqual([]);
+    expect(unreadable).toEqual([]);
     expect(refusedOfAccepted).toEqual([]);
     expect(judgeTally.validatorOffReachingOutside).toBeGreaterThan(500);
     expect(found.map(({ item, verdict }) => `${item.form} / ${item.qualifier}: ${describeLeak(verdict)}`)).toEqual([]);
@@ -984,12 +993,13 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       writeFileSync(process.env.KYOUBE_SQL_SWEEP_STATS, JSON.stringify({
         words: words.length, statements: sweep.length, positions: Object.fromEntries(stats), leakSampleWithoutKeywordRule: foundWithout.slice(0, 12),
         callsPostgresTakesInFrom: calls.length, namedOtherwise: calls.filter((call) => call.postgres !== call.word), leakSampleWithoutFromAliasRule: foundWithoutAliases.slice(0, 12),
-        judge: { ...judgeTally, refusedOfAccepted: refusedOfAccepted.slice(0, 50), refusedOfAcceptedCount: refusedOfAccepted.length, pastTheJudge: pastTheJudge.length, everyCheckerSoFar: { ...judged } },
+        judge: { ...judgeTally, refusedOfAccepted: refusedOfAccepted.slice(0, 50), refusedOfAcceptedCount: refusedOfAccepted.length, pastTheJudge: pastTheJudge.length, unreadable: unreadable.length, everyCheckerSoFar: { ...judged } },
       }, null, 2));
     }
     expect(found).toEqual([]);
     // The judge, over every key word in every position: with no validator nothing it accepts reaches outside the lists, and it refuses nothing the validator accepts.
     expect(pastTheJudge).toEqual([]);
+    expect(unreadable).toEqual([]);
     expect(refusedOfAccepted).toEqual([]);
     expect(judgeTally.validatorOffReachingOutside).toBeGreaterThan(100);
     // Not vacuous: each position where the word is a declared name has statements Postgres resolves,
