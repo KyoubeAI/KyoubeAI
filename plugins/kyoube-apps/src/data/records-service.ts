@@ -78,6 +78,14 @@ const SCAN_AT = "_kyoube_scan_at";
 const BEFORE_CTE = "_kyoube_before";
 const BEFORE = "_kyoube_before_";
 
+/**
+ * For tests only; nothing in the plugin passes these, and no setting or environment variable
+ * reaches them. `withoutValidator` runs sql_select with layer one switched off (the statement goes
+ * to the reader as it was sent, with every one of the company's tables locked), to show what
+ * layers two and three do on their own.
+ */
+export interface RecordsServiceTestSeams { withoutValidator?: boolean }
+
 export class RecordsService {
   private readonly reader: SqlReader;
 
@@ -85,7 +93,7 @@ export class RecordsService {
    * `reader` runs sql_select's statements (src/db/sql-reader.ts). By default it opens its sessions
    * on the pool's own server and database, as each company's reader role.
    */
-  constructor(private readonly pool: Pool, private readonly schema: SchemaService, reader?: SqlReader) {
+  constructor(private readonly pool: Pool, private readonly schema: SchemaService, reader?: SqlReader, private readonly testSeams: RecordsServiceTestSeams = {}) {
     this.reader = reader ?? new SqlReader(pool, { connectionString: (pool as { options?: { connectionString?: string } }).options?.connectionString });
   }
 
@@ -245,16 +253,17 @@ export class RecordsService {
     // Their columns come with them: `t.name` is accepted only when `name` is one (sql-columns.ts).
     const tableColumns = await this.schema.listTableColumns(scope);
     const allowedTables = [...tableColumns.keys()];
+    const validate = this.testSeams.withoutValidator ? (text: string): string => text : (text: string, columns: ReadonlyMap<string, readonly string[]>): string => assertReadOnlySelect(text, { allowedTables, tableColumns: columns });
     // A first check, before a session is opened: most refusals need none.
-    const checked = assertReadOnlySelect(sql, { allowedTables, tableColumns });
+    const checked = validate(sql, tableColumns);
     if (!Array.isArray(params) || params.length > 50) throw new DataError("invalid", "params must be an array of at most 50 values");
     const allowed = new Set(allowedTables);
-    const named = referencedTables(checked).filter((name) => allowed.has(name));
+    const named = this.testSeams.withoutValidator ? allowedTables : referencedTables(checked).filter((name) => allowed.has(name));
     // Layer two: not the shared pool, but a read-only session of the company's own reader role,
     // which can take no role but the company's (src/db/sql-reader.ts). It pins
     // standard_conforming_strings on, which the validator's reading of a backslash relies on.
     //
-    // The check that counts is made in that session (fix round 2 of 1.19.0): the tables the
+    // The validator's check that counts is made in that session (fix round 2 of 1.19.0): the tables the
     // statement names are locked there, their columns read under the lock, and the statement
     // validated against those, so a field removed or renamed since the first check cannot turn an
     // accepted `t.name` into the function call `name(t)`. The lock makes a schema change of those
@@ -263,8 +272,10 @@ export class RecordsService {
     try {
       result = await this.reader.select(scope, async (session) => {
         const columns = await session.lockTables(named);
-        const statement = assertReadOnlySelect(sql, { allowedTables, tableColumns: columns });
+        const statement = validate(sql, columns);
         // Wrapped on its own lines, as it always was (the validator refuses comments since 1.19.0).
+        // What is returned here is what Postgres analyses for the judge (layer three,
+        // src/db/sql-probe.ts) and then runs: the wrapper is part of it.
         return `SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT ${SQL_LIMIT + 1}`;
       }, params, { timeoutMs: 5000 });
     } catch (error) {

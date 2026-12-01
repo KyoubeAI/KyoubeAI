@@ -2,7 +2,9 @@ import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import pg, { type Pool, type QueryConfig, type QueryResult } from "pg";
 import { DataError } from "../data/errors.js";
 import { quoteIdent } from "../data/identifiers.js";
+import { JudgeRefusal, SUPPORTED_POSTGRES_MAJORS, unsupportedVersionMessage } from "../data/sql-judge.js";
 import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.js";
+import { probeStatement } from "./sql-probe.js";
 
 /**
  * Layer two of sql_select's isolation (1.19.0): the session a caller's statement runs in.
@@ -24,6 +26,21 @@ import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.j
  *
  * This never falls back to the shared pool: if the reader cannot be provisioned, cannot log in or
  * is not what it should be, the call fails.
+ *
+ * Layer three is called from here (src/db/sql-probe.ts, src/data/sql-judge.ts): a statement the
+ * caller builds in the session (RecordsService.sqlSelect) is analysed by Postgres in this same
+ * transaction, after its tables are locked, and what Postgres says it refers to is judged before
+ * the transaction is made read-only and the statement runs. The transaction therefore begins
+ * read-write (Postgres will not create the probe's temporary function in a read-only one) and is
+ * switched with `SET LOCAL transaction_read_only = on` before the statement runs; Postgres lets no
+ * statement switch it back once the transaction has run a query. Until the switch the session runs
+ * only this file's own commands and Postgres's analysis of the statement, never the statement.
+ * A server whose major version the judge does not know is refused outright, with no fallback.
+ *
+ * One deadline covers the whole call (CALL_BUDGET_MS): waiting for a session, provisioning and
+ * logging in, the table locks, the probe and the statement each draw on what is left of it, and a
+ * step that runs out answers a retryable `provider_unavailable`. So a call has answered, and its
+ * session is closed, before the core stops waiting for it.
  */
 
 /**
@@ -32,16 +49,24 @@ import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.j
  * before the statement's own time limit.
  */
 const LOCK_TIMEOUT_MS = 2000;
+/**
+ * How long a whole call may take, from the moment it asks for a session to its answer. The core
+ * gives a call into the plugin 30 seconds (its host-to-worker RPC, for a tool, the REST route and
+ * an action alike) and then answers the caller itself, while the worker carries on; this ends
+ * every call five seconds before that.
+ */
+const CALL_BUDGET_MS = 25_000;
+/** How long a login may take to connect, within what is left of the call. */
+const CONNECT_TIMEOUT_MS = 10_000;
+/** How long reading the locked tables' columns and Postgres's analysis of the statement (the probe) may take together, within what is left of the call. */
+const CHECK_TIMEOUT_MS = 5000;
 
 /** How many reader sessions one plugin process opens at a time; further calls wait, by company in turn (ReaderSlots). */
 const MAX_CONCURRENT = 4;
 /**
- * How long a call waits for one of those sessions before it is answered busy. The core gives a call
- * into the plugin 30 seconds (its host-to-worker RPC, for a tool, the REST route and an action
- * alike) and then answers the caller itself, while the worker carries on. A call given a session
- * needs at most 10 s to log in (the connection timeout), 2 s for a table lock and 5 s for the
- * statement, so with 10 s of waiting it has answered, or been withdrawn from the queue, before the
- * core gives up: a call nobody is waiting for never takes a session.
+ * How long a call waits for one of those sessions before it is answered busy: at most this, and
+ * never past the call's own deadline (CALL_BUDGET_MS), so a call the core has stopped waiting for
+ * is no longer in the queue and never takes a session.
  */
 const QUEUE_DEADLINE_MS = 10_000;
 /**
@@ -68,6 +93,15 @@ export interface SqlReaderOptions {
   /** How long a call waits for a session, and how many of one company may wait (tests shorten both). */
   queueDeadlineMs?: number;
   maxWaitingPerCompany?: number;
+  /** How long a whole call may take (tests shorten it). */
+  callBudgetMs?: number;
+  /** Where the lines about refused statements go (the plugin's logger); the default is the process's stderr. */
+  log?: (message: string, meta?: Record<string, unknown>) => void;
+  /**
+   * For tests only; nothing in the plugin sets these, and no setting or environment variable reaches them.
+   * `serverVersionNum` stands in for the server's answer to `server_version_num`.
+   */
+  testSeams?: { serverVersionNum?: number };
 }
 
 /** A SCRAM-SHA-256 verifier, so the password itself never travels to the server or its log. */
@@ -95,7 +129,8 @@ const SESSION_CHECK_SQL =
   "SELECT session_user::text AS s, " +
   "coalesce((SELECT array_agg(rolname::text ORDER BY rolname) FROM pg_roles WHERE rolname <> session_user AND pg_has_role(session_user, oid, 'SET')), '{}') AS can_set, " +
   "coalesce((SELECT array_agg(rolname::text ORDER BY rolname) FROM pg_roles WHERE rolname <> session_user AND pg_has_role(session_user, oid, 'USAGE')), '{}') AS inherits, " +
-  "(SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname = session_user) AS powers";
+  "(SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname = session_user) AS powers, " +
+  "current_setting('server_version_num')::int AS version";
 
 /**
  * The reader's session, inside the statement's transaction and as the company's role, for a caller
@@ -112,11 +147,18 @@ export interface ReaderSession {
   lockTables(names: readonly string[]): Promise<Map<string, string[]>>;
 }
 
-/** The statement to run, or how to build it in the session that runs it. */
+/**
+ * The statement to run, or how to build it in the session that runs it.
+ *
+ * A function is how sql_select calls this (RecordsService.sqlSelect): the statement it returns is
+ * analysed by Postgres and judged (layer three) before it runs, against the tables the function
+ * locked. A string is run as it stands, in the reader's session and under every rule of layer two,
+ * but unjudged: that form is for the tests of layer two alone, and nothing in the plugin passes one.
+ */
 export type ReaderStatement = string | ((session: ReaderSession) => Promise<string>);
 
 const LOCKED_COLUMNS_SQL =
-  "SELECT c.relname::text AS name, a.attname::text AS column FROM pg_catalog.pg_class c " +
+  "SELECT c.oid::int AS oid, c.relname::text AS name, a.attname::text AS column FROM pg_catalog.pg_class c " +
   "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = $1 " +
   "LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped " +
   "WHERE c.relkind = 'r' AND c.relname = ANY($2::text[]) ORDER BY c.relname, a.attnum";
@@ -279,11 +321,122 @@ export class ReaderSlots {
   }
 }
 
+/** How long provisioning a reader waits for a connection of the shared pool, and for each of its statements. */
+const PROVISION_TIMEOUT_MS = 10_000;
+
+/** A connection of `pool` within `ms`, or a retryable error; one that arrives later goes straight back to the pool. */
+async function connectWithin(pool: Pool, ms: number): Promise<pg.PoolClient> {
+  const pending = pool.connect();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let expired = false;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      reject(busy("sql_select could not get a connection of the plugin's own pool to prepare the company's reader role: every one was busy"));
+    }, ms);
+  });
+  pending.then((client) => { if (expired) client.release(); }, () => {});
+  try {
+    return await Promise.race([pending, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Parameter type OIDs as node-pg's query takes them: `types` is both the list it writes into the
+ * Parse message and the object it asks for result parsers, so this is an array that also answers
+ * `getTypeParser`, with the process's own parsers (src/db/pool.ts).
+ */
+function parameterTypes(oids: readonly number[]): number[] {
+  return Object.assign([...oids], { getTypeParser: (oid: number, format?: string) => pg.types.getTypeParser(oid, format as "text") });
+}
+
+/** What a call that ran out of its time hears: retryable, like every other way a call can find the database busy. */
+function outOfTime(doing: string): DataError {
+  return busy(`sql_select ran out of time while ${doing}: the database or its sessions were slow to answer`);
+}
+
+/** The time one call has left; every step of the call draws on it. */
+class Deadline {
+  private readonly end: number;
+  constructor(budgetMs: number) {
+    this.end = performance.now() + budgetMs;
+  }
+  left(): number {
+    return this.end - performance.now();
+  }
+  /** `capMs` or what is left, whichever is less, in whole milliseconds; throws the retryable error when nothing is left. */
+  cap(capMs: number, doing: string): number {
+    const left = Math.floor(this.left());
+    if (left < 1) throw outOfTime(doing);
+    return Math.max(1, Math.min(Math.floor(capMs), left));
+  }
+  /** `promise`, or the retryable error once nothing is left; `late` is told when the promise settles afterwards. */
+  async within<T>(promise: Promise<T>, doing: string, late?: (value: T) => void): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    // First of all: the promise is already running, and must not reject unheard if this gives up on it.
+    promise.then((value) => { if (expired) late?.(value); }, () => {});
+    const ms = Math.floor(this.left());
+    if (ms < 1) {
+      expired = true;
+      throw outOfTime(doing);
+    }
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        expired = true;
+        reject(outOfTime(doing));
+      }, ms);
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/** A failure to reach or keep the database connection, as node-pg and Node report one: no SQLSTATE, or one of connection_exception's. */
+function isConnectionFailure(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || error instanceof DataError) return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) {
+    // 08P01 is a protocol violation, which is how Postgres answers params that do not match the statement's $n.
+    return (code.startsWith("08") && code !== "08P01") || code === "57P01" || code === "57P02";
+  }
+  if (typeof code === "string") return /^(ECONN|ETIMEDOUT|EPIPE|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_)/.test(code);
+  const message = String((error as { message?: unknown }).message ?? "");
+  return /Connection terminated|timeout expired|connection timeout|Client has encountered a connection error|socket/i.test(message);
+}
+
+function unreachable(error: unknown): DataError {
+  return new DataError("provider_unavailable", "sql_select could not reach the database just now; try again in a moment", { cause: error });
+}
+
+const TABLE_BUSY = "sql_select waited too long for a table it reads, which is being changed just now (a field added, renamed or removed, or the table moved to the trash); try again in a moment";
+
+/** What sql_select's third layer has refused in this process: how many statements, and which kinds of reference. */
+export interface ReaderCounters {
+  /** Statements Postgres analysed and the judge accepted. */
+  judged: number;
+  /** Statements the judge refused. Each had passed the validator (layer one), so each is a gap in it. */
+  refused: number;
+  /** Statements handed to Postgres to run. */
+  ran: number;
+  /** The refusals by kind of reference (sql-judge.ts JudgeRefusalKind). */
+  refusedBy: Record<string, number>;
+}
+
 export class SqlReader {
   private readonly slots: ReaderSlots;
   /** Readers this process has provisioned and logged in as; dropped again when a login fails. */
   private readonly ready = new Map<string, Promise<void>>();
   private readonly secret: string;
+  /** What the judge refused, for the operator's log and for tests. */
+  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {} };
+  /** Kinds of refusal already logged: one line per kind and subject per process. */
+  private readonly logged = new Set<string>();
 
   constructor(private readonly pool: Pool, private readonly options: SqlReaderOptions) {
     this.slots = new ReaderSlots(options.maxConcurrent ?? MAX_CONCURRENT, { maxWaitingPerCompany: options.maxWaitingPerCompany ?? MAX_WAITING_PER_COMPANY });
@@ -306,13 +459,20 @@ export class SqlReader {
     return createHmac("sha256", this.secret).update(`kyoube-apps sql reader ${reader}`).digest("base64url");
   }
 
+  private log(message: string, meta: Record<string, unknown>): void {
+    if (this.options.log) this.options.log(message, meta);
+    else console.warn(`kyoube-apps: ${message} ${JSON.stringify(meta)}`);
+  }
+
   /**
    * Runs `statement` (one statement, as RecordsService.sqlSelect wraps it, or a function that builds
-   * it in the session) with `params` as the company, in a read-only transaction of a session of the
-   * company's reader. Postgres errors reach the caller unchanged, for mapPgError, except a lock the
-   * transaction waited for in vain (55P03) or a deadlock it lost (40P01), each a retryable
-   * `provider_unavailable`; a call that could not be given a session in time (ReaderSlots) is
-   * answered the same way, without having opened one.
+   * it in the session) with `params` as the company, in a transaction of a session of the company's
+   * reader that is read-only by the time the statement runs. A statement a function built is first
+   * analysed by Postgres and judged (layer three); one the judge refuses is answered `invalid`.
+   * Postgres errors of the statement itself reach the caller unchanged, for mapPgError. Everything
+   * that keeps the call from running in time is a retryable `provider_unavailable`: no session free
+   * (ReaderSlots), no connection, a lock waited for in vain (55P03) or a deadlock lost (40P01), or
+   * the call's deadline passing in any step but the statement's own full allowance.
    */
   async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number }): Promise<QueryResult> {
     if (scope.schema !== schemaNameFor(scope.companyId) || scope.role !== roleNameFor(scope.companyId)) {
@@ -320,31 +480,37 @@ export class SqlReader {
     }
     if (!this.options.connectionString) throw new Error("sql_select needs the database's connection string (KYOUBE_DATABASE_URL) to open its own session");
     const timeout = Math.max(100, Math.floor(opts.timeoutMs));
+    const deadline = new Deadline(this.options.callBudgetMs ?? CALL_BUDGET_MS);
     // Rejects with a retryable error when no session came free in time: the call then opens none.
-    const release = await this.slots.take(scope.companyId, { deadlineMs: this.options.queueDeadlineMs ?? QUEUE_DEADLINE_MS });
+    const release = await this.slots.take(scope.companyId, { deadlineMs: deadline.cap(this.options.queueDeadlineMs ?? QUEUE_DEADLINE_MS, "waiting for a database session") });
     try {
-      let client: pg.Client;
+      let session: { client: pg.Client; major: number };
       try {
-        client = await this.open(scope);
+        session = await this.open(scope, deadline);
       } catch (error) {
         const code = (error as { code?: unknown }).code;
         if (typeof code === "string" && NO_SLOT_CODES.has(code)) {
           const why = code === "57P03" ? "the database is starting up or shutting down" : "the database has no free connection";
           throw new DataError("provider_unavailable", `sql_select could not open a database session just now: ${why}; try again in a moment`, { cause: error });
         }
+        if (isConnectionFailure(error)) throw unreachable(error);
         throw error;
       }
+      const { client, major } = session;
+      // Whatever the server is doing when the deadline passes, the call answers then and its session is closed.
+      let expired = false;
+      const guard = setTimeout(() => {
+        expired = true;
+        (client as unknown as { connection?: { stream?: { destroy(): void } } }).connection?.stream?.destroy();
+      }, Math.max(1, Math.ceil(deadline.left())));
       try {
-        return await this.run(client, scope, statement, params, timeout);
+        return await this.run(client, scope, major, statement, params, timeout, deadline);
       } catch (error) {
-        // 55P03: a lock waited for past LOCK_TIMEOUT_MS. 40P01: Postgres ended a deadlock (the call's
-        // locks and a schema change's, taken in opposite orders) by cancelling the call.
-        const code = (error as { code?: unknown }).code;
-        if (code === "55P03" || code === "40P01") {
-          throw new DataError("provider_unavailable", "sql_select waited too long for a table it reads, which is being changed just now (a field added, renamed or removed, or the table moved to the trash); try again in a moment", { cause: error });
-        }
+        if (expired) throw outOfTime("running the call");
+        if (isConnectionFailure(error)) throw unreachable(error);
         throw error;
       } finally {
+        clearTimeout(guard);
         await client.end().catch(() => {});
       }
     } finally {
@@ -352,7 +518,7 @@ export class SqlReader {
     }
   }
 
-  private async open(scope: CompanyScope): Promise<pg.Client> {
+  private async open(scope: CompanyScope, deadline: Deadline): Promise<{ client: pg.Client; major: number }> {
     const reader = readerRoleFor(scope.companyId);
     let mended = false;
     for (;;) {
@@ -362,13 +528,15 @@ export class SqlReader {
         this.ready.set(scope.companyId, ready);
         ready.catch(() => this.ready.delete(scope.companyId));
       }
-      await ready;
+      // The provisioning is shared by every call of the company that arrives meanwhile; each waits for it only as long as it has.
+      await deadline.within(ready, "preparing the company's reader role");
       try {
-        return await this.login(scope, reader);
+        return await this.login(scope, reader, deadline);
       } catch (error) {
         const code = (error as { code?: unknown }).code;
         // A full server says nothing about the reader: keep it provisioned.
         if (typeof code === "string" && NO_SLOT_CODES.has(code)) throw error;
+        if (error instanceof DataError || isConnectionFailure(error)) throw error;
         this.ready.delete(scope.companyId);
         if (mended || typeof code !== "string" || !MENDABLE_LOGIN_CODES.has(code)) throw error;
         // A password set by another process (or a role dropped or restored since this process
@@ -378,11 +546,17 @@ export class SqlReader {
     }
   }
 
-  private async login(scope: CompanyScope, reader: string): Promise<pg.Client> {
+  private async login(scope: CompanyScope, reader: string, deadline: Deadline): Promise<{ client: pg.Client; major: number }> {
     const url = new URL(this.options.connectionString ?? "");
     url.username = reader;
     url.password = this.passwordFor(reader);
-    const client = new pg.Client({ connectionString: url.toString(), application_name: "kyoube-apps-sql", connectionTimeoutMillis: 10_000 });
+    // The connection gets what is left of the call, and so does every statement of the session until
+    // the transaction sets its own limits: the session check below runs under it.
+    const client = new pg.Client({
+      connectionString: url.toString(), application_name: "kyoube-apps-sql",
+      connectionTimeoutMillis: deadline.cap(CONNECT_TIMEOUT_MS, "logging in to the database"),
+      statement_timeout: deadline.cap(CONNECT_TIMEOUT_MS, "logging in to the database"),
+    });
     client.on("error", () => {});
     await client.connect();
     try {
@@ -391,7 +565,7 @@ export class SqlReader {
       // socket path with a fixed user, say), and a grant made since would otherwise go unseen.
       // Whatever logged in, the statement runs only if the session's role can take exactly the
       // company's role, inherits no role's privileges, and has no attribute beyond LOGIN.
-      const row = (await client.query<{ s: string; can_set: string[]; inherits: string[]; powers: boolean }>(SESSION_CHECK_SQL)).rows[0];
+      const row = (await deadline.within(client.query<{ s: string; can_set: string[]; inherits: string[]; powers: boolean; version: number }>(SESSION_CHECK_SQL), "checking the database session")).rows[0];
       if (row?.s !== reader) throw new Error(`sql_select's session logged in as ${row?.s ?? "nobody"}, not as ${reader}`);
       const wrong = [
         ...row.can_set.filter((role) => role !== scope.role).map((role) => `can take the role ${role}`),
@@ -400,57 +574,143 @@ export class SqlReader {
         ...(row.powers ? ["has an attribute beyond LOGIN"] : []),
       ];
       if (wrong.length > 0) throw new Error(`sql_select will not run for company ${scope.companyId}: ${reader} ${wrong.join(", ")}. Run kyoube doctor.`);
+      // The version is read in the session that will run the statement. One the judge has no
+      // inventory for refuses the call here, whatever the statement: never layer one alone.
+      const major = Math.floor(Number(this.options.testSeams?.serverVersionNum ?? row.version) / 10000);
+      if (!SUPPORTED_POSTGRES_MAJORS.includes(major)) {
+        if (!this.logged.has(`version ${major}`)) {
+          this.logged.add(`version ${major}`);
+          this.log("sql_select refuses every call: this Postgres version is not one it can check statements on", { postgres: major, supported: SUPPORTED_POSTGRES_MAJORS.join(", ") });
+        }
+        throw new DataError("disabled", unsupportedVersionMessage(major));
+      }
+      return { client, major };
     } catch (error) {
       await client.end().catch(() => {});
+      // 57014 here is the session check cut off by what was left of the call.
+      if ((error as { code?: unknown }).code === "57014") throw outOfTime("checking the database session");
       throw error;
     }
-    return client;
   }
 
-  private async run(client: pg.Client, scope: CompanyScope, statement: ReaderStatement, params: unknown[], timeout: number): Promise<QueryResult> {
-    // standard_conforming_strings on: the validator reads a backslash in a plain string as an
-    // ordinary character, and Postgres does too only while this is on. pg_temp last, so a temp
-    // table can never shadow one of the company's.
-    await client.query(
-      `BEGIN READ ONLY; SET LOCAL statement_timeout = ${timeout}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
-        `SET LOCAL standard_conforming_strings = on; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
-    );
-    const session: ReaderSession = {
-      lockTables: async (names) => {
-        const columns = new Map<string, string[]>();
-        if (names.length === 0) return columns;
-        await client.query(`LOCK TABLE ${names.map((name) => `"${scope.schema}".${quoteIdent(name)}`).join(", ")} IN ACCESS SHARE MODE`);
-        // Read after the lock is granted: Postgres takes a fresh catalog snapshot then, and no
-        // schema change of these tables can commit until this transaction ends.
-        const rows = (await client.query<{ name: string; column: string | null }>(LOCKED_COLUMNS_SQL, [scope.schema, [...names]])).rows;
-        for (const row of rows) {
-          const list = columns.get(row.name) ?? [];
-          if (row.column !== null) list.push(row.column);
-          columns.set(row.name, list);
+  private async run(client: pg.Client, scope: CompanyScope, major: number, statement: ReaderStatement, params: unknown[], timeout: number, deadline: Deadline): Promise<QueryResult> {
+    /** Which step a Postgres error belongs to: the same SQLSTATE means different things in each. */
+    const at = { step: "check" as "lock" | "check" | "run" };
+    /** Whether the statement was given its whole allowance, so that running out of it is the statement's own slowness. */
+    let fullAllowance = false;
+    try {
+      // standard_conforming_strings on: the validator reads a backslash in a plain string as an
+      // ordinary character, and Postgres does too only while this is on. pg_temp last, so a temp
+      // table can never shadow one of the company's. Not READ ONLY yet: see the header.
+      await client.query(
+        `BEGIN; SET LOCAL statement_timeout = ${deadline.cap(CHECK_TIMEOUT_MS, "starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
+          `SET LOCAL standard_conforming_strings = on; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
+      );
+      /** The OIDs of the company tables this transaction holds a lock on: the only relations the statement may read. */
+      const locked = new Set<number>();
+      const session: ReaderSession = {
+        lockTables: async (names) => {
+          const columns = new Map<string, string[]>();
+          if (names.length === 0) return columns;
+          // One limit for the whole LOCK, however many tables it names (lock_timeout alone is per
+          // table); then the check's limit again for what follows.
+          at.step = "lock";
+          await client.query(
+            `SET LOCAL statement_timeout = ${deadline.cap(LOCK_TIMEOUT_MS, "waiting for a table")}; ` +
+              `LOCK TABLE ${names.map((name) => `"${scope.schema}".${quoteIdent(name)}`).join(", ")} IN ACCESS SHARE MODE; ` +
+              `SET LOCAL statement_timeout = ${deadline.cap(CHECK_TIMEOUT_MS, "waiting for a table")}`,
+          );
+          at.step = "check";
+          // Read after the lock is granted: Postgres takes a fresh catalog snapshot then, and no
+          // schema change of these tables can commit until this transaction ends.
+          const rows = (await client.query<{ oid: number; name: string; column: string | null }>(LOCKED_COLUMNS_SQL, [scope.schema, [...names]])).rows;
+          for (const row of rows) {
+            locked.add(Number(row.oid));
+            const list = columns.get(row.name) ?? [];
+            if (row.column !== null) list.push(row.column);
+            columns.set(row.name, list);
+          }
+          return columns;
+        },
+      };
+      const text = typeof statement === "string" ? statement : await statement(session);
+      let types: number[] | undefined;
+      if (typeof statement !== "string") {
+        // Layer three: Postgres analyses the statement here, in the transaction that holds the
+        // locks, and the judge decides from what it says. Nothing of the statement has run yet.
+        try {
+          const probe = await probeStatement(client, text, { major, lockedRelations: locked });
+          types = probe.parameterTypes;
+          this.counters.judged += 1;
+        } catch (error) {
+          if (error instanceof JudgeRefusal) throw this.refused(error);
+          throw error;
         }
-        return columns;
-      },
-    };
-    const text = typeof statement === "string" ? statement : await statement(session);
-    // The extended protocol takes exactly one command, with or without parameters. node-pg has
-    // the option; its type definitions do not.
-    const result = await client.query({ text, values: params, queryMode: "extended" } as QueryConfig);
-    await client.query("COMMIT");
-    return result;
+      }
+      // Read-only from here on, and it cannot be undone: Postgres refuses to make a transaction
+      // read-write again once it has run a query. The statement's own time limit starts now.
+      const allowance = deadline.cap(timeout, "starting the statement");
+      fullAllowance = allowance === timeout;
+      await client.query(`SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout = ${allowance}`);
+      at.step = "run";
+      this.counters.ran += 1;
+      // The extended protocol takes exactly one command, with or without parameters. The types
+      // Postgres inferred when it analysed the statement are given back to it, so that it analyses
+      // the same text with the same types now. node-pg takes them in `types`, the same option it
+      // reads result parsers from, hence the array that is also one.
+      const result = await client.query({ text, values: params, queryMode: "extended", ...(types && types.length > 0 ? { types: parameterTypes(types) } : {}) } as QueryConfig);
+      // Nothing to keep: the probe's catalog rows are rolled back already, and ending a transaction
+      // that wrote them with ROLLBACK does not wait for the log to reach disk as COMMIT would.
+      await client.query("ROLLBACK");
+      return result;
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      // 55P03: a lock waited for past LOCK_TIMEOUT_MS. 40P01: Postgres ended a deadlock (the call's
+      // locks and a schema change's, taken in opposite orders) by cancelling the call.
+      if (code === "55P03" || code === "40P01" || (code === "57014" && at.step === "lock")) throw new DataError("provider_unavailable", TABLE_BUSY, { cause: error });
+      // 57014 anywhere but in a statement that had its whole allowance: the call's time ran out, not the statement's.
+      if (code === "57014" && at.step === "check") throw outOfTime("checking the statement");
+      if (code === "57014" && at.step === "run" && !fullAllowance) throw outOfTime("running the statement");
+      // The probe could not make its temporary function: TEMP on the database is missing for this company's role.
+      if (code === "42501" && at.step === "check" && /temporary/i.test(String((error as { message?: unknown }).message ?? ""))) {
+        throw new DataError("disabled", "sql_select is switched off on this database: its roles may not create temporary objects, which the check of every statement needs (TEMP on the database, which PUBLIC holds by default); run kyoube doctor", { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  /** A statement the judge refused: counted, logged once per kind (never with its text), and answered as the tool's ordinary `invalid`. */
+  private refused(refusal: JudgeRefusal): DataError {
+    this.counters.refused += 1;
+    this.counters.refusedBy[refusal.kind] = (this.counters.refusedBy[refusal.kind] ?? 0) + 1;
+    const key = `${refusal.kind} ${refusal.subject}`;
+    if (!this.logged.has(key) && this.logged.size < 500) {
+      this.logged.add(key);
+      const unknown = refusal.kind === "unknown-node" || refusal.kind === "unknown-field" || refusal.kind === "malformed";
+      this.log(
+        unknown
+          ? "sql_select refused a statement whose tree it cannot read: Postgres wrote a node or a field its judge does not know (a Postgres version or a construct it was not built for)"
+          : "sql_select's validator accepted a statement that Postgres's own analysis shows to refer to something off its lists; the judge refused it and it did not run. This is a gap in the validator: please report it",
+        { kind: refusal.kind, reference: refusal.subject, refusedSoFar: this.counters.refused },
+      );
+    }
+    return new DataError("invalid", refusal.message, { cause: refusal });
   }
 
   /**
    * Creates the company's reader if it is missing, gives it what it needs and nothing more, and
    * then checks the company's role and the reader as they stand, failing if either holds more.
    * As the login role, on the shared pool, under a lock per reader so that two processes do not
-   * race. No table is locked: roles and grants live in the cluster's own catalogs.
+   * race. No table is locked: roles and grants live in the cluster's own catalogs. It waits for a
+   * pool connection, and each of its statements runs, for PROVISION_TIMEOUT_MS at most; a call
+   * waits for it only as long as its own deadline allows (open()).
    */
   private async provision(scope: CompanyScope): Promise<void> {
     const reader = readerRoleFor(scope.companyId);
-    const client = await this.pool.connect();
+    const client = await connectWithin(this.pool, PROVISION_TIMEOUT_MS);
     let failed: unknown;
     try {
-      await client.query("BEGIN");
+      await client.query(`BEGIN; SET LOCAL statement_timeout = ${PROVISION_TIMEOUT_MS}`);
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [reader]);
       const exists = (await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [reader])).rowCount === 1;
       const password = `PASSWORD '${scramVerifier(this.passwordFor(reader))}'`;
@@ -464,7 +724,14 @@ export class SqlReader {
       // SET, so the reader can take the company's role for the statement; not INHERIT, so the
       // reader on its own (role none) has none of the company's privileges.
       await client.query(`GRANT "${scope.role}" TO "${reader}" WITH INHERIT FALSE, SET TRUE`);
-      await client.query(`DO $$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), '${reader}'); END $$`);
+      // CONNECT is one row for the whole database (its ACL), so two readers' grants at once are two
+      // updates of that row, and Postgres fails the second ("tuple concurrently updated"): the first
+      // calls of two companies after a start. Granted only when missing, and one at a time.
+      const connects = (await client.query<{ ok: boolean }>("SELECT has_database_privilege($1, current_database(), 'CONNECT') AS ok", [reader])).rows[0]?.ok === true;
+      if (!connects) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('kyoube-apps sql readers: connect on the database'))");
+        await client.query(`DO $$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), '${reader}'); END $$`);
+      }
       await this.check(client, scope, reader);
       await client.query("COMMIT");
     } catch (error) {

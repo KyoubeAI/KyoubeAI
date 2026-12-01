@@ -1,5 +1,5 @@
 import type { ClientBase, QueryConfig } from "pg";
-import { DataError } from "../data/errors.js";
+import { DataError, mapPgError } from "../data/errors.js";
 import { catalogQuery, collectReferences, judgeReferences, type CatalogRow, type JudgeRefusal, type TreeReferences } from "../data/sql-judge.js";
 
 /**
@@ -57,6 +57,27 @@ function parseOidArray(text: string): number[] {
   });
 }
 
+/**
+ * SQLSTATE classes that say nothing about the statement: the session's limits and locks (57, 55,
+ * 40), the server's resources and connection (53, 08, 58), and internal errors (XX). The reader
+ * answers those (sql-reader.ts); 42501 is a privilege the probe itself lacks.
+ */
+const NOT_THE_STATEMENTS = new Set(["57", "55", "40", "53", "08", "58", "XX"]);
+
+/**
+ * An error Postgres raised while it analysed the statement. Nothing of the statement has run and
+ * no row has been read at that point, so the message speaks of the statement's own text and of
+ * names in it. Those mapPgError knows go through it as they always did (the caller maps them);
+ * any other that is the statement's own is the tool's `invalid`, with Postgres's message.
+ */
+function analysisError(error: unknown): unknown {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code !== "string" || !/^[0-9A-Z]{5}$/.test(code) || NOT_THE_STATEMENTS.has(code.slice(0, 2)) || code === "42501") return error;
+  if (mapPgError(error, { authoredSql: true })) return error;
+  const message = (error as { message?: unknown }).message;
+  return new DataError("invalid", typeof message === "string" && message.length > 0 ? message : "Postgres would not analyse the statement", { cause: error });
+}
+
 /** Postgres's analysis of a statement: the type it inferred for each `$n`, and the tree it stored. */
 export interface Analysis { parameterTypes: number[]; body: string }
 
@@ -66,7 +87,7 @@ export interface Analysis { parameterTypes: number[]; body: string }
  * catalog when this returns; when it throws, the caller must roll the transaction back.
  */
 export async function analyseStatement(client: ClientBase, text: string): Promise<Analysis> {
-  await client.query(extended(`PREPARE ${PROBE_NAME} AS ${text}`));
+  await client.query(extended(`PREPARE ${PROBE_NAME} AS ${text}`)).catch((error: unknown) => { throw analysisError(error); });
   const prepared = (await client.query(
     "SELECT parameter_types::pg_catalog.oid[]::pg_catalog.text AS oids, parameter_types::pg_catalog.text[] AS names FROM pg_catalog.pg_prepared_statements " +
       `WHERE name OPERATOR(pg_catalog.=) '${PROBE_NAME}'; DEALLOCATE ${PROBE_NAME}; SAVEPOINT ${PROBE_NAME}`,
@@ -77,7 +98,7 @@ export async function analyseStatement(client: ClientBase, text: string): Promis
   if (parameterTypes.length !== row.names.length) throw new Error("sql_select's probe read parameter types it cannot pair");
   // The type names are Postgres's own spelling of the types it inferred (regtype output), never the
   // caller's text. No argument has a name, so the body can refer to one only as $n.
-  await client.query(extended(`CREATE FUNCTION pg_temp.${PROBE_NAME}(${row.names.join(", ")}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${text}\n; END`));
+  await client.query(extended(`CREATE FUNCTION pg_temp.${PROBE_NAME}(${row.names.join(", ")}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${text}\n; END`)).catch((error: unknown) => { throw analysisError(error); });
   const stored = (await client.query(
     "SELECT p.prosqlbody::pg_catalog.text AS body FROM pg_catalog.pg_proc p " +
       `WHERE p.proname OPERATOR(pg_catalog.=) '${PROBE_NAME}' AND p.pronamespace OPERATOR(pg_catalog.=) pg_catalog.pg_my_temp_schema(); ` +
