@@ -665,10 +665,10 @@ Since 1.19.0 the statement's text must also keep to a small set of SQL's lexical
 
 A name is a plain name (`total_sales`, `TotalSales`), or a quoted one of printable ASCII with no `"`,
 no `*` and no space at either end (`"Total Sales"` is fine, `"Café"` and `" total"` are not). Either
-way it is at most 63 characters. A number is decimal digits (`100000`, not `1e5`). These are the
-forms the validator's parser and Postgres can read differently. Before 1.19.0, a nested comment, a
-quoted name with a space at either end and a qualified name (below) each let a statement past the
-validator.
+way it is at most 63 characters. A number is decimal digits (`100000`, not `1e5`). These are
+forms the validator's parser and Postgres were found to read differently. Before 1.19.0, a nested
+comment, a quoted name with a space at either end and a qualified name (below) each let a statement
+past the validator.
 
 A refused statement comes back as `invalid` with the reason. Text that needs any of these
 characters goes in a `$n` parameter (`"sql": "select * from notes where body like $1", "params":
@@ -681,10 +681,23 @@ any function this way. So name what you select through a qualifier (`select q.n 
 count(*) as n from deals) q`, `select g.n from generate_series(1, 3) as g(n)`); `q.count`, or `u.u`
 over `unnest(…) u`, is refused. `system_user` is refused too.
 
+Fifteen words are a value of their own to Postgres wherever they stand without quotes:
+- `current_date`, `current_time`, `current_timestamp`, `localtime` and `localtimestamp`;
+- `current_user`, `session_user`, `user`, `current_role`, `system_user`, `current_schema` and
+  `current_catalog`;
+- `true`, `false` and `null`.
+
+None of them may name a WITH query, an alias, a column alias or a column-list entry, quoted or not.
+So `select name as "user"` is refused: write `user_name`. A company table named `current_schema`,
+`current_catalog` or `system_user` is written in double quotes everywhere in the statement
+(`select c.v from "current_schema" c`), since Postgres reads `from current_schema` as the value.
+
 The statement then runs as the company's own reader role. Whatever the validator misses, the
 statement cannot reach another company's rows or the plugin's metadata. What the validator alone
 keeps out is the database catalog (other companies' table and column names, row counts, role names,
-server settings), and it is a tested definition, not a proof ([SECURITY.md](../SECURITY.md#data)).
+server settings). The validator is a tested definition, not a proof. Four reviews of 1.19.0 before
+its release each found a way past it, and each way was closed
+([SECURITY.md](../SECURITY.md#data)).
 (Apps have no SQL call; this is the agents' and the REST route's tool.)
 
 A connection call crosses the same bridge and is the one way an app reaches the outside. The frame still

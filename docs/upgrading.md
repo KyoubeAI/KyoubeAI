@@ -121,7 +121,9 @@ to a `json` field is stored.
     ([CHANGELOG.md](../CHANGELOG.md#1190---2026-11-26)).
   - **What 1.19.0 changes.** The statement now runs as the company's own reader role (`kyoube_r_<hex>`,
     made at the company's first `sql_select`), which keeps rows and metadata in the company whatever
-    the validator misses ([SECURITY.md](../SECURITY.md#data)). Each call is one Postgres login,
+    the validator misses ([SECURITY.md](../SECURITY.md#data)). The validator is a tested definition,
+    not a proof: four reviews of 1.19.0 before its release each found a way past it, and each way was
+    closed. Each call is one Postgres login,
     which adds about 8 ms. When the database has no free connection, or is starting up or shutting
     down, the call answers `provider_unavailable`, to retry.
   - **The table lock.** The call locks the tables it names against a schema change while it runs. A

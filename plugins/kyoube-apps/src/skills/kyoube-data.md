@@ -99,12 +99,18 @@ Example `POST /tables` body:
   characters outside ASCII except inside quoted strings. Names are plain (`deals`, `d.title`) or, quoted,
   printable ASCII other than `"` and `*` that neither starts nor ends with a space (`as "Total Sales"`), and
   at most 63 characters either way. Numbers are decimal digits (`100000`, `1.5`, not `1e5`, `0x1F` or `1_000`).
-  The validator refuses everything else so that it reads the statement exactly as Postgres does; text that
-  needs it goes in a `$n` parameter.
+  The validator refuses everything else, since those are forms its parser and Postgres were found to read
+  differently; text that needs it goes in a `$n` parameter.
   A qualified name (`d.title`, `q.n`) must be a column: a table's own, or one the statement names. Name what a
   subquery computes or a function in FROM returns (`(select count(*) as n from deals) q`,
   `generate_series(1, 3) as g(n)`, `unnest($1::text[]) as u(tag)`) and select that; `q.count` or `u.u` is refused,
   because Postgres would read it as a function call. `system_user` is refused too.
+  Never name anything after a word Postgres reads as a value of its own: `current_date`, `current_time`,
+  `current_timestamp`, `localtime`, `localtimestamp`, `current_user`, `session_user`, `user`, `current_role`,
+  `system_user`, `current_schema`, `current_catalog`, `true`, `false`, `null`. `as "user"` or
+  `with "current_date" as (…)` is refused, quoted or not; write `user_name`, `today`. A table named
+  `current_schema`, `current_catalog` or `system_user` is written in double quotes everywhere
+  (`select c.v from "current_schema" c`).
   It may reference only this company's own tables, by plain name (`deals`, `contacts`) with no schema prefix.
   Anything else — `pg_catalog`, `information_schema`, `kyoube_meta`, another company's schema — is rejected;
   list and describe tables to introspect instead.

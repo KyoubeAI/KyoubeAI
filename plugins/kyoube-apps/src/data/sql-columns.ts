@@ -37,6 +37,10 @@ import { unquotedWords } from "./sql-lexical.js";
  * to_regnamespace(current_schema) in Postgres, which reads the FROM item as the value. So none of
  * these words may name anything a statement declares, and a FROM item spelled as one without quotes
  * is refused (`assertNoValueKeywordNames`); a company table of that name is read in double quotes.
+ * This is the validator's account of Postgres's grammar, tested and not proven. The set comes from
+ * Postgres (tests/integration/sql-value-keywords.spec.ts asks it), and the keyword sweep in
+ * sql-differential.spec.ts asks it about every key word in each position. The round before this one
+ * stated the rule for bare expressions only, and the third review found the FROM case.
  * Parenthesised field selection (`(expr).name`, `(q.*).name`, `(f(x)).name`, `q.a[1].name`) does not
  * parse in pgsql-ast-parser@12.0.2, so it is refused before this runs.
  *

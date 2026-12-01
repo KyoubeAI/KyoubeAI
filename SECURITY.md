@@ -251,7 +251,8 @@ isn't its own.
   refused, among them the `reg*` types and their arrays (`_regclass`), `oid`, `name`, `aclitem` and
   `xml`, whose input reads the catalog or which the tool has no use for; the list, and why each type
   is left off, is in `src/data/sql-functions.ts`. A qualified name (`q.name`) must be a column the
-  validator can show, as below.
+  validator can show, as below. These are layer one's rules; how far they are tested to hold, and
+  how often they have been got past, is below.
 
   Since 1.19.0 two layers stand between a statement and what it can reach, and they protect
   different things. **Row data and the plugin's metadata tables (`kyoube_meta`) cannot be reached
@@ -264,40 +265,63 @@ isn't its own.
   Postgres over the forms listed below. That is not a proof, and it has been broken before.
 
   **Layer one, the validator** (`src/data/sql-select.ts`, `sql-lexical.ts`, `sql-columns.ts`),
-  decides which statements run, by reading them as Postgres will. Before it parses the text, the
-  text must keep to a small set of SQL's lexical forms, so that the tree it checks is the statement
-  Postgres runs: no comments (`--` or `/* */`), no dollar quoting, no `E''`, `U&''`, `U&""`, `B''`,
-  `X''` or `N''` strings (a type name needs a space before its literal: `date '2024-01-01'`), no two
-  strings Postgres would join across a line break, no control character but tab, line feed and
-  carriage return, and no character outside ASCII except inside quoted strings; text that needs any
-  of these goes in a `$n` parameter. Every name, quoted or not, must be one that the validator's
-  parser and Postgres read as the same bytes. It is either a plain name of ASCII letters, digits and
-  `_`, whose capitals both fold to lower case, or a quoted name of printable ASCII other than `"`
-  and `*` with no space at either end. Either way it is at most 63 characters, since Postgres cuts a
-  longer name to 63 bytes, while the parser cuts nothing, trims a quoted name's spaces and keeps a
-  `""` doubled. A number must be decimal digits not followed directly by a letter or `_`: the parser
-  reads `1e5` as `1 AS e5`. In the tree it refuses every relation but the company's tables, every
-  call not on the list and every cast off the cast list. And it accepts a qualified name `q.name`
-  only when it can show that `name` is a column of every relation the statement calls `q`: a
-  company table's column as Postgres has it, a column the statement names for a subquery, CTE or
-  VALUES list (an alias, a plain column reference or an alias column list), or a documented column
-  of one of seven set-returning functions in FROM. Postgres reads any other `q.name` as the call
-  `name(q)` (function-call notation), and no allowlist sees that call, so the rule lists no bad
-  names: whatever it cannot show to be a column is refused. A bare name never reaches a function in
-  Postgres, except the reserved words its grammar reads as one: `system_user`, a call to
-  `system_user()`, is refused; the date and time keywords and `current_user`, `session_user`,
-  `user`, `current_role`, `current_schema` and `current_catalog`, which Postgres evaluates itself,
-  are accepted. The company tables' columns it checks against are read inside the reader's own
-  transaction, as they stand when the statement runs. The session locks the company tables the
-  statement names in `ACCESS SHARE` mode, which conflicts only with a schema change, reads their
-  columns, validates the statement again against them, and runs it in the same transaction. A field
-  added, renamed, removed or moved to the trash during the call therefore either waits for the call
-  to end or is seen by that validation; it cannot turn a name the validator accepted into a function
-  call. That costs each call one more round trip (the lock), a catalog query and a second
-  validation. A schema change on a table that a running statement names waits for it to end (at
-  most its 5 seconds), and reads that queue behind that change wait with it. A call that waits more
-  than 2 seconds for a table being changed, or that Postgres cancels to end a deadlock with a schema
-  change (after 1 second), answers `provider_unavailable`, to retry.
+  decides which statements run. It reads each one with a parser of its own (pgsql-ast-parser), not
+  with Postgres, and accepts only statements of forms it has rules for, rules meant to keep the two
+  readings alike. Before it parses the text, the text must keep to a small set of SQL's lexical
+  forms, which the parser and Postgres were tested to read alike: no comments (`--` or `/* */`), no
+  dollar quoting, no `E''`, `U&''`, `U&""`, `B''`, `X''` or `N''` strings (a type name needs a space
+  before its literal: `date '2024-01-01'`), no two strings Postgres would join across a line break,
+  no control character but tab, line feed and carriage return, and no character outside ASCII except
+  inside quoted strings; text that needs any of these goes in a `$n` parameter. Every name, quoted or
+  not, must be one that the validator's parser and Postgres read as the same bytes. It is either a
+  plain name of ASCII letters, digits and `_`, whose capitals both fold to lower case, or a quoted
+  name of printable ASCII other than `"` and `*` with no space at either end. Either way it is at
+  most 63 characters, since Postgres cuts a longer name to 63 bytes, while the parser cuts nothing,
+  trims a quoted name's spaces and keeps a `""` doubled. A number must be decimal digits not followed
+  directly by a letter or `_`: the parser reads `1e5` as `1 AS e5`. In the tree it refuses every
+  relation but the company's tables, every call not on the list and every cast off the cast list. And
+  it accepts a qualified name `q.name` only when it can show that `name` is a column of every
+  relation the statement calls `q`: a company table's column as Postgres has it, a column the
+  statement names for a subquery, CTE or VALUES list (an alias, a plain column reference or an alias
+  column list), or a documented column of one of seven set-returning functions in FROM. Postgres
+  reads any other `q.name` as the call `name(q)` (function-call notation), and no allowlist sees that
+  call, so the rule lists no bad names: whatever it cannot show to be a column is refused. In
+  Postgres's source a bare name is a column or a whole row, not a call (`transformColumnRef`), but
+  fifteen words written without quotes are not names to it:
+  - the date and time keywords (`current_date`, `current_time`, `current_timestamp`, `localtime`,
+    `localtimestamp`);
+  - `current_user`, `session_user`, `user`, `current_role`, `system_user`, `current_schema` and
+    `current_catalog`;
+  - `true`, `false` and `null`.
+
+  Postgres reads each one as a value of its own wherever it stands without quotes, in FROM too. The
+  validator's parser reads `current_schema` and `system_user` in FROM as table names. So a WITH
+  query named `"current_schema"`, read from a bare `current_schema` in FROM, let
+  `"current_schema".to_regnamespace` through as a column of that query, and Postgres ran
+  `to_regnamespace(current_schema)`. That was the fourth way past layer one, below. Since then:
+  - none of these words may name anything a statement declares (a WITH query, an alias, a column
+    alias or a column-list entry), quoted or not;
+  - a FROM item written as one of them without quotes is refused;
+  - a company table named `current_schema`, `current_catalog` or `system_user` (the three of them a
+    company can create) must be written in double quotes everywhere.
+
+  The set is Postgres's: a test asks Postgres 16 and 17 which of its key words read as a value in FROM
+  and as a bare expression, and fails if the answer differs from the validator's list. As values in
+  the column list they are accepted, except `system_user`, a call to the function `system_user()`,
+  which is off the list.
+
+  The company tables' columns it checks against are read inside the reader's own transaction, as
+  they stand when the statement runs. The session locks the company tables the statement names in
+  `ACCESS SHARE` mode, which conflicts only with a schema change, reads their columns, validates the
+  statement again against them, and runs it in the same transaction. A field added, renamed, removed
+  or moved to the trash during the call therefore either waits for the call to end or is seen by that
+  validation, so it does not turn a name the validator accepted into a function call: the test that
+  renames a field during calls won 194 of 225 tries before this, and 0 of 225 since, on 16 and 17.
+  That costs each call one more round trip (the lock), a catalog query and a second validation. A
+  schema change on a table that a running statement names waits for it to end (at most its 5
+  seconds), and reads that queue behind that change wait with it. A call that waits more than 2
+  seconds for a table being changed, or that Postgres cancels to end a deadlock with a schema change
+  (after 1 second), answers `provider_unavailable`, to retry.
 
   The evidence for layer one comes from three tests. The attack matrix in
   `tests/integration/sql-reader.spec.ts` sends the attacks found so far through the validator alone,
@@ -316,15 +340,34 @@ isn't its own.
   - names of 62 to 65 bytes, in ASCII and multi-byte;
   - one alias at two levels;
   - CTEs named like catalog relations;
-  - a cast to every type in `pg_catalog`.
+  - a cast to every type in `pg_catalog`;
+  - names spelled as the fifteen value words: a WITH query, an alias, a column-list entry and a
+    company table of that name, with a function's name after them.
 
-  With each rule turned off in turn (the column rule, the name rule, the cast list) it finds leaks
-  in the forms that rule guards. That is evidence for the forms it covers, not a proof. The
-  validator reads Postgres's grammar with a parser of its own, and every gap found so far was a
-  place where the two read a statement differently, or a list that missed a spelling. In released
-  versions there were three: a nested comment, function-call notation and a quoted name with a space
-  at either end. In the reviews of 1.19.0 before its release, two more were found: names over 63
-  bytes, and the `_regclass` spelling of an array type.
+  The same test also runs a keyword sweep. Every key word Postgres knows (`pg_get_keywords()`) and
+  every one the parser's grammar names goes into 28 positions, bare and quoted: where a statement
+  declares a name, where it refers to one, and as a value, a call, a cast and a FROM item. That is
+  about 45,000 statements on 17, of which the validator accepts about 29,000, and Postgres is asked
+  about each one accepted. With each rule turned off in turn (the column rule, the name rule, the
+  cast list, the value-word rule) it finds leaks in the forms that rule guards.
+
+  That is evidence for the forms it covers, not a proof. Layer one is a positive definition tested
+  by a differential comparison over those forms, and it has been broken four times. Four
+  independent reviews of 1.19.0 before its release each found a way past it, and each way was
+  closed:
+  - a nested comment;
+  - function-call notation, with no trick at all;
+  - names the parser and Postgres compare differently (a quoted name with a space at either end,
+    names over 63 bytes), and the `_regclass` spelling of an array type;
+  - a name spelled as one of the value words above.
+
+  With the validator off, layer two kept every one of them to the company's own rows: none read a
+  row of another company or of `kyoube_meta`. What they still reached is listed under What remains:
+  the catalog and, without the start step, the 72 functions. Every gap was a place where the
+  validator's parser and Postgres read a statement differently, or a list that missed a spelling.
+  A fifth review may find another; What remains says what it would expose. A nested comment,
+  function-call notation and a quoted name with a space at either end were in released versions
+  too, where there was no layer two (below).
 
   **Layer two, the session** (`src/db/sql-reader.ts`), decides what a statement that runs can
   reach, whatever the validator missed. The statement runs in a session of its own, logged in as
@@ -349,9 +392,9 @@ isn't its own.
   privilege on another company's schema or on `kyoube_meta`. The evidence for layer two comes from
   three places. The same matrix sends each of its attacks straight into a reader session, with the
   validator off and without the start step, on Postgres 16 and 17, and Postgres refuses each one.
-  Two adversarial reviews on both held it, the second with statements carried past layer one by the
-  gaps above. And what it rests on is Postgres's own role and privilege checks, which do not depend
-  on reading the statement.
+  Three adversarial reviews on both held it, the last two with statements carried past layer one by
+  the gaps above. And what it rests on is Postgres's own role and privilege checks, which do not
+  depend on reading the statement.
 
   **Before 1.19.0 this section said that a validator gap could not reach another company's data,
   and that was wrong; and the validator let statements through with no trick at all.** In every
@@ -410,8 +453,9 @@ isn't its own.
   out the 5-second statement timeout, take advisory locks the plugin's own provisioning waits on
   (released when the call ends), send a `NOTIFY`, write a WAL message, and cancel or end another
   `sql_select` session of the same company. Any statement may use CPU, memory and temporary disk
-  within its 5 seconds, and `sql_select` opens at most 4 sessions at a time per server and 8 per
-  company ([`docs/operations.md`](docs/operations.md#read-only-sqls-database-sessions)).
+  within its 5 seconds, and `sql_select` opens at most 4 sessions at a time per server, at most 3 of
+  them for one company, and 8 per company at the database
+  ([`docs/operations.md`](docs/operations.md#read-only-sqls-database-sessions)).
 
   Every reader's password is derived from one secret, `KYOUBE_DB_PASSWORD`, which is also the login
   role's password. Whoever holds it can log in as `kyoube`, which reaches every company, and can
@@ -1350,7 +1394,8 @@ Six residuals are known and accepted, documented in full in `docs/apps.md`:
   counters, role, schema and database names, other sessions' user and application names and the
   server's settings. Without the start step it could also wait, lock, notify, write WAL messages and
   end the company's other `sql_select` sessions. The validator is a positive definition tested
-  against Postgres, not a proof, and earlier ones had gaps; see the Data section above.
+  against Postgres, not a proof: four reviews of 1.19.0 each found a way past it, each was closed,
+  and a fifth may find another; see the Data section above.
 - **`viewer.name` is always empty in v1** — the host gives an app the viewer's id, not their display
   name (see `docs/apps.md`), so an app cannot greet a viewer by name.
 
