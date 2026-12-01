@@ -145,7 +145,7 @@ Example `POST /tables` body:
   `with "current_date" as (…)` is refused, quoted or not; write `user_name`, `today`. A table or a field named
   `current_schema`, `current_catalog` or `system_user` is written in double quotes everywhere in the statement
   (`select c.v from "current_schema" c`, `select "system_user" from logins`); without quotes it is the value.
-  It returns at most 1000 rows and 4 MiB of rows within 5 s, the first ones in the statement's order, with `truncated: true` when there were more;
+  Its statement runs for at most 5 s (the call may first wait for a free database session) and returns at most 1000 rows and 4 MiB of rows, the first ones in the statement's order, with `truncated: true` when there were more;
   a row counts at the larger of its stored size and its text, so a result under 4 MiB as text can still be cut (2 million one-digit integers in an array: 4 MB as text, 8 MB stored).
   Rows past the cut are not read, so an error only a later row would raise (a division by zero in row 5000, say) is not reported: the answer is the rows before the cut.
   A very wide statement (a few hundred columns or more) is refused as too large for sql_select to check: select the columns you need.
