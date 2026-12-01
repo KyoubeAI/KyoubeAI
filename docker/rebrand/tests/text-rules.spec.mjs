@@ -170,10 +170,37 @@ describe("rewriteCode: the name rule only in display context", () => {
     expect(result.counts.name ?? 0).toBe(0);
   });
 
-  it("applies phrase and URL rules regardless of context", () => {
-    expect(code('log("[paperclip] skipping");').text).toBe('log("[kyoubeai] skipping");');
-    expect(code("const u = [paperclip];").text).toBe("const u = [kyoubeai];");
+  it("applies URL rules and the other phrases regardless of context", () => {
     expect(code("fetch(https://paperclip.ing/tos)").text).toBe("fetch(https://example.test/tos)");
+    expect(code("        <a>see https://paperclip.ing/tos</a>").text).toBe("        <a>see https://example.test/tos</a>");
+    expect(code('const p = "/Users/paperclip/workspace";').text).toBe('const p = "/Users/you/workspace";');
+  });
+
+  it.each([
+    ["a string", 'log("[paperclip] skipping");', 'log("[kyoubeai] skipping");'],
+    ["a template on one line", "const s = `[paperclip] ${x}`;", "const s = `[kyoubeai] ${x}`;"],
+    ["a // comment", "run(); // [paperclip] prefix", "run(); // [kyoubeai] prefix"],
+    ["a JSDoc line", " * Lines start with [paperclip].", " * Lines start with [kyoubeai]."],
+  ])("applies the [paperclip] phrase inside %s", (_label, input, expected) => {
+    const result = code(input);
+    expect(result.text).toBe(expected);
+    expect(result.counts.phrase).toBe(1);
+    expect(result.codeShaped).toEqual([]);
+  });
+
+  it.each([
+    ["an array literal", "const u = [paperclip];"],
+    ["a member access", "const v = config[paperclip];"],
+    ["a destructuring", "const [paperclip] = names;"],
+  ])("leaves the [paperclip] phrase alone in %s, which is code, and reports it", (_label, input) => {
+    const result = code(input);
+    expect(result.text).toBe(input);
+    expect(result.counts.phrase ?? 0).toBe(0);
+    expect(result.codeShaped).toEqual([input]);
+  });
+
+  it("still applies the [paperclip] phrase in a non-code file, where everything is text", () => {
+    expect(run("const u = [paperclip];")).toBe("const u = [kyoubeai];");
   });
 
   it("counts display-context rewrites and keeps line structure", () => {

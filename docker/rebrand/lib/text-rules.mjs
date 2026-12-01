@@ -11,10 +11,16 @@ export const NAME_RE = /(?<![A-Za-z0-9_$-])Paperclip(?![A-Za-z0-9_$])/g;
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * A phrase that is also valid code: a bracketed identifier (`[paperclip]`) reads as an array literal,
+ * a member access or a destructuring. In a code file it is rewritten only as text (rewriteCode).
+ */
+const READS_AS_CODE = /^\[[A-Za-z_$][\w$]*\]$/;
+
 export function buildTextRules(brand) {
   const rules = [];
   for (const [from, to] of Object.entries(brand.phrases ?? {})) {
-    rules.push({ kind: "phrase", from: new RegExp(escapeRegExp(from), "g"), to });
+    rules.push({ kind: "phrase", from: new RegExp(escapeRegExp(from), "g"), to, displayOnly: READS_AS_CODE.test(from) });
   }
   const { urls } = brand;
   // Longest / most specific first, so `paperclip.ing/feedback` never falls
@@ -134,29 +140,33 @@ export function displayMatches(line) {
 
 /**
  * `rewriteText` for code files the server actually runs (`packages/**` `.ts`,
- * `.tsx`, `.js`, `.mjs`, `.cjs`): phrase and URL rules apply unconditionally —
- * they are exact strings no identifier collides with — while the generic name
- * rule is held back only where the match is *not* display text (no quote or
- * comment opened before it on its line) *and* is identifier-shaped. Everything
- * it declines to rewrite comes back as `codeShaped` contexts so the build can
- * print them rather than silently skip them.
+ * `.tsx`, `.js`, `.mjs`, `.cjs`), with the rules in the same order. URL rules
+ * and most phrases apply unconditionally: they are exact strings no identifier
+ * collides with. A phrase that is also valid code (`[paperclip]`, `displayOnly`)
+ * applies only inside a string or comment. The generic name rule is held back
+ * only where the match is *not* display text (no quote or comment opened before
+ * it on its line) *and* is identifier-shaped. Everything held back comes back as
+ * `codeShaped` contexts so the build can print them rather than silently skip them.
  */
 export function rewriteCode(text, rules) {
   const counts = {};
   const codeShaped = [];
-  const nameRules = rules.filter((rule) => rule.kind === "name");
-  const otherRules = rules.filter((rule) => rule.kind !== "name");
   const lines = text.split("\n").map((line) => {
-    const phrased = rewriteText(line, otherRules);
-    for (const [kind, n] of Object.entries(phrased.counts)) counts[kind] = (counts[kind] ?? 0) + n;
-    let out = phrased.text;
-    for (const rule of nameRules) {
+    let out = line;
+    for (const rule of rules) {
+      if (rule.kind !== "name" && !rule.displayOnly) {
+        const applied = rewriteText(out, [rule]);
+        for (const [kind, n] of Object.entries(applied.counts)) counts[kind] = (counts[kind] ?? 0) + n;
+        out = applied.text;
+        continue;
+      }
       const mask = displayMask(out);
       let built = "";
       let last = 0;
       for (const match of out.matchAll(rule.from)) {
         const end = match.index + match[0].length;
-        if (mask[match.index] || !identifierShaped(out, match.index, match[0].length)) {
+        const display = rule.kind === "name" ? mask[match.index] || !identifierShaped(out, match.index, match[0].length) : mask[match.index];
+        if (display) {
           built += out.slice(last, match.index) + rule.to;
           counts[rule.kind] = (counts[rule.kind] ?? 0) + 1;
         } else {
