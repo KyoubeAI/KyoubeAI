@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import type { Pool } from "pg";
+import { sha256Hex } from "@kyoube/plugin-kit/worker";
 import { withMeta, type AuditEntry } from "../data/audit.js";
 import { DataError } from "../data/errors.js";
 import { levelAllows, type AccessLevel, type DataActor } from "../data/permissions.js";
@@ -67,10 +67,6 @@ export const CALL_DEADLINE_MS = 25_000;
 
 class Deadline extends Error {}
 const forbidden = (message: string): DataError => new DataError("forbidden", message);
-
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
 
 /** Where a call came from, as the audit row names it. */
 function viaText(via: CallVia, actor: DataActor): string {
@@ -268,7 +264,7 @@ export class ConnectionService {
           connection: name,
           method: call.method,
           path,
-          params: { connection: name, method: call.method, path: call.path, queryHash: sha256(JSON.stringify(canonical(call.query))), bodyHash: sha256(call.body ?? "") },
+          params: { connection: name, method: call.method, path: call.path, queryHash: sha256Hex(JSON.stringify(canonical(call.query))), bodyHash: sha256Hex(call.body ?? "") },
         });
       }
       const started = this.now();

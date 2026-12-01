@@ -3,6 +3,7 @@
 // makes for that person, so an app never gets an agent to do work the core would refuse its viewer.
 // `app_tasks` only links the issue to the app; status and result are always read live from the issue.
 import type { PolicyReader } from "@kyoube/visibility";
+import { mapLimit } from "@kyoube/plugin-kit/worker";
 import type { AppTaskTemplate } from "../apps/manifest.js";
 import type { AuditEntry } from "../data/audit.js";
 import { DataError } from "../data/errors.js";
@@ -107,20 +108,6 @@ function iso(value: string | Date | undefined, fallback: string): string {
 function time(value: string | Date): number {
   const ms = value instanceof Date ? value.getTime() : Date.parse(value);
   return Number.isNaN(ms) ? 0 : ms;
-}
-
-/** Runs `fn` over `items` with at most `limit` in flight, keeping the order of `items`. */
-async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      out[index] = await fn(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
 }
 
 /**
@@ -285,7 +272,7 @@ export class TaskService {
     if (audience.sees === "none") return [];
     if (audience.sees === "involved") return this.listReadable(companyId, appId, filter, audience);
     const rows = await this.deps.store.list(companyId, appId, { template: filter.template, rowId: filter.rowId, limit: LIST_LIMIT });
-    const tasks = await mapLimited(rows, READ_CONCURRENCY, (row) => this.load(row));
+    const tasks = await mapLimit(rows, READ_CONCURRENCY, (row) => this.load(row));
     return tasks.filter((task): task is AppTask => task !== null);
   }
 
@@ -306,14 +293,14 @@ export class TaskService {
     const kept: Array<{ row: AppTaskRow; issue: TaskIssue }> = [];
     for (let start = 0; start < rows.length && kept.length < LIST_LIMIT; start += READ_CONCURRENCY) {
       const batch = rows.slice(start, start + READ_CONCURRENCY);
-      const decided = await mapLimited(batch, READ_CONCURRENCY, (row) => this.decide(row, audience));
+      const decided = await mapLimit(batch, READ_CONCURRENCY, (row) => this.decide(row, audience));
       for (const [index, outcome] of decided.entries()) {
         if (outcome === "failed") return [];
         if (outcome !== "hidden") kept.push({ row: batch[index]!, issue: outcome.issue });
         if (kept.length === LIST_LIMIT) break;
       }
     }
-    return mapLimited(kept, READ_CONCURRENCY, ({ row, issue }) => this.build(row, issue));
+    return mapLimit(kept, READ_CONCURRENCY, ({ row, issue }) => this.build(row, issue));
   }
 
   /**
@@ -416,7 +403,7 @@ export class TaskService {
    */
   private async openCount(companyId: string, appId: string): Promise<number> {
     const rows = await this.deps.store.openRows(companyId, appId);
-    const open = await mapLimited(rows, READ_CONCURRENCY, async (row) => {
+    const open = await mapLimit(rows, READ_CONCURRENCY, async (row) => {
       const issue = await this.deps.issues.get(row.issueId, row.companyId);
       if (!issue) {
         await this.close(row);

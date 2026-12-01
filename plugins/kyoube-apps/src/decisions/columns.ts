@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import type { Pool } from "pg";
+import { sha256Hex } from "@kyoube/plugin-kit/worker";
 import type { AiCellsView, AiColumnHooks, AiRowWrite, CellCounts, ReviewEntry } from "../data/ai-hooks.js";
 import { DataError } from "../data/errors.js";
 import { isAiColumn, type AiColumnDefinition } from "../data/field-kinds.js";
@@ -40,18 +40,14 @@ const STOP = new Set(["budget_exceeded", "disabled", "provider_unavailable", "pr
 /** Of those, the ones that never touched the row: it is left as it was, behind the watermark. */
 const UNTOUCHED = new Set(["budget_exceeded", "disabled"]);
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
 /** What makes a column's answers what they are: its question, sources, threshold and advisory flag. */
 export function columnFingerprint(definition: AiColumnDefinition): string {
-  return sha256(JSON.stringify({ question: questionFingerprint(definition.question), sources: definition.sourceFields, review: reviewThreshold(definition.question), advisory: definition.advisory === true }));
+  return sha256Hex(JSON.stringify({ question: questionFingerprint(definition.question), sources: definition.sourceFields, review: reviewThreshold(definition.question), advisory: definition.advisory === true }));
 }
 
 /** Only the hash is stored, never the values. */
 export function sourceHash(fingerprint: string, values: Record<string, unknown>, sourceFields: string[]): string {
-  return sha256(`${fingerprint}\n${JSON.stringify(canonical(sourceFields.map((field) => values[field] ?? null)))}`);
+  return sha256Hex(`${fingerprint}\n${JSON.stringify(canonical(sourceFields.map((field) => values[field] ?? null)))}`);
 }
 
 /**

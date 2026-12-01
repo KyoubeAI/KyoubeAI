@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { UUID_RE } from "@kyoube/plugin-kit/worker";
 import { recordAudit, type AuditPlan } from "../data/audit.js";
 import { DataError } from "../data/errors.js";
 
@@ -8,7 +9,6 @@ export interface CompanyScope {
   role: string;
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function hex(companyId: string): string {
   if (!UUID_RE.test(companyId)) throw new DataError("invalid", `companyId "${companyId}" is not a uuid`);

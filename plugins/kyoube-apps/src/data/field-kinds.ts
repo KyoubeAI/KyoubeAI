@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UUID_RE } from "@kyoube/plugin-kit/worker";
 import { DataError } from "./errors.js";
 import { assertIdentifier, quoteIdent, quoteLiteral } from "./identifiers.js";
 import { parseQuestion, UNSURE, type Question } from "../decisions/contract.js";
@@ -150,7 +151,6 @@ export function columnDefinition(spec: FieldSpec, table: string): string {
   return parts.join(" ");
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**

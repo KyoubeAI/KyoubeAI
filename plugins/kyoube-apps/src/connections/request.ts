@@ -2,6 +2,7 @@
 // URL, headers and body leave the worker and which response headers come back, so it refuses anything
 // ambiguous. No message thrown here ever contains the secret (it is only read by buildHeaders, and
 // every error there is fixed text).
+import { isPlainObject } from "@kyoube/plugin-kit/worker";
 import { DataError } from "../data/errors.js";
 import type { Connection } from "./config.js";
 
@@ -27,12 +28,6 @@ const APP_HEADERS: ReadonlySet<string> = new Set(["accept", "content-type", "if-
 const RESPONSE_HEADERS: ReadonlySet<string> = new Set(["content-type", "content-length", "etag", "last-modified", "location", "retry-after", "x-request-id"]);
 
 const bad = (message: string): DataError => new DataError("invalid", message);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
 
 export function parseCallInput(raw: unknown): ParsedCall {
   if (raw === undefined) raw = {};
