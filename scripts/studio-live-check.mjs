@@ -33,15 +33,13 @@
  * Exit 0 on pass, 1 on failure, 2 when no Chrome is installed (scripts/smoke.sh
  * treats 2 as a failure unless KYOUBE_ALLOW_NO_CHROME=1, as for the brand check).
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { Page, signIn, withBrowser } from "./lib/cdp.mjs";
-import { findChrome } from "./lib/headless-chrome.mjs";
+import { Page } from "./lib/cdp.mjs";
+import { boardApi, requireChrome, shot, shotsDir, withSignedInPage } from "./lib/check-kit.mjs";
 import { teamTrial } from "./lib/team-trial.mjs";
 
 const [baseArg, email, password, prefix, boardToken] = process.argv.slice(2);
 const base = (baseArg ?? "").replace(/\/+$/, "");
-const shotsDir = process.env.STUDIO_SHOTS_DIR || null;
+const api = boardApi(base, boardToken);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Pages open with no settle after the load event: a read that a waitForFunction gates needs none. A
 // goto whose next read no wait gates passes this, the 1.5 s every goto used to wait.
@@ -157,30 +155,16 @@ function expectAll(label, facts, expectations, problems) {
   }
 }
 
-async function api(pathname, method = "GET", body) {
-  const response = await fetch(`${base}${pathname}`, { method, headers: { Authorization: `Bearer ${boardToken}`, "Content-Type": "application/json", Origin: base }, body: method === "POST" || method === "PATCH" ? JSON.stringify(body ?? {}) : undefined });
-  if (!response.ok) throw new Error(`${method} ${pathname}: ${response.status} ${(await response.text()).slice(0, 200)}`);
-  return response.json();
-}
-
 async function main() {
   if (!base || !email || !password || !prefix) {
     console.log("usage: studio-live-check.mjs <base-url> <email> <password> <company-prefix> [board-token]");
     return 1;
   }
-  const chrome = findChrome();
-  if (!chrome) {
-    console.log("SKIPPED: no Chrome found (set CHROME_PATH to run the Studio live check)");
-    return 2;
-  }
+  const { chrome, exitCode } = requireChrome("Studio live check", { live: true });
+  if (!chrome) return exitCode;
   const problems = [];
   try {
-    await withBrowser(chrome, async (cdp) => {
-      const page = await Page.open(cdp, { width: 1440, height: 900, settleMs: 0 });
-      const cookie = await signIn(base, email, password);
-      await page.setCookie({ ...cookie, url: base });
-      if (shotsDir) await mkdir(shotsDir, { recursive: true });
-
+    await withSignedInPage(chrome, { base, email, password, settleMs: 0 }, async ({ cdp, page, cookie }) => {
       // Home in the default theme, with nothing stored: KyoubeAI opens dark.
       await page.goto(`${base}/${prefix}/dashboard`);
       await page.waitForFunction(`!!document.querySelector('[data-kyoube-studio="team"] .ks-row') && !!document.querySelector('[data-kyoube-studio="home"] .ks-panel')`, { timeoutMs: 30_000 });
@@ -205,14 +189,14 @@ async function main() {
         homeShown: true,
         homeAboveMetrics: true,
       }, problems);
-      if (shotsDir) await writeFile(path.join(shotsDir, "home-dark.png"), await page.screenshot());
+      await shot(page, "home-dark.png");
 
       // The theme toggle's stored choice still wins over the dark default.
       await page.evaluate(`localStorage.setItem("paperclip.theme", "light")`);
       await page.goto(`${base}/${prefix}/dashboard`, SETTLED);
       await page.waitForFunction(`!!document.querySelector('[data-kyoube-studio="home"] .ks-panel')`, { timeoutMs: 30_000 });
       if (await page.evaluate(`document.documentElement.classList.contains("dark")`)) problems.push("a stored light theme did not win over the dark default");
-      if (shotsDir) await writeFile(path.join(shotsDir, "home-light.png"), await page.screenshot());
+      await shot(page, "home-light.png");
 
       // The Workspace page: a card for everything the sidebar hides, titled by the page, no Back link.
       await page.goto(`${base}/${prefix}/workspace`, SETTLED);
@@ -227,7 +211,7 @@ async function main() {
       }
       if (workspace.backShown) problems.push("workspace: the host's Back link is still shown");
       if (/Plugins/.test(workspace.title)) problems.push(`workspace: page title still names the plugin area (${workspace.title})`);
-      if (shotsDir) await writeFile(path.join(shotsDir, "workspace-light.png"), await page.screenshot());
+      await shot(page, "workspace-light.png");
 
       // The agent profile (Concept C): the core's agent URLs open it, the core's
       // own views carry the agent's character, and ?classic=1 keeps the core view.
@@ -239,7 +223,7 @@ async function main() {
           await page.goto(`${agentUrl}${view}`);
           try {
             await page.waitForFunction(`location.pathname.endsWith("/team/${encodeURIComponent(agentRef)}") && !!document.querySelector('[data-kyoube-page="team"] h1') && !!document.querySelector('[data-kyoube-page="team"] [role="switch"]')`, { timeoutMs: 20_000 });
-            if (shotsDir && view === "") await writeFile(path.join(shotsDir, "profile-light.png"), await page.screenshot());
+            if (view === "") await shot(page, "profile-light.png");
           } catch {
             problems.push(`profile: /agents/${agentRef}${view} did not open the Studio profile (at ${await page.evaluate("location.pathname")})`);
           }
@@ -255,7 +239,7 @@ async function main() {
         const fonts = await page.evaluate(`(() => { const header = document.querySelector('.agent-settings-content > header'); const role = header && header.querySelector('h1'); const name = role && role.parentElement.nextElementSibling && role.parentElement.nextElementSibling.lastElementChild; const font = (e) => e ? getComputedStyle(e).fontFamily : null; return JSON.stringify({ role: font(role), name: font(name) }); })()`).then(JSON.parse);
         if (!fonts.name || !fonts.name.includes("Instrument Serif")) problems.push(`profile: the core agent page's name is not in the display face (${JSON.stringify(fonts.name)})`);
         if (!fonts.role || fonts.role.includes("Instrument Serif")) problems.push(`profile: the core agent page's role heading is in the display face, which is the name's (${JSON.stringify(fonts.role)})`);
-        if (shotsDir) await writeFile(path.join(shotsDir, "agent-core-light.png"), await page.screenshot());
+        await shot(page, "agent-core-light.png");
         await page.goto(`${agentUrl}/overview?classic=1`, { settleMs: 2500 });
         if (!(await page.evaluate(`location.pathname.endsWith("/overview")`))) problems.push("profile: ?classic=1 did not keep the core's own agent overview");
       }
@@ -358,7 +342,7 @@ async function main() {
         if (structured) {
           for (const patch of trial.patches) {
             restore.push({ id: patch.id, reportsTo: live.find((a) => a.id === patch.id).reportsTo ?? null });
-            await api(`/api/agents/${patch.id}`, "PATCH", { reportsTo: patch.reportsTo });
+            await api(`/api/agents/${patch.id}`, { method: "PATCH", body: { reportsTo: patch.reportsTo } });
           }
         }
         // The Home check above stored the light theme; the first chart shot is of the dark default.
@@ -389,13 +373,13 @@ async function main() {
         } catch {
           problems.push("team: clicking a card did not open the side panel (data-org-side)");
         }
-        if (shotsDir) {
+        if (shotsDir()) {
           await sleep(500); // The side panel slides and fades in.
-          await writeFile(path.join(shotsDir, "team-dark.png"), await page.screenshot());
+          await shot(page, "team-dark.png");
           await page.evaluate(`localStorage.setItem("paperclip.theme", "light")`);
           await page.goto(teamUrl, SETTLED);
           await page.waitForFunction(`!!document.querySelector("[data-kyoube-org]")`, { timeoutMs: 30_000 }).catch(() => problems.push("team: the chart did not draw after switching to the light theme"));
-          await writeFile(path.join(shotsDir, "team-light.png"), await page.screenshot());
+          await shot(page, "team-light.png");
           await page.evaluate(`localStorage.removeItem("paperclip.theme")`);
         }
 
@@ -405,7 +389,7 @@ async function main() {
         await phone.goto(teamUrl, SETTLED);
         await phone.waitForFunction(`document.querySelectorAll("[data-org-card]").length >= 1`, { timeoutMs: 30_000 }).catch(() => problems.push("team: no agent card drawn in a 390 px wide window"));
         await checkChartFit(phone, "390x844", problems);
-        if (shotsDir) await writeFile(path.join(shotsDir, "team-phone.png"), await phone.screenshot());
+        await shot(phone, "team-phone.png");
 
         // Presentation mode, from the URL and from the toolbar's Present button; Esc leaves both.
         await page.goto(`${teamUrl}?present=1`, SETTLED);
@@ -416,9 +400,9 @@ async function main() {
         else {
           await page.evaluate(`${present}.click()`);
           if (await checkPresenting(page, "the Present button", problems)) {
-            if (shotsDir) {
+            if (shotsDir()) {
               await sleep(1000); // The view glides to the overview.
-              await writeFile(path.join(shotsDir, "team-present.png"), await page.screenshot());
+              await shot(page, "team-present.png");
             }
             await leaveWithEsc(page, "the Present button", problems);
           }
@@ -428,7 +412,7 @@ async function main() {
       } finally {
         for (const original of restore) {
           try {
-            await api(`/api/agents/${original.id}`, "PATCH", { reportsTo: original.reportsTo });
+            await api(`/api/agents/${original.id}`, { method: "PATCH", body: { reportsTo: original.reportsTo } });
           } catch (error) {
             problems.push(`team: could not restore the manager of agent ${original.id} (${error instanceof Error ? error.message : error})`);
           }
@@ -452,14 +436,14 @@ async function main() {
         const studio = plugins.find((plugin) => plugin.pluginKey === "kyoube.studio");
         if (!studio) problems.push("kyoube.studio is not installed");
         else {
-          await api(`/api/plugins/${studio.id}/disable`, "POST");
+          await api(`/api/plugins/${studio.id}/disable`, { method: "POST" });
           try {
             await page.goto(`${base}/${prefix}/dashboard`, { settleMs: 500 });
             await page.waitForFunction(`(() => { const a = [...document.querySelectorAll("aside nav a")].find((x) => (x.getAttribute("href") || "").endsWith("/activity")); return !!a && a.getClientRects().length > 0; })()`, { timeoutMs: 15_000 });
           } catch {
             problems.push("with kyoube.studio disabled, the stock sidebar (Org section) did not come back within 15 s");
           } finally {
-            await api(`/api/plugins/${studio.id}/enable`, "POST");
+            await api(`/api/plugins/${studio.id}/enable`, { method: "POST" });
           }
         }
       }
