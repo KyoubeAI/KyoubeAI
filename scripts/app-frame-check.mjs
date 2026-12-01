@@ -49,7 +49,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Page, withBrowser } from "./lib/cdp.mjs";
-import { findChrome } from "./lib/headless-chrome.mjs";
+import { requireChrome, runShapes } from "./lib/check-kit.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_DIR = path.join(ROOT, "plugins", "kyoube-apps");
@@ -296,16 +296,8 @@ function problemsFor(verdict, shape) {
 }
 
 async function main() {
-  const chrome = findChrome();
-  if (!chrome) {
-    // A CI runner ships Chrome, so a check that cannot find it there has stopped checking: fail.
-    if (/^(1|true)$/i.test(process.env.CI ?? "")) {
-      console.log("FAIL: no Chrome found on a CI runner (CI=true); the app frame check cannot run (set CHROME_PATH)");
-      return 2;
-    }
-    console.log("SKIPPED: no Chrome found (set CHROME_PATH to run the app frame check)");
-    return 0;
-  }
+  const { chrome, exitCode } = requireChrome("app frame check");
+  if (!chrome) return exitCode;
   console.log(`app-frame-check: ${chrome}`);
   const bundle = await bundleFrameSizing();
   const dir = await mkdtemp(path.join(tmpdir(), "kyoube-frame-check-"));
@@ -313,26 +305,19 @@ async function main() {
   try {
     await withBrowser(chrome, { windowSize: DESKTOP_WINDOW }, async (cdp) => {
       const page = await Page.open(cdp);
-      for (const [index, shape] of SHAPES.entries()) {
+      failures = await runShapes(SHAPES, async (shape, index) => {
         const file = path.join(dir, `shape-${index}.html`);
         await writeFile(file, pageFor(shape, bundle), "utf8");
+        const verdict = await readVerdict(page, file, shape.windowSize ?? DESKTOP_WINDOW);
         let problems;
-        let verdict;
         try {
-          verdict = await readVerdict(page, file, shape.windowSize ?? DESKTOP_WINDOW);
           problems = problemsFor(verdict, shape);
         } catch (error) {
           problems = [error instanceof Error ? error.message : String(error)];
         }
         const sized = verdict?.fitted ? ` (${px(verdict.before)} → ${px(verdict.fitted.frame.height)}${verdict.afterGrow ? ` → ${px(verdict.afterGrow.frame.height)}` : ""})` : "";
-        if (problems.length === 0) {
-          console.log(`  ok    ${shape.name}${sized}`);
-        } else {
-          failures += 1;
-          console.log(`  FAIL  ${shape.name}${sized}`);
-          for (const problem of problems) console.log(`          ${problem}`);
-        }
-      }
+        return { problems, detail: sized };
+      });
     });
   } finally {
     await rm(dir, { recursive: true, force: true });
