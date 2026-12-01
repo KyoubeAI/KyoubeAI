@@ -1,7 +1,8 @@
 import { CoreApiError, type CompanySummary } from "../core-api.js";
 import type { AgentRef, RulesApi } from "./api.js";
 import { applyRules, removeRules, type RulesEdit } from "./block.js";
-import { askLevelOf, hasAskLevel, isBuiltInAgent, withAskLevel, type AskLevel } from "./ask-levels.js";
+import { isBuiltInAgent } from "@kyoube/plugin-kit/worker";
+import { askLevelOf, hasAskLevel, withAskLevel, type AskLevel } from "./ask-levels.js";
 import { planGovernance, revertGovernance } from "./governance.js";
 import type { CompanyReport, Failure, PassReport } from "./report.js";
 import type { AgentRulesState } from "./state.js";

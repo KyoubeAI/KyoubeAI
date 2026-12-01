@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASK_LEVEL_KEY, askLevelOf, hasAskLevel, isBuiltInAgent, withAskLevel } from "../src/agent-rules/ask-levels.js";
+import { ASK_LEVEL_KEY, askLevelOf, hasAskLevel, withAskLevel } from "../src/agent-rules/ask-levels.js";
 
 describe("ask levels in agent metadata", () => {
   it("reads none and any, and everything else as line, as the core patch does", () => {
@@ -21,20 +21,5 @@ describe("ask levels in agent metadata", () => {
     expect(hasAskLevel({ [ASK_LEVEL_KEY]: "line" })).toBe(true);
     expect(hasAskLevel({})).toBe(false);
     expect(hasAskLevel(null)).toBe(false);
-  });
-
-  it("knows the core's built-in agents by the core's own rule", () => {
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: "reflection-coach", featureKeys: [] } })).toBe(true);
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: "reflection-coach", featureKeys: ["reflection"] } })).toBe(true);
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: 3, featureKeys: [] } })).toBe(false);
-    expect(isBuiltInAgent(null)).toBe(false);
-  });
-
-  it("does not take a marker the core would not read, which an agent could add to itself", () => {
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: "reflection-coach" } })).toBe(false);
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: " ", featureKeys: [] } })).toBe(false);
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: "x", featureKeys: "reflection" } })).toBe(false);
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: "x", featureKeys: ["reflection", ""] } })).toBe(false);
-    expect(isBuiltInAgent({ paperclipBuiltInAgent: { key: "x", featureKeys: [1] } })).toBe(false);
   });
 });
