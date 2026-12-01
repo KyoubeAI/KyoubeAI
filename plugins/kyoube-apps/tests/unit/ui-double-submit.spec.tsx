@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppsPage } from "../../src/ui/apps/AppsPage.js";
 import { DataPage } from "../../src/ui/DataPage.js";
 import { GroupsSettingsPage } from "../../src/ui/groups/GroupsSettingsPage.js";
-import { useBusy } from "../../src/ui/use-busy.js";
 import { createFakeHost, type FakeHost } from "./helpers/ui-host.js";
 
 let host: FakeHost;
@@ -60,31 +59,6 @@ async function mountData() {
   host.data["data.ai_cells"] = () => ({ provider: null, counts: {}, cells: {} });
   await act(async () => root.render(createElement(DataPage as never, { context: host.context() } as never)));
 }
-
-describe("useBusy", () => {
-  it("runs one call at a time: a second run while one is pending returns undefined without calling", async () => {
-    let api!: ReturnType<typeof useBusy>;
-    function Probe() { api = useBusy(); return null; }
-    await act(async () => root.render(createElement(Probe)));
-    let finish!: (value: string) => void;
-    let calls = 0;
-    let first!: Promise<string | undefined>;
-    let second!: Promise<string | undefined>;
-    await act(async () => {
-      first = api.run(() => { calls += 1; return new Promise<string>((resolve) => { finish = resolve; }); });
-      second = api.run(async () => { calls += 1; return "again"; });
-    });
-    expect(await second).toBeUndefined();
-    expect(calls).toBe(1);
-    expect(api.busy).toBe(true);
-    await act(async () => { finish("done"); });
-    expect(await first).toBe("done");
-    expect(api.busy).toBe(false);
-    // Free again afterwards, and also after a call that throws.
-    await act(async () => { await expect(api.run(async () => { throw new Error("no"); })).rejects.toThrow("no"); });
-    expect(await api.run(async () => "third")).toBe("third");
-  });
-});
 
 describe("double clicks on a write", () => {
   it("Insert sends one row", async () => {

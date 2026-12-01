@@ -7,7 +7,7 @@ import { button, input } from "../forms.js";
 import { AppRunner } from "./AppRunner.js";
 import { PublishDialog, connectionsOf, tasksChanged, type PublishPreviewData } from "./PublishDisclosure.js";
 import { appNameOf, ensurePhoneStyles } from "../phone.js";
-import { useBusy } from "../use-busy.js";
+import { useBusy } from "@kyoube/plugin-kit/ui";
 import { appErrorPayload, parseAppsPath, taskPagePath, type TaskOp } from "./bridge.js";
 
 interface AppRecord { slug: string; name: string; description: string | null; icon: string | null; status: string; currentVersion: number | null; latestVersion: number }

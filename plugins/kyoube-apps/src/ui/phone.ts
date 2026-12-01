@@ -1,3 +1,5 @@
+import { ensureStyles } from "@kyoube/plugin-kit/ui";
+
 /**
  * Phone layouts for the app runner, the Data page and the Groups and Data access settings pages
  * (wide tables scroll in their own box, long ids break, controls are 44px tall), injected once like the
@@ -35,11 +37,7 @@ const CSS = String.raw`
 const STYLE_ID = "kyoube-apps-phone-styles";
 
 export function ensurePhoneStyles(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
-  if (!doc || doc.getElementById(STYLE_ID)) return;
-  const style = doc.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = CSS;
-  doc.head.appendChild(style);
+  ensureStyles(STYLE_ID, CSS, doc);
 }
 
 /** The app's display name from the runner's runtime context (`{ app: { name } }`), or the fallback. */

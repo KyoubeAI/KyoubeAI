@@ -1,3 +1,5 @@
+import { bridgeErrorMessage } from "@kyoube/plugin-kit/ui";
+
 export type UiFieldKind = "text" | "long_text" | "integer" | "decimal" | "boolean" | "date" | "datetime" | "json" | "select" | "multi_select" | "relation" | "email" | "url";
 export type UiQuestion =
   | { type: "choice"; instructions: string; options: Record<string, string | null>; review?: number }
@@ -38,30 +40,7 @@ export function emptyRow(fields: UiField[]): Record<string, unknown> {
   return row;
 }
 
-/**
- * The message text of a rejected host bridge call (ruling P3-R17). A rejection
- * from `usePluginAction` is *not* an `Error`: upstream's `extractBridgeError`
- * (2026.831.1, `ui/src/plugins/bridge.ts`) returns a plain object literal
- * `{ code, message, details }` — `PluginBridgeError` is an interface, with no
- * class behind it — so `String(error)` on one renders "[object Object]" and
- * loses the worker's wording entirely. The worker's own message travels
- * verbatim in `message` (the worker answers with `createErrorResponse(id,
- * code, err.message)` and the server copies that into the 502 body), and
- * `details` carries the JSON-RPC `data`, which the worker never sets — so
- * `message` is the one field to read. Anything with no usable message reads
- * "error" rather than a stringified object.
- */
-export function bridgeErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message || "error";
-  if (typeof error === "string") return error || "error";
-  if (typeof error === "object" && error !== null) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === "string" && message.length > 0) return message;
-  }
-  return "error";
-}
-
-/** What the Data and Apps pages show the user when a bridge call fails. */
+/** What the Data and Apps pages show the user when a bridge call fails: the kit's bridgeErrorMessage (ruling P3-R17). */
 export function errorText(error: unknown): string {
   return bridgeErrorMessage(error);
 }

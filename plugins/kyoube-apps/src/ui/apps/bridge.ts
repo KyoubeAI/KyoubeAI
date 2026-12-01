@@ -1,6 +1,6 @@
 import { isKyoubeRequest, KYOUBE_PROTOCOL, type KyoubeRequest } from "@kyoube/app-sdk";
 import { APPS_PAGE_ROUTE } from "../../apps/page-route.js";
-import { bridgeErrorMessage } from "../format.js";
+import { bridgeErrorMessage, isPlainObject } from "@kyoube/plugin-kit/ui";
 import { cleanDownloadName, MAX_DOWNLOAD_BYTES, type DownloadFile } from "./download-rules.js";
 
 export type RoutedRequest =
@@ -66,13 +66,6 @@ const KNOWN_CODES = [
 const PROTOTYPE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 /** How deep the walk goes. Nothing an app legitimately sends is anywhere near this; anything deeper is refused unread. */
 const MAX_PARAM_DEPTH = 32;
-
-/** Structured clone reproduces `{}` and `[]` as such; a Date, Map or ArrayBuffer is a leaf, with no string keys to poison. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value) as unknown;
-  return proto === Object.prototype || proto === null;
-}
 
 /**
  * The reason `params` may not be forwarded, or null when it may. Walks plain

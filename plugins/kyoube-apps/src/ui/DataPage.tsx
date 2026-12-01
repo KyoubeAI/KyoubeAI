@@ -4,7 +4,7 @@ import { useHostContext, usePluginAction, usePluginData, usePluginToast } from "
 import { acceptable, AiColumnEditor, AiColumnHeader, aiDraftToSpec, emptyAiColumnDraft, ReviewCell, rowFormFields, suggestionValue, type AiColumnDraft, type UiCellCounts } from "./AiColumns.js";
 import { errorText, formatCell, emptyRow, nextSelectedAfterDrop, resolveSelectedTable, type UiField, type UiTable } from "./format.js";
 import { ensurePhoneStyles } from "./phone.js";
-import { useBusy } from "./use-busy.js";
+import { useBusy } from "@kyoube/plugin-kit/ui";
 import { button, CellInput, emptyFieldDraft, FieldEditor, fieldDraftToSpec, input, RowForm, type FieldDraft } from "./forms.js";
 
 const PAGE_SIZE = 50;

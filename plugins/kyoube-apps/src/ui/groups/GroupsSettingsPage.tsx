@@ -4,7 +4,7 @@ import { usePluginAction, usePluginToast } from "@paperclipai/plugin-sdk/ui";
 import { errorText } from "../format.js";
 import { button, input } from "../forms.js";
 import { ensurePhoneStyles } from "../phone.js";
-import { useBusy } from "../use-busy.js";
+import { useBusy } from "@kyoube/plugin-kit/ui";
 import { openedBy } from "./opened.js";
 
 interface Group { id: string; name: string; dataLevel: string | null; members: string[]; agents: string[]; apps: string[]; seesAll: boolean; projects: string[] }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useBusy } from "./use-busy.js";
+import { useBusy } from "@kyoube/plugin-kit/ui";
 import { initialFormValue, parseCellInput, type UiField, type UiFieldKind } from "./format.js";
 
 const KINDS: UiFieldKind[] = ["text", "long_text", "integer", "decimal", "boolean", "date", "datetime", "json", "select", "multi_select", "relation", "email", "url"];

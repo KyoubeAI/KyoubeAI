@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  bridgeErrorMessage,
   emptyRow,
   errorText,
   formatCell,
@@ -41,19 +40,6 @@ describe("format helpers", () => {
 // `extractBridgeError`) — so `instanceof Error` is false for every real host
 // rejection and `String(error)` renders "[object Object]" in the UI.
 describe("bridgeErrorMessage", () => {
-  it("reads the message out of the host's plain rejection object", () => {
-    expect(bridgeErrorMessage({ code: "WORKER_ERROR", message: "forbidden: viewers cannot write" })).toBe("forbidden: viewers cannot write");
-    expect(bridgeErrorMessage({ code: "TIMEOUT", message: "the worker did not answer", details: undefined })).toBe("the worker did not answer");
-  });
-  it("still reads an Error, a bare string, and anything else", () => {
-    expect(bridgeErrorMessage(new Error("boom"))).toBe("boom");
-    expect(bridgeErrorMessage("plain text")).toBe("plain text");
-    expect(bridgeErrorMessage(undefined)).toBe("error");
-    expect(bridgeErrorMessage(null)).toBe("error");
-    expect(bridgeErrorMessage({ code: "UNKNOWN" })).toBe("error");
-    expect(bridgeErrorMessage({ message: 42 })).toBe("error");
-    expect(bridgeErrorMessage("")).toBe("error");
-  });
   it("is what errorText shows the user", () => {
     expect(errorText({ code: "WORKER_ERROR", message: 'not_found: app "crm" is not published' })).toBe('not_found: app "crm" is not published');
     expect(errorText(new Error("boom"))).toBe("boom");
