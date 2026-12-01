@@ -4,7 +4,7 @@ import type { PoolClient, QueryConfig } from "pg";
 import { parse } from "pgsql-ast-parser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SchemaService } from "../../src/data/schema-service.js";
-import { assertReferencesAreColumns, FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
+import { assertNoValueKeywordNames, assertReferencesAreColumns, FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
 import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, KEYWORDS_READ_AS_VALUES } from "../../src/data/sql-functions.js";
 import { assertLexicallySafe } from "../../src/data/sql-lexical.js";
 import { assertParsedReadOnlySelect, assertReadOnlySelect } from "../../src/data/sql-select.js";
@@ -251,18 +251,23 @@ async function judge(sql: string, check: (sql: string) => string, client: PoolCl
 
 const validator = (sql: string): string => assertReadOnlySelect(sql, { allowedTables: TABLES, tableColumns });
 const parserOnly = (sql: string): string => assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
-/** The validator with fix round 1's column rule reverted: the lexical subset and the parser's checks, as at 1977a84. */
+// Each checker below is the whole validator with one rule switched off, and only that one.
+/** The validator without fix round 1's column rule: the lexical subset, the parser's checks and the value-word rule. */
 const withoutColumnRule = (sql: string): string => {
   assertLexicallySafe(sql);
-  return assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
+  const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
+  assertNoValueKeywordNames(parse(text)[0]!, text);
+  return text;
 };
 /**
  * The validator without the lexical subset, whose name rule (fix round 2 of 1.19.0) is what refuses
- * the name forms: the parser's checks and the column rule, on the parser's names.
+ * the name forms: the parser's checks, the value-word rule and the column rule, on the parser's names.
  */
 const withoutLexicalSubset = (sql: string): string => {
   const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
-  assertReferencesAreColumns(parse(text)[0]!, tableColumns);
+  const statement = parse(text)[0]!;
+  assertNoValueKeywordNames(statement, text);
+  assertReferencesAreColumns(statement, tableColumns);
   return text;
 };
 /**
