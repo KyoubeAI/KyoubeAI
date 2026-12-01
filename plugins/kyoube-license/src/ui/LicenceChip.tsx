@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PluginHostContext } from "@paperclipai/plugin-sdk/ui";
-import { useHostNavigation, usePluginAction } from "@paperclipai/plugin-sdk/ui";
+import { useHostNavigation } from "@paperclipai/plugin-sdk/ui";
+import { useStableAction } from "@kyoube/plugin-kit/ui";
 import { PLUGINS_SETTINGS_PATH, type LicenceStatusAnswer, type LicenceView } from "../shared.js";
 
 /** The chip's text when the licence needs an admin's attention; null otherwise. */
@@ -28,7 +29,7 @@ export const CHIP_CSS = `.${CHIP_CLASS}:hover { background-color: color-mix(in o
  */
 export function LicenceChip(_props: { context?: PluginHostContext }) {
   const navigation = useHostNavigation();
-  const status = usePluginAction("license.status");
+  const status = useStableAction("license.status");
   const [label, setLabel] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;

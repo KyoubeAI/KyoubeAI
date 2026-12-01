@@ -1,8 +1,9 @@
 /**
  * The message of a rejected host bridge call. A `usePluginAction` rejection is
  * a plain `{ code, message }` object, not an Error, so `String(error)` would
- * print "[object Object]" (same reason as the files plugin's helper; plugins
- * don't share code).
+ * print "[object Object]". Not the kit's `bridgeErrorMessage`: this page says
+ * "Something went wrong." where that says "error", and it does not show a bare
+ * string rejection.
  */
 export function errorText(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;

@@ -3,8 +3,9 @@ import { rm } from "node:fs/promises";
 
 await rm("dist", { recursive: true, force: true });
 
-// Worker-side bundles. @kyoube/license is a workspace devDependency, bundled in,
-// so `pnpm deploy --prod` ships no copy of it; only the SDK stays external.
+// Worker-side bundles. @kyoube/license and @kyoube/plugin-kit are workspace
+// devDependencies, bundled in, so `pnpm deploy --prod` ships no copy of them;
+// only the SDK stays external.
 await esbuild.build({
   entryPoints: { manifest: "src/manifest.ts", worker: "src/worker.ts" },
   outdir: "dist",
