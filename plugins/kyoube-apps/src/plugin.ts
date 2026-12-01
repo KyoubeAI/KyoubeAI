@@ -4,7 +4,7 @@ import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protoco
 import type { Pool } from "pg";
 import { createPolicyReader, VISIBILITY_DIR, type PolicyReader } from "@kyoube/visibility";
 import { paramReaders, rulesTokenMatches, RULES_TOKEN_PATH, type KyoubeConfig } from "@kyoube/plugin-kit/worker";
-import { handleApiRequest } from "./api-routes.js";
+import { handleApiRequest, handleRoute, ok } from "./api-routes.js";
 import { handleAppsApiRequest } from "./apps/api-routes.js";
 import { MAX_APP_NOTES } from "./apps/manifest.js";
 import { AppService, confirmations, parseDecideInput, parseRuntimeMethod, type AppServiceDeps } from "./apps/service.js";
@@ -765,18 +765,19 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       if (input.routeKey === "skills.install") {
         // Declared `auth: "board"`, which the host enforces before the request
         // reaches this worker (a board key arrives here as a user actor);
-        // checked again so a mis-declared route could never let an agent run
-        // the import.
-        if (input.actor.actorType === "agent") return { status: 403, body: { error: "forbidden: board access required", code: "forbidden" } };
-        const install = installSkillsForCompany;
-        if (!install) return { status: 503, body: { error: "plugin not ready" } };
-        try {
-          return { status: 200, body: await install(input.companyId) };
-        } catch (error) {
-          // Ruling P2-R24 applies here too: the raw error goes to the operator log, not the caller.
-          onError?.("skill install failed", { companyId: input.companyId, error: String(error) });
-          return { status: 500, body: { error: "error: skill install failed", code: "error" } };
-        }
+        // an agent is refused again so a mis-declared route could never let an
+        // agent run the import.
+        return handleRoute(input, async ({ companyId }) => {
+          const install = installSkillsForCompany;
+          if (!install) return { status: 503, body: { error: "plugin not ready" } };
+          try {
+            return ok(await install(companyId));
+          } catch (error) {
+            // Ruling P2-R24 applies here too: the raw error goes to the operator log, not the caller.
+            onError?.("skill install failed", { companyId, error: String(error) });
+            return { status: 500, body: { error: "error: skill install failed", code: "error" } };
+          }
+        }, { agentRefusal: "forbidden: board access required", requireActorId: false, failure: "skill install failed", log: onError });
       }
       // A person's assistant (the core's `/mcp/kyoubeai` bridge) runs the data
       // and app tools as that person. A refused tool call is ordinary, so it logs

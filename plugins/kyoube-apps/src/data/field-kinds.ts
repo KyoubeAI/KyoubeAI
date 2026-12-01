@@ -3,6 +3,7 @@ import { UUID_RE } from "@kyoube/plugin-kit/worker";
 import { DataError } from "./errors.js";
 import { assertIdentifier, quoteIdent, quoteLiteral } from "./identifiers.js";
 import { parseQuestion, UNSURE, type Question } from "../decisions/contract.js";
+import { formatIssues } from "../zod-issues.js";
 
 export const MAX_AI_SOURCE_FIELDS = 20;
 /** The existing limit on select choices (fieldSchema below). */
@@ -95,7 +96,7 @@ function titleCase(name: string): string {
 
 export function normalizeFieldSpec(raw: unknown): FieldSpec {
   const parsed = fieldSchema.safeParse(raw);
-  if (!parsed.success) throw new DataError("invalid", `invalid field: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "field"} ${issue.message}`).join("; ")}`);
+  if (!parsed.success) throw new DataError("invalid", `invalid field: ${formatIssues(parsed.error, "field")}`);
   const value = parsed.data;
   const name = assertIdentifier(value.name, "field name");
   const options: FieldOptions = {};

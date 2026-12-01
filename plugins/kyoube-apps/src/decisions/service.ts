@@ -7,6 +7,7 @@ import { DataError } from "../data/errors.js";
 import { assertLevel, type DataActor } from "../data/permissions.js";
 import { assertRowId, UUID_RE } from "../data/identifiers.js";
 import type { DataService } from "../data/service.js";
+import { formatIssues } from "../zod-issues.js";
 import { callSystemOne, REQUEST_DEADLINE_MS, type FetchLike } from "./client.js";
 import {
   answerStatus, assertRequestSize, questionFingerprint, reviewThreshold, withUnsure,
@@ -224,7 +225,7 @@ export class DecisionService {
   async setSettings(companyId: string, actor: DataActor, patch: unknown): Promise<DecisionSettings> {
     await this.deps.data.assertAdmin(companyId, actor);
     const parsed = settingsPatchSchema.safeParse(patch ?? {});
-    if (!parsed.success) throw new DataError("invalid", parsed.error.issues.map((issue) => `${issue.path.join(".") || "settings"} ${issue.message}`).join("; "));
+    if (!parsed.success) throw new DataError("invalid", formatIssues(parsed.error, "settings"));
     const saved = await withMeta(
       this.deps.pool,
       (client) => setDecisionSettings(client, companyId, parsed.data),

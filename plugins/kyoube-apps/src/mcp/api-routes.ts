@@ -1,11 +1,12 @@
 import type { PluginApiRequestInput, PluginApiResponse, PluginApiRouteDeclaration } from "@paperclipai/plugin-sdk";
 import { z } from "zod";
-import { route, statusForError } from "../api-routes.js";
+import { handleRoute, ok, route, statusForError, unknownRoute } from "../api-routes.js";
 import type { AppService } from "../apps/service.js";
 import type { DataActor } from "../data/permissions.js";
 import type { DataService } from "../data/service.js";
 import { MAX_CONTENT_CHARS, runTool } from "../tool-runtime.js";
 import { PLUGIN_VERSION } from "../version.js";
+import { formatIssues } from "../zod-issues.js";
 import { buildCatalogue, type McpTool } from "./catalogue.js";
 
 /** Board-only: an assistant connection always acts as the signed-in person. */
@@ -33,40 +34,36 @@ export async function handleMcpApiRequest(
   log?: (message: string, meta?: Record<string, unknown>) => void,
 ): Promise<PluginApiResponse | null> {
   if (!input.routeKey.startsWith("mcp.")) return null;
-  // The routes are declared `board`, which the host enforces; checked again so
-  // a mis-declared route could never let an agent act through a person's tools.
-  if (input.actor.actorType === "agent") {
-    return { status: 403, body: { error: "forbidden: assistant connections act as a person", code: "forbidden" } };
-  }
-  // Ruling P2-R23: no hollow actor reaches a service.
-  if (!input.actor.actorId) return { status: 403, body: { error: "forbidden: unauthenticated", code: "forbidden" } };
-  switch (input.routeKey) {
-    case "mcp.tools":
-      return { status: 200, body: { version: PLUGIN_VERSION, tools: buildCatalogue().map((tool) => tool.entry) } };
-    case "mcp.call":
-      return call(services, input, log);
-    default:
-      return { status: 404, body: { error: `unknown route ${input.routeKey}`, code: "not_found" } };
-  }
+  // The routes are declared `board`, which the host enforces; an agent is refused again here so a
+  // mis-declared route could never let an agent act through a person's tools. A refused tool call
+  // is ordinary, so the caller hands in a warn-level log.
+  return handleRoute(input, async ({ actor }) => {
+    switch (input.routeKey) {
+      case "mcp.tools":
+        return ok({ version: PLUGIN_VERSION, tools: buildCatalogue().map((tool) => tool.entry) });
+      case "mcp.call":
+        return call(services, input, actor, log);
+      default:
+        return unknownRoute(input);
+    }
+  }, { agentRefusal: "forbidden: assistant connections act as a person", failure: "mcp call failed", log });
 }
 
 async function call(
   services: { data: DataService; apps: AppService },
   input: PluginApiRequestInput,
+  actor: DataActor,
   log?: (message: string, meta?: Record<string, unknown>) => void,
 ): Promise<PluginApiResponse> {
   const parsed = callBody.safeParse(input.body);
-  if (!parsed.success) {
-    const text = parsed.error.issues.map((issue) => `${issue.path.join(".") || "body"} ${issue.message}`).join("; ");
-    return { status: 400, body: { error: `invalid: ${text}`, code: "invalid" } };
-  }
+  if (!parsed.success) return { status: 400, body: { error: `invalid: ${formatIssues(parsed.error, "body")}`, code: "invalid" } };
   const tool: McpTool | undefined = buildCatalogue().find((candidate) => candidate.entry.name === parsed.data.tool);
   if (!tool) return { status: 404, body: { error: `not_found: no tool ${parsed.data.tool}`, code: "not_found" } };
   // The request id belongs to the core's idempotency store, and the company
   // always comes from the connection, never from the arguments.
   const { requestId: _requestId, companyId: _companyId, ...args } = parsed.data.arguments;
-  // Ruling P2-R23: the actor comes from the host-authenticated `input.actor` only.
-  const actor: DataActor = { kind: "user", id: input.actor.userId ?? input.actor.actorId, runId: null };
+  // Ruling P2-R23: the actor comes from the host-authenticated `input.actor` only (handleRoute), and
+  // an agent never gets this far, so it is the signed-in person.
   try {
     // This route is the host's own RPC into the plugin (30 seconds), not the tool gateway's 10.
     const result = await runTool(tool.definition, services[tool.service], input.companyId, actor, args, log, { caller: "host" });

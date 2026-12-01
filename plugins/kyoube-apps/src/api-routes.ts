@@ -5,6 +5,7 @@ import { FIELD_KINDS } from "./data/field-kinds.js";
 import type { DataActor } from "./data/permissions.js";
 import type { DataService } from "./data/service.js";
 import { guardFrom } from "./decisions/guardrail.js";
+import { formatIssues } from "./zod-issues.js";
 
 type Method = "GET" | "POST";
 
@@ -96,9 +97,74 @@ export function errorBody(error: DataError): Record<string, unknown> {
   return { ...(error.details ?? {}), error: error.message, code: error.code };
 }
 
+/** A route's 200 answer. */
+export function ok(body: unknown): PluginApiResponse {
+  return { status: 200, body };
+}
+
+/** The answer for a route key no handler of its family knows. */
+export function unknownRoute(input: PluginApiRequestInput): PluginApiResponse {
+  return { status: 404, body: { error: `unknown route ${input.routeKey}`, code: "not_found" } };
+}
+
+/** The 403 a route answers a caller it does not serve, worded by the route. */
+export function forbidden(message: string): PluginApiResponse {
+  return { status: 403, body: { error: message, code: "forbidden" } };
+}
+
+/** What a route answers for an error that is not a `DataError`: never the error's own text (ruling P2-R24). */
+const INTERNAL_ERROR: PluginApiResponse = { status: 500, body: { error: "error: internal error", code: "error" } };
+
+/** How the REST routes answer a `DataError`: its status (STATUS_FOR_CODE) and `errorBody`. */
+export function dataErrorResponse(error: DataError): PluginApiResponse {
+  return { status: statusForError(error), body: errorBody(error) };
+}
+
+export interface RouteOptions {
+  /** Present on a route that serves people only: an agent is refused with this message, before anything else. */
+  agentRefusal?: string;
+  /**
+   * Whether a caller whose host-supplied actor carries no id is refused (403 "forbidden:
+   * unauthenticated") before anything runs (ruling P2-R23). Default true. The board-only routes that
+   * vouch for their caller another way (the rules token, the host's `board` auth) turn it off.
+   */
+  requireActorId?: boolean;
+  /** How a `DataError` answers (default `dataErrorResponse`). */
+  dataError?: (error: DataError) => PluginApiResponse;
+  /** The operator-log line for an error that is not a `DataError`; the meta is the route key, the company and the error. */
+  failure: string;
+  log?: (message: string, meta?: Record<string, unknown>) => void;
+}
+
+/**
+ * The one wrapper every REST route runs in: the caller checks, then `run` with the company and an
+ * actor taken from the host-authenticated `input.actor` only (never the body), then the error
+ * mapping. A `DataError` answers through `options.dataError`; anything else is logged for the
+ * operator (never the request body) and answered as an internal error, whose text the caller never
+ * sees (ruling P2-R24).
+ */
+export async function handleRoute(
+  input: PluginApiRequestInput,
+  run: (call: { companyId: string; actor: DataActor }) => Promise<PluginApiResponse>,
+  options: RouteOptions,
+): Promise<PluginApiResponse> {
+  if (options.agentRefusal !== undefined && input.actor.actorType === "agent") return forbidden(options.agentRefusal);
+  // Ruling P2-R23: refuse before dispatching when the host-supplied actor carries no id (empty or
+  // missing `actorId`), rather than letting a hollow actor reach a service.
+  if (options.requireActorId !== false && !input.actor.actorId) return forbidden("forbidden: unauthenticated");
+  const companyId = input.companyId;
+  try {
+    return await run({ companyId, actor: actorFromRequest(input) });
+  } catch (error) {
+    if (error instanceof DataError) return (options.dataError ?? dataErrorResponse)(error);
+    options.log?.(options.failure, { routeKey: input.routeKey, companyId, error: String(error) });
+    return INTERNAL_ERROR;
+  }
+}
+
 function parseBody<K extends keyof typeof bodies>(key: K, body: unknown): z.infer<(typeof bodies)[K]> {
   const parsed = bodies[key].safeParse(body ?? {});
-  if (!parsed.success) throw new DataError("invalid", parsed.error.issues.map((issue) => `${issue.path.join(".") || "body"} ${issue.message}`).join("; "));
+  if (!parsed.success) throw new DataError("invalid", formatIssues(parsed.error, "body"));
   return parsed.data as z.infer<(typeof bodies)[K]>;
 }
 
@@ -108,33 +174,15 @@ function param(input: PluginApiRequestInput, name: string): string {
   return value;
 }
 
-export async function handleApiRequest(
+export function handleApiRequest(
   service: DataService,
   input: PluginApiRequestInput,
   log?: (message: string, meta?: Record<string, unknown>) => void,
 ): Promise<PluginApiResponse> {
-  // Ruling P2-R23: refuse before dispatching when the host-supplied actor
-  // carries no id (empty or missing `actorId`), rather than letting a hollow
-  // actor reach `DataService`.
-  if (!input.actor.actorId) {
-    return { status: 403, body: { error: "forbidden: unauthenticated", code: "forbidden" } };
-  }
-  const companyId = input.companyId;
-  const actor = actorFromRequest(input);
-  try {
+  return handleRoute(input, async ({ companyId, actor }) => {
     const body = await dispatch(service, input, companyId, actor);
-    if (body === undefined) return { status: 404, body: { error: `unknown route ${input.routeKey}`, code: "not_found" } };
-    return { status: 200, body };
-  } catch (error) {
-    const status = statusForError(error);
-    if (error instanceof DataError) {
-      return { status, body: errorBody(error) };
-    }
-    // Ruling P2-R24: never echo a raw JS/driver error message to the caller.
-    // Log the real error for operators instead (never the request body).
-    log?.("api request failed", { routeKey: input.routeKey, companyId, error: String(error) });
-    return { status, body: { error: "error: internal error", code: "error" } };
-  }
+    return body === undefined ? unknownRoute(input) : ok(body);
+  }, { failure: "api request failed", log });
 }
 
 async function dispatch(service: DataService, input: PluginApiRequestInput, companyId: string, actor: DataActor): Promise<unknown> {

@@ -1,5 +1,5 @@
 import type { PluginApiRequestInput, PluginApiResponse, PluginApiRouteDeclaration } from "@paperclipai/plugin-sdk";
-import { actorFromRequest, errorBody, statusForError } from "../api-routes.js";
+import { handleRoute, ok, unknownRoute } from "../api-routes.js";
 import { DataError } from "../data/errors.js";
 import { guardFrom } from "../decisions/guardrail.js";
 import { CONNECTION_NAME_RE } from "./config.js";
@@ -34,28 +34,19 @@ export async function handleConnectionsApiRequest(
   log?: (message: string, meta?: Record<string, unknown>) => void,
 ): Promise<PluginApiResponse | null> {
   if (!input.routeKey.startsWith("connections.")) return null;
-  if (!input.actor.actorId) {
-    return { status: 403, body: { error: "forbidden: unauthenticated", code: "forbidden" } };
-  }
-  const companyId = input.companyId;
-  const actor = actorFromRequest(input);
-  try {
+  return handleRoute(input, async ({ companyId, actor }) => {
     switch (input.routeKey) {
       case "connections.list":
-        return { status: 200, body: { connections: await connections.list(companyId, actor) } };
+        return ok({ connections: await connections.list(companyId, actor) });
       case "connections.call": {
         const name = input.params.name;
         if (!name || !CONNECTION_NAME_RE.test(name)) throw new DataError("invalid", "connection name is not valid");
         const b = input.body !== null && typeof input.body === "object" && !Array.isArray(input.body) ? (input.body as Record<string, unknown>) : {};
         const raw = { method: b.method, path: b.path, query: b.query, headers: b.headers, body: b.body };
-        return { status: 200, body: await connections.call(companyId, actor, name, raw, { kind: "direct" }, guardFrom(input.body)) };
+        return ok(await connections.call(companyId, actor, name, raw, { kind: "direct" }, guardFrom(input.body)));
       }
       default:
-        return { status: 404, body: { error: `unknown route ${input.routeKey}`, code: "not_found" } };
+        return unknownRoute(input);
     }
-  } catch (error) {
-    if (error instanceof DataError) return { status: statusForError(error), body: errorBody(error) };
-    log?.("connections api request failed", { routeKey: input.routeKey, companyId, error: String(error) });
-    return { status: statusForError(error), body: { error: "error: internal error", code: "error" } };
-  }
+  }, { failure: "connections api request failed", log });
 }

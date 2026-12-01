@@ -6,6 +6,7 @@ import { DataError } from "../data/errors.js";
 import type { DataActor } from "../data/permissions.js";
 import type { MutationEvent } from "../data/service.js";
 import { ensureCompany, schemaNameFor } from "../db/company-scope.js";
+import { formatIssues } from "../zod-issues.js";
 import { isManagerRole, parseGroupLevel, type GroupLevel } from "./levels.js";
 import type { LicenceGate } from "./licence.js";
 import { GroupStore, type AgentAccess, type GroupInput, type GroupRecord, type SyncReport } from "./store.js";
@@ -64,7 +65,7 @@ export class GroupService {
   async save(companyId: string, actor: DataActor, raw: unknown): Promise<GroupRecord> {
     await this.assertManager(companyId, actor);
     const parsed = body.safeParse(raw);
-    if (!parsed.success) throw new DataError("invalid", parsed.error.issues.map((issue) => `${issue.path.join(".") || "group"} ${issue.message}`).join("; "));
+    if (!parsed.success) throw new DataError("invalid", formatIssues(parsed.error, "group"));
     const input: GroupInput = {
       name: parsed.data.name, dataLevel: parseGroupLevel(parsed.data.dataLevel), members: parsed.data.members, agents: parsed.data.agents, apps: parsed.data.apps,
       seesAll: parsed.data.seesAll, projects: parsed.data.projects,

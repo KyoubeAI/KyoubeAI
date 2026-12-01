@@ -1,9 +1,10 @@
 // src/decisions/api-routes.ts
 import type { PluginApiRequestInput, PluginApiResponse, PluginApiRouteDeclaration } from "@paperclipai/plugin-sdk";
 import { z } from "zod";
-import { actorFromRequest, errorBody, route, statusForError } from "../api-routes.js";
+import { handleRoute, ok, route, unknownRoute } from "../api-routes.js";
 import { DataError } from "../data/errors.js";
 import type { DataActor } from "../data/permissions.js";
+import { formatIssues } from "../zod-issues.js";
 import { questionsSchema, stateSchema } from "./contract.js";
 import { MAX_ROWS_PER_CALL, type DecisionService } from "./service.js";
 
@@ -42,26 +43,18 @@ export async function handleDecisionsApiRequest(
   log?: (message: string, meta?: Record<string, unknown>) => void,
 ): Promise<PluginApiResponse | null> {
   if (!input.routeKey.startsWith("decisions.")) return null;
-  if (!input.actor.actorId) return { status: 403, body: { error: "forbidden: unauthenticated", code: "forbidden" } };
-  const companyId = input.companyId;
-  const actor = actorFromRequest(input);
-  try {
+  return handleRoute(input, async ({ companyId, actor }) => {
     switch (input.routeKey) {
       case "decisions.decide": {
         const parsed = decideBodySchema.safeParse(input.body ?? {});
-        if (!parsed.success) throw new DataError("invalid", parsed.error.issues.map((issue) => `${issue.path.join(".") || "body"} ${issue.message}`).join("; "));
+        if (!parsed.success) throw new DataError("invalid", formatIssues(parsed.error, "body"));
         const { companyId: _company, ...decide } = parsed.data;
-        return { status: 200, body: await runDecide(service, companyId, actor, decide) };
+        return ok(await runDecide(service, companyId, actor, decide));
       }
       case "decisions.status":
-        return { status: 200, body: await service.status(companyId, actor, "agents") };
+        return ok(await service.status(companyId, actor, "agents"));
       default:
-        return { status: 404, body: { error: `unknown route ${input.routeKey}`, code: "not_found" } };
+        return unknownRoute(input);
     }
-  } catch (error) {
-    if (error instanceof DataError) return { status: statusForError(error), body: errorBody(error) };
-    // Ruling P2-R24: the raw error goes to the operator log, never to the caller.
-    log?.("decisions request failed", { routeKey: input.routeKey, companyId, error: String(error) });
-    return { status: 500, body: { error: "error: internal error", code: "error" } };
-  }
+  }, { failure: "decisions request failed", log });
 }

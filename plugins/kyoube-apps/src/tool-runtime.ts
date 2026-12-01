@@ -4,6 +4,7 @@ import { DataError } from "./data/errors.js";
 import type { DataActor } from "./data/permissions.js";
 import type { CallerKind } from "./db/sql-reader.js";
 import { withIndexWait } from "./index-wait.js";
+import { formatIssues } from "./zod-issues.js";
 
 /**
  * How a tool was reached. `caller` is who is waiting for its answer: `tool` when the core's tool
@@ -72,7 +73,7 @@ export async function runTool<S>(
 ): Promise<ToolRunResult> {
   const parsed = tool.schema.safeParse(params ?? {});
   if (!parsed.success) {
-    const text = parsed.error.issues.map((issue) => `${issue.path.join(".") || "params"} ${issue.message}`).join("; ");
+    const text = formatIssues(parsed.error, "params");
     return { error: `invalid: ${text}`, dataError: new DataError("invalid", text) };
   }
   try {

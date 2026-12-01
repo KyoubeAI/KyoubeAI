@@ -1,8 +1,9 @@
 import type { PluginApiRequestInput, PluginApiResponse, PluginApiRouteDeclaration } from "@paperclipai/plugin-sdk";
 import { z } from "zod";
-import { actorFromRequest, errorBody, statusForError } from "../api-routes.js";
+import { handleRoute, ok, unknownRoute } from "../api-routes.js";
 import { DataError } from "../data/errors.js";
 import { guardOption, guardToolParams } from "../decisions/guardrail.js";
+import { formatIssues } from "../zod-issues.js";
 import { APP_MANIFEST_SCHEMA, MAX_APP_NOTES } from "./manifest.js";
 import { confirmations, type AppService } from "./service.js";
 
@@ -40,7 +41,7 @@ const rollbackBody = z.object({ version: z.number().int(), ...confirmFields, ...
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const parsed = schema.safeParse(body ?? {});
-  if (!parsed.success) throw new DataError("invalid", parsed.error.issues.map((issue) => `${issue.path.join(".") || "body"} ${issue.message}`).join("; "));
+  if (!parsed.success) throw new DataError("invalid", formatIssues(parsed.error, "body"));
   return parsed.data;
 }
 
@@ -72,36 +73,18 @@ export async function handleAppsApiRequest(
   log?: (message: string, meta?: Record<string, unknown>) => void,
 ): Promise<PluginApiResponse | null> {
   if (!input.routeKey.startsWith("apps.")) return null;
-  // Ruling P2-R23, carried by P3-R7: refuse before dispatching when the
-  // host-supplied actor carries no id, rather than letting a hollow actor
-  // reach `AppService`.
-  if (!input.actor.actorId) {
-    return { status: 403, body: { error: "forbidden: unauthenticated", code: "forbidden" } };
-  }
-  const companyId = input.companyId;
-  // Invariant (P2-R23): "user" | "agent" from the host-authenticated actor
-  // only — never from the body — so `{ kind: "system" }` is unreachable here.
-  const actor = actorFromRequest(input);
-  try {
-    let body: unknown;
+  // The raw error goes to the operator log, never the request body, which carries an app's whole source.
+  return handleRoute(input, async ({ companyId, actor }) => {
     switch (input.routeKey) {
-      case "apps.list": body = await apps.list(companyId, actor); break;
-      case "apps.create": { const b = parse(writeBody, input.body); body = await apps.create(companyId, actor, b.manifest, b.source, b.notes ?? null); break; }
-      case "apps.get": body = await apps.get(companyId, actor, slugOf(input), versionOf(input)); break;
-      case "apps.update": { const b = parse(writeBody, input.body); body = await apps.update(companyId, actor, slugOf(input), b.manifest, b.source, b.notes ?? null); break; }
+      case "apps.list": return ok(await apps.list(companyId, actor));
+      case "apps.create": { const b = parse(writeBody, input.body); return ok(await apps.create(companyId, actor, b.manifest, b.source, b.notes ?? null)); }
+      case "apps.get": return ok(await apps.get(companyId, actor, slugOf(input), versionOf(input)));
+      case "apps.update": { const b = parse(writeBody, input.body); return ok(await apps.update(companyId, actor, slugOf(input), b.manifest, b.source, b.notes ?? null)); }
       // The guardrail's ids ride along only when the body carries them (docs/decisions.md).
-      case "apps.publish": { const b = parse(publishBody, input.body); body = await apps.publish(companyId, actor, slugOf(input), b.version, { ...confirmations(b), ...guardOption(input.body) }); break; }
-      case "apps.rollback": { const b = parse(rollbackBody, input.body); body = await apps.rollback(companyId, actor, slugOf(input), b.version, { ...confirmations(b), ...guardOption(input.body) }); break; }
-      case "apps.archive": body = await apps.archive(companyId, actor, slugOf(input), guardOption(input.body)); break;
-      default: return { status: 404, body: { error: `unknown route ${input.routeKey}`, code: "not_found" } };
+      case "apps.publish": { const b = parse(publishBody, input.body); return ok(await apps.publish(companyId, actor, slugOf(input), b.version, { ...confirmations(b), ...guardOption(input.body) })); }
+      case "apps.rollback": { const b = parse(rollbackBody, input.body); return ok(await apps.rollback(companyId, actor, slugOf(input), b.version, { ...confirmations(b), ...guardOption(input.body) })); }
+      case "apps.archive": return ok(await apps.archive(companyId, actor, slugOf(input), guardOption(input.body)));
+      default: return unknownRoute(input);
     }
-    return { status: 200, body };
-  } catch (error) {
-    if (error instanceof DataError) return { status: statusForError(error), body: errorBody(error) };
-    // Ruling P2-R24: never echo a raw JS/driver error message to the caller.
-    // Log the real error for operators instead (never the request body, which
-    // carries an app's whole source).
-    log?.("apps api request failed", { routeKey: input.routeKey, companyId, error: String(error) });
-    return { status: statusForError(error), body: { error: "error: internal error", code: "error" } };
-  }
+  }, { failure: "apps api request failed", log });
 }

@@ -3,6 +3,7 @@ import { DataError } from "../data/errors.js";
 import { assertIdentifier } from "../data/identifiers.js";
 import { CONNECTION_NAME_RE } from "../connections/config.js";
 import { canonical, questionKeySchema, questionsSchema, type Question } from "../decisions/contract.js";
+import { formatIssues } from "../zod-issues.js";
 
 export const APP_SLUG_RE = /^[a-z][a-z0-9-]{1,48}$/;
 export const MAX_APP_SOURCE_BYTES = 2 * 1024 * 1024;
@@ -126,7 +127,7 @@ export const APP_MANIFEST_SCHEMA = z.object({
 
 export function validateAppManifest(raw: unknown): AppManifest {
   const parsed = APP_MANIFEST_SCHEMA.safeParse(raw);
-  if (!parsed.success) throw new DataError("invalid", `invalid app manifest: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "manifest"} ${issue.message}`).join("; ")}`);
+  if (!parsed.success) throw new DataError("invalid", `invalid app manifest: ${formatIssues(parsed.error, "manifest")}`);
   const seen = new Set<string>();
   const tables = parsed.data.tables.map((table) => {
     const name = assertIdentifier(table.name, "app table");
