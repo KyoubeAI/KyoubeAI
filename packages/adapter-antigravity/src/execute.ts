@@ -14,7 +14,7 @@ import {
   isAntigravitySessionUnrecoverableError,
   parseAntigravityJsonl,
 } from "./parse.js";
-import { runChildProcess } from "./process.js";
+import { runChildProcess, type RunProcessResult } from "./process.js";
 import { buildPrompt } from "./prompt.js";
 import { reconcileAntigravitySkills } from "./skills.js";
 import { findExecutable, resolveAntigravityCommand } from "./test-env.js";
@@ -107,6 +107,101 @@ export function redactEnvForLogs(env: Record<string, string>): Record<string, st
     out[key] = SENSITIVE_ENV_KEY.test(key) ? REDACTED_VALUE : redactUrlPasswords(value);
   }
   return out;
+}
+
+/** What a run's result is made of besides agy's output: the settings and session it ran with. */
+interface RunOutcome {
+  proc: RunProcessResult;
+  parsed: ReturnType<typeof parseAntigravityJsonl>;
+  model: string;
+  timeoutSec: number;
+  env: Record<string, string>;
+  workspaceCwd: string;
+  persistSession: boolean;
+  prevSessionId: string | null;
+  clearedStaleSession: boolean;
+}
+
+/** The run's result for the core: how agy ended, the error to show, the conversation to resume, billing and usage. */
+function toExecutionResult({
+  proc,
+  parsed,
+  model,
+  timeoutSec,
+  env,
+  workspaceCwd,
+  persistSession,
+  prevSessionId,
+  clearedStaleSession,
+}: RunOutcome): AdapterExecutionResult {
+  const resolvedSessionId =
+    parsed.sessionId ?? (!clearedStaleSession ? prevSessionId : null);
+  const hasApiKey = Boolean(env.GEMINI_API_KEY || env.GOOGLE_API_KEY);
+  const authRequired = detectAntigravityAuthRequired(proc.stdout, proc.stderr);
+
+  const sessionFields = {
+    sessionId: resolvedSessionId,
+    sessionParams:
+      persistSession && resolvedSessionId
+        ? {
+            sessionId: resolvedSessionId,
+            conversationId: resolvedSessionId,
+            cwd: workspaceCwd,
+          }
+        : null,
+    sessionDisplayId: resolvedSessionId ? resolvedSessionId.slice(0, 16) : null,
+  };
+
+  if (proc.timedOut) {
+    return {
+      exitCode: proc.exitCode,
+      signal: proc.signal,
+      timedOut: true,
+      errorMessage: `Timed out after ${timeoutSec}s`,
+      errorCode: authRequired ? "antigravity_auth_required" : null,
+      ...sessionFields,
+      provider: inferProviderFromModel(model),
+      biller: "google",
+      model,
+      billingType: hasApiKey ? "api" : "subscription",
+      clearSession: clearedStaleSession && !resolvedSessionId,
+    };
+  }
+
+  const failed =
+    (proc.exitCode ?? 0) !== 0 ||
+    proc.signal !== null ||
+    Boolean(parsed.status && parsed.status !== "SUCCESS" && parsed.status !== "DONE");
+  const errorMessage = !failed
+    ? null
+    : authRequired
+      ? `Antigravity CLI is not signed in. ${SIGN_IN_HINT}`
+      : parsed.errorMessage ||
+        (proc.signal
+          ? `Antigravity CLI was terminated by ${proc.signal}`
+          : `Antigravity CLI exited with code ${proc.exitCode ?? -1}`);
+
+  return {
+    exitCode: proc.exitCode,
+    signal: proc.signal,
+    timedOut: false,
+    errorMessage,
+    errorCode: failed && authRequired ? "antigravity_auth_required" : null,
+    usage: parsed.usage,
+    ...sessionFields,
+    provider: inferProviderFromModel(model),
+    biller: "google",
+    model,
+    billingType: hasApiKey ? "api" : "subscription",
+    costUsd: parsed.costUsd,
+    resultJson: parsed.resultEvent ?? {
+      result: parsed.summary ?? "",
+      session_id: resolvedSessionId,
+      usage: parsed.usage ?? null,
+    },
+    summary: parsed.summary,
+    clearSession: Boolean(clearedStaleSession && !resolvedSessionId),
+  };
 }
 
 export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExecutionResult> {
@@ -347,72 +442,15 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     await ctx.onLog("stdout", `[antigravity] Conversation: ${parsed.sessionId}\n`);
   }
 
-  const resolvedSessionId =
-    parsed.sessionId ?? (!clearedStaleSession ? prevSessionId : null);
-  const hasApiKey = Boolean(env.GEMINI_API_KEY || env.GOOGLE_API_KEY);
-  const authRequired = detectAntigravityAuthRequired(proc.stdout, proc.stderr);
-
-  const sessionFields = {
-    sessionId: resolvedSessionId,
-    sessionParams:
-      persistSession && resolvedSessionId
-        ? {
-            sessionId: resolvedSessionId,
-            conversationId: resolvedSessionId,
-            cwd: workspaceCwd,
-          }
-        : null,
-    sessionDisplayId: resolvedSessionId ? resolvedSessionId.slice(0, 16) : null,
-  };
-
-  if (proc.timedOut) {
-    return {
-      exitCode: proc.exitCode,
-      signal: proc.signal,
-      timedOut: true,
-      errorMessage: `Timed out after ${timeoutSec}s`,
-      errorCode: authRequired ? "antigravity_auth_required" : null,
-      ...sessionFields,
-      provider: inferProviderFromModel(model),
-      biller: "google",
-      model,
-      billingType: hasApiKey ? "api" : "subscription",
-      clearSession: clearedStaleSession && !resolvedSessionId,
-    };
-  }
-
-  const failed =
-    (proc.exitCode ?? 0) !== 0 ||
-    proc.signal !== null ||
-    Boolean(parsed.status && parsed.status !== "SUCCESS" && parsed.status !== "DONE");
-  const errorMessage = !failed
-    ? null
-    : authRequired
-      ? `Antigravity CLI is not signed in. ${SIGN_IN_HINT}`
-      : parsed.errorMessage ||
-        (proc.signal
-          ? `Antigravity CLI was terminated by ${proc.signal}`
-          : `Antigravity CLI exited with code ${proc.exitCode ?? -1}`);
-
-  return {
-    exitCode: proc.exitCode,
-    signal: proc.signal,
-    timedOut: false,
-    errorMessage,
-    errorCode: failed && authRequired ? "antigravity_auth_required" : null,
-    usage: parsed.usage,
-    ...sessionFields,
-    provider: inferProviderFromModel(model),
-    biller: "google",
+  return toExecutionResult({
+    proc,
+    parsed,
     model,
-    billingType: hasApiKey ? "api" : "subscription",
-    costUsd: parsed.costUsd,
-    resultJson: parsed.resultEvent ?? {
-      result: parsed.summary ?? "",
-      session_id: resolvedSessionId,
-      usage: parsed.usage ?? null,
-    },
-    summary: parsed.summary,
-    clearSession: Boolean(clearedStaleSession && !resolvedSessionId),
-  };
+    timeoutSec,
+    env,
+    workspaceCwd,
+    persistSession,
+    prevSessionId,
+    clearedStaleSession,
+  });
 }
