@@ -101,12 +101,13 @@ function bytesOf(data: unknown): Uint8Array | null {
     else entry.resolve(message.result);
   });
 
-  function call(method: KyoubeMethod, params: Record<string, unknown> = {}): Promise<unknown> {
+  /** `transfer` moves buffers the SDK owns to the host instead of copying them; never one of the app's. */
+  function call(method: KyoubeMethod, params: Record<string, unknown> = {}, transfer: Transferable[] = []): Promise<unknown> {
     const id = `k${++counter}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { if (pending.delete(id)) reject(new KyoubeAppError("timeout", `${method} timed out`)); }, 30_000);
       pending.set(id, { resolve, reject, timer });
-      parentWindow.postMessage({ kyoube: KYOUBE_PROTOCOL, id, method, params, nonce }, "*");
+      parentWindow.postMessage({ kyoube: KYOUBE_PROTOCOL, id, method, params, nonce }, "*", transfer);
     });
   }
 
@@ -122,14 +123,17 @@ function bytesOf(data: unknown): Uint8Array | null {
   /**
    * Saves a file on the viewer's computer (docs/apps.md, "Saving files"). The host decides the name
    * it is saved under and its type, from the extension; there is deliberately no type argument.
+   * The bytes sent are the SDK's own (`bytesOf`'s copy, or what a Blob read into), so their buffer is
+   * transferred rather than copied again: the app's own buffer is never the one moved.
    */
   function download(filename: unknown, data: unknown): Promise<void> {
+    const send = (bytes: Uint8Array) => call("ui.download", { filename, bytes }, [bytes.buffer]).then(() => undefined);
     if (typeof Blob !== "undefined" && data instanceof Blob) {
-      return data.arrayBuffer().then((buffer) => call("ui.download", { filename, bytes: new Uint8Array(buffer) })).then(() => undefined);
+      return data.arrayBuffer().then((buffer) => send(new Uint8Array(buffer)));
     }
     const bytes = bytesOf(data);
     if (!bytes) return Promise.reject(new KyoubeAppError("invalid", "download needs a string, a Blob, an ArrayBuffer or a typed array"));
-    return call("ui.download", { filename, bytes }).then(() => undefined);
+    return send(bytes);
   }
 
   function watch(id: string, onChange: (task: unknown) => void): () => void {

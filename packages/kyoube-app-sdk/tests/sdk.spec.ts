@@ -11,13 +11,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * takes its early return exactly as it would in a frame with no `currentScript`.
  */
 
-interface Posted { message: Record<string, unknown>; targetOrigin: string }
+interface Posted { message: Record<string, unknown>; targetOrigin: string; transfer?: unknown[] }
 
 type Listener = (event: { source: unknown; data: unknown }) => void;
 
 function installEnv(nonce: string) {
   const posts: Posted[] = [];
-  const parent = { postMessage: (message: unknown, targetOrigin: string) => void posts.push({ message: message as Record<string, unknown>, targetOrigin }) };
+  const parent = { postMessage: (message: unknown, targetOrigin: string, transfer?: unknown[]) => void posts.push({ message: message as Record<string, unknown>, targetOrigin, transfer }) };
   const listeners: Listener[] = [];
   const win = {
     parent: parent as unknown,
@@ -261,6 +261,35 @@ describe("ui.download", () => {
     const first = (downloadsIn(env)[1]!.params as { bytes: Uint8Array }).bytes;
     expect(first.buffer).not.toBe(backing.buffer);
     expect(first.byteLength).toBe(first.buffer.byteLength);
+  });
+
+  it("moves the SDK's own copy to the host instead of copying it again, and never the app's buffer", async () => {
+    vi.useFakeTimers();
+    const env = await install("nonce-abcdefghijklmnop");
+    const appBuffer = new Uint8Array([1, 2, 3, 4]).buffer;
+    const appView = new Uint8Array([7, 8, 9]);
+    void uiOf(env).download("a.zip", appBuffer);
+    void uiOf(env).download("b.zip", appView);
+    void uiOf(env).download("c.txt", "text");
+    void uiOf(env).download("d.csv", new Blob(["a,b\n"]));
+    await vi.waitFor(() => { expect(downloadsIn(env)).toHaveLength(4); });
+    for (const post of env.posts.filter((candidate) => candidate.message.method === "ui.download")) {
+      const bytes = (post.message.params as { bytes: Uint8Array }).bytes;
+      // Exactly the bytes' own buffer is in the transfer list, and it is not the app's.
+      expect(post.transfer).toEqual([bytes.buffer]);
+      expect(post.transfer![0]).not.toBe(appBuffer);
+      expect(post.transfer![0]).not.toBe(appView.buffer);
+      // Moved as a browser moves it: the host gets the bytes, the SDK's copy is left empty.
+      const received = structuredClone(post.message, { transfer: post.transfer as Transferable[] });
+      expect((received.params as { bytes: Uint8Array }).bytes.byteLength).toBeGreaterThan(0);
+      expect(bytes.byteLength).toBe(0);
+    }
+    // The app's own buffers are whole after the call, as before.
+    expect(Array.from(new Uint8Array(appBuffer))).toEqual([1, 2, 3, 4]);
+    expect(Array.from(appView)).toEqual([7, 8, 9]);
+    // Every other call moves nothing.
+    void env.sdk().data.query("contacts");
+    expect(env.posts.at(-1)!.transfer).toEqual([]);
   });
 
   it("reads a Blob before sending it", async () => {
