@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionErrorFrom, bridgeErrorMessage, errorCodeFrom } from "../src/ui/error-code.js";
+import { actionErrorFrom, errorCodeFrom } from "../src/ui/error-code.js";
 
 describe("errorCodeFrom", () => {
   it("extracts the code from a bare '<code>: <text>' message", () => {
@@ -31,23 +31,6 @@ describe("errorCodeFrom", () => {
   // known code and every action failure surfaced as the generic "error".
   it("reads the code out of the host's plain rejection object, not its [object Object] string", () => {
     expect(errorCodeFrom({ code: "WORKER_ERROR", message: "forbidden: owner or admin role required" })).toBe("forbidden");
-  });
-});
-
-describe("bridgeErrorMessage", () => {
-  it("reads the message out of the host's plain rejection object", () => {
-    expect(bridgeErrorMessage({ code: "WORKER_ERROR", message: "forbidden: owner or admin role required" })).toBe("forbidden: owner or admin role required");
-    expect(bridgeErrorMessage({ code: "TIMEOUT", message: "the worker did not answer", details: undefined })).toBe("the worker did not answer");
-  });
-
-  it("still reads an Error, a bare string, and anything else", () => {
-    expect(bridgeErrorMessage(new Error("boom"))).toBe("boom");
-    expect(bridgeErrorMessage("plain text")).toBe("plain text");
-    expect(bridgeErrorMessage(undefined)).toBe("error");
-    expect(bridgeErrorMessage(null)).toBe("error");
-    expect(bridgeErrorMessage({ code: "UNKNOWN" })).toBe("error");
-    expect(bridgeErrorMessage({ message: 42 })).toBe("error");
-    expect(bridgeErrorMessage("")).toBe("error");
   });
 });
 

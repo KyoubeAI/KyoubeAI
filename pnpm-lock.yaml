@@ -397,6 +397,9 @@ importers:
         specifier: 2026.1117.0
         version: 2026.1117.0(react@19.2.8)
     devDependencies:
+      '@kyoube/plugin-kit':
+        specifier: workspace:*
+        version: link:../../packages/plugin-kit
       '@types/node':
         specifier: ^24.0.0
         version: 24.13.3

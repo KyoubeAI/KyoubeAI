@@ -1,9 +1,9 @@
 import { definePlugin, type PaperclipPlugin, type PluginContext } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
+import { paramReaders, type KyoubeConfig } from "@kyoube/plugin-kit/worker";
 import { RoleResolver } from "./auth.js";
 import { DenialLogLimiter } from "./denial-log.js";
 import { TerminalError } from "./errors.js";
-import type { KyoubeRuntimeConfig } from "./kyoube-config.js";
 import { PLUGIN_ID } from "./manifest.js";
 import { SessionManager, type PtyLike, type PtySpawner } from "./sessions.js";
 import { DEFAULT_SETTINGS, resolveSettings, type TerminalSettings } from "./settings.js";
@@ -11,7 +11,7 @@ import { buildShellEnv } from "./spawn-env.js";
 
 export interface TerminalPluginDeps {
   createSpawner: (opts: { cwd: string; env: Record<string, string> }) => PtySpawner;
-  loadKyoubeConfig: () => Promise<KyoubeRuntimeConfig>;
+  loadKyoubeConfig: () => Promise<Pick<KyoubeConfig, "home" | "hermesHome">>;
   now?: () => number;
   randomId?: () => string;
   /** 0 disables the periodic idle sweep (tests). */
@@ -76,18 +76,7 @@ async function probeShell(spawn: PtySpawner, shell: string, timeoutMs: number): 
  *  large would otherwise be written straight into the pty (and buffered by the host) unbounded. */
 export const MAX_INPUT_BYTES = 1024 * 1024;
 
-function str(params: Params, key: string): string {
-  const value = params[key];
-  if (typeof value !== "string" || value.length === 0) throw new TerminalError("invalid", `${key} is required`);
-  return value;
-}
-
-function clampInt(value: unknown, key: string, fallback: number, min: number, max: number): number {
-  if (value === undefined || value === null) return fallback;
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) throw new TerminalError("invalid", `${key} must be a number`);
-  return Math.min(max, Math.max(min, Math.floor(n)));
-}
+const { str, clampInt, companyOf } = paramReaders((message) => new TerminalError("invalid", message));
 
 function int(params: Params, key: string, fallback: number, min: number, max: number): number {
   return clampInt(params[key], key, fallback, min, max);
@@ -146,12 +135,7 @@ export function createTerminalPlugin(deps: TerminalPluginDeps): PaperclipPlugin 
         // The host's company scope wins. A caller-supplied `companyId` is only a fallback for a
         // bridge call the host did not scope; when the host did scope the call, a different
         // `params.companyId` is a spoofing attempt, not a fallback, and is rejected outright.
-        const claimed = typeof params.companyId === "string" && params.companyId.length > 0 ? params.companyId : null;
-        if (context.companyId && claimed && claimed !== context.companyId) {
-          throw new TerminalError("invalid", "companyId does not match the authorized company scope");
-        }
-        const companyId = context.companyId ?? claimed;
-        if (!companyId) throw new TerminalError("invalid", "companyId is required");
+        const companyId = companyOf(context, params);
         const settings = resolveSettings(await ctx.config.get(companyId));
         if (actor.type !== "user" || !actor.userId) {
           if (denialLog.shouldLog(`${companyId}\u0000not-signed-in\u0000${actor.type}`)) await ctx.activity.log({ companyId, message: "Terminal access denied: not a signed-in user", entityType: "terminal", metadata: { actorType: actor.type } });

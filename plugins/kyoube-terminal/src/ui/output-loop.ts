@@ -1,4 +1,5 @@
-import { bridgeErrorMessage, errorCodeFrom } from "./error-code.js";
+import { bridgeErrorMessage } from "@kyoube/plugin-kit/ui";
+import { errorCodeFrom } from "./error-code.js";
 import type { ReplayResult, SessionStream } from "./session-stream.js";
 
 /**
