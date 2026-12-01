@@ -267,15 +267,20 @@ the plugin's own SQL.
   validator can show, as below. These are layer one's rules; how far they are tested to hold, and
   how often they have been got past, is below.
 
-  Since 1.19.0 two layers stand between a statement and what it can reach, and they protect
+  Since 1.19.0 three layers stand between a statement and what it can reach, and they protect
   different things. **Row data and the plugin's metadata tables (`kyoube_meta`) cannot be reached
-  outside the caller's company, by construction of layer two (the reader role), whatever the
-  validator misses.** What layer one protects in addition, and layer two does not, is the database
-  catalog (other companies' table and column names, their select choices as they appear in
-  constraints, row counts and activity counters, role and schema names, server settings: the full
-  list is under What remains) and, without the start step, the 72 functions listed below. Layer one
-  is a positive definition of the statements it accepts, tested by a differential comparison with
-  Postgres over the forms listed below. That is not a proof, and it has been broken before.
+  outside the caller's company, by construction of layer two (the reader role), whatever the other
+  two miss.** What layer two does not protect is the database catalog (other companies' table and
+  column names, their select choices as they appear in constraints, row counts and activity
+  counters, role and schema names, server settings: the full list is under What remains) and,
+  without the start step, the 72 functions listed below. Those are guarded twice, by two readings of
+  the statement that share the lists and nothing else: layer one, a validator that reads the text
+  with a parser of its own, and layer three, in which Postgres itself analyses the statement before
+  it runs and the plugin judges what Postgres says it refers to. Layer one is a positive definition
+  of the statements it accepts, tested by a differential comparison with Postgres over the forms
+  listed below. That is not a proof, and it has been broken before. Layer three reads no text of
+  the statement; it rests on the form in which Postgres 16 and 17 keep an analysed statement, which
+  is internal to Postgres.
 
   **Layer one, the validator** (`src/data/sql-select.ts`, `sql-lexical.ts`, `sql-columns.ts`),
   decides which statements run. It reads each one with a parser of its own (pgsql-ast-parser), not
@@ -407,12 +412,11 @@ the plugin's own SQL.
   validator off, none read a row of another company or of `kyoube_meta`. What they still reached is
   listed under What remains: the catalog and, without the start step, the 72 functions. Every gap
   was a place where the validator's parser and Postgres read a statement differently, or a list that
-  missed a spelling. Nothing here says the fifth was the last; What remains says what another would
-  expose. That is why the catalog is not meant to stay with the validator alone: a third layer, in
-  which Postgres itself analyses each statement before it runs and the plugin checks what Postgres
-  says it references, is planned. It is not in this release. A nested comment, function-call
-  notation and a quoted name with a space at either end were in released versions too, where there
-  was no layer two (below).
+  missed a spelling. Nothing here says the fifth was the last. Every one of them was found by asking
+  Postgres what a statement refers to, and that is why the catalog no longer rests on the validator
+  alone: layer three, below, asks Postgres about every statement before it runs. A nested comment,
+  function-call notation and a quoted name with a space at either end were in released versions
+  too, where there was no layer two (below).
 
   **Layer two, the session** (`src/db/sql-reader.ts`), decides what a statement that runs can
   reach, whatever the validator missed. The statement runs in a session of its own, logged in as
@@ -420,9 +424,14 @@ the plugin's own SQL.
   exactly the company's role, without inheriting it. Postgres checks a change of role against the
   role that logged in, so from inside the statement the role can change only to the company's role
   or to none, and none is the reader, which holds no privilege on any company's schema or on
-  `kyoube_meta`. The session is read-only, pins its statement timeout, lock timeout,
+  `kyoube_meta`. The session pins its statement timeout, lock timeout,
   `standard_conforming_strings`, search path and role, takes the statement in the extended protocol
-  (exactly one command) and is closed after the call, so no setting or advisory lock outlives it. On
+  (exactly one command) and is closed after the call, so no setting or advisory lock outlives it.
+  Its transaction is read-only by the time the statement runs. It begins read-write, because layer
+  three has Postgres analyse the statement as a temporary function first; until the switch it runs
+  the plugin's own commands and that analysis, and nothing of the statement. Then
+  `SET LOCAL transaction_read_only = on`, and Postgres lets no statement switch a transaction back
+  once it has run a query, whatever function it calls and whoever runs it. It ends in a rollback. On
   every call it checks that its role can take exactly the company's role, inherits no role and has
   no other attribute, and refuses to run otherwise; it never falls back to the plugin's shared pool.
   At every start, before the server, the container also revokes from PUBLIC, in the Apps database
@@ -440,6 +449,86 @@ the plugin's own SQL.
   Four adversarial reviews on both held it, the last three with statements carried past layer one by
   the gaps above. And what it rests on is Postgres's own role and privilege checks, which do not
   depend on reading the statement.
+
+  **Layer three, Postgres's own reading** (`src/db/sql-probe.ts`, `src/data/sql-judge.ts`,
+  `sql-node-text.ts`, `sql-wrapper.ts`), decides a second time which statements run, from what
+  Postgres says a statement refers to and not from its text. In the statement's own transaction,
+  after its tables are locked and the validator has accepted it, Postgres first prepares the
+  statement on its own, which gives the type of each `$n` and shows the text to be one whole
+  statement. Then Postgres analyses it, inside the tool's own wrapper exactly as it will run, as the
+  body of a temporary function written `BEGIN ATOMIC`: it resolves every name, chooses every
+  function, operator and coercion, and stores the result, without planning or running any of it.
+  The plugin reads the stored tree, rolls the function back, and judges the tree. Only then does
+  the statement run, in the same transaction, with the same parameter types handed to Postgres
+  outright: the same text and types, under the same search path and role, with the tables locked
+  throughout.
+
+  The judge's rule is positive, like the validator's, and nothing is skipped:
+  - **Nodes.** Every node of the tree must be one the judge accepts, with a rule for every field
+    Postgres writes for it. A construct it has no rule for refuses the statement: XML and SQL/JSON
+    syntax, table functions, `TABLESAMPLE`, `GROUPING SETS`, a locking clause, a field of a row
+    value, and anything a later Postgres adds.
+  - **Statements.** Every query level must be a plain `SELECT`: no write, no utility statement, no
+    WITH query that writes.
+  - **Relations.** Every relation must be one of the company's tables that this transaction locked.
+  - **Functions.** Every function, aggregate and window function must be a built-in on the
+    validator's own list (the same list, imported, not a copy), or one of five that SQL syntax calls
+    (`timezone` for `AT TIME ZONE`, `btrim`, `like_escape`, `similar_to_escape`, `overlaps`). Where
+    Postgres inserted a coercion, its function must be a built-in cast function.
+  - **Operators and collations.** Each must be a built-in of `pg_catalog`, and an operator's
+    function must be the one the catalog gives it.
+  - **Types.** Every type must be on the cast list, or `name` (what `current_user` returns) or
+    `record` (a row), or an array of one of those, or the row type of a locked company table. A
+    cast's target must be on the cast list itself, and so must a constant's type (or `name`):
+    Postgres runs a type's input function on a constant's text while it analyses the statement.
+  - **The wrapper.** The tree is the tool's wrapper (the row cap) and, inside it, the statement.
+    The judge knows which is which by position, not by anything the statement says, and inside the
+    statement nothing may refer to a query level above the statement's own top.
+
+  "Built-in" means made by initdb. No role of the plugin, and no statement, can drop, replace or
+  rename such an object; a function someone made by hand in a company's schema is refused, under
+  an allowed name too.
+
+  What it rests on. Postgres's analysis is read in the form Postgres stores it in
+  (`pg_proc.prosqlbody`, the output of its `nodeToString`). That form is internal to Postgres and
+  differs between major versions. The plugin reads it as Postgres reads it back: by Postgres's own
+  token rule, node by node against the fields that version writes, in order. The field lists are
+  generated from Postgres's source for 16 and 17 and checked against trees from real servers. A
+  node or a field the reader does not know, a value in another form, or text left over refuses the
+  statement; a name a statement chose is one token to it, whatever the name says. On a server of
+  any other major version every call is refused (`disabled`), with no fallback to the validator
+  alone and no setting to turn the check off. The check needs what Postgres gives every role by
+  default, the right to create temporary objects in the Apps database and to use the language
+  `sql`; `kyoube doctor`'s line fails where either is missing or the version is not known. Nothing
+  of the check is ever committed: the function is rolled back before the statement runs.
+
+  What it is tested to do, on Postgres 16 and 17:
+  - **The reviews' attacks, with the validator switched off** (a seam only tests reach). Of the 65
+    rows of the attack matrix, 62 reach something off the lists, and each is refused before it
+    runs: 56 by the judge and 6 by Postgres when it analyses them. The other three reach only
+    listed functions, and run (`tests/integration/sql-judge-probe.spec.ts`).
+  - **The differential test's corpus, forms and keyword sweep, with the validator off.** Every
+    statement goes to Postgres and to the judge as it was written: 109,644 statements on 16 and
+    113,768 on 17, of which 5,946 and 6,229 reach something off the lists by the differential
+    test's own reading of Postgres's tree when nothing checks them. The judge accepts none of
+    those. And every tree Postgres stored for any of them, over 80,000 a version, held only nodes
+    and fields the reader knows.
+  - **The same, with the validator on.** The judge refuses nothing the validator accepts but one
+    kind of statement, below.
+  - **The reader, without a database.** Trees recorded from 16.15 and 17.11 are judged as recorded,
+    and again after being changed by hand into what a later Postgres, a damaged text or a statement
+    reaching outside itself would hold.
+  - **Nothing left behind.** After 1,000 calls that were answered, refused, failed, timed out and
+    cut off there is no function, session, lock or prepared transaction.
+
+  One kind of statement the validator accepts and the judge refuses: the system columns `ctid`,
+  `xmin`, `xmax`, `cmin`, `cmax` and `tableoid`. They are values of the types `tid`, `xid`, `cid`
+  and `oid`, which are off the cast list for a reason (transaction ids count every company's
+  writes; `tableoid` is a catalog identifier), and the validator never looked at a bare column's
+  type. That gap the judge found; nothing else in the corpus differs.
+
+  What it costs is in [`docs/operations.md`](docs/operations.md#read-only-sqls-check-of-every-statement):
+  a few milliseconds a call, and catalog rows written and rolled back that autovacuum clears.
 
   **Before 1.19.0 this section said that a validator gap could not reach another company's data,
   and that was wrong; and the validator let statements through with no trick at all.** In every
@@ -477,9 +566,10 @@ the plugin's own SQL.
   [1.19.0 changelog](CHANGELOG.md#1190---2026-11-26) says what that covers. The core's database
   stayed out of reach.
 
-  What remains. Layer two leaves the catalog to layer one, since Postgres lets every role read most
-  of its catalog. A statement that got past the validator through a gap not yet found would keep to
-  its company's rows, and could still read:
+  What remains. Layer two leaves the catalog to the other two, since Postgres lets every role read
+  most of its catalog. To reach it, one statement would have to get past both: through a gap in the
+  validator's reading of the text, and through a gap in the judge's rules or in its reading of
+  Postgres's tree. A statement that did would keep to its company's rows, and could still read:
   - which companies exist: their ids are in the role names `kyoube_c_<hex>` and `kyoube_r_<hex>`
     and the schema names `c_<hex>`;
   - every company's table and column names and types, indexes and constraints, with the choices of a
@@ -493,8 +583,33 @@ the plugin's own SQL.
 
   It could not read a row of another company or of `kyoube_meta`.
 
+  What a statement that keeps to every list still learns, and what layer three does not cover:
+  - **What the allowed functions and operators give.** The session's own names: the reader's and
+    the company role's (`session_user`, `current_user`), the schema's and the database's
+    (`current_schema`, `current_catalog`), all of them the caller's own company's. The clock, and
+    random numbers. And one built-in operator, `text @@ text`, a text search match under the
+    server's default text search configuration, so its answers depend on that setting.
+  - **Time.** A statement may use CPU, memory and temporary disk within its 5 seconds, and can
+    tell how long its own work took.
+  - **The form Postgres keeps a statement in.** Layer three reads it for 16 and 17. Postgres does
+    not change it within a major version (stored views and rules are in it), and the reader refuses
+    what it does not know; but it is no published interface, and a new major version needs a new
+    inventory before read-only SQL runs on it ([`docs/upgrading.md`](docs/upgrading.md#a-new-postgres-major-version)).
+  - **One thing that still rests on the validator alone.** Analysing a statement is not inert:
+    Postgres runs a type's input function on a constant's text while it analyses. For the OID alias
+    types (`regclass`, `regrole` and the rest) that is a catalog lookup, and whether it fails tells
+    whether a name exists. The validator's cast list keeps constants to types whose input function
+    reads only its text, and it runs before Postgres sees the statement. Past a gap in that list,
+    the judge would still refuse the statement, but only after Postgres had looked the name up: one
+    answer, exists or not, per call.
+  - **Functions made by hand.** The plugin makes no function, operator or type in a company's
+    schema, and a statement that resolves to one is refused. If someone with the login role or a
+    superuser made one between a statement's analysis and its run, a few milliseconds apart, the
+    run could resolve to it; no caller of the tool can.
+
   Without the start step (an instance whose `DATABASE_URL` is not a superuser's; doctor fails then),
-  such a gap would also reach those 72 functions, as the reader or the company's role. It could wait
+  a statement past both readings would also reach those 72 functions, as the reader or the
+  company's role. It could wait
   out the 5-second statement timeout, take advisory locks the plugin's own provisioning waits on
   (released when the call ends), send a `NOTIFY`, write a WAL message, and cancel or end another
   `sql_select` session of the same company. Any statement may use CPU, memory and temporary disk
@@ -511,12 +626,13 @@ the plugin's own SQL.
   company's reader gets its new one at its next `sql_select`. Introspection goes through
   `data_list_tables` / `data_describe_table`.
 
-  One residual: `OPERATOR(schema.op)` parses as an operator rather than a function call, so the
-  schema-prefix rule does not reach it. An operator resolves only to an operator, both operands are
-  still checked, and nothing in this plugin creates a user-defined operator, so the reachable set is
-  Postgres' own built-in operators (documented in `src/data/sql-functions.ts`). The allowlist is
-  itself the security boundary for what SQL may reach; requesting an addition to it is a code change
-  and review, not a runtime setting.
+  Operators: `OPERATOR(schema.op)` parses as an operator rather than a function call, so the
+  validator's schema-prefix rule does not reach it. The judge does: an operator must be a built-in
+  of `pg_catalog`, so the reachable set is Postgres' own built-in operators over values of the
+  allowed types (428 of them on 16 and 17; `tests/integration/sql-judge-types.spec.ts` derives the
+  set from the catalog, and that none returns a type off the lists). The lists are the security
+  boundary for what SQL may reach; requesting an addition to one is a code change and review, not a
+  runtime setting.
 - **Row and statement caps.** A call may target at most 500 row ids and bind at most 5,000 parameter
   values (one per column per row, plus two); both are enforced on every statement the records service
   assembles (`insert`, `update`, `delete`, `query`, `count`).
@@ -1440,7 +1556,9 @@ Six residuals are known and accepted, documented in full in `docs/apps.md`:
   server's settings. Without the start step it could also wait, lock, notify, write WAL messages and
   end the company's other `sql_select` sessions. The validator is a positive definition tested
   against Postgres, not a proof: five reviews of 1.19.0 each found a way past it, and the reader
-  role kept each to the company's rows; see the Data section above.
+  role kept each to the company's rows. Since then Postgres's own analysis of each statement is
+  judged before it runs, so such a statement would have to get past that as well; see the Data
+  section above.
 - **`viewer.name` is always empty in v1** — the host gives an app the viewer's id, not their display
   name (see `docs/apps.md`), so an app cannot greet a viewer by name.
 

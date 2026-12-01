@@ -57,13 +57,14 @@ tool could reach, who may delete a company, and what need-to-know hides.
   viewers included, holds the read level the tool needs, and can call the route signed in), for
   assistant connections, and for agents without a shell. Apps cannot call it.
 
-  1.19.0 puts a second layer under the validator and narrows the validator.
+  1.19.0 puts two more layers around the validator and narrows the validator.
   - **The reader role.** The statement now runs in a session of the company's own reader role,
     `kyoube_r_<hex>`, which can take no role but the company's, in the extended protocol.
   - **Row data and `kyoube_meta` stay in the caller's company by construction of that layer,
-    whatever the validator misses.** What the validator alone protects is the database catalog
+    whatever the validator misses.** What that layer does not protect is the database catalog
     (other companies' table and column names, select choices, counts and activity counters, role and
-    schema names, settings) and, without the start step below, the functions it revokes.
+    schema names, settings) and, without the start step below, the functions it revokes. Those are
+    guarded by the validator and by Postgres's own reading of the statement, below.
   - **The validator.** It is a positive definition of the statements it accepts, tested by a
     differential comparison with Postgres; it is not a proof. Five reviews of 1.19.0 before its
     release each found a way past it; each was closed, and the reader role kept every one of them
@@ -93,9 +94,24 @@ tool could reach, who may delete a company, and what need-to-know hides.
     database the 72 built-in functions a statement has no use for (`set_config`, `query_to_xml`,
     `ts_stat`, `pg_sleep`, the advisory locks and more). It also removes every reader's password,
     which the plugin sets again at the company's next call.
+  - **Postgres's own reading.** Before a statement runs, Postgres analyses it in the reader's
+    session, and the plugin refuses it unless every table, function, operator, type and collation
+    Postgres says it refers to is on the validator's own lists. So the catalog no longer rests on
+    the validator alone: with the validator switched off in a test, every attack of the five
+    reviews that reaches anything off the lists is refused before it runs, on Postgres 16 and 17.
+    The check adds 4 to 8 ms a call and needs Postgres 16 or 17; on another major version every
+    `sql_select` call answers `disabled` and doctor's line fails
+    ([docs/upgrading.md](docs/upgrading.md#a-new-postgres-major-version)). It refuses the system
+    columns `ctid`, `xmin`, `xmax`, `cmin`, `cmax` and `tableoid`, which the validator accepted.
+  - **One deadline for a call.** A call now has 9 seconds in all when an agent's tool call is
+    waiting (the core's tool gateway answers after 10) and 25 otherwise (the core waits 30),
+    whatever it waits for: a session, a login, a table being changed, the check or the statement.
+    Before, each step had a limit of its own, and a call the core had given up on could still take a
+    session and run. A call that runs out of time, or cannot reach the database, answers
+    `provider_unavailable`, to retry.
 
   [SECURITY.md](SECURITY.md#data) says what each layer rests on and what remains. `kyoube doctor`
-  gains an **apps sql isolation** line, which fails until both are in place.
+  gains an **apps sql isolation** line, which fails until all of it is in place.
 
   **What to do:** update, and consider what may have been read or changed by any member, agent or
   assistant connection you do not fully trust: with one company too, a caller with read access could

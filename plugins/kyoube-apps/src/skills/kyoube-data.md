@@ -106,7 +106,8 @@ Example `POST /tables` body:
   A qualified name (`d.title`, `q.n`) must be a column: a table's own, or one the statement names. Name what a
   subquery computes or a function in FROM returns (`(select count(*) as n from deals) q`,
   `generate_series(1, 3) as g(n)`, `unnest($1::text[]) as u(tag)`) and select that; `q.count` or `u.u` is refused,
-  because Postgres would read it as a function call. `system_user` is refused too.
+  because Postgres would read it as a function call. `system_user` is refused too, and so are the system
+  columns `ctid`, `xmin`, `xmax`, `cmin`, `cmax` and `tableoid` (use `id`, `created_at`, `updated_at`).
   Never name anything after a word Postgres reads as a value of its own where a value is expected: `current_date`, `current_time`,
   `current_timestamp`, `localtime`, `localtimestamp`, `current_user`, `session_user`, `user`, `current_role`,
   `system_user`, `current_schema`, `current_catalog`, `true`, `false`, `null`. `as "user"` or

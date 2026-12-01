@@ -91,6 +91,26 @@ A plugin stuck in another status has its own log under **Settings → Plugins �
 If a plugin is deliberately disabled by an operator, `ensure-plugins` leaves it alone and says so —
 that is not a failure, but `doctor` will not call it `ready` either.
 
+## A new Postgres major version
+
+Read-only SQL (`data_sql_select`, `POST /sql`) checks every statement against Postgres's own
+analysis of it, and reads that analysis in a form Postgres keeps for itself and changes between
+major versions. Each KyoubeAI release knows it for the major versions it was built and tested on:
+**16 and 17** as of 1.19.0. The shipped compose file pins `postgres:17-alpine`.
+
+- **Before you move the database to another major version** (a new image tag, `pg_upgrade`, a
+  managed service's upgrade), check that the KyoubeAI release you run names that version here. If
+  it does not, update KyoubeAI first, or stay on the Postgres version you have.
+- **If the database runs a version the release does not know**, nothing is read wrongly: every
+  `sql_select` call is refused with `disabled: sql_select is switched off on this server: … this
+  database runs Postgres 18 …`, `kyoube doctor` fails its **apps sql isolation** line with the same
+  reason, and the app log has one line saying so. Tables, rows, apps and every other data tool work
+  as before. There is no setting that turns the check off.
+- **Minor versions** (17.4 to 17.11) need nothing: Postgres does not change that form within a
+  major version.
+- **For maintainers:** adding a major version is a code change with its own tests
+  (`plugins/kyoube-apps/scripts/sql-node-inventory.mjs` says how).
+
 ## Moving to 1.19
 
 1.19 moves the core from 2026.1023.0 to 2026.1117.0, past 2026.1106.0. **1.19.0 is a rollback
@@ -123,10 +143,20 @@ to a `json` field is stored.
     made at the company's first `sql_select`), which keeps rows and metadata in the company whatever
     the validator misses ([SECURITY.md](../SECURITY.md#data)). The validator is a tested definition,
     not a proof: five reviews of 1.19.0 before its release each found a way past it; each was
-    closed, and the reader role kept each one to the company's rows. Each call is one Postgres login,
-    which adds about 8 ms. When the database has no free connection, or is starting up or shutting
-    down, or no session comes free within 10 seconds (the plugin opens four at a time, three for one
-    company), the call answers `provider_unavailable`, to retry.
+    closed, and the reader role kept each one to the company's rows. So the statement is also
+    checked by Postgres itself: before it runs, Postgres analyses it in the reader's session, and
+    the plugin refuses it unless everything Postgres says it refers to is on the lists (the next
+    point). Each call is one Postgres login, which adds about 8 ms, and that analysis, which adds 4
+    to 8 ms more ([docs/operations.md](operations.md#read-only-sqls-check-of-every-statement)).
+    When the database has no free connection, or is starting up or shutting down, or no session
+    comes free in time (the plugin opens four at a time, three for one company; a call waits 10
+    seconds, an agent's tool call 3), the call answers `provider_unavailable`, to retry.
+  - **Postgres 16 or 17.** That check reads Postgres's own analysed form of the statement, which
+    differs between major versions, so read-only SQL runs on Postgres 16 and 17 only (the shipped
+    database is 17). On any other major version every `sql_select` call answers `disabled`, naming
+    the version, and `kyoube doctor`'s **apps sql isolation** line fails; the other data tools are
+    not affected. See [A new Postgres major version](#a-new-postgres-major-version) before you
+    change the database's version.
   - **The table lock.** The call locks the tables it names against a schema change while it runs. A
     field added, renamed or removed meanwhile waits for it (at most its 5 seconds). A call that
     waits more than 2 seconds for a table being changed answers `provider_unavailable` too.
@@ -172,7 +202,12 @@ to a `json` field is stored.
       `second` as its alias (`interval '1' day`, `v::interval as day`) is refused, since Postgres
       reads a bare such word as the interval's fields and the validator cannot tell `as` was
       written. Give the column another name (`as days`).
-    - **`system_user`.** It is refused.
+    - **`system_user`.** Written without quotes it is refused. In double quotes it is a field of
+      that name, as below.
+    - **The system columns.** `ctid`, `xmin`, `xmax`, `cmin`, `cmax` and `tableoid` are refused
+      (`a value of type "xid" is not allowed in sql_select …`): they are values of the types `tid`,
+      `xid`, `cid` and `oid`, which are off the cast list. Use the table's own `id`, `created_at`
+      and `updated_at`.
     - **Names that are SQL value words.** Postgres reads 15 words as a value of its own where they
       are written without quotes in place of a value: `current_date`, `current_time`, `current_timestamp`, `localtime`,
       `localtimestamp`, `current_role`, `current_user`, `session_user`, `system_user`, `user`,

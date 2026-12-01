@@ -342,7 +342,9 @@ that is not a column is the function call `name(q)` to Postgres. A function in F
 
 The query runs as the company's own reader role, which can take no other company's role, so no
 query reaches another company's rows or the plugin's metadata, whatever the validator misses. The
-validator alone keeps out the database catalog ([SECURITY.md](SECURITY.md#data)).
+database catalog is kept out by the validator and, since Postgres analyses every statement before
+it runs, by Postgres's own reading of it too: the query is refused unless everything Postgres says
+it refers to is on the lists. That check needs Postgres 16 or 17 ([SECURITY.md](SECURITY.md#data)).
 
 The core's tool policies (Tools & Access) can require human approval for
 `kyoube.apps:data_drop_table` and `kyoube.apps:data_remove_field`. Those policies only see calls that

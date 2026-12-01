@@ -334,7 +334,10 @@ a `private` deployment always passes), the core's `/api/health`, TCP reachabilit
 database, `apps sql isolation` (since 1.19.0: it fails while a built-in function read-only SQL must
 not reach is still callable by every role in that database, which the start step
 `kyoube harden-apps-db` revokes with the core's superuser `DATABASE_URL` and logs as
-`kyoube: apps database: …`, or while a company's role or reader holds more than KyoubeAI grants it;
+`kyoube: apps database: …`, while a company's role or reader holds more than KyoubeAI grants it, or
+while read-only SQL cannot check statements against Postgres's own analysis: a Postgres major
+version other than 16 or 17, or a database where every role may no longer create temporary objects
+([Read-only SQL's check of every statement](#read-only-sqls-check-of-every-statement);
 [SECURITY.md](../SECURITY.md#data)), whether a board key is present, where it came from and when it expires (see
 [The board key expires](#the-board-key-expires)), every `kyoube.*` plugin as
 `key@version=status`, the Kyoube skills in every company, and the harness and system-package checks
@@ -754,8 +757,8 @@ many there are:
 
 - **4 at a time per server, at most 3 of them for one company.** The core runs one worker process
   for the Apps plugin, and that worker runs at most four statements at once, for all companies
-  together. Further calls wait, at most 64 for one company and at most 10 seconds each
-  ([How long a call waits for a session](#how-long-a-call-waits-for-a-session)).
+  together. Further calls wait, at most 64 for one company, and at most 10 seconds each, 3 for an
+  agent's tool call ([How long a call waits for a session](#how-long-a-call-waits-for-a-session)).
 - **8 per company**, at the database, however many servers share it: each reader role has
   `CONNECTION LIMIT 8`.
 - **The database's `max_connections`**, which these share with the core's connections and the
@@ -769,9 +772,12 @@ route), and a retry after a moment works once the cause has passed. The message 
 - the server is starting up or shutting down: `… just now: the database is starting up or shutting
   down; try again in a moment`.
 
-A call that waited 10 seconds for one of the four sessions answers the same way, without having
-opened one: `sql_select could not get a database session within 10 seconds: every session it may use
-was busy with other calls; try again in a moment`. So does a call whose company already has 64
+A call that waited 10 seconds for one of the four sessions (3 seconds for an agent's tool call)
+answers the same way, without having opened one: `sql_select could not get a database session within
+10 seconds: every session it may use was busy with other calls; try again in a moment`. So does a
+call that cannot reach the database (`sql_select could not reach the database just now; …`), one
+whose time ran out in any step but its statement's own five seconds (`sql_select ran out of time
+while …`), and a call whose company already has 64
 waiting: `64 sql_select calls of this company are already waiting for a database session; try again
 in a moment`.
 
@@ -802,10 +808,24 @@ The four sessions are shared by this rule:
   arrived, or since its last running call ended with more calls waiting).
 - Only when no such company is waiting does a session go to a company that already has a call
   running, the one given a session longest ago first.
-- A call that has waited 10 seconds is withdrawn and answers `provider_unavailable`. It never takes
-  a session afterwards. The core stops waiting for a call into the plugin after 30 seconds; 10
-  seconds of waiting, then at most 10 to log in, 2 for a table lock and 5 for the statement, end
-  before that.
+- A call that has waited its time is withdrawn and answers `provider_unavailable`. It never takes a
+  session afterwards. That time is 10 seconds, and 3 for an agent's tool call, which has less time
+  in all (below).
+
+**One deadline for the whole call.** Who is waiting for the answer decides how long a call may
+take. An agent's tool call reaches the plugin through the core's tool gateway, which answers the
+agent itself (`504 tool_timeout`) after 10 seconds while the plugin carries on; the REST route, the
+MCP route and an action are the core's own call into the plugin, which it gives 30 seconds. So a
+call has 9 seconds in all when an agent's tool call is waiting, and 25 otherwise, counted from the
+moment it asks for a session. Every step draws on what is left: the wait for a session, making the
+company's reader role on its first call, logging in and checking the session, the lock on the
+tables it reads (2 seconds for all of them together), Postgres's analysis of the statement, and the
+statement (5 seconds, or what is left if that is less). A step that runs out answers
+`provider_unavailable`, to retry; only a statement that had its whole 5 seconds and used them
+answers `limit: the query exceeded its time limit`. At the deadline the session is closed whatever
+the database is doing, so a call the core has stopped waiting for holds no session and runs no
+statement. `tests/integration/sql-reader-deadline.spec.ts` holds each step and then several at
+once, on Postgres 16 and 17, and the call ends on time.
 
 What this guarantees, and the tests hold it to (`tests/unit/sql-reader-slots.spec.ts`, and on
 Postgres 16 and 17 `tests/integration/sql-reader.spec.ts`):
@@ -814,18 +834,21 @@ Postgres 16 and 17 `tests/integration/sql-reader.spec.ts`):
   calls anyone has queued.** If m other companies were already waiting with nothing running when it
   came to wait, its call starts no later than the (m + 1)th session to come free. With no such
   company (m = 0), that is the first session to come free.
-- **m counts companies, not calls**, so no company is left out: with seven companies waiting, each
-  is given a session every seventh time at the latest.
+- **m counts companies, not calls**, so no company with nothing running is left out: with seven
+  such companies waiting, each is given a session by the seventh to come free. A company that already
+  has a call running comes after all of them, for as long as any of them waits.
 - **There is no bound of one session when more companies wait than sessions come free.** The fifth
   of five companies that arrive together waits for the fifth session to come free.
 
 In time: a session is held for one call, which is logging in and checking the reader, waiting for
-the tables it reads (at most 2 seconds) and the statement (at most 5 seconds). All four sessions
-come free within one call's time, so with up to three companies ahead (m ≤ 3) the call starts within
-one call's time, usually 5 seconds or less; with more ahead it can take a second round, and at 10
-seconds it is withdrawn.
+the tables it reads (at most 2 seconds), Postgres's analysis of the statement (a few milliseconds)
+and the statement (at most 5 seconds), and never past the call's deadline. All four sessions come
+free within one call's time, so with up to three companies ahead (m ≤ 3) the call starts within one
+call's time, usually 5 seconds or less; with more ahead it can take a second round, and when its
+wait is over (10 seconds, 3 for a tool call) it is withdrawn.
 
-Measured with 1.5-second statements on Postgres 16 and 17:
+Measured with 1.5-second statements on Postgres 16 and 17, on the sessions alone (through the tool
+each call also takes the check's few milliseconds, [below](#read-only-sqls-check-of-every-statement)):
 - a `select 1` from another company took 10 to 18 ms while one company kept 4 or 12 slow statements
   going, and 1.3 s while two companies kept 12 each going;
 - it took up to 1.4 s while four companies each held one session and had 8 or 20 more calls
@@ -839,13 +862,88 @@ What remains:
 - **Once a company has a call running,** its further calls wait until no company with nothing
   running is waiting, and then take turns with the other companies' further calls. The guarantee
   above is for a company with nothing running.
-- **A call can be refused for being busy.** Under a flood, a call that has waited 10 seconds is
-  answered `provider_unavailable`, to try again.
-- **A caller that gives up sooner is not noticed.** The plugin cannot see an agent or an HTTP
-  client close its connection, so such a call still takes its turn within its 10 seconds.
-- **Per server.** The four sessions, the 64 waiting calls and the 10 seconds are per server:
+- **A call can be refused for being busy.** Under a flood, a call that has waited 10 seconds (an
+  agent's tool call 3) is answered `provider_unavailable`, to try again. An agent's tool call that
+  finds every session busy for 3 seconds is refused where the route would have waited longer.
+- **A caller that gives up sooner than its deadline is not noticed.** The plugin cannot see an
+  agent or an HTTP client close its connection, so such a call still takes its turn and runs within
+  its 9 or 25 seconds. And the 9 seconds assume the tool gateway's default of 10: the plugin is not
+  told the gateway's limit for a call.
+- **Per server.** The four sessions, the 64 waiting calls and the waits are per server:
   servers that share one database each have their own, and only `CONNECTION LIMIT 8` and
   `max_connections` bound them together.
+
+## Read-only SQL's check of every statement
+
+Before a `data_sql_select` or `POST /sql` statement runs, Postgres analyses it in the reader's
+session and the plugin checks what Postgres says it refers to against the same lists the validator
+uses ([SECURITY.md](../SECURITY.md#data), layer three). A statement that refers to anything else is
+answered `invalid` and does not run.
+
+**Postgres 16 or 17.** The check reads Postgres's own stored form of an analysed statement, which
+differs between major versions; KyoubeAI knows it for 16 and 17 (the shipped compose file pins
+`postgres:17-alpine`). On any other major version:
+- every `sql_select` call answers `disabled: sql_select is switched off on this server: … this
+  database runs Postgres 18. …` (HTTP 403 on the route);
+- `kyoube doctor`'s `apps sql isolation` line fails with the same reason, and the start step logs it
+  as `kyoube: apps database: this database runs Postgres 18.1, …`;
+- every other data tool, the tables and the apps work as before.
+
+There is no setting to run read-only SQL without the check. Move the database to a new major
+version only once the KyoubeAI release you run supports it
+([docs/upgrading.md](upgrading.md#a-new-postgres-major-version)).
+
+**What it needs in the database.** The check makes a temporary function for each statement and
+rolls it back, so every role must be allowed to create temporary objects in the `kyoube` database
+and to use the language `sql`. Postgres grants both to everyone by default, and KyoubeAI leaves them
+so. If someone has revoked one, calls answer `disabled: sql_select is switched off on this database:
+its roles may not create temporary objects …`, and doctor's line and the start step name the missing
+right and the statement that restores it (`GRANT TEMPORARY ON DATABASE kyoube TO PUBLIC`, as the
+cluster's superuser).
+
+**What it costs.** Measured on Postgres 16.15 and 17.11 on one machine, the database in a container
+beside the plugin, over the 581 statements of the differential test's corpus that answer and over 15
+report-style statements (joins, aggregates, windows, JSON) run 40 times each:
+
+| | Postgres 16 | Postgres 17 |
+|---|---|---|
+| Added by the check, corpus statements: median, 95th percentile | 4.0 ms, 5.9 ms | 6.9 ms, 9.0 ms |
+| Added by the check, report statements: median, 95th percentile | 4.9 ms, 6.9 ms | 8.0 ms, 10.7 ms |
+| The whole call, report statements: median, 95th percentile | 23 ms, 32 ms | 32 ms, 42 ms |
+| Round trips added | 5 | 5 |
+| Write-ahead log per call | 5.1 kB | 5.1 kB |
+| Catalog rows written and rolled back per call | 1 in `pg_proc`, 2 in `pg_namespace`, 1 in `pg_shdepend`, 3 to 6 in `pg_depend` (5.4 on average for the report statements); none in `pg_type`, `pg_attribute` or `pg_class` | the same |
+
+Nothing of the check is ever committed, so no other session sees the function and no commit waits
+for the disk. Running the check in a transaction of its own, rolled back, writes the same rows (a
+rolled-back insert leaves a dead row just as a committed insert and delete do) and gives up the
+table locks; creating and dropping the function in a transaction that commits writes as many and
+takes about 1.5 ms longer, for the commit. So it is done as above.
+
+**Vacuum.** Those rolled-back rows are dead rows in the catalog until vacuumed: about 9 per call.
+Autovacuum clears them at its defaults. Over 10,000 calls in a row (30 to 40 a second) it vacuumed
+`pg_proc` 4 to 6 times, `pg_depend` 5 to 6, `pg_namespace` 5 to 7 and `pg_shdepend` 13 to 19; at the
+end `pg_proc` held 76 to 413 dead rows and `pg_depend` up to 2,226 until its next pass. `pg_proc`,
+which stores each statement's tree, grew from 2.4 MB to 8.7 MB on Postgres 16 during the run and was
+4.7 MB a minute later (the space is reused); on 17 it did not grow. If autovacuum is switched off
+for the database, or tuned not to visit the catalog, vacuum these four yourself; this shows where
+they stand:
+
+```bash
+docker compose exec db psql -U kyoubeai -d kyoube -c \
+  "select relname, n_dead_tup, last_autovacuum, pg_size_pretty(pg_total_relation_size(relid)) from pg_stat_sys_tables where relname in ('pg_proc', 'pg_depend', 'pg_namespace', 'pg_shdepend')"
+```
+
+**What to watch in the app log.**
+- `sql_select's validator accepted a statement that Postgres's own analysis shows to refer to
+  something off its lists; the judge refused it and it did not run. This is a gap in the validator:
+  please report it`, with the kind of reference (`function`, `relation`, `type`, …) and never the
+  statement. The statement was refused; the line is there so that a gap in the first layer is heard
+  of. One line per kind, per process.
+- `sql_select refused a statement whose tree it cannot read: …`: Postgres wrote something the check
+  does not know. The statement was refused. On a supported version this should not happen; report it
+  with the node or field the line names.
+- `sql_select refuses every call: this Postgres version is not one it can check statements on`.
 
 ## Resource limits
 

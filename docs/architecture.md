@@ -122,8 +122,11 @@ reaches the plugin; `actorFromAction` narrows it to `{kind: "user"|"agent", id, 
 that company's own schema, and a statement timeout (10 s by default), against the `kyoube` database.
 Read-only SQL is the exception: since 1.19.0 it runs in a session of its own, logged in as the company's
 reader role `kyoube_r_<hex>` (`plugins/kyoube-apps/src/db/sql-reader.ts`), with a 5 s timeout. Inside
-that session's read-only transaction it locks the company tables the statement names (`ACCESS SHARE`),
-reads their columns, validates the statement again against them and then runs it
+that session's transaction it locks the company tables the statement names (`ACCESS SHARE`), reads
+their columns and validates the statement again against them. Then Postgres analyses the statement
+there (as a temporary function that is rolled back, `src/db/sql-probe.ts`), and the plugin judges
+what Postgres says it refers to (`src/data/sql-judge.ts`); only then is the transaction made
+read-only and the statement run. One deadline covers the whole call
 ([SECURITY.md](../SECURITY.md#data)).
 
 ### Browser → read
