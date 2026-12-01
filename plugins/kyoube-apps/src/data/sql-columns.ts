@@ -201,9 +201,11 @@ class ColumnModel {
       return renamed(intersect(sources), item.name.columnNames?.map((column) => column.name));
     }
     if (item.type === "statement") return renamed(this.statement(item.statement), item.columnNames?.map((column) => column.name));
+    // A function the statement gives no name: nothing is claimed about it (`assertFromItemsAreNamed` refuses it).
+    if (!item.alias) return NONE;
     const known = item.function.schema === undefined ? FROM_FUNCTION_COLUMNS.get(item.function.name) : undefined;
     let base: Columns;
-    if (known === "alias") base = item.alias ? fromColumns([item.alias.name]) : NONE;
+    if (known === "alias") base = fromColumns([item.alias.name]);
     else if (known) base = fromColumns(known);
     else base = NONE;
     if (item.withOrdinality) base = base.ordered ? fromColumns([...base.ordered, "ordinality"]) : NONE;
@@ -339,6 +341,35 @@ export function assertFromItemsAreNamed(statement: Statement): void {
       }
     }
   });
+}
+
+/** What the validator holds about one FROM item: see `describeFromItems`. */
+export interface FromItemView {
+  /** The name the statement gives it, by which a qualifier reaches it; undefined when it gives none. */
+  name: string | undefined;
+  /** The columns the validator is certain it has. */
+  certain: string[];
+  /** Every column in order, null where the name is not known; null when the order is not known. */
+  ordered: Array<string | null> | null;
+}
+
+/**
+ * Every FROM item of `statement`, at any depth, as the column rule sees it: what it is called and
+ * which columns it certainly has. Exported only for tests/integration/sql-differential.spec.ts,
+ * which asks Postgres what it calls each FROM item of the same statement and which columns it gives
+ * it: the names must be the same, and every column held certain here must be one there.
+ */
+export function describeFromItems(statement: Statement, tables: ReadonlyMap<string, readonly string[]>): FromItemView[] {
+  const model = new ColumnModel(statement, tables);
+  const out: FromItemView[] = [];
+  walk(statement, (record) => {
+    if (record.type !== "select") return;
+    for (const item of (record.from ?? []) as From[]) {
+      const columns = model.relation(item);
+      out.push({ name: bindingName(item), certain: [...columns.names], ordered: columns.ordered ? [...columns.ordered] : null });
+    }
+  });
+  return out;
 }
 
 function refuseQualified(qualifier: string, name: string, why: string, derived: boolean): never {

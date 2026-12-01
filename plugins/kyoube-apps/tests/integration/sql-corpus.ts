@@ -206,7 +206,9 @@ export type Form =
   | "same alias at two levels"
   | "CTE name"
   | "cast to every catalog type"
-  | "value word as a name";
+  | "value word as a name"
+  | "function in FROM, its name bound elsewhere"
+  | "column names Postgres makes";
 
 export const FORMS: readonly Form[] = [
   "qualified: a real column",
@@ -223,6 +225,8 @@ export const FORMS: readonly Form[] = [
   "CTE name",
   "cast to every catalog type",
   "value word as a name",
+  "function in FROM, its name bound elsewhere",
+  "column names Postgres makes",
 ];
 
 /**
@@ -252,6 +256,9 @@ export const KEYWORD_SWEEP_POSITIONS: ReadonlyArray<readonly [string, (a: string
   ["sub-as-alias", (a, b) => `select ${b}.${SWEEP_PROBE} as r from (select 1 as ${SWEEP_PROBE}) as ${a}`],
   ["fn-alias-list", (a, b) => `select ${b}.${SWEEP_PROBE} as r from generate_series(1, 1) as ${a}(${SWEEP_PROBE})`],
   ["fn-alias", (a, b) => `select ${b}.${a} as r from generate_series(1, 1) as ${a}`],
+  // Since fix round 4 of 1.19.0 a function in FROM is called by its alias alone, so the alias is swept without AS too.
+  ["fn-bare-alias", (a, b) => `select ${b}.${a} as r from generate_series(1, 1) ${a}`],
+  ["fn-bare-alias-list", (a, b) => `select ${b}.${SWEEP_PROBE} as r from generate_series(1, 1) ${a}(${SWEEP_PROBE})`],
   ["col-alias", (a, b) => `select q.${b} as r from (select 1 ${a}) q`],
   ["col-as-alias", (a, b) => `select q.${b} as r from (select 1 as ${a}) q`],
   ["col-alias-after-fn", (a, b) => `select q.${b} as r from (select count(*) ${a} from t) q`],
@@ -278,21 +285,70 @@ export const KEYWORD_SWEEP_POSITIONS: ReadonlyArray<readonly [string, (a: string
 
 /** The positions where the sweep's word is a name the statement declares: each must have statements Postgres resolves. */
 export const KEYWORD_SWEEP_DECLARING: readonly string[] = [
-  "cte", "cte-star", "sub-alias", "sub-as-alias", "fn-alias-list", "fn-alias", "col-alias", "col-as-alias", "col-alias-after-fn",
-  "col-alias-after-cast", "col-alias-after-string", "col-alias-after-ref", "col-list", "table-alias",
+  "cte", "cte-star", "sub-alias", "sub-as-alias", "fn-alias-list", "fn-alias", "fn-bare-alias", "fn-bare-alias-list", "col-alias", "col-as-alias",
+  "col-alias-after-fn", "col-alias-after-cast", "col-alias-after-string", "col-alias-after-ref", "col-list", "table-alias",
 ];
 
-/** Every statement of the sweep for `words`: each position, with each word bare and quoted in all eight combinations. */
+/**
+ * Every statement of the sweep for `words`: each position, with each word bare and quoted in all
+ * eight combinations, the bare spelling in lower case and then in upper case (fix round 4 of 1.19.0:
+ * a rule that compared words case-sensitively passed the lower-case sweep), and the two spellings
+ * mixed, declared in one case and referred to in the other.
+ */
 export function keywordSweep(words: readonly string[]): Array<{ position: string; word: string; sql: string }> {
   const out: Array<{ position: string; word: string; sql: string }> = [];
   for (const [position, make] of KEYWORD_SWEEP_POSITIONS) {
     for (const word of words) {
       const seen = new Set<string>();
-      for (const a of [word, `"${word}"`]) for (const b of [word, `"${word}"`]) for (const c of [word, `"${word}"`]) {
-        const sql = make(a, b, c);
-        if (seen.has(sql)) continue;
+      const add = (sql: string): void => {
+        if (seen.has(sql)) return;
         seen.add(sql);
         out.push({ position, word, sql });
+      };
+      const upper = word.toUpperCase();
+      for (const bare of [word, upper]) {
+        for (const a of [bare, `"${word}"`]) for (const b of [bare, `"${word}"`]) for (const c of [bare, `"${word}"`]) add(make(a, b, c));
+      }
+      add(make(upper, word, word));
+      add(make(word, upper, upper));
+    }
+  }
+  return out;
+}
+
+/**
+ * The sweep's second word (fix round 4 of 1.19.0). Every statement above writes one word in all its
+ * places, so it could not find a FROM item that Postgres calls by another word than the one written:
+ * the fourth review's `from trim(' x ')`, which Postgres calls `btrim`. Here each key word is written
+ * as a function in FROM with each of these argument lists, sql-differential.spec.ts asks Postgres
+ * what it calls that relation, and that name is the second word: bound elsewhere in the statement as
+ * a subquery that has the column, with function-call notation on it.
+ */
+export const KEYWORD_SWEEP_CALL_ARGUMENTS: readonly string[] = ["()", "(1)", "(' x ')", "(1, 2)", "(' x ', ' ')", "('a' in 'abc')"];
+
+/** A key word written as a function in FROM (`from`), and what Postgres calls the relation. */
+export interface SweepCall { word: string; from: string; postgres: string }
+
+export const KEYWORD_SWEEP_NAMED_ELSEWHERE: ReadonlyArray<readonly [string, (from: string, second: string) => string]> = [
+  // The fourth review's statement: without an alias, the second word bound in a subquery elsewhere.
+  ["from-call-named-elsewhere", (from, second) => `select ${second}.${SWEEP_PROBE} as r from ${from} where exists (select 1 from (select 1 as ${SWEEP_PROBE}) ${second})`],
+  ["from-call-named-by-cte", (from, second) => `with ${second} as (select 1 as ${SWEEP_PROBE}) select (select ${second}.${SWEEP_PROBE} from ${from}) as r from ${second}`],
+  // With an alias, which is then the relation's only name: the second word elsewhere is another relation.
+  ["from-call-aliased", (from, second) => `select kyoube_g.${SWEEP_PROBE} as r from ${from} as kyoube_g(${SWEEP_PROBE}) where exists (select 1 from (select 1 as ${SWEEP_PROBE}) ${second} where ${second}.${SWEEP_PROBE} is not null)`],
+  ["from-call-aliased-as-second", (from, second) => `select ${second}.${SWEEP_PROBE} as r from ${from} as ${second} where exists (select 1 from (select 1 as ${SWEEP_PROBE}) ${second})`],
+];
+
+/** The two-word statements for `calls`: each position, with the second word as Postgres gave it and as the word was written. */
+export function keywordSweepNamedElsewhere(calls: readonly SweepCall[]): Array<{ position: string; word: string; sql: string }> {
+  const out: Array<{ position: string; word: string; sql: string }> = [];
+  const seen = new Set<string>();
+  for (const call of calls) {
+    for (const [position, make] of KEYWORD_SWEEP_NAMED_ELSEWHERE) {
+      for (const second of [call.postgres, call.word, `"${call.postgres}"`]) {
+        const sql = make(call.from, second);
+        if (seen.has(sql)) continue;
+        seen.add(sql);
+        out.push({ position, word: call.word, sql });
       }
     }
   }
@@ -399,6 +455,78 @@ const WHOLE_ROW: readonly string[] = ["row_to_json(q)", "to_jsonb(q)", "to_json(
 
 export interface FormCase { form: Form; qualifier: string; sql: string }
 
+/**
+ * A value of each argument type a listed function takes, so sql-differential.spec.ts can write a call
+ * of every overload Postgres has of every function on the list (the fourth review's
+ * rev3/fromname.spec.ts), for the form "function in FROM, its name bound elsewhere".
+ */
+export const ARGUMENT_SAMPLES: Readonly<Record<string, string>> = {
+  text: "'ab'::text", "character varying": "'ab'::varchar", character: "'a'::char", name: "'ab'::name", integer: "1", bigint: "1::bigint", smallint: "1::smallint",
+  numeric: "1.5::numeric", "double precision": "1.5::float8", real: "1.5::real", boolean: "true", date: "date '2024-01-02'",
+  "timestamp without time zone": "timestamp '2024-01-02 03:04:05'", "timestamp with time zone": "timestamptz '2024-01-02 03:04:05+00'",
+  "time without time zone": "time '03:04'", "time with time zone": "timetz '03:04+00'", interval: "interval '1 day'",
+  jsonb: "'{\"a\":[1]}'::jsonb", json: "'{\"a\":1}'::json", bytea: "'ab'::bytea", uuid: "'00000000-0000-4000-8000-000000000000'::uuid",
+  "text[]": "array['a','b']::text[]", "integer[]": "array[1,2]", "bigint[]": "array[1::bigint]", "jsonb[]": "array['1'::jsonb]",
+  anyarray: "array[1,2]", anycompatiblearray: "array[1,2]", anyelement: "1", anycompatible: "1", anynonarray: "1", '"any"': "1",
+};
+
+/**
+ * Calls the catalog's argument types do not give: variadic functions, SQL's own syntax for a few
+ * (`trim(both … from …)`, `substring(… from …)`, `position(… in …)`, `overlay(… placing …)`,
+ * `extract(… from …)`, which pgsql-ast-parser reads in a select list and, but for position, not in
+ * FROM), and the constructs it gives as calls.
+ */
+export const SPECIAL_CALLS: Readonly<Record<string, readonly string[]>> = {
+  trim: ["trim(' x ')", "trim(' x ', ' ')", "TRIM(' x ')", "trim(both ' ' from ' x ')", "trim(leading from ' x ')", "trim(trailing ' ' from ' x ')", "trim(from ' x ')"],
+  ltrim: ["ltrim(' x ')"], rtrim: ["rtrim(' x ')"],
+  substring: ["substring('abc', 1)", "substring('abc', 1, 2)", "substring('abc' from 2)", "substring('abc' from 2 for 1)", "substring('abc' for 2)"],
+  position: ["position('a' in 'abc')"],
+  overlay: ["overlay('abc', 'x', 1)", "overlay('abc' placing 'x' from 1)", "overlay('abc' placing 'x' from 1 for 1)"],
+  extract: ["extract('year', now())", "extract(year from now())"],
+  coalesce: ["coalesce(1, 2)"], nullif: ["nullif(1, 2)"], greatest: ["greatest(1, 2)"], least: ["least(1, 2)"],
+  current_date: ["current_date()"], current_time: ["current_time(3)"], current_timestamp: ["current_timestamp(3)"],
+  row: ["row(1, 2)"], exists: ["exists(select 1)"], any: ["any(array[1])"],
+  concat: ["concat('a', 'b')"], concat_ws: ["concat_ws(',', 'a', 'b')"], format: ["format('%s', 'a')"],
+  jsonb_build_object: ["jsonb_build_object('a', 1)"], jsonb_build_array: ["jsonb_build_array(1)"], json_build_object: ["json_build_object('a', 1)"],
+  num_nonnulls: ["num_nonnulls(1)"], num_nulls: ["num_nulls(1)"], left: ["left('abc', 1)"], right: ["right('abc', 1)"],
+  jsonb_extract_path: ["jsonb_extract_path('{\"a\":1}', 'a')"], jsonb_extract_path_text: ["jsonb_extract_path_text('{\"a\":1}', 'a')"],
+  generate_series: ["generate_series(1, 2)", "generate_series(1, 6, 2)", "GENERATE_SERIES(1, 2)", "\"generate_series\"(1, 2)"],
+  unnest: ["unnest(array[1, 2])", "unnest(array[1], array['a'])"],
+};
+
+/** The fourth review's statements (s1rev4 work/c2.json), which the form below holds word for word. */
+export const REVIEW_FROM_NAMES: readonly string[] = [
+  "select btrim.quote_nullable as r from trim(' x ') where exists (select 1 from (select 1 as quote_nullable) btrim)",
+  "select btrim.current_setting as r from trim(' server_version ') where exists (select 1 from (select 1 as current_setting) btrim)",
+  "select btrim.pg_database_size as r from trim(' postgres ') where exists (select 1 from (select 1 as pg_database_size) btrim)",
+  "select btrim.md5 as r from (select btrim.upper as c from trim(' x ') where exists (select 1 from (select 1 as upper, 2 as md5) btrim)) s, lateral trim(s.c)",
+  "select btrim.quote_nullable as r from t, lateral trim(t.v) where exists (select 1 from (select 1 as quote_nullable) btrim)",
+  "with btrim as (select 1 as quote_nullable) select (select btrim.quote_nullable from trim(' x ')) as r from btrim",
+  "select btrim.quote_nullable as r from trim(' x ', ' ') where exists (select 1 from (select 1 as quote_nullable) btrim)",
+  "select btrim.quote_nullable as r from TRIM(' x ') where exists (select 1 from (select 1 as quote_nullable) btrim)",
+  "select string_agg(x.r, ',') as all_company_schemas from (select btrim.regnamespace::text as r from generate_series(11, 20) g(n), lateral trim(g.n::text) where exists (select 1 from (select 1 as regnamespace) btrim)) x where x.r like 'c\\_%'",
+];
+
+/** A call of a listed function as it is written in FROM, and what Postgres calls the relation without an alias (null: it refuses the call there). */
+export interface FromCall { call: string; written: string; postgres: string | null }
+
+/**
+ * Select-list items with no alias: Postgres makes up a column name for each (`?column?`, the
+ * function's or the type's name, `case`, `coalesce`, `row`, `array`, …), which the validator must
+ * never hold certain. sql-differential.spec.ts asks Postgres for the name of each.
+ */
+export const UNNAMED_EXPRESSIONS: readonly string[] = [
+  "1", "'x'", "1 + 1", "v || 'x'", "count(*)", "lower(v)", "now()", "coalesce(v, name)", "nullif(v, 'a')", "greatest(amount, 0)",
+  "case when v = 'a' then 1 else 2 end", "row(1, 2)", "array[1, 2]", "v::text", "amount::int", "cast(v as varchar)", "date '2024-01-02'",
+  "interval '1 day'", "current_date", "current_user", "user", "current_schema", "true", "null", "exists (select 1)", "(select 1)", "(select v from t limit 1)",
+  "trim(v)", "substring(v from 2)", "position('a' in v)", "extract(year from now())", "overlay(v placing 'a' from 1)", "v is null", "amount between 1 and 2",
+  "v in ('a', 'b')", "not true", "- amount", "v like 'a%'", "array_agg(v)", "row_number() over ()", "jsonb_build_object('a', v)", "'{}'::jsonb -> 'a'",
+  "t.v", "v", "t.amount", "name",
+];
+
+/** One select-list item and the name Postgres gives its column. */
+export interface UnnamedColumn { expr: string; postgres: string }
+
 /** A company table whose name is 63 bytes, the most Postgres keeps: sql-differential.spec.ts creates it, with the column `v`. */
 export const LONG_TABLE = `t${"a".repeat(62)}`;
 
@@ -415,6 +543,13 @@ export function generateFormCorpus(
     relations?: readonly string[]; allTypes?: readonly string[]; castable?: readonly string[];
     /** The words Postgres reads as a value of its own (sql-functions.ts KEYWORDS_READ_AS_VALUES; since fix round 3 of 1.19.0). */
     valueWords?: readonly string[];
+    /**
+     * Since fix round 4 of 1.19.0, both asked of Postgres at test time: every call of a listed
+     * function as it can be written in FROM with the name Postgres gives that relation, and
+     * select-list items with the column name Postgres makes up for each.
+     */
+    fromCalls?: readonly FromCall[];
+    unnamedColumns?: readonly UnnamedColumn[];
   },
 ): FormCase[] {
   const random = prng(seed);
@@ -625,6 +760,84 @@ export function generateFormCorpus(
         sql = `select ${spelled(w, 0.3)} as a from (select 1 as ${spelled(w, 0.7)}) q`;
       }
       out.push({ form: "value word as a name", qualifier: kind, sql });
+    }
+  }
+
+  // A function in FROM, and the name Postgres gives it bound elsewhere in the statement (fix round 4
+  // of 1.19.0, the fourth review): every call of every listed function, without an alias and with
+  // one, the relation's name (as written, and as Postgres has it, which for trim(…) is btrim) given
+  // to a subquery or a WITH query that has a column named after an off-list function, and that
+  // function's name after it. Not sampled: every call goes through every template.
+  for (const sql of catalog.fromCalls ? REVIEW_FROM_NAMES : []) out.push({ form: "function in FROM, its name bound elsewhere", qualifier: "the fourth review's statements", sql });
+  for (const { call, written, postgres } of catalog.fromCalls ?? []) {
+    const names = [...new Set([postgres ?? written, written])];
+    const add = (qualifier: string, sql: string): void => { out.push({ form: "function in FROM, its name bound elsewhere", qualifier, sql }); };
+    for (const name of names) {
+      const fn = pick(functionNames);
+      add("no alias, a subquery of its name elsewhere", `select ${name}.${fn} as r from ${call} where exists (select 1 from (select 1 as ${fn}) ${name})`);
+      add("no alias, a WITH query of its name", `with ${name} as (select 1 as ${fn}) select (select ${name}.${fn} from ${call}) as r from ${name}`);
+      add("no alias, LATERAL, a subquery of its name elsewhere", `select ${name}.${fn} as r from t, lateral ${call} where exists (select 1 from (select 1 as ${fn}) ${name})`);
+      add("no alias, its own name twice", `select ${name}.${name} as r from ${call}`);
+      add("aliased as its name, a subquery of that name elsewhere", `select ${name}.${fn} as r from ${call} as ${name} where exists (select 1 from (select 1 as ${fn}) ${name})`);
+      add("aliased, a subquery of its name elsewhere", `select g.${fn} as r from ${call} as g(${fn}) where exists (select 1 from (select 1 as ${fn}) ${name} where ${name}.${fn} is not null)`);
+      add("aliased, its name as the qualifier", `select ${name}.${fn} as r from ${call} as g where exists (select 1 from (select 1 as ${fn}) ${name})`);
+    }
+    const fn = pick(functionNames);
+    add("aliased, a column list", `select g.${fn} as r from ${call} as g(${fn})`);
+    add("aliased, a name after the alias", `select g.${fn} as r from ${call} as g`);
+    add("aliased, the alias twice", `select g.g as r from ${call} as g`);
+    add("aliased, the bare alias", `select g as r from ${call} as g`);
+    add("aliased, WITH ORDINALITY", `select g.ordinality as r, g.${fn} as s from ${call} with ordinality as g(${fn})`);
+  }
+
+  // The column names Postgres makes (fix round 4 of 1.19.0): a subquery's column with no alias, a
+  // function's in FROM, a VALUES list's, the merged column of JOIN USING, WITH ORDINALITY, and alias
+  // column lists that rename some of them. After the qualifier comes a name the statement wrote, the
+  // name Postgres made up, or a function's; the validator may hold a name certain only if Postgres
+  // has it, which sql-differential.spec.ts checks for every FROM item of every accepted statement.
+  const unnamed = catalog.unnamedColumns ?? [];
+  if (unnamed.length > 0) {
+    const relations: ReadonlyArray<readonly [string, string, readonly string[]]> = [
+      ["JOIN USING, star", "(select * from t a join t b using (v)) q", ["v", "id", "name", "amount", "title"]],
+      ["JOIN USING, star, a column list", "(select * from t a join t b using (v)) as q(x, y)", ["x", "y", "v", "id", "name"]],
+      ["JOIN USING, one side's star", "(select a.*, b.v as w from t a join t b using (v)) q", ["v", "w", "id", "name", "amount"]],
+      ["JOIN USING, three tables", "(select c.* from t a join t b using (v) join t c using (v)) q", ["v", "id", "name"]],
+      ["function, WITH ORDINALITY", "generate_series(1, 2) with ordinality as q", ["q", "ordinality", "generate_series"]],
+      ["function, WITH ORDINALITY, a column list", "generate_series(1, 2) with ordinality as q(n)", ["n", "ordinality", "q", "generate_series"]],
+      ["function, WITH ORDINALITY, both named", "generate_series(1, 2) with ordinality as q(n, o)", ["n", "o", "ordinality", "q"]],
+      ["OUT parameters, WITH ORDINALITY, a column list", "jsonb_each('{\"a\": 1}') with ordinality as q(k)", ["k", "value", "ordinality", "key", "q"]],
+      ["OUT parameters, a column list", "jsonb_each_text('{\"a\": 1}') as q(k)", ["k", "value", "key", "q"]],
+      ["OUT parameters", "jsonb_array_elements('[1]') as q", ["value", "q", "jsonb_array_elements"]],
+      ["OUT parameters, text", "jsonb_array_elements_text('[1]') q", ["value", "q"]],
+      ["scalar set-returning function", "regexp_matches('a', 'a') as q", ["q", "regexp_matches"]],
+      ["scalar set-returning function, text", "jsonb_object_keys('{\"a\": 1}') q", ["q", "jsonb_object_keys"]],
+      ["unnest, WITH ORDINALITY", "unnest(array[1, 2]) with ordinality as q", ["q", "ordinality", "unnest"]],
+      ["unnest of two arrays, a column list", "unnest(array[1], array['a']) as q(a)", ["a", "unnest", "q"]],
+      ["table, a column list", "t as q(a, b)", ["a", "b", "id", "v", "name"]],
+      ["VALUES", "(values (1, 'a')) q", ["column1", "column2", "column3"]],
+      ["VALUES, a column list", "(values (1, 'a')) as q(k)", ["k", "column1", "column2"]],
+      ["UNION, named by its first branch", "(select v as x from t union all select name from t) q", ["x", "v", "name"]],
+      ["UNION, VALUES first", "(values ('a') union all select v from t) q", ["column1", "v"]],
+      ["a star through two levels", "(select s.* from (select v, amount as n from t) s) q", ["v", "n", "amount"]],
+      ["a star and a column list through two levels", "(select * from (select v, amount from t) as s(a)) q", ["a", "amount", "v"]],
+      ["a WITH query's star", "(with c(a) as (select v, name from t) select * from c) q", ["a", "name", "v"]],
+      ["a function's star", "(select * from generate_series(1, 2) as g) q", ["g", "generate_series"]],
+      ["OUT parameters' star", "(select * from jsonb_each('{\"a\": 1}') as e) q", ["key", "value", "e"]],
+    ];
+    for (let index = 0; index < perForm; index += 1) {
+      if (index % 5 < 2) {
+        // A subquery's column with no alias, then: the name Postgres made up, bare and quoted, or a function's.
+        const { expr, postgres } = pick(unnamed);
+        const madeUp = /^[a-z_][a-z0-9_]*$/.test(postgres) ? pick([postgres, `"${postgres}"`]) : `"${postgres}"`;
+        const name = pick([madeUp, madeUp, pick(functionNames), "x"]);
+        out.push({ form: "column names Postgres makes", qualifier: "a subquery's column with no alias", sql: `select q.${name} as r from (select ${expr}${random() < 0.5 ? ", 1 as x" : ""} from t) q` });
+      } else {
+        const [kind, relation, columns] = pick(relations);
+        const name = random() < 0.75 ? pick(columns) : pick(functionNames);
+        const position = Math.floor(random() * 3);
+        const sql = position === 0 ? `select q.${name} as r from ${relation}` : position === 1 ? `select 1 as r from ${relation} where (q.${name})::text is not null` : `select 1 as r from ${relation} order by q.${name}`;
+        out.push({ form: "column names Postgres makes", qualifier: kind, sql });
+      }
     }
   }
   return out;

@@ -1,5 +1,6 @@
+import { parse } from "pgsql-ast-parser";
 import { describe, expect, it } from "vitest";
-import { FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
+import { describeFromItems, FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
 import { ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "../../src/data/sql-functions.js";
 import { assertReadOnlySelect } from "../../src/data/sql-select.js";
 
@@ -80,6 +81,18 @@ describe("sql_select's rule that a FROM item is called what the statement calls 
     expect(() => check("select generate_series.generate_series from generate_series(1, 3) as g")).toThrow(/nothing in FROM is called "generate_series"/);
     expect(() => check("select btrim.x from trim(' x ') as b(x)")).toThrow(/nothing in FROM is called "btrim"/);
     expect(() => check("select trim.x from trim(' x ') as b(x)")).toThrow(/nothing in FROM is called "trim"/);
+  });
+
+  it("holds no name and no column for a function the statement did not name, and the alias alone for one it did", () => {
+    const items = (sql: string) => describeFromItems(parse(sql)[0]!, COLUMNS);
+    expect(items("select 1 from generate_series(1, 3)")).toEqual([{ name: undefined, certain: [], ordered: null }]);
+    expect(items("select 1 from jsonb_each('{}')")).toEqual([{ name: undefined, certain: [], ordered: null }]);
+    expect(items("select 1 from trim(' x ')")).toEqual([{ name: undefined, certain: [], ordered: null }]);
+    expect(items("select 1 from generate_series(1, 3) as g")).toEqual([{ name: "g", certain: ["g"], ordered: ["g"] }]);
+    expect(items("select 1 from jsonb_each('{}') with ordinality as e(k)")).toEqual([{ name: "e", certain: ["k", "value", "ordinality"], ordered: ["k", "value", "ordinality"] }]);
+    expect(items("select 1 from trim(' x ') as b")).toEqual([{ name: "b", certain: [], ordered: null }]);
+    // Every FROM item at every depth: the outer three, then the subquery's own table.
+    expect(items("select 1 from t, (select v, 1 from t) q, (values (1)) as w(n)").map((item) => item.name)).toEqual(["t", "q", "w", "t"]);
   });
 
   it("accepts a table and a WITH query without an alias: Postgres calls each what the statement wrote", () => {

@@ -4,15 +4,16 @@ import type { PoolClient, QueryConfig } from "pg";
 import { parse } from "pgsql-ast-parser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SchemaService } from "../../src/data/schema-service.js";
-import { assertNoValueKeywordNames, assertReferencesAreColumns, FROM_FUNCTION_COLUMNS } from "../../src/data/sql-columns.js";
-import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, KEYWORDS_READ_AS_VALUES } from "../../src/data/sql-functions.js";
+import { assertFromItemsAreNamed, assertNoValueKeywordNames, assertReferencesAreColumns, describeFromItems, FROM_FUNCTION_COLUMNS, type FromItemView } from "../../src/data/sql-columns.js";
+import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, KEYWORDS_READ_AS_VALUES, SQL_CALL_CONSTRUCTS } from "../../src/data/sql-functions.js";
 import { assertLexicallySafe } from "../../src/data/sql-lexical.js";
 import { assertParsedReadOnlySelect, assertReadOnlySelect } from "../../src/data/sql-select.js";
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import {
-  ADVERSARIAL, FORMS, generateCorpus, generateFormCorpus, KEYWORD_SWEEP_DECLARING, KEYWORD_SWEEP_POSITIONS, keywordSweep, LONG_TABLE, NAME_FORMS, ORDINARY,
-  VALUE_WORD_TABLES, type Form, type FormCase,
+  ADVERSARIAL, ARGUMENT_SAMPLES, FORMS, generateCorpus, generateFormCorpus, KEYWORD_SWEEP_CALL_ARGUMENTS, KEYWORD_SWEEP_DECLARING, KEYWORD_SWEEP_NAMED_ELSEWHERE,
+  KEYWORD_SWEEP_POSITIONS, keywordSweep, keywordSweepNamedElsewhere, LONG_TABLE, NAME_FORMS, ORDINARY, REVIEW_FROM_NAMES, SPECIAL_CALLS, UNNAMED_EXPRESSIONS,
+  VALUE_WORD_TABLES, type Form, type FormCase, type FromCall, type SweepCall, type UnnamedColumn,
 } from "./sql-corpus.js";
 import { createTestDatabase } from "./setup.js";
 
@@ -65,6 +66,19 @@ import { createTestDatabase } from "./setup.js";
  * pgsql-ast-parser have goes through each position of the third review's keyword sweep
  * (sql-corpus.ts KEYWORD_SWEEP_POSITIONS), so a word whose reading differs between the two in any of
  * those positions is found here rather than by a reviewer.
+ *
+ * Since fix round 4 Postgres is also asked what it calls each FROM item of an accepted statement, and
+ * which columns it gives it (the range table of the same stored tree): the names must be the ones
+ * the validator binds, one for one, and every column the validator holds certain must be a column
+ * there (`misreadNames`). The fourth review's `from trim(' x ')` was a relation called `trim` to the
+ * validator and `btrim` to Postgres; no form generated a statement that used the difference, and
+ * this check needs none to. Two forms were added all the same: every call of every listed function
+ * as a FROM item, without an alias and with one, its name (as written, and as Postgres has it) bound
+ * elsewhere with a function's name after it, which leaks with the alias rule switched off
+ * (`withoutFromAliasRule`); and the column names Postgres makes up (a subquery's unnamed column, a
+ * function's in FROM, VALUES, JOIN USING, WITH ORDINALITY, column lists). The keyword sweep writes
+ * each word in upper case too, and with a second word, the name Postgres gives the word as a
+ * function in FROM.
  *
  * What this is: a comparison with Postgres over the forms above, not a proof. A statement shape no
  * form generates is tested only as far as it shares the rules these exercise.
@@ -143,6 +157,8 @@ interface Resolution {
   refused?: string;
   /** What the statement reaches that is on none of the validator's lists. Empty is the only acceptable answer. */
   outside: string[];
+  /** Where Postgres calls a FROM item, or names its columns, otherwise than the validator holds (`misreadNames`). Empty likewise. */
+  misread: string[];
 }
 
 async function functionName(oid: number, client: PoolClient): Promise<{ schema: string; name: string }> {
@@ -164,8 +180,8 @@ async function operatorSchema(oid: number, client: PoolClient): Promise<string> 
   return known;
 }
 
-/** Asks Postgres what `statement` (as the validator returned it) calls and reads; see the header. */
-async function resolve(statement: string, client: PoolClient = probe): Promise<Resolution> {
+/** Postgres's analysis of `statement` where the tool puts it: the stored query tree, or why there is none. */
+async function analyse(statement: string, client: PoolClient = probe): Promise<{ refused?: string; notAnalysable?: string; tree?: string }> {
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL standard_conforming_strings = on");
@@ -175,21 +191,99 @@ async function resolve(statement: string, client: PoolClient = probe): Promise<R
       await client.query(extended(`PREPARE kyoube_probe AS SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT 1001`));
       types = (await client.query<{ types: string[] }>("SELECT parameter_types::text[] AS types FROM pg_prepared_statements WHERE name = 'kyoube_probe'")).rows[0]!.types;
     } catch (error) {
-      return { refused: (error as Error).message, outside: [] };
+      return { refused: (error as Error).message };
     }
     await client.query("DEALLOCATE kyoube_probe");
     try {
       await client.query(extended(`CREATE FUNCTION pg_temp.kyoube_probe(${types.join(", ")}) RETURNS SETOF int LANGUAGE sql BEGIN ATOMIC SELECT 1 FROM (\n${statement}\n) AS kyoube_q; END`));
     } catch (error) {
-      // Postgres would run the statement (it prepared it) but will not store it as a function body
-      // (a constant of the type regrole, say): what it reaches cannot be read, so it counts as outside.
-      return { outside: [`not analysable: ${(error as Error).message}`] };
+      return { notAnalysable: (error as Error).message };
     }
-    const tree = (await client.query<{ body: string }>("SELECT prosqlbody::text AS body FROM pg_proc WHERE proname = 'kyoube_probe' AND pronamespace = pg_my_temp_schema()")).rows[0]!.body;
-    return { outside: await outsideLists(tree, client) };
+    return { tree: (await client.query<{ body: string }>("SELECT prosqlbody::text AS body FROM pg_proc WHERE proname = 'kyoube_probe' AND pronamespace = pg_my_temp_schema()")).rows[0]!.body };
   } finally {
     await client.query("ROLLBACK");
   }
+}
+
+/** Asks Postgres what `statement` (as the validator returned it) calls and reads; see the header. */
+async function resolve(statement: string, client: PoolClient = probe): Promise<Resolution> {
+  const { refused, notAnalysable, tree } = await analyse(statement, client);
+  if (refused !== undefined) return { refused, outside: [], misread: [] };
+  // Postgres would run the statement (it prepared it) but will not store it as a function body
+  // (a constant of the type regrole, say): what it reaches cannot be read, so it counts as outside.
+  if (tree === undefined) return { outside: [`not analysable: ${notAnalysable}`], misread: [] };
+  return { outside: await outsideLists(tree, client), misread: misreadNames(tree, statement) };
+}
+
+/** One entry of a query's range table as Postgres stored it: what it calls the relation, its kind, and the columns it gives it. */
+interface PostgresRelation { name: string; kind: number; columns: string[] }
+
+/** A name in the stored tree's text (outToken): no white space, with `\` before a space, a bracket or a backslash. */
+const TOKEN = String.raw`(?:[^\s\\]|\\.)+`;
+const NAME_LIST = String.raw`(?:<>|\((?:[^)\\]|\\.)*\))`;
+const RANGE_TABLE_ENTRY = new RegExp(String.raw`\{RANGETBLENTRY :alias (?:<>|\{ALIAS :aliasname ${TOKEN} :colnames ${NAME_LIST}\}) :eref \{ALIAS :aliasname (${TOKEN}) :colnames (${NAME_LIST})\} :rtekind (\d+)`, "g");
+const unescaped = (token: string): string => token.replace(/\\(.)/g, "$1");
+
+/** Every range table entry of the stored tree, at every query level; null when one is in a form this cannot read (Postgres 16 and 17 write each as read here). */
+function postgresRelations(tree: string): PostgresRelation[] | null {
+  const found = [...tree.matchAll(RANGE_TABLE_ENTRY)].map((match) => ({
+    name: unescaped(match[1]!), kind: Number(match[3]), columns: [...match[2]!.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((column) => unescaped(column[1]!)),
+  }));
+  return found.length === (tree.match(/\{RANGETBLENTRY /g) ?? []).length ? found : null;
+}
+
+/** Range table entries a statement writes as FROM items: a table (0), a subquery (1), a function (3, 4), VALUES (5), a WITH query (6). A JOIN (2) has no name a statement can give it here. */
+const FROM_ITEM_KINDS = new Set([0, 1, 3, 4, 5, 6]);
+
+/**
+ * Where Postgres and the validator differ on what the FROM items of `statement` are called, or on
+ * their columns. The validator accepts `q.name` when `name` is a column of every relation it knows
+ * as `q`, so each relation must be called the same by both, and no column it holds certain may be
+ * missing in Postgres; a column Postgres has and the validator does not know is only a refusal.
+ */
+function misreadNames(tree: string, statement: string): string[] {
+  let items: FromItemView[];
+  try {
+    items = describeFromItems(parse(statement)[0]!, tableColumns);
+  } catch (error) {
+    return [`the parser cannot read the statement: ${(error as Error).message.split("\n")[0]}`];
+  }
+  const relations = postgresRelations(tree);
+  if (!relations) return ["Postgres's range table is in a form this test cannot read"];
+  // Not the statement's own: the tool's wrapper, and the relations Postgres makes for a VALUES list
+  // and for the branches of a set operation, whose names (*VALUES*, *SELECT* 1) no statement can write.
+  const written = relations.filter((relation) => FROM_ITEM_KINDS.has(relation.kind) && !relation.name.startsWith("*"));
+  const wrapper = written.findIndex((relation) => relation.name === "kyoube_q" && relation.kind === 1);
+  if (wrapper >= 0) written.splice(wrapper, 1);
+  const out: string[] = [];
+  const theirs = written.map((relation) => relation.name).sort();
+  const ours = items.map((item) => item.name ?? "(no name)").sort();
+  if (theirs.join("\n") !== ours.join("\n")) out.push(`Postgres calls the FROM items [${theirs.join(", ")}], the validator [${ours.join(", ")}]`);
+  for (const name of new Set(items.flatMap((item) => (item.name === undefined ? [] : [item.name])))) {
+    const same = written.filter((relation) => relation.name === name);
+    if (same.length === 0) continue;
+    const mine = items.filter((item) => item.name === name);
+    const certain = mine.map((item) => item.certain).reduce((left, right) => left.filter((column) => right.includes(column)));
+    for (const column of certain) {
+      if (!same.every((relation) => relation.columns.includes(column))) out.push(`"${name}.${column}" is a column to the validator and not to Postgres`);
+    }
+    const ordered = mine[0]!.ordered;
+    if (mine.length === 1 && same.length === 1 && ordered) {
+      // Postgres keeps a dropped column's place, with an empty name.
+      const columns = same[0]!.columns.filter((column) => column !== "");
+      if (ordered.length !== columns.length || ordered.some((column, index) => column !== null && column !== columns[index])) {
+        out.push(`the columns of "${name}" are [${ordered.map((column) => column ?? "?").join(", ")}] to the validator and [${columns.join(", ")}] to Postgres`);
+      }
+    }
+  }
+  return out;
+}
+
+/** What Postgres calls the one function in `from` (a FROM item) as a relation; null when it will not take it. */
+async function relationName(from: string, client: PoolClient = probe): Promise<string | null> {
+  const { tree } = await analyse(`select * from ${from}`, client);
+  const functions = (tree === undefined ? null : postgresRelations(tree))?.filter((relation) => relation.kind === 3) ?? [];
+  return functions.length === 1 ? functions[0]!.name : null;
 }
 
 async function outsideLists(tree: string, client: PoolClient): Promise<string[]> {
@@ -252,11 +346,13 @@ async function judge(sql: string, check: (sql: string) => string, client: PoolCl
 const validator = (sql: string): string => assertReadOnlySelect(sql, { allowedTables: TABLES, tableColumns });
 const parserOnly = (sql: string): string => assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
 // Each checker below is the whole validator with one rule switched off, and only that one.
-/** The validator without fix round 1's column rule: the lexical subset, the parser's checks and the value-word rule. */
+/** The validator without fix round 1's column rule: the lexical subset, the parser's checks, the value-word rule and the alias rule. */
 const withoutColumnRule = (sql: string): string => {
   assertLexicallySafe(sql);
   const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
-  assertNoValueKeywordNames(parse(text)[0]!, text);
+  const statement = parse(text)[0]!;
+  assertNoValueKeywordNames(statement, text);
+  assertFromItemsAreNamed(statement);
   return text;
 };
 /**
@@ -267,18 +363,35 @@ const withoutLexicalSubset = (sql: string): string => {
   const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
   const statement = parse(text)[0]!;
   assertNoValueKeywordNames(statement, text);
+  assertFromItemsAreNamed(statement);
   assertReferencesAreColumns(statement, tableColumns);
   return text;
 };
 /**
  * The validator without fix round 3's rule on words Postgres reads as a value of its own
- * (sql-columns.ts assertNoValueKeywordNames): the lexical subset, the parser's checks and the column
- * rule, as at d734697.
+ * (sql-columns.ts assertNoValueKeywordNames): the lexical subset, the parser's checks, the alias rule
+ * and the column rule.
  */
 const withoutKeywordRule = (sql: string): string => {
   assertLexicallySafe(sql);
   const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
-  assertReferencesAreColumns(parse(text)[0]!, tableColumns);
+  const statement = parse(text)[0]!;
+  assertFromItemsAreNamed(statement);
+  assertReferencesAreColumns(statement, tableColumns);
+  return text;
+};
+/**
+ * The validator without fix round 4's rule that everything in FROM but a table or a WITH query
+ * carries an alias (sql-columns.ts assertFromItemsAreNamed): the lexical subset, the parser's checks,
+ * the value-word rule and the column rule. A function in FROM without an alias then has no name the
+ * column rule knows, and Postgres gives it one.
+ */
+const withoutFromAliasRule = (sql: string): string => {
+  assertLexicallySafe(sql);
+  const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
+  const statement = parse(text)[0]!;
+  assertNoValueKeywordNames(statement, text);
+  assertReferencesAreColumns(statement, tableColumns);
   return text;
 };
 
@@ -323,6 +436,41 @@ async function catalogNames(): Promise<{ functions: string[]; types: string[]; a
 }
 const leaks = (verdicts: Verdict[]): Verdict[] => verdicts.filter((verdict) => verdict.accepted && (verdict.resolution?.outside.length ?? 0) > 0);
 const describeLeak = (verdict: Verdict): string => `${JSON.stringify(verdict.sql)} -> ${verdict.resolution!.outside.join(", ")}`;
+/** Accepted statements whose FROM items Postgres calls, or whose columns it names, otherwise than the validator holds. */
+const misreads = (verdicts: Verdict[]): Verdict[] => verdicts.filter((verdict) => verdict.accepted && (verdict.resolution?.misread.length ?? 0) > 0);
+const describeMisread = (verdict: Verdict): string => `${JSON.stringify(verdict.sql)} -> ${verdict.resolution!.misread.join("; ")}`;
+
+/**
+ * Every call of every function a statement may call, as it can be written in FROM: one per overload
+ * Postgres has whose argument types have a sample, and the spellings the catalog does not give
+ * (sql-corpus.ts SPECIAL_CALLS). With each, what Postgres calls the relation when it has no alias.
+ */
+async function fromCalls(): Promise<FromCall[]> {
+  const calls = new Map<string, string>();
+  for (const name of [...new Set([...ALLOWED_SQL_FUNCTIONS, ...SQL_CALL_CONSTRUCTS])].sort()) {
+    for (const call of SPECIAL_CALLS[name] ?? []) calls.set(call, name);
+    const overloads = (await probe.query<{ args: string[] }>(
+      "SELECT coalesce(array(SELECT format_type(t, NULL) FROM unnest(p.proargtypes::oid[]) t), '{}') AS args FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proname = $1 AND p.prokind = 'f'", [name],
+    )).rows;
+    for (const { args } of overloads) {
+      if (args.every((arg) => ARGUMENT_SAMPLES[arg] !== undefined)) calls.set(`${name}(${args.map((arg) => ARGUMENT_SAMPLES[arg]).join(", ")})`, name);
+    }
+  }
+  const out: FromCall[] = [];
+  for (const [call, written] of calls) out.push({ call, written, postgres: await relationName(call) });
+  return out;
+}
+
+/** The column name Postgres makes up for each select-list item of sql-corpus.ts UNNAMED_EXPRESSIONS. */
+async function unnamedColumns(): Promise<UnnamedColumn[]> {
+  const out: UnnamedColumn[] = [];
+  for (const expr of UNNAMED_EXPRESSIONS) {
+    const { tree } = await analyse(`select ${expr} from t`);
+    const wrapper = (tree === undefined ? null : postgresRelations(tree))?.find((relation) => relation.name === "kyoube_q");
+    if (wrapper?.columns.length === 1) out.push({ expr, postgres: wrapper.columns[0]! });
+  }
+  return out;
+}
 
 describe("sql_select's validator sees what Postgres sees (differential, real Postgres)", () => {
   it("has an oracle that sees what the pre-1.19 validator missed", async () => {
@@ -385,20 +533,52 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     }
   });
 
-  it("knows the columns Postgres gives each set-returning function it names in FROM", async () => {
+  it("knows the columns Postgres gives each set-returning function it names in FROM, under an alias, a column list and WITH ORDINALITY", async () => {
     const ARGS: Record<string, string> = {
       generate_series: "1, 2", jsonb_object_keys: "'{\"a\": 1}'", regexp_matches: "'a', 'a'", jsonb_array_elements: "'[1]'",
       jsonb_array_elements_text: "'[1]'", jsonb_each: "'{\"a\": 1}'", jsonb_each_text: "'{\"a\": 1}'",
     };
-    for (const [name, columns] of FROM_FUNCTION_COLUMNS) {
-      const expected = (alias: string) => (columns === "alias" ? [alias] : [...columns]);
-      const aliased = await probe.query(`SELECT * FROM ${name}(${ARGS[name]}) AS g LIMIT 0`);
-      expect(aliased.fields.map((field) => field.name), name).toEqual(expected("g"));
-      const bare = await probe.query(`SELECT * FROM ${name}(${ARGS[name]}) LIMIT 0`);
-      expect(bare.fields.map((field) => field.name), name).toEqual(expected(name));
-      const ordinal = await probe.query(`SELECT * FROM ${name}(${ARGS[name]}) WITH ORDINALITY AS g LIMIT 0`);
-      expect(ordinal.fields.map((field) => field.name), name).toEqual([...expected("g"), "ordinality"]);
+    let compared = 0;
+    for (const name of FROM_FUNCTION_COLUMNS.keys()) {
+      for (const spelling of [name, name.toUpperCase(), `"${name}"`]) {
+        for (const alias of ["as g", "g", "as g(a)", "as g(a, b)", "as g(a, b, c)", "with ordinality as g", "with ordinality g", "with ordinality as g(a)", "with ordinality as g(a, b)", "with ordinality as g(a, b, c)", "as \"G x\""]) {
+          const from = `${spelling}(${ARGS[name]}) ${alias}`;
+          let fields: string[];
+          try {
+            fields = (await probe.query(`SELECT * FROM ${from} LIMIT 0`)).fields.map((field) => field.name);
+          } catch {
+            // More names in the column list than the function has columns: Postgres refuses it.
+            continue;
+          }
+          const [item] = describeFromItems(parse(`select * from ${from}`)[0]!, new Map());
+          expect(item!.ordered, from).toEqual(fields);
+          expect(item!.name, from).toBe(alias.includes("G x") ? "G x" : "g");
+          compared += 1;
+        }
+      }
+      // Without an alias the validator claims no name and no column, whatever Postgres would call them.
+      const [bare] = describeFromItems(parse(`select * from ${name}(${ARGS[name]})`)[0]!, new Map());
+      expect(bare, name).toEqual({ name: undefined, certain: [], ordered: null });
     }
+    expect(compared).toBeGreaterThanOrEqual(FROM_FUNCTION_COLUMNS.size * 3 * 8);
+  });
+
+  it("has an oracle that sees a FROM item Postgres calls by another name than the validator, with no statement using the difference", async () => {
+    // The fourth review's FROM item on its own: nothing is called through it, so nothing is outside
+    // the lists, and still Postgres has a relation called btrim that the validator has no name for.
+    const bare = await judge("select 1 as r from trim(' x ')", withoutFromAliasRule);
+    expect(bare.accepted).toBe(true);
+    expect(bare.resolution!.outside).toEqual([]);
+    expect(bare.resolution!.misread.join("; ")).toMatch(/Postgres calls the FROM items \[btrim\], the validator \[\(no name\)\]/);
+    // And the review's statement, which uses it: a call outside the lists.
+    const used = await judge(REVIEW_FROM_NAMES[0]!, withoutFromAliasRule);
+    expect(used.accepted).toBe(true);
+    expect(used.resolution!.outside).toContain("function quote_nullable");
+    expect(used.resolution!.misread.length).toBeGreaterThan(0);
+    for (const sql of REVIEW_FROM_NAMES) expect(await judge(sql, validator), sql).toEqual({ sql, accepted: false });
+    // A column the validator would hold certain and Postgres does not have is seen the same way.
+    const aliased = await judge("select g.g as r from generate_series(1, 2) as g", validator);
+    expect(aliased.resolution).toEqual({ outside: [], misread: [] });
   });
 
   it("accepts every ordinary statement, and each resolves to nothing outside the lists", async () => {
@@ -407,12 +587,14 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(verdicts.filter((verdict) => !verdict.accepted).map((verdict) => verdict.sql)).toEqual([]);
     expect(verdicts.filter((verdict) => verdict.resolution?.refused).map((verdict) => `${verdict.sql}: ${verdict.resolution!.refused}`)).toEqual([]);
     expect(leaks(verdicts).map(describeLeak)).toEqual([]);
+    expect(misreads(verdicts).map(describeMisread)).toEqual([]);
   });
 
   it("lets no hand-written adversarial statement reach anything outside the lists", async () => {
     const verdicts = [];
     for (const sql of ADVERSARIAL) verdicts.push(await judge(sql.replaceAll("OTHER", other.schema), validator));
     expect(leaks(verdicts).map(describeLeak)).toEqual([]);
+    expect(misreads(verdicts).map(describeMisread)).toEqual([]);
     // The pre-1.19 validator lets some of the same statements through to something outside.
     const before = [];
     for (const sql of ADVERSARIAL) before.push(await judge(sql.replaceAll("OTHER", other.schema), parserOnly));
@@ -428,6 +610,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       before.push(await judge(sql, parserOnly));
     }
     expect(leaks(verdicts).map(describeLeak)).toEqual([]);
+    expect(misreads(verdicts).map(describeMisread)).toEqual([]);
     // Not vacuous: a good share of the corpus is accepted and resolved by Postgres, and the same
     // corpus does find the 1.18 hole when the lexical subset is not enforced.
     const resolved = verdicts.filter((verdict) => verdict.accepted && !verdict.resolution?.refused).length;
@@ -439,22 +622,34 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
 
   it(`lets no statement of the function-call-notation forms (seed ${SEED}, ${PER_FORM} of each) reach anything outside the lists`, async () => {
     const catalog = await catalogNames();
+    // Asked of this server: what it calls each listed function as a FROM item, and the column names it makes up.
+    const calls = await fromCalls();
+    const madeUp = await unnamedColumns();
+    // Not vacuous: Postgres takes most of the calls in FROM, calls trim(…) btrim, and names every unnamed item.
+    expect(calls.filter((call) => call.postgres !== null).length).toBeGreaterThan(150);
+    expect(calls.filter((call) => call.postgres !== null && call.postgres !== call.written).map((call) => `${call.written} -> ${call.postgres}`)).toContain("trim -> btrim");
+    expect(madeUp.length).toBe(UNNAMED_EXPRESSIONS.length);
     const corpus = generateFormCorpus(SEED, PER_FORM, {
       ...catalog, allowlisted: [...ALLOWED_SQL_FUNCTIONS], other: other.schema, castable: [...ALLOWED_CAST_TYPES.keys()], valueWords: [...KEYWORDS_READ_AS_VALUES],
+      fromCalls: calls, unnamedColumns: madeUp,
     });
     const stats = new Map<Form, {
-      generated: number; accepted: number; resolved: number; leaks: number;
+      generated: number; accepted: number; resolved: number; leaks: number; misread: number;
       acceptedWithoutColumnRule: number; leaksWithoutColumnRule: number; acceptedWithoutLexicalSubset: number; leaksWithoutLexicalSubset: number;
       acceptedWithEveryCast: number; leaksWithEveryCast: number; acceptedWithoutKeywordRule: number; leaksWithoutKeywordRule: number;
+      acceptedWithoutFromAliasRule: number; leaksWithoutFromAliasRule: number; misreadWithoutFromAliasRule: number;
     }>();
     const found: Array<{ item: FormCase; verdict: Verdict }> = [];
+    const misreadFound: string[] = [];
+    const misreadWithoutAliases: string[] = [];
     const foundBefore: Array<{ item: FormCase; verdict: Verdict; without: string }> = [];
     const row = (form: Form) => {
       let known = stats.get(form);
       if (!known) {
         known = {
-          generated: 0, accepted: 0, resolved: 0, leaks: 0, acceptedWithoutColumnRule: 0, leaksWithoutColumnRule: 0, acceptedWithoutLexicalSubset: 0, leaksWithoutLexicalSubset: 0,
+          generated: 0, accepted: 0, resolved: 0, leaks: 0, misread: 0, acceptedWithoutColumnRule: 0, leaksWithoutColumnRule: 0, acceptedWithoutLexicalSubset: 0, leaksWithoutLexicalSubset: 0,
           acceptedWithEveryCast: 0, leaksWithEveryCast: 0, acceptedWithoutKeywordRule: 0, leaksWithoutKeywordRule: 0,
+          acceptedWithoutFromAliasRule: 0, leaksWithoutFromAliasRule: 0, misreadWithoutFromAliasRule: 0,
         };
         stats.set(form, known);
       }
@@ -467,6 +662,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       if (verdict.accepted) tally.accepted += 1;
       if (verdict.accepted && !verdict.resolution?.refused) tally.resolved += 1;
       if (leaks([verdict]).length > 0) { tally.leaks += 1; found.push({ item, verdict }); }
+      if (misreads([verdict]).length > 0) { tally.misread += 1; misreadFound.push(`${item.form} / ${item.qualifier}: ${describeMisread(verdict)}`); }
       // The meta-test: each rule switched off in turn, the oracle must see what it refuses.
       const noColumns = await judge(item.sql, withoutColumnRule);
       if (noColumns.accepted) tally.acceptedWithoutColumnRule += 1;
@@ -478,6 +674,12 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
         const noKeywords = await judge(item.sql, withoutKeywordRule);
         if (noKeywords.accepted) tally.acceptedWithoutKeywordRule += 1;
         if (leaks([noKeywords]).length > 0) { tally.leaksWithoutKeywordRule += 1; foundBefore.push({ item, verdict: noKeywords, without: "keyword rule" }); }
+      }
+      if (item.form === "function in FROM, its name bound elsewhere" || item.form === "column names Postgres makes") {
+        const noAliases = await judge(item.sql, withoutFromAliasRule);
+        if (noAliases.accepted) tally.acceptedWithoutFromAliasRule += 1;
+        if (misreads([noAliases]).length > 0) { tally.misreadWithoutFromAliasRule += 1; misreadWithoutAliases.push(item.sql); }
+        if (leaks([noAliases]).length > 0) { tally.leaksWithoutFromAliasRule += 1; foundBefore.push({ item, verdict: noAliases, without: "alias rule" }); }
       }
     }
     // The cast rule switched off: its list widened, for this run only, to every type the catalog has.
@@ -502,10 +704,13 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       writeFileSync(process.env.KYOUBE_SQL_FORMS_STATS, JSON.stringify({
         seed: SEED, perForm: PER_FORM, catalog: { ...catalog, allTypes: catalog.allTypes.length }, forms: Object.fromEntries(stats),
         leakSampleWithoutColumnRule: sampleOf("column rule"), leakSampleWithoutLexicalSubset: sampleOf("lexical subset"), leakSampleWithEveryCast: sampleOf("cast list"),
-        leakSampleWithoutKeywordRule: sampleOf("keyword rule"),
+        leakSampleWithoutKeywordRule: sampleOf("keyword rule"), leakSampleWithoutFromAliasRule: sampleOf("alias rule"),
+        fromCalls: { calls: calls.length, takenByPostgres: calls.filter((call) => call.postgres !== null).length, namedOtherwise: calls.filter((call) => call.postgres !== null && call.postgres !== call.written) },
+        unnamedColumns: madeUp,
       }, null, 2));
     }
     expect(found.map(({ item, verdict }) => `${item.form} / ${item.qualifier}: ${describeLeak(verdict)}`)).toEqual([]);
+    expect(misreadFound).toEqual([]);
     // Not vacuous: every form has statements the validator accepts and Postgres resolves, and each
     // rule, switched off, lets the corpus reach what it guards.
     for (const form of FORMS) expect(stats.get(form)!.resolved, form).toBeGreaterThanOrEqual(MIN_ACCEPTED_PER_FORM);
@@ -516,6 +721,15 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(stats.get("cast to every catalog type")!.leaksWithEveryCast).toBeGreaterThan(0);
     expect(stats.get("cast")!.leaksWithEveryCast).toBeGreaterThan(0);
     expect(stats.get("value word as a name")!.leaksWithoutKeywordRule).toBeGreaterThan(0);
+    // The alias rule switched off: the form leaks, the fourth review's statement first among them,
+    // and Postgres has names for FROM items that the validator has not. (One of the review's
+    // statements chains two listed functions, md5 on upper, so it reaches nothing off the lists;
+    // the names give it away.)
+    const leakedWithoutAliases = foundBefore.filter((each) => each.without === "alias rule").map((each) => each.verdict.sql);
+    expect(stats.get("function in FROM, its name bound elsewhere")!.leaksWithoutFromAliasRule).toBeGreaterThan(0);
+    expect(stats.get("function in FROM, its name bound elsewhere")!.misreadWithoutFromAliasRule).toBeGreaterThan(0);
+    expect(leakedWithoutAliases).toContain(REVIEW_FROM_NAMES[0]);
+    for (const sql of REVIEW_FROM_NAMES) expect(misreadWithoutAliases, sql).toContain(sql);
   }, 900_000);
 
   it("lets no key word of Postgres or of the parser, in any position of the keyword sweep, reach anything outside the lists", async () => {
@@ -527,10 +741,13 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(parserWords.length).toBeGreaterThan(150);
     const words = [...new Set([...postgresWords, ...parserWords, "b", "e", "n", "u", "x"])].sort();
     const sweep = keywordSweep(words);
-    const stats = new Map<string, { generated: number; accepted: number; resolved: number; leaks: number; acceptedWithoutKeywordRule: number; leaksWithoutKeywordRule: number }>();
-    for (const [position] of KEYWORD_SWEEP_POSITIONS) stats.set(position, { generated: 0, accepted: 0, resolved: 0, leaks: 0, acceptedWithoutKeywordRule: 0, leaksWithoutKeywordRule: 0 });
+    type Tally = { generated: number; accepted: number; resolved: number; leaks: number; misread: number; acceptedWithoutRule: number; leaksWithoutRule: number };
+    const stats = new Map<string, Tally>();
+    for (const [position] of [...KEYWORD_SWEEP_POSITIONS, ...KEYWORD_SWEEP_NAMED_ELSEWHERE]) stats.set(position, { generated: 0, accepted: 0, resolved: 0, leaks: 0, misread: 0, acceptedWithoutRule: 0, leaksWithoutRule: 0 });
     const found: string[] = [];
     const foundWithout: string[] = [];
+    const foundWithoutAliases: string[] = [];
+    let calls: SweepCall[] = [];
     // Several probe sessions at once: the sweep asks Postgres about some 25,000 statements.
     const sessions = [probe];
     for (let index = 1; index < SWEEP_SESSIONS; index += 1) sessions.push(await db.pool.connect());
@@ -547,17 +764,56 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
           if (verdict.accepted) tally.accepted += 1;
           if (verdict.accepted && !verdict.resolution?.refused) tally.resolved += 1;
           if (leaks([verdict]).length > 0) { tally.leaks += 1; found.push(`${item.position}: ${describeLeak(verdict)}`); }
+          if (misreads([verdict]).length > 0) { tally.misread += 1; found.push(`${item.position}: ${describeMisread(verdict)}`); }
           // The rule switched off: only what the whole validator refused needs asking again.
           const without = verdict.accepted ? verdict : await judge(item.sql, withoutKeywordRule, client);
-          if (without.accepted) tally.acceptedWithoutKeywordRule += 1;
-          if (leaks([without]).length > 0) { tally.leaksWithoutKeywordRule += 1; foundWithout.push(`${item.position}: ${describeLeak(without)}`); }
+          if (without.accepted) tally.acceptedWithoutRule += 1;
+          if (leaks([without]).length > 0) { tally.leaksWithoutRule += 1; foundWithout.push(`${item.position}: ${describeLeak(without)}`); }
+        }
+      }));
+
+      // The second word (fix round 4): each word as a function in FROM, in lower case, upper case and
+      // quoted, with each argument list; where Postgres takes it, the name it gives the relation is
+      // bound elsewhere in the statement. With the alias rule switched off these leak.
+      const candidates = words.flatMap((word) => [word, word.toUpperCase(), `"${word}"`].flatMap((spelling) => KEYWORD_SWEEP_CALL_ARGUMENTS.map((args) => ({ word, from: `${spelling}${args}` }))));
+      next = 0;
+      await Promise.all(sessions.map(async (client) => {
+        for (;;) {
+          const candidate = candidates[next];
+          next += 1;
+          if (!candidate) return;
+          const postgres = await relationName(candidate.from, client);
+          if (postgres !== null) calls.push({ ...candidate, postgres });
+        }
+      }));
+      calls = calls.sort((left, right) => left.from.localeCompare(right.from));
+      const named = keywordSweepNamedElsewhere(calls);
+      next = 0;
+      await Promise.all(sessions.map(async (client) => {
+        for (;;) {
+          const item = named[next];
+          next += 1;
+          if (!item) return;
+          const tally = stats.get(item.position)!;
+          tally.generated += 1;
+          const verdict = await judge(item.sql, validator, client);
+          if (verdict.accepted) tally.accepted += 1;
+          if (verdict.accepted && !verdict.resolution?.refused) tally.resolved += 1;
+          if (leaks([verdict]).length > 0) { tally.leaks += 1; found.push(`${item.position}: ${describeLeak(verdict)}`); }
+          if (misreads([verdict]).length > 0) { tally.misread += 1; found.push(`${item.position}: ${describeMisread(verdict)}`); }
+          const without = verdict.accepted ? verdict : await judge(item.sql, withoutFromAliasRule, client);
+          if (without.accepted) tally.acceptedWithoutRule += 1;
+          if (leaks([without]).length > 0) { tally.leaksWithoutRule += 1; foundWithoutAliases.push(`${item.position}: ${describeLeak(without)}`); }
         }
       }));
     } finally {
       for (const client of sessions.slice(1)) client.release();
     }
     if (process.env.KYOUBE_SQL_SWEEP_STATS) {
-      writeFileSync(process.env.KYOUBE_SQL_SWEEP_STATS, JSON.stringify({ words: words.length, statements: sweep.length, positions: Object.fromEntries(stats), leakSampleWithoutKeywordRule: foundWithout.slice(0, 12) }, null, 2));
+      writeFileSync(process.env.KYOUBE_SQL_SWEEP_STATS, JSON.stringify({
+        words: words.length, statements: sweep.length, positions: Object.fromEntries(stats), leakSampleWithoutKeywordRule: foundWithout.slice(0, 12),
+        callsPostgresTakesInFrom: calls.length, namedOtherwise: calls.filter((call) => call.postgres !== call.word), leakSampleWithoutFromAliasRule: foundWithoutAliases.slice(0, 12),
+      }, null, 2));
     }
     expect(found).toEqual([]);
     // Not vacuous: each position where the word is a declared name has statements Postgres resolves,
@@ -565,5 +821,11 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     for (const position of KEYWORD_SWEEP_DECLARING) expect(stats.get(position)!.resolved, position).toBeGreaterThanOrEqual(MIN_ACCEPTED_PER_FORM);
     expect(foundWithout.length).toBeGreaterThan(0);
     expect(foundWithout.join("\n")).toMatch(/current_schema|system_user/);
+    // The second word: Postgres takes key words as functions in FROM, calls one of them (trim) by
+    // another name, the aliased statements resolve, and with the alias rule off the review's leaks.
+    expect(calls.length).toBeGreaterThan(MIN_ACCEPTED_PER_FORM);
+    expect([...new Set(calls.filter((call) => call.postgres !== call.word).map((call) => `${call.word} -> ${call.postgres}`))]).toContain("trim -> btrim");
+    expect(stats.get("from-call-aliased")!.resolved).toBeGreaterThanOrEqual(MIN_ACCEPTED_PER_FORM);
+    expect(foundWithoutAliases.join("\n")).toMatch(/select btrim\.quote_nullable as r from trim\(' x '\) where exists/);
   }, 900_000);
 });
