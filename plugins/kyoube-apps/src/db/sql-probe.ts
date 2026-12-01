@@ -1,0 +1,126 @@
+import type { ClientBase, QueryConfig } from "pg";
+import { DataError } from "../data/errors.js";
+import { catalogQuery, collectReferences, judgeReferences, type CatalogRow, type JudgeRefusal, type TreeReferences } from "../data/sql-judge.js";
+
+/**
+ * Layer three of sql_select's isolation (1.19.0), the part that asks Postgres: before a statement
+ * runs, Postgres analyses it in the session that will run it, and the tree it builds is judged
+ * (src/data/sql-judge.ts).
+ *
+ * How Postgres is asked, in the statement's own transaction, after its tables are locked and
+ * before the transaction is made read-only (src/db/sql-reader.ts):
+ *   1. `PREPARE` the statement, exactly as it will run. Postgres parses it, refuses more than one
+ *      command, and infers the type of each `$n` as it does for an unnamed statement; the types are
+ *      read from pg_prepared_statements and the statement is deallocated.
+ *   2. Under a savepoint, `CREATE FUNCTION pg_temp.kyoube_probe(<those types>) RETURNS void
+ *      LANGUAGE sql BEGIN ATOMIC <the same text>; END`. Postgres analyses the body as it analyses a
+ *      statement to run it and stores the result (`pg_proc.prosqlbody`); nothing of the statement
+ *      is planned or executed. The arguments have no names, so `$n` is the only way the body can
+ *      refer to one, and a name in it resolves as it does at the top level.
+ *   3. Read the stored tree, and roll back to the savepoint: the function, its catalog rows and the
+ *      session's temporary schema, if this made it, are gone before the statement runs, whatever
+ *      happens next.
+ *   4. Read the tree (sql-judge.ts collectReferences), look every OID it holds up in the catalog,
+ *      in the same transaction, and hold each to the rules (judgeReferences).
+ * The statement then runs with the same parameter types given to Postgres outright, so the
+ * analysis that runs is the analysis that was judged: same text, same types, same search_path,
+ * same role, same transaction, the tables locked throughout.
+ *
+ * What it needs: TEMP on the database and USAGE on the language sql, which PUBLIC holds by default
+ * and `kyoube harden-apps-db` leaves alone (`kyoube doctor` checks both). What it costs: five round
+ * trips, and catalog rows written and rolled back (docs/operations.md has the measurements).
+ *
+ * It must run after the validator (layer one), not instead of it: analysing a statement is not
+ * inert. A constant's text goes through its type's input function while Postgres analyses it, and
+ * the validator's cast list is what keeps that to types whose input function reads only the text
+ * (`'pg_class'::regclass` would look the catalog up before this could refuse it).
+ */
+
+const PROBE_NAME = "kyoube_probe";
+
+/** What a probe found, for the caller that runs the statement and for tests. */
+export interface ProbeResult {
+  /** The type of each `$n`, as Postgres inferred it: given back to Postgres when the statement runs. */
+  parameterTypes: number[];
+  references: TreeReferences;
+}
+
+/** One command per message. node-pg has the option; its type definitions do not. */
+const extended = (text: string, values?: unknown[]): QueryConfig => ({ text, values, queryMode: "extended" }) as QueryConfig;
+
+function parseOidArray(text: string): number[] {
+  const inner = text.trim().replace(/^\{/, "").replace(/\}$/, "");
+  if (inner === "") return [];
+  return inner.split(",").map((part) => {
+    if (!/^\d+$/.test(part)) throw new Error(`pg_prepared_statements gave a parameter type that is not an OID: ${part}`);
+    return Number(part);
+  });
+}
+
+/** Postgres's analysis of a statement: the type it inferred for each `$n`, and the tree it stored. */
+export interface Analysis { parameterTypes: number[]; body: string }
+
+/**
+ * Steps 1 to 3 above, in `client`'s open transaction: has Postgres analyse `text` (one statement,
+ * wrapped as it will run) and returns what it stored. Nothing of it is left in the session or the
+ * catalog when this returns; when it throws, the caller must roll the transaction back.
+ */
+export async function analyseStatement(client: ClientBase, text: string): Promise<Analysis> {
+  await client.query(extended(`PREPARE ${PROBE_NAME} AS ${text}`));
+  const prepared = (await client.query(
+    "SELECT parameter_types::pg_catalog.oid[]::pg_catalog.text AS oids, parameter_types::pg_catalog.text[] AS names FROM pg_catalog.pg_prepared_statements " +
+      `WHERE name OPERATOR(pg_catalog.=) '${PROBE_NAME}'; DEALLOCATE ${PROBE_NAME}; SAVEPOINT ${PROBE_NAME}`,
+  )) as unknown as Array<{ rows: Array<{ oids: string; names: string[] }> }>;
+  const row = prepared[0]?.rows[0];
+  if (!row) throw new Error("sql_select's probe could not read the statement's parameter types");
+  const parameterTypes = parseOidArray(row.oids);
+  if (parameterTypes.length !== row.names.length) throw new Error("sql_select's probe read parameter types it cannot pair");
+  // The type names are Postgres's own spelling of the types it inferred (regtype output), never the
+  // caller's text. No argument has a name, so the body can refer to one only as $n.
+  await client.query(extended(`CREATE FUNCTION pg_temp.${PROBE_NAME}(${row.names.join(", ")}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${text}\n; END`));
+  const stored = (await client.query(
+    "SELECT p.prosqlbody::pg_catalog.text AS body FROM pg_catalog.pg_proc p " +
+      `WHERE p.proname OPERATOR(pg_catalog.=) '${PROBE_NAME}' AND p.pronamespace OPERATOR(pg_catalog.=) pg_catalog.pg_my_temp_schema(); ` +
+      `ROLLBACK TO SAVEPOINT ${PROBE_NAME}; RELEASE SAVEPOINT ${PROBE_NAME}`,
+  )) as unknown as Array<{ rows: Array<{ body: string | null }> }>;
+  const bodies = stored[0]?.rows ?? [];
+  if (bodies.length !== 1 || typeof bodies[0]!.body !== "string") throw new Error("sql_select's probe could not read the statement's analysed tree");
+  return { parameterTypes, body: bodies[0]!.body };
+}
+
+/** Step 4: reads an analysis, looks up what it refers to in `client`'s transaction, and judges it. */
+export async function judgeAnalysis(client: ClientBase, analysis: Analysis, opts: { major: number; lockedRelations: ReadonlySet<number> }): Promise<TreeReferences> {
+  const references = collectReferences(analysis.body, opts.major);
+  // The types Postgres is handed when the statement runs are held to the type rule too.
+  for (const oid of analysis.parameterTypes) {
+    const uses = references.types.get(oid) ?? new Set();
+    uses.add("value");
+    references.types.set(oid, uses);
+  }
+  const lookup = catalogQuery(references);
+  const facts = (await client.query<CatalogRow>(extended(lookup.text, lookup.values))).rows;
+  judgeReferences(references, facts, opts.lockedRelations);
+  return references;
+}
+
+/**
+ * Asks Postgres to analyse `text` (one statement, wrapped as it will run) in `client`'s open
+ * transaction and judges the result. `major` is the server's major version, `lockedRelations` the
+ * OIDs of the company tables this transaction holds a lock on.
+ *
+ * Throws JudgeRefusal when the statement refers to anything the rules do not allow, or its tree
+ * cannot be read. A Postgres error from analysing the statement (its own syntax error, an unknown
+ * column) is thrown as it is, as running the statement would have thrown it; any other failure of
+ * the probe's own commands is thrown as it is too, and the caller refuses the call.
+ * On every path that throws, the transaction must be rolled back by the caller.
+ */
+export async function probeStatement(client: ClientBase, text: string, opts: { major: number; lockedRelations: ReadonlySet<number> }): Promise<ProbeResult> {
+  const analysis = await analyseStatement(client, text);
+  const references = await judgeAnalysis(client, analysis, opts);
+  return { parameterTypes: analysis.parameterTypes, references };
+}
+
+/** What the caller of sql_select hears for a statement the judge refused: the tool's ordinary `invalid`. */
+export function refusalToDataError(refusal: JudgeRefusal): DataError {
+  return new DataError("invalid", refusal.message, { cause: refusal });
+}

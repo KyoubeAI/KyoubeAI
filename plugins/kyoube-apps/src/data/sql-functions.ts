@@ -159,3 +159,33 @@ export const ALLOWED_CAST_TYPES: ReadonlyMap<string, string> = new Map([
 
 /** A quoted type name is looked up as written, so it must be one of the `typname`s themselves. */
 export const ALLOWED_QUOTED_CAST_TYPES: ReadonlySet<string> = new Set(ALLOWED_CAST_TYPES.values());
+
+/**
+ * Functions Postgres's grammar calls for syntax the validator accepts without a call of that name:
+ * `x AT TIME ZONE y` is timezone(y, x), `trim(both from x)` is btrim(x), `x LIKE y ESCAPE z` is
+ * x ~~ like_escape(y, z), `x SIMILAR TO y` is x ~ similar_to_escape(y), and
+ * `(a, b) OVERLAPS (c, d)` is overlaps(a, b, c, d). Each reads only its arguments. A statement
+ * cannot call one by name (the validator's list is ALLOWED_SQL_FUNCTIONS); sql_select's judge,
+ * which sees the function Postgres resolved and not the spelling, accepts these as well
+ * (sql-judge.ts), and so does the differential test's oracle.
+ */
+export const SQL_SYNTAX_FUNCTIONS: ReadonlySet<string> = new Set(["timezone", "btrim", "like_escape", "similar_to_escape", "overlaps"]);
+
+/**
+ * Types a value may have in a statement though sql_select may not cast to them (sql-judge.ts): what
+ * the allowed functions, the value words and Postgres's own row handling produce beyond the cast
+ * list. `name` is the type of current_user, current_role, session_user, user, current_catalog and
+ * current_schema; `record` is a row (ROW(…), a subquery's or a function's whole row). A company
+ * table's own row type is allowed by the judge too, by the table and not by name.
+ * tests/integration/sql-judge-types.spec.ts derives the set from the catalog: over the cast list and
+ * these, no allowed function and no built-in operator returns a type outside them.
+ */
+export const VALUE_ONLY_TYPES: ReadonlySet<string> = new Set(["name", "record"]);
+
+/**
+ * Types a constant may have beyond the cast list. Postgres runs a type's input function on a
+ * constant's text when it analyses the statement, so each of these must have one that reads only
+ * that text: `unknown` (a string nothing gave a type to) and `name` (`current_user = 'x'` makes
+ * 'x' a name).
+ */
+export const CONSTANT_ONLY_TYPES: ReadonlySet<string> = new Set(["name", "unknown"]);
