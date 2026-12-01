@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { DataError } from "../data/errors.js";
 import { assertIdentifier } from "../data/identifiers.js";
-import { CONNECTION_NAME_RE } from "../connections/config.js";
 import { canonical, questionKeySchema, questionsSchema, type Question } from "../decisions/contract.js";
 import { formatIssues } from "../zod-issues.js";
+import { APP_SLUG_RE, CONNECTION_NAME_RE, MAX_TASK_INPUT_TEXT, MAX_TASK_INPUTS, TASK_KEY_RE } from "./bridge-rules.js";
 
-export const APP_SLUG_RE = /^[a-z][a-z0-9-]{1,48}$/;
 export const MAX_APP_SOURCE_BYTES = 2 * 1024 * 1024;
 /** Version notes are a short human record of a change, not a place to park text; every entry point caps them here. */
 export const MAX_APP_NOTES = 2000;
@@ -15,13 +14,11 @@ export const MAX_DECISION_SETS = 10;
 export const MAX_DECISION_FIELDS = 20;
 /** How many external API connections one app may declare. */
 export const MAX_APP_CONNECTIONS = 10;
-/** Task templates an app may hand to agents (docs/app-tasks.md): how many, how large, and how a key or input name is spelled. */
+/** Task templates an app may hand to agents (docs/app-tasks.md): how many and how large; how a key or input name is spelled, and how many inputs one takes, are in bridge-rules.ts. */
 export const MAX_TASK_TEMPLATES = 10;
 export const MAX_TASK_FIELDS = 20;
-export const MAX_TASK_INPUTS = 5;
 export const MAX_TASK_INSTRUCTIONS = 4000;
 export const MAX_TASK_TITLE = 200;
-export const TASK_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
 
 /**
  * One named set of typed questions an app may ask (docs/decisions.md). It is tied to one table the
@@ -79,7 +76,7 @@ export interface AppManifest {
 const taskInputSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("choice"), options: z.array(z.string().min(1).max(100)).min(1).max(20) }).strict(),
   z.object({ type: z.literal("number"), min: z.number().finite().optional(), max: z.number().finite().optional() }).strict(),
-  z.object({ type: z.literal("text"), maxLength: z.number().int().min(1).max(200).optional() }).strict(),
+  z.object({ type: z.literal("text"), maxLength: z.number().int().min(1).max(MAX_TASK_INPUT_TEXT).optional() }).strict(),
 ]);
 
 /**
@@ -226,7 +223,7 @@ function normaliseTaskTemplates(raw: Record<string, RawTaskTemplate> | undefined
     if (inputEntries.length > MAX_TASK_INPUTS) throw new DataError("invalid", `${label} takes at most ${MAX_TASK_INPUTS} inputs`);
     for (const [name, input] of inputEntries) {
       if (input.type === "choice") inputs[name] = { type: "choice", options: input.options };
-      else if (input.type === "text") inputs[name] = { type: "text", maxLength: input.maxLength ?? 200 };
+      else if (input.type === "text") inputs[name] = { type: "text", maxLength: input.maxLength ?? MAX_TASK_INPUT_TEXT };
       else {
         const min = input.min ?? null;
         const max = input.max ?? null;

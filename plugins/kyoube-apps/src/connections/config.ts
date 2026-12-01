@@ -1,5 +1,6 @@
+import { CONNECTION_NAME_RE } from "../apps/bridge-rules.js";
+
 export const MAX_CONNECTIONS = 20;
-export const CONNECTION_NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 export type ConnectionAuth = "bearer" | "header" | "basic";
 export type ConnectionMethods = "read" | "read-write";
 

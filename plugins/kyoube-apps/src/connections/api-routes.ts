@@ -2,7 +2,7 @@ import type { PluginApiRequestInput, PluginApiResponse, PluginApiRouteDeclaratio
 import { handleRoute, ok, unknownRoute } from "../api-routes.js";
 import { DataError } from "../data/errors.js";
 import { guardFrom } from "../decisions/guardrail.js";
-import { CONNECTION_NAME_RE } from "./config.js";
+import { CONNECTION_NAME_RE } from "../apps/bridge-rules.js";
 import type { ConnectionService } from "./service.js";
 
 type Method = "GET" | "POST";

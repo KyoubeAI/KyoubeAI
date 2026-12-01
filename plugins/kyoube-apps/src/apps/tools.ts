@@ -2,7 +2,8 @@ import type { PluginContext, PluginToolDeclaration } from "@paperclipai/plugin-s
 import { z } from "zod";
 import { GUARD_NOTE, guardOption, guardToolParams } from "../decisions/guardrail.js";
 import { declarationsFor, registerToolHandlers, type ToolDefinition } from "../tool-runtime.js";
-import { APP_MANIFEST_SCHEMA, APP_SLUG_RE, MAX_APP_NOTES } from "./manifest.js";
+import { APP_SLUG_RE } from "./bridge-rules.js";
+import { APP_MANIFEST_SCHEMA, MAX_APP_NOTES } from "./manifest.js";
 import { confirmations, type AppService } from "./service.js";
 
 export const slug = z.string().regex(APP_SLUG_RE, "slug must match ^[a-z][a-z0-9-]{1,48}$");

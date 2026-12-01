@@ -1,7 +1,9 @@
 import type { KyoubeRequest } from "@kyoube/app-sdk";
 import { describe, expect, it } from "vitest";
 import { APPS_PAGE_ROUTE, appsPagePath } from "../../src/apps/page-route.js";
-import { APP_BUDGET, appErrorPayload, appMountKey, createAppGuard, handleAppMessage, parseAppsPath, routeAppRequest, stopNotice, type AppBridgeCallbacks, type StopReason } from "../../src/ui/apps/bridge.js";
+import { appErrorPayload } from "../../src/ui/apps/app-errors.js";
+import { appMountKey, parseAppsPath } from "../../src/ui/apps/app-paths.js";
+import { APP_BUDGET, createAppGuard, handleAppMessage, routeAppRequest, stopNotice, type AppBridgeCallbacks, type StopReason } from "../../src/ui/apps/bridge.js";
 import { newAppNonce } from "../../src/ui/apps/srcdoc.js";
 
 /** The nonce the runner inlined into this mount's srcdoc; every request the SDK sends carries it. */

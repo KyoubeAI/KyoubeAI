@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { sha256Hex } from "@kyoube/plugin-kit/worker";
+import { CONNECTION_NAME_RE } from "../apps/bridge-rules.js";
 import { withMeta, type AuditEntry } from "../data/audit.js";
 import { DataError } from "../data/errors.js";
 import { levelAllows, type AccessLevel, type DataActor } from "../data/permissions.js";
@@ -8,7 +9,7 @@ import { canonical } from "../decisions/contract.js";
 import type { GuardAgentAction, GuardContext } from "../decisions/guardrail.js";
 import { isManagerRole } from "../groups/levels.js";
 import { isRateLimited, SECRET_CACHE_MS, SECRET_CALL_RETRY_MS, type SecretCache } from "../secrets/cache.js";
-import { CONNECTION_NAME_RE, parseConnections, type Connection, type ConnectionAuth, type ConnectionMethods, type ConnectionProblem } from "./config.js";
+import { parseConnections, type Connection, type ConnectionAuth, type ConnectionMethods, type ConnectionProblem } from "./config.js";
 import { getConnectionGrant, listConnectionGrants, setConnectionGrant, type ConnectionAccess, type ConnectionGrant } from "./grants.js";
 import { buildHeaders, buildUrl, parseCallInput, pathWithoutQuery, secretHasControlChar, shapeResponse, type ParsedCall } from "./request.js";
 

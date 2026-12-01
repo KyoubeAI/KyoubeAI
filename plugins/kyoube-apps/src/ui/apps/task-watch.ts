@@ -20,7 +20,7 @@
  * Pure apart from the error mapping: the timers, the clock and the page's visibility are injected,
  * so the stop conditions are unit-tested without a DOM.
  */
-import { appErrorPayload } from "./bridge.js";
+import { appErrorPayload } from "./app-errors.js";
 
 export const TASK_WATCH = {
   intervalMs: 5_000,

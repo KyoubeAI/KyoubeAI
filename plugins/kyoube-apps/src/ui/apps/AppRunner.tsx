@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { appMountKey, createAppGuard, handleAppMessage, postTaskEvent, stopNotice, type AppGuard, type StopReason, type TaskOp } from "./bridge.js";
+import { appMountKey } from "./app-paths.js";
+import { createAppGuard, handleAppMessage, postTaskEvent, stopNotice, type AppGuard, type StopReason, type TaskOp } from "./bridge.js";
 import { button } from "../forms.js";
 import { appNameOf } from "../phone.js";
 import { createDownloadController, formatSize, saveFile, type DownloadController, type PendingSave } from "./download.js";

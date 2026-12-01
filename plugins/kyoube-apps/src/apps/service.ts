@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { QUESTION_KEY_RE, RUNTIME_METHODS } from "./bridge-rules.js";
 import type { AuditEntry } from "../data/audit.js";
 import { paramReaders } from "@kyoube/plugin-kit/worker";
 import { DataError } from "../data/errors.js";
@@ -10,7 +11,7 @@ import type { Row, RowTarget } from "../data/records-service.js";
 import type { TableInfo } from "../data/schema-service.js";
 import type { DataService, MutationEvent } from "../data/service.js";
 import { schemaNameFor } from "../db/company-scope.js";
-import { QUESTION_KEY_RE, type DecideResult, type Question } from "../decisions/contract.js";
+import type { DecideResult, Question } from "../decisions/contract.js";
 import type { GuardAgentAction, GuardContext, GuardedAction } from "../decisions/guardrail.js";
 import type { DecisionService } from "../decisions/service.js";
 import { getLoggedDecision, recordOutcome, type Outcome } from "../decisions/store.js";
@@ -37,8 +38,7 @@ export interface AppContext {
   tasks: { available: boolean; templates: Array<{ key: string; table: string | null; inputs: Record<string, TaskInput>; writes: string[] }> };
 }
 
-export type RuntimeMethod = "query" | "get" | "count" | "describe" | "insert" | "update" | "delete";
-export const RUNTIME_METHODS: readonly RuntimeMethod[] = ["query", "get", "count", "describe", "insert", "update", "delete"];
+export type RuntimeMethod = (typeof RUNTIME_METHODS)[number];
 const WRITE_METHODS: readonly RuntimeMethod[] = ["insert", "update", "delete"];
 
 /**

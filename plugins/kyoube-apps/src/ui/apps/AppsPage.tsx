@@ -8,7 +8,9 @@ import { AppRunner } from "./AppRunner.js";
 import { PublishDialog, connectionsOf, tasksChanged, type PublishPreviewData } from "./PublishDisclosure.js";
 import { appNameOf, ensurePhoneStyles } from "../phone.js";
 import { useBusy } from "@kyoube/plugin-kit/ui";
-import { appErrorPayload, parseAppsPath, taskPagePath, type TaskOp } from "./bridge.js";
+import { appErrorPayload } from "./app-errors.js";
+import { parseAppsPath, taskPagePath } from "./app-paths.js";
+import type { TaskOp } from "./bridge.js";
 
 interface AppRecord { slug: string; name: string; description: string | null; icon: string | null; status: string; currentVersion: number | null; latestVersion: number }
 interface AppVersion { version: number; manifest: Record<string, unknown>; source: string; notes: string | null; createdAt: string }

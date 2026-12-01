@@ -1,6 +1,7 @@
 import { isKyoubeRequest, KYOUBE_PROTOCOL, type KyoubeRequest } from "@kyoube/app-sdk";
-import { APPS_PAGE_ROUTE } from "../../apps/page-route.js";
-import { bridgeErrorMessage, isPlainObject } from "@kyoube/plugin-kit/ui";
+import { APP_SLUG_RE, CONNECTION_NAME_RE, MAX_TASK_INPUT_TEXT, MAX_TASK_INPUTS, QUESTION_KEY_RE, RUNTIME_METHODS, TASK_KEY_RE } from "../../apps/bridge-rules.js";
+import { isPlainObject } from "@kyoube/plugin-kit/ui";
+import { appErrorPayload } from "./app-errors.js";
 import { cleanDownloadName, MAX_DOWNLOAD_BYTES, type DownloadFile } from "./download-rules.js";
 
 export type RoutedRequest =
@@ -20,41 +21,23 @@ export type RoutedRequest =
 /** The task calls that become a plugin action (`apps.task_<op>`); open and watch are the host's own. */
 export type TaskOp = "start" | "get" | "list" | "cancel";
 
-/** Mirrors `APP_SLUG_RE` in `src/apps/manifest.ts` — the host side of the same rule. */
-const SLUG_RE = /^[a-z][a-z0-9-]{1,48}$/;
-/** Mirrors `QUESTION_KEY_RE` in `src/decisions/contract.ts` (not imported: that module is worker-only). */
-const DECISION_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
-/** Mirrors `CONNECTION_NAME_RE` in `src/connections/config.ts` (not imported: that module is worker-only). */
-const CONNECTION_NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
-/** Mirrors `TASK_KEY_RE` in `src/apps/manifest.ts` (template keys and input names; not imported: that module is worker-only). */
-const TASK_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
+// The slug, decision key, connection name, task key and task input rules, the data methods and the
+// error codes are the worker's own, read from src/apps/bridge-rules.ts (which both sides import).
+
 /** A task id: the issue's uuid, as the worker returns it. Nothing else can name a task. */
 const TASK_ID_RE = /^[A-Za-z0-9-]{1,100}$/;
 const MAX_ROW_ID = 100;
-/**
- * The manifest's own ceilings on task inputs (src/apps/manifest.ts): at most 5 declared, every one
- * required, a text value at most 200 characters and a choice option at most 100. Anything past
- * them could never be a valid start, so it is refused here rather than carried to the worker.
- */
-const MAX_TASK_INPUTS = 5;
-const MAX_TASK_INPUT_TEXT = 200;
 const MAX_TOAST_TITLE = 200;
 
 /**
- * The data methods an app may reach, mirroring `RuntimeMethod` in
+ * The data methods an app may reach: `RuntimeMethod` in
  * `src/apps/service.ts`. `isKyoubeRequest` has already checked the method
  * against the SDK's `ALLOWED_METHODS` by the time a request gets here, but
  * this is the app → host trust boundary: the router names the method it will
  * hand an action rather than deriving one by slicing an unvalidated string, so
  * an unknown method is rejected here instead of travelling to the worker.
  */
-const DATA_METHODS = new Set(["query", "get", "count", "describe", "insert", "update", "delete"]);
-
-/** The `DataError` codes the worker throws, as `<code>: <text>` (see `src/data/errors.ts`). */
-const KNOWN_CODES = [
-  "invalid", "forbidden", "not_found", "conflict", "limit", "disabled", "budget_exceeded", "too_large", "provider_rejected", "provider_unavailable", "timeout",
-  "held", "rejected_by_person", "declined", "guardrail_context_required",
-] as const;
+const DATA_METHODS: ReadonlySet<string> = new Set(RUNTIME_METHODS);
 
 /**
  * Keys that mean something to the JavaScript object model rather than to the
@@ -115,7 +98,12 @@ export function isAppHello(request: KyoubeRequest): boolean {
 const isTaskId = (value: unknown): value is string => typeof value === "string" && TASK_ID_RE.test(value);
 const isRowId = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_ROW_ID;
 
-/** `inputs` for a start: a plain object of at most 5 declared-looking names to a short string or a finite number. */
+/**
+ * `inputs` for a start: a plain object of at most 5 declared-looking names to a short string or a finite number.
+ * These are the manifest's own ceilings (bridge-rules.ts): at most 5 declared, every one required, a text
+ * value at most 200 characters. Anything past them could never be a valid start, so it is refused here
+ * rather than carried to the worker.
+ */
 function taskInputsError(inputs: unknown): string | null {
   if (!isPlainObject(inputs)) return "task inputs must be an object";
   const names = Object.keys(inputs);
@@ -180,7 +168,7 @@ export function routeAppRequest(request: KyoubeRequest): RoutedRequest {
   }
   if (request.method === "ui.openApp") {
     const slug = request.params.slug;
-    if (typeof slug !== "string" || !SLUG_RE.test(slug)) return { kind: "reject", code: "invalid", message: "openApp needs a valid slug" };
+    if (typeof slug !== "string" || !APP_SLUG_RE.test(slug)) return { kind: "reject", code: "invalid", message: "openApp needs a valid slug" };
     return { kind: "openApp", slug };
   }
   if (request.method === "ui.download") {
@@ -195,13 +183,13 @@ export function routeAppRequest(request: KyoubeRequest): RoutedRequest {
   }
   if (request.method === "decisions.decide") {
     const { set, input } = request.params;
-    if (typeof set !== "string" || !DECISION_KEY_RE.test(set)) return { kind: "reject", code: "invalid", message: "decide needs the name of a decision set the manifest declares" };
+    if (typeof set !== "string" || !QUESTION_KEY_RE.test(set)) return { kind: "reject", code: "invalid", message: "decide needs the name of a decision set the manifest declares" };
     if (!isPlainObject(input)) return { kind: "reject", code: "invalid", message: "decide needs { rowId } or { values }" };
     return { kind: "decide", set, input };
   }
   if (request.method === "decisions.outcome") {
     const { decisionId, question, value } = request.params;
-    if (typeof decisionId !== "string" || typeof question !== "string" || !DECISION_KEY_RE.test(question) || (typeof value !== "string" && typeof value !== "boolean")) {
+    if (typeof decisionId !== "string" || typeof question !== "string" || !QUESTION_KEY_RE.test(question) || (typeof value !== "string" && typeof value !== "boolean")) {
       return { kind: "reject", code: "invalid", message: "decideOutcome needs a decisionId, a question key, and a string or boolean value" };
     }
     return { kind: "outcome", decisionId, question, value };
@@ -216,46 +204,6 @@ export function routeAppRequest(request: KyoubeRequest): RoutedRequest {
   const method = request.method.startsWith("data.") ? request.method.slice("data.".length) : "";
   if (!DATA_METHODS.has(method)) return { kind: "reject", code: "invalid", message: `unknown method "${request.method}"` };
   return { kind: "data", method, params: request.params };
-}
-
-/**
- * Turns a rejected `apps.data` action into the `{ code, message }` the app
- * sees as a `kyoube.Error`. The rejection is the host's plain
- * `PluginBridgeError` object, whose own `code` is a transport code
- * (`WORKER_ERROR`, `TIMEOUT`, …) and never the worker's — so the message
- * (`bridgeErrorMessage`, which reads that object rather than stringifying it)
- * is searched for the leftmost known `DataError` code token, the same way
- * `errorCodeFrom` does in the terminal plugin. The worker's wording reaches
- * the app unedited; it is already trusted to see everything this viewer may see.
- */
-export function appErrorPayload(error: unknown): { code: string; message: string } {
-  const message = bridgeErrorMessage(error);
-  let bestIndex = -1;
-  let bestCode = "error";
-  for (const code of KNOWN_CODES) {
-    const match = new RegExp(`\\b${code}\\b`).exec(message);
-    if (match && (bestIndex === -1 || match.index < bestIndex)) {
-      bestIndex = match.index;
-      bestCode = code;
-    }
-  }
-  return { code: bestCode, message };
-}
-
-/**
- * `"/acme/app-artifact/sales-crm" → "sales-crm"`; the gallery (`null`) for
- * `/app-artifact` itself or any other path. The route segment is read by
- * position — host pathnames are always `/<companyPrefix>/<route>…` — rather
- * than by searching for the first matching segment, which would read the
- * company prefix on `/app-artifact/<slug>` and miss an app whose own slug is
- * the route name. The segment itself comes from `src/apps/page-route.ts`,
- * the same constant the manifest registers the page under.
- */
-export function parseAppsPath(pathname: string): { slug: string | null } {
-  const segments = pathname.split("/").filter(Boolean);
-  if (segments[1] !== APPS_PAGE_ROUTE) return { slug: null };
-  const slug = segments[2];
-  return { slug: slug && SLUG_RE.test(slug) ? slug : null };
 }
 
 // ---- the app → host message bridge -------------------------------------
@@ -459,7 +407,7 @@ export interface AppBridgeCallbacks {
   onDecisionOutcome?: (decisionId: string, question: string, value: string | boolean) => Promise<unknown>;
   /** `apps.task_<op>` with the routed params. Absent, the app is told tasks are not available here. */
   onTask?: (op: TaskOp, params: Record<string, unknown>) => Promise<unknown>;
-  /** Takes the person to the task's page (after `get`, and only to a host path — see `taskPagePath`). */
+  /** Takes the person to the task's page (after `get`, and only to a host path — see `taskPagePath` in app-paths.ts). */
   onTaskOpen?: (id: string) => Promise<void>;
   /** Starts (`on`) or stops the host's poll of one task for this frame; `AppRunner` owns the `TaskWatcher`. */
   onWatch?: (id: string, on: boolean) => void;
@@ -501,39 +449,6 @@ function postAppReady(target: AppMessageTarget, context: unknown): void {
  */
 export function postTaskEvent(target: AppMessageTarget, task: Record<string, unknown>): void {
   target.postMessage({ kyoube: KYOUBE_PROTOCOL, event: "task", task }, FRAME_ORIGIN);
-}
-
-/**
- * Exactly the two shapes the worker builds: `/<prefix>/issues/<identifier or id>` or `/issues/<uuid>`.
- * No dots, so no "." or ".." segment can turn into "//host" once the browser resolves it.
- */
-const TASK_PAGE_RE = /^\/[A-Za-z0-9_-]{1,100}\/issues\/[A-Za-z0-9_-]{1,100}$|^\/issues\/[0-9a-f-]{36}$/;
-
-/**
- * The task page `open` may navigate to, or null. The url comes from the worker (`/<prefix>/issues/
- * <identifier>`, or `/issues/<uuid>`), but it is about to steer the person's top window, so it is
- * held to a same-origin path anyway: "//host", "/\host" (which browsers read as "//host"), a
- * scheme or anything else that could leave the host is refused.
- */
-export function taskPagePath(url: unknown): string | null {
-  return typeof url === "string" && TASK_PAGE_RE.test(url) ? url : null;
-}
-
-/**
- * Which mount an app context belongs to: `"<companyId>:<slug>@<version>"`. `AppRunner` keys
- * the frame on it (ruling P4-R29), so a newly published version — or a
- * different app — is a new mount with its own nonce, load counter and budget,
- * while a re-render carrying the same published version keeps the mount it has.
- *
- * The context is `unknown` here on purpose: it is whatever `apps.runtime`
- * returned, read through the host bridge, and this module never assumes a shape
- * it has not checked. A context missing an app identity yields one stable key,
- * which is the same behaviour as any single mount.
- */
-export function appMountKey(context: unknown): string {
-  const shaped = context as { companyId?: unknown; app?: { slug?: unknown; version?: unknown } } | null | undefined;
-  const app = shaped?.app;
-  return `${String(shaped?.companyId)}:${String(app?.slug)}@${String(app?.version)}`;
 }
 
 /**

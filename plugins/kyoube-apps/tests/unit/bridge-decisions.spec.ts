@@ -1,6 +1,7 @@
 import type { KyoubeRequest } from "@kyoube/app-sdk";
 import { describe, expect, it } from "vitest";
-import { APP_BUDGET, appErrorPayload, createAppGuard, handleAppMessage, routeAppRequest, type AppBridgeCallbacks } from "../../src/ui/apps/bridge.js";
+import { appErrorPayload } from "../../src/ui/apps/app-errors.js";
+import { APP_BUDGET, createAppGuard, handleAppMessage, routeAppRequest, type AppBridgeCallbacks } from "../../src/ui/apps/bridge.js";
 
 const NONCE = "TESTnonce_0123456789-x";
 

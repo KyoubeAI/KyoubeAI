@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { QUESTION_KEY_RE } from "../apps/bridge-rules.js";
 import { DataError } from "../data/errors.js";
 
 /**
@@ -7,7 +8,6 @@ import { DataError } from "../data/errors.js";
  * here: `client.ts` is the only file that knows the `/v1/systemone` wire format, so swapping
  * providers never changes what agents, apps or the app SDK see.
  */
-export const QUESTION_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
 export const MAX_QUESTIONS = 20;
 export const MAX_CHOICE_OPTIONS = 254;
 export const MAX_SCORE_LEVELS = 10;

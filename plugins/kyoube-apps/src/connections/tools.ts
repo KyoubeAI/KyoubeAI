@@ -2,7 +2,7 @@ import type { PluginContext, PluginToolDeclaration } from "@paperclipai/plugin-s
 import { z } from "zod";
 import { GUARD_NOTE, guardFrom, guardToolParams } from "../decisions/guardrail.js";
 import { declarationsFor, registerToolHandlers, type ToolDefinition } from "../tool-runtime.js";
-import { CONNECTION_NAME_RE } from "./config.js";
+import { CONNECTION_NAME_RE } from "../apps/bridge-rules.js";
 import type { ConnectionService } from "./service.js";
 
 const name = z.string().regex(CONNECTION_NAME_RE, "name must match ^[a-z][a-z0-9_-]{0,39}$").describe("the connection's name, from connections_list");
