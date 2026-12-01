@@ -61,7 +61,9 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   const collected = await collectFiles(root);
   for (const file of collected.files) {
     const raw = await readFile(file);
-    if (isBinary(raw)) { skippedBinary.push(path.relative(root, file)); continue; }
+    // A text file that sniffs as binary cannot be rewritten safely, so it is left as it is and
+    // fails verification (step 5): skipping it quietly would ship whatever it says unbranded.
+    if (isBinary(raw)) { skippedBinary.push(path.relative(root, file).replace(/\\/g, "/")); continue; }
     let text = raw.toString("utf8");
     const rel = path.relative(root, file).replace(/\\/g, "/");
     // A file that does not survive a UTF-8 round trip would be corrupted by
@@ -159,6 +161,7 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   if (anchors.thinking !== 1) problems.push(`loading-icon anchor matched ${anchors.thinking} times (expected 1) — upstream changed AnimatedPaperclipIcon`);
   if (residual.length > 0) problems.push(`the name rule still matches after rewriting:\n  ${residual.slice(0, 20).join("\n  ")}`);
   if (notUtf8.length > 0) problems.push(`not valid UTF-8, so the transform refused to rewrite it: ${notUtf8.join(", ")}`);
+  if (skippedBinary.length > 0) problems.push(`${skippedBinary.length} text file(s) sniff as binary (a NUL byte in the first 8000), so the transform could not rewrite them: ${[...skippedBinary].sort().join(", ")}`);
   for (const [area, n] of sweepFailures) {
     problems.push(`sweep: ${area} still carries ${n} display match(es) of the upstream name and is not a source-only tree:\n  ${(sweepContexts.get(area) ?? []).join("\n  ")}`);
   }

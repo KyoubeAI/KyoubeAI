@@ -466,6 +466,21 @@ describe("runRebrand", () => {
     expect(JSON.parse(await read(root, "ui/dist/site.webmanifest")).name).toBe("KyoubeAI");
   });
 
+  it("fails verification on a text file that sniffs as binary, which it cannot rewrite, naming it", async () => {
+    const overrides = {
+      "packages/shared/dist/vendored.js": `export const a = "Paperclip";${String.fromCharCode(0)}`,
+      "doc/NOTES.md": `# Paperclip notes\n${String.fromCharCode(0)}`,
+    };
+    const failing = await makeTree(overrides);
+    await expect(runRebrand({ ...failing, verify: true, report: false, log: () => {} })).rejects.toThrow(/2 text file\(s\) sniff as binary[\s\S]*doc\/NOTES\.md[\s\S]*packages\/shared\/dist\/vendored\.js/);
+    const listed = await makeTree(overrides);
+    const result = await runRebrand({ ...listed, verify: false, report: false, log: () => {} });
+    expect([...result.skippedBinary].sort()).toEqual(["doc/NOTES.md", "packages/shared/dist/vendored.js"]);
+    expect(result.problems.some((problem) => problem.startsWith("2 text file(s) sniff as binary"))).toBe(true);
+    // Left exactly as it was.
+    expect(await read(listed.root, "packages/shared/dist/vendored.js")).toBe(overrides["packages/shared/dist/vendored.js"]);
+  });
+
   it("without --verify still rewrites and returns the residual list instead of throwing", async () => {
     const { root, brandDir } = await makeTree({ "ui/dist/assets/index-BHbrFFmp.js": `${THINKING_JS};\n//# sourceMappingURL=index-BHbrFFmp.js.map` });
     const result = await runRebrand({ root, brandDir, verify: false, report: false, log: () => {} });
