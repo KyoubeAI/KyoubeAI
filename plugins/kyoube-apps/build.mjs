@@ -1,6 +1,7 @@
 import esbuild from "esbuild";
 import { readFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { assertManifestKeepsOutWorkerPackages, WORKER_EXTERNAL } from "./manifest-guard.mjs";
 
 await rm("dist", { recursive: true, force: true });
 
@@ -18,8 +19,10 @@ const sdkJs = await readFile(sdkPath, "utf8").catch((error) => {
 // Manifest bundle: the host imports `dist/manifest.js` directly (e.g. before
 // this plugin's own node_modules are necessarily on disk), so it must carry
 // zod and the inlined skill markdown with it rather than resolving either at
-// runtime.
-await esbuild.build({
+// runtime. So it must not reach the worker's runtime code either: the build fails, naming the
+// module and the imports that reached it, when it holds a module of a package the worker loads
+// from node_modules (manifest-guard.mjs; pg did, at d6666b3, and could not load there).
+const manifest = await esbuild.build({
   entryPoints: { manifest: "src/manifest.ts" },
   outdir: "dist",
   bundle: true,
@@ -29,8 +32,10 @@ await esbuild.build({
   target: ["node24"],
   loader: { ".md": "text" },
   sourcemap: true,
+  metafile: true,
   logLevel: "info",
 });
+assertManifestKeepsOutWorkerPackages(manifest.metafile);
 
 // Worker bundle: the runtime dependencies stay external (shipped via pnpm
 // deploy); @kyoube/license is a workspace devDependency, bundled in so
@@ -40,7 +45,7 @@ await esbuild.build({
   entryPoints: { worker: "src/worker.ts" },
   outdir: "dist",
   bundle: true,
-  external: ["@paperclipai/plugin-sdk", "@paperclipai/plugin-sdk/*", "pg", "pgsql-ast-parser", "zod"],
+  external: WORKER_EXTERNAL,
   platform: "node",
   format: "esm",
   target: ["node24"],
