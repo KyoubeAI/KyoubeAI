@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PluginWidgetProps } from "@paperclipai/plugin-sdk/ui";
+import { useCompanyNavigation } from "@kyoube/plugin-kit/ui";
 import { NOTIFICATIONS_ROUTE } from "../manifest.js";
-import { useCompanyNavigation } from "./navigation.js";
 import { ensureStyles } from "./styles.js";
 import { useNotifyDevice } from "./use-notify.js";
 import { LOAD_FAILED_TEXT, notifyView } from "./view.js";

@@ -1,4 +1,5 @@
 import type { PluginEvent } from "@paperclipai/plugin-sdk";
+import { mapLimit } from "@kyoube/plugin-kit/worker";
 import { approvalMessage, askMessage, commentMessage, failureMessage, reviewMessage, statusMessage, type ApprovalLike } from "./messages.js";
 import {
   activeMembers, approvalRecipients, askRecipients, failureRecipients, isOpenAgentQuestion, isOpenReviewRequest, statusTransition, taskOwners,
@@ -33,21 +34,6 @@ export interface NotifierDeps {
   send: (target: PushTarget, message: PushMessage) => Promise<SendOutcome>;
   logger: { warn(message: string): void };
   concurrency?: number;
-}
-
-/** Runs `fn` over `items`, at most `limit` at a time, keeping the results in order. */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      out[index] = await fn(items[index]!);
-    }
-  });
-  await Promise.all(workers);
-  return out;
 }
 
 const userActor = (event: PluginEvent) => (event.actorType === "user" && event.actorId ? event.actorId : null);

@@ -1,3 +1,5 @@
+import { ensureStyles as addStyles } from "@kyoube/plugin-kit/ui";
+
 /**
  * The plugin's own styles, injected once (the Studio pattern): the host's
  * compiled Tailwind only has the classes upstream uses, so new layout cannot
@@ -29,9 +31,5 @@ main div:has(> [data-kyoube-notify="hidden"]) { display: none; }
 const STYLE_ID = "kyoube-notify-styles";
 
 export function ensureStyles(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
-  if (!doc || doc.getElementById(STYLE_ID)) return;
-  const style = doc.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = CSS;
-  doc.head.appendChild(style);
+  addStyles(STYLE_ID, CSS, doc);
 }
