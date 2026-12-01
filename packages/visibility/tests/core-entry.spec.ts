@@ -30,13 +30,21 @@ function byId(cond: Cond): boolean {
   return Array.isArray(cond) ? cond.some(byId) : "v" in cond && cond.col === "id";
 }
 /**
+ * What makes a fake `db` the core's pooled database handle rather than a transaction, as drizzle-orm
+ * 0.45.2 in core 2026.1117.0 shapes them: the database has `$client` (set by `drizzle()`) and a
+ * `transaction` method and no `rollback`; a transaction (`PgTransaction`) has `rollback()` and no
+ * `$client`. Only a decision on the database starts a read it does not wait for.
+ */
+const DATABASE = { $client: { end: async () => {} }, transaction: async () => { throw new Error("the decision never opens a transaction"); } };
+const TRANSACTION = { transaction: async () => { throw new Error("the decision never opens a savepoint"); }, rollback: () => { throw new Error("the decision never rolls back"); } };
+/**
  * The core's helpers over `tasks`, all in company C: each select answers the rows its condition
  * matches, with the columns it asked for. A task in `omitFromMap` is missing from every query that
  * does not ask for it by id, as one created after a company-wide load would be.
  */
 function helpers(roles: Record<string, string | null>, omitFromMap: string[] = [], tasks: Task[] = TASKS) {
   const queries: Array<{ columns: string; byId: boolean }> = [];
-  const db = { select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: Cond) => {
+  const db = { ...DATABASE, select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: Cond) => {
     const columns = Object.keys(cols).sort().join(",");
     queries.push({ columns, byId: byId(cond) });
     return tasks
@@ -229,7 +237,7 @@ describe("decideBoard", () => {
   function troubled(h: ReturnType<typeof helpers>, clock: () => number) {
     const reads: number[] = [];
     const state = { fail: false, hold: false, held: [] as Array<() => void> };
-    const db = { select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: Cond) => {
+    const db = { ...DATABASE, select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: Cond) => {
       if (!byId(cond)) {
         reads.push(clock());
         if (state.fail) throw new Error("db down");
@@ -360,6 +368,119 @@ describe("decideBoard", () => {
     await ask("bob");
     // The fifty read at 0 are gone; Ann's role and the snapshot, read at 59 999, and Bob's are kept.
     expect(_internals.cacheSizes()).toEqual({ memberships: 2, snapshots: 1 });
+  });
+
+  /**
+   * `h`'s rows through a handle of the given shape, as the core hands the decision either its
+   * database (`authorizationService(db)`) or a transaction (`authorizationService(tx)`, which the
+   * core does inside transactions in some 29 places), with `getActiveMembership` closing over the
+   * same handle as the core's does. Every read through it is counted; `hold` makes its company read
+   * wait until released.
+   */
+  function through(h: ReturnType<typeof helpers>, shape: Record<string, unknown>) {
+    const selects: string[] = [];
+    const memberships: string[] = [];
+    const state = { hold: false, held: [] as Array<() => void> };
+    const db = { ...shape, select: (cols: Record<string, unknown>) => ({ from: () => ({ where: async (cond: Cond) => {
+      selects.push(byId(cond) ? "task" : "company");
+      if (!byId(cond) && state.hold) await new Promise<void>((resolve) => { state.held.push(resolve); });
+      return h.helpers.db.select(cols).from().where(cond);
+    } }) }) };
+    const getActiveMembership = async (companyId: string, type: "user", userId: string) => {
+      memberships.push(userId);
+      return h.helpers.getActiveMembership(companyId, type, userId);
+    };
+    return { selects, memberships, state, helpers: { ...h.helpers, db, getActiveMembership } };
+  }
+
+  /**
+   * Ann's role and the company's tasks read at 0 through the database; then the clock is at 1 750.
+   * The policy files are read once (they do not change here), so a decision runs on promises alone
+   * and `settle` lets every decision that can go on go on.
+   */
+  async function readAtZeroThenAt1750() {
+    let now = 0;
+    _internals.setNow(() => now);
+    _internals.setReader(createPolicyReader({ dir, checkMs: 3_600_000 }));
+    const h = helpers(roles);
+    const database = through(h, DATABASE);
+    const transaction = through(h, TRANSACTION);
+    const ask = (via: { helpers: unknown }, issueId: string) => decideBoard({ actor: board("ann"), action: "issue:read", resource: { issueId }, companyId: C, helpers: via.helpers as never });
+    expect(await ask(database, "v")).toBeNull();
+    expect(await ask(database, "h")).toMatchObject({ reason: "deny_kyoube_visibility" });
+    expect([database.selects, database.memberships]).toEqual([["company"], ["ann"]]);
+    now = 1_750;
+    return { h, database, transaction, ask, setNow: (at: number) => { now = at; } };
+  }
+
+  it("a decision inside a transaction that finds the role and tasks 1.75 s old or more, but under 2 s, is answered with them and reads nothing", async () => {
+    const { database, transaction, ask, setNow } = await readAtZeroThenAt1750();
+    for (let at = 1_750; at < 2_000; at += 50) {
+      setNow(at);
+      expect(await ask(transaction, "v"), `at ${at}`).toBeNull();
+      expect(await ask(transaction, "h"), `at ${at}`).toMatchObject({ reason: "deny_kyoube_visibility" });
+      await settle();
+    }
+    // Nothing went through the transaction, and nothing else was read: no read outlived its decision.
+    expect([transaction.selects, transaction.memberships]).toEqual([[], []]);
+    expect([database.selects, database.memberships]).toEqual([["company"], ["ann"]]);
+  });
+
+  it("the next decision outside a transaction starts the reload, once, and a decision inside one is answered by it", async () => {
+    const { database, transaction, ask, setNow } = await readAtZeroThenAt1750();
+    expect(await ask(transaction, "v")).toBeNull();
+    setNow(1_900);
+    const answers = await Promise.all([ask(database, "v"), ask(database, "h"), ask(transaction, "v"), ask(database, "v")]);
+    expect(answers.map((decision) => decision?.reason ?? null)).toEqual([null, "deny_kyoube_visibility", null, null]);
+    await settle();
+    expect([database.selects, database.memberships]).toEqual([["company", "company"], ["ann", "ann"]]);
+    // From 2 s the reload from 1 900 answers, inside a transaction too, until it is 1.75 s old.
+    setNow(2_100);
+    expect(await ask(transaction, "v")).toBeNull();
+    setNow(3_649);
+    expect(await ask(transaction, "h")).toMatchObject({ reason: "deny_kyoube_visibility" });
+    await settle();
+    expect([transaction.selects, transaction.memberships]).toEqual([[], []]);
+    expect([database.selects, database.memberships]).toEqual([["company", "company"], ["ann", "ann"]]);
+  });
+
+  it("a decision inside a transaction that finds nothing under 2 s old waits for its own read, as before, and concurrent decisions share it", async () => {
+    const { database, transaction, ask, setNow } = await readAtZeroThenAt1750();
+    setNow(2_000);
+    transaction.state.hold = true;
+    let answered = 0;
+    const counted = (decision: Promise<unknown>) => decision.then((value) => { answered += 1; return value as { reason: string } | null; });
+    const waiting = [counted(ask(transaction, "v")), counted(ask(transaction, "h"))];
+    await settle();
+    waiting.push(counted(ask(database, "v")));
+    await settle();
+    expect(answered).toBe(0); // all three wait for the one read the first started, on its transaction
+    expect([transaction.selects, transaction.memberships]).toEqual([["company"], ["ann"]]);
+    for (const release of transaction.state.held) release();
+    const answers = await Promise.all(waiting);
+    expect(answers.map((decision) => decision?.reason ?? null)).toEqual([null, "deny_kyoube_visibility", null]);
+    expect([transaction.selects, transaction.memberships]).toEqual([["company"], ["ann"]]);
+    expect([database.selects, database.memberships]).toEqual([["company"], ["ann"]]);
+  });
+
+  it("treats a handle that is neither plainly the database nor a transaction as a transaction", async () => {
+    // A select alone; a select and transaction() with no $client; a database with rollback() too; a $client that is null.
+    const shapes: Array<Record<string, unknown>> = [{}, { transaction: DATABASE.transaction }, { ...DATABASE, rollback: TRANSACTION.rollback }, { ...DATABASE, $client: null }];
+    for (const shape of shapes) {
+      _internals.reset();
+      const { h, ask, setNow } = await readAtZeroThenAt1750();
+      const odd = through(h, shape);
+      for (let at = 1_750; at < 2_000; at += 50) {
+        setNow(at);
+        expect(await ask(odd, "v"), `${Object.keys(shape)} at ${at}`).toBeNull();
+        await settle();
+      }
+      expect([odd.selects, odd.memberships], Object.keys(shape).join(",")).toEqual([[], []]);
+      // At 2 s it reads for itself and waits, as a transaction does.
+      setNow(2_000);
+      expect(await ask(odd, "v")).toBeNull();
+      expect([odd.selects, odd.memberships], Object.keys(shape).join(",")).toEqual([["company"], ["ann"]]);
+    }
   });
   it("never throws: a failing helper is closed for a covered action and no opinion for an uncovered one, logged once a minute", async () => {
     let now = 0;

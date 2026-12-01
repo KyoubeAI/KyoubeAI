@@ -113,9 +113,9 @@ function pageNumber(value: unknown, min: number): number | null {
  */
 const CACHE_MS = 2_000;
 /**
- * From this age a trusted value starts one read of its successor in the background and keeps
- * answering while it runs, so that under steady use no decision waits for a read: the read has
- * CACHE_MS - REFRESH_MS to come in before the value stops being trusted.
+ * From this age a decision made outside a transaction starts one read of the value's successor in
+ * the background while the value keeps answering, so that under steady use no decision waits for a
+ * read: the read has CACHE_MS - REFRESH_MS to come in before the value stops being trusted.
  */
 const REFRESH_MS = 1_750;
 /** Entries this old are dropped (they stopped being trusted long before), looked for at most this often. */
@@ -171,16 +171,34 @@ function prune(at: number): void {
 }
 
 /**
+ * Whether a read on `db` may be left running after the decision that started it has returned: only
+ * on the core's pooled database. The core also decides inside transactions
+ * (`authorizationService(tx).decide(...)`), and a read nobody waits for must never run on a
+ * transaction its caller may have committed or rolled back by then. In core 2026.1117.0
+ * (drizzle-orm 0.45.2, postgres-js) the database (`PostgresJsDatabase`) has `select` and
+ * `transaction` methods, a `$client` that `drizzle()` sets on it alone, and no `rollback`; a
+ * transaction or savepoint (`PostgresJsTransaction`, a `PgTransaction`) has `rollback()` and no
+ * `$client`. Anything not plainly the database counts as a transaction.
+ */
+function outsideTransaction(db: unknown): boolean {
+  if (typeof db !== "object" || db === null) return false;
+  const handle = db as { $client?: unknown; select?: unknown; transaction?: unknown };
+  return handle.$client !== undefined && handle.$client !== null && typeof handle.select === "function" && typeof handle.transaction === "function" && !("rollback" in handle);
+}
+
+/**
  * The value for `key`, always from a read that started less than CACHE_MS ago. A trusted value
  * answers at once; with none, the decision waits for a new read, which concurrent decisions share,
- * and a read that fails refuses (the callers' catch answers closed). The first decision to find the
- * value REFRESH_MS old starts one read of its successor in the background and is answered with the
- * value, as is every decision while that read runs, until the value is CACHE_MS old; from then on
- * they wait for that read, and a read that is itself CACHE_MS old is given up for a new one. A read
- * that fails is forgotten, so the next decision asks again, and the value it was to replace still
- * answers only until it is CACHE_MS old.
+ * and a read that fails refuses (the callers' catch answers closed). The first decision made outside
+ * a transaction (`background`) to find the value REFRESH_MS old starts one read of its successor in
+ * the background and is answered with the value, as is every decision while that read runs, until
+ * the value is CACHE_MS old; from then on they wait for that read, and a read that is itself
+ * CACHE_MS old is given up for a new one. A decision inside a transaction never starts a read it
+ * does not wait for: it is answered with a value it finds REFRESH_MS old and leaves the reload to
+ * the next decision outside one. A read that fails is forgotten, so the next decision asks again,
+ * and the value it was to replace still answers only until it is CACHE_MS old.
  */
-function cached<T>(cache: Map<string, Cached<T>>, key: string, load: () => Promise<T>): Promise<T> {
+function cached<T>(cache: Map<string, Cached<T>>, key: string, load: () => Promise<T>, background: boolean): Promise<T> {
   const at = now();
   prune(at);
   const latest = cache.get(key);
@@ -189,7 +207,7 @@ function cached<T>(cache: Map<string, Cached<T>>, key: string, load: () => Promi
       const previous = latest.previous;
       return previous !== null && at - previous.at < CACHE_MS ? previous.value : latest.value;
     }
-    if (at - latest.at >= REFRESH_MS) track(cache, key, at, load, latest);
+    if (background && at - latest.at >= REFRESH_MS) track(cache, key, at, load, latest);
     return latest.value;
   }
   return track(cache, key, at, load, null).value;
@@ -246,7 +264,7 @@ function snapshot({ companyId, helpers }: Restricted): Promise<Snapshot> {
     const { db, tables: { issues }, ops: { eq } } = helpers;
     const rows: Array<Partial<TaskFacts> & { id: string }> = await db.select(factColumns(issues)).from(issues).where(eq(issues.companyId, companyId));
     return new Map(rows.map((row) => [row.id, factsOf(row.id, row)]));
-  });
+  }, outsideTransaction(helpers.db));
 }
 
 /** A task the snapshot does not know yet (created after it was taken), read on its own. */
@@ -330,7 +348,8 @@ export async function decideBoard(input: {
     if (actor?.type !== "board" || !nonEmptyString(userId) || !nonEmptyString(companyId) || !isCoveredAction(action)) return null;
     const state = await reader.read(companyId);
     if (state.state === "open") return null;
-    const membership = await cached(memberships, `${companyId}:${userId}`, async () => helpers.getActiveMembership(companyId, "user", userId));
+    // The core's getActiveMembership reads through the same handle as `helpers.db`.
+    const membership = await cached(memberships, `${companyId}:${userId}`, async () => helpers.getActiveMembership(companyId, "user", userId), outsideTransaction(helpers.db));
     if (membership === null || membership === undefined) return null;
     const role = membership.membershipRole;
     const person: Person = { userId, role: typeof role === "string" ? role : null };

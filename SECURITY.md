@@ -1346,6 +1346,12 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   action to the person whatever their role, owners and admins included, until a read succeeds. The
   covered actions include the agent-action and tool audits. Instance admins keep their access: the
   core allows them before it asks.
+- **How fresh a decision is.** The decision keeps a person's company role and the company's task facts
+  (each task's project, parent and the people it names) for less than two seconds from the start of
+  the read that gave them, so a change of role or of the people a task names applies within two
+  seconds. From 1.75 seconds a decision starts the next read in the background and is answered with
+  what it has; that read is only ever started by a decision made outside a database transaction (the
+  core also decides inside transactions), so it never runs on a transaction its caller has finished.
 - **A failed check in the route gate reaches owners too.** The gate looks up a task, a project, a
   run's tasks, a tool connection, a case, a chat endpoint, a decision and its tasks, a feedback
   trace, an environment lease's task, or the company of an approval, a routine, a routine trigger, a
