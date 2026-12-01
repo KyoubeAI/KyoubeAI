@@ -216,12 +216,25 @@ does not use it.
 ## Data
 
 Every company gets its own Postgres schema (`c_<company uuid, hex>`) and its own `NOLOGIN` role
-(`kyoube_c_<hex>`) that owns that schema and nothing else. Every data operation — through the
-`kyoube.apps:data_*` tools, the REST routes, or an app's runtime calls — runs inside a transaction that
-sets a statement timeout, sets `search_path` to that schema alone, and `SET LOCAL ROLE`s into the
-company's own role before touching anything, so cross-company data access is impossible at the
-Postgres level, not just at the plugin's: no other company role holds any privilege on a schema that
-isn't its own.
+(`kyoube_c_<hex>`) that owns that schema and nothing else, and no other company's role holds any
+privilege on it. Every operation on a company's rows — through the `kyoube.apps:data_*` tools, the
+REST routes, or an app's runtime calls — runs inside a transaction that sets a statement timeout,
+sets `search_path` to that schema (then `pg_temp`), and takes the company's own role before touching
+anything. What that isolation rests on depends on who writes the statement:
+
+- **The plugin's own statements** (every `data_*` tool but read-only SQL, the REST routes, an app's
+  calls). The statement is built by the plugin from checked names and bound values; the caller
+  supplies values, never SQL text. Its session is logged in as the plugin's login role, `kyoube`,
+  which can take any company's role and owns the plugin's metadata, and the plugin itself drops back
+  to that role inside the same transaction to write the audit row. Postgres would not stop a
+  statement in that session from changing role. So here the isolation rests on the plugin writing
+  those statements correctly.
+- **Read-only SQL**, where the caller writes the statement. The session logs in as the company's
+  reader, which can take no other company's role, so here the isolation of rows and of the
+  plugin's metadata holds at the Postgres level, whatever the statement says (below).
+
+The plugin's metadata (`kyoube_meta`) is read and written as the login role, filtered by company in
+the plugin's own SQL.
 
 - **Access levels** are `none < read < write < schema`, held per person (via their company role, or a
   user group's level, see [Groups](#groups)) or per agent (an explicit grant, defaulting to `none`), set
@@ -285,16 +298,30 @@ isn't its own.
   statement names for a subquery, CTE or VALUES list (an alias, a plain column reference or an alias
   column list), or a documented column of one of seven set-returning functions in FROM. Postgres
   reads any other `q.name` as the call `name(q)` (function-call notation), and no allowlist sees that
-  call, so the rule lists no bad names: whatever it cannot show to be a column is refused. In
-  Postgres's source a bare name is a column or a whole row, not a call (`transformColumnRef`), but
-  fifteen words written without quotes are not names to it:
+  call, so the rule lists no bad names: whatever it cannot show to be a column is refused.
+
+  That rule is only as good as the validator's knowledge of what each relation is called, and it
+  knows only what the statement writes. A table or a WITH query is called by its alias, or else by
+  the name written, and Postgres calls it the same. Everything else in FROM (a function of any kind,
+  a subquery, a VALUES list) must carry an alias, which is then its name to both. Until the last fix
+  before release a function in FROM without an alias was taken to be called as written, and
+  Postgres names such a relation itself: `from trim(' x ')` is a relation called `btrim`. With a
+  subquery aliased `btrim` elsewhere in the statement, `btrim.quote_nullable` was a column of that
+  subquery to the validator and the call `quote_nullable(btrim(' x '))` to Postgres. That was the
+  fifth way past layer one, below. A JOIN cannot be given a name: the parser reads no such form.
+
+  In Postgres's source a bare name is a column or a whole row, not a call (`transformColumnRef`),
+  but fifteen words written without quotes are not names to it where a value is expected:
   - the date and time keywords (`current_date`, `current_time`, `current_timestamp`, `localtime`,
     `localtimestamp`);
   - `current_user`, `session_user`, `user`, `current_role`, `system_user`, `current_schema` and
     `current_catalog`;
   - `true`, `false` and `null`.
 
-  Postgres reads each one as a value of its own wherever it stands without quotes, in FROM too. The
+  Postgres reads each one as a value of its own where it stands without quotes in place of a
+  value, and the first twelve as a FROM item too (`true`, `false` and `null` are no FROM item at
+  all). After `AS` and after a dot it reads them as names: `select 1 as user` names a column, and
+  `q.user` reads one. The
   validator's parser reads `current_schema` and `system_user` in FROM as table names. So a WITH
   query named `"current_schema"`, read from a bare `current_schema` in FROM, let
   `"current_schema".to_regnamespace` through as a column of that query, and Postgres ran
@@ -302,8 +329,10 @@ isn't its own.
   - none of these words may name anything a statement declares (a WITH query, an alias, a column
     alias or a column-list entry), quoted or not;
   - a FROM item written as one of them without quotes is refused;
-  - a company table named `current_schema`, `current_catalog` or `system_user` (the three of them a
-    company can create) must be written in double quotes everywhere.
+  - a company table or field named `current_schema`, `current_catalog` or `system_user` (the three
+    of them a company can create) must be written in double quotes everywhere in the statement.
+    Without quotes Postgres reads the value, not the table or the field; a statement that writes the
+    word both ways is refused.
 
   The set is Postgres's: a test asks Postgres 16 and 17 which of its key words read as a value in FROM
   and as a bare expression, and fails if the answer differs from the validator's list. As values in
@@ -315,8 +344,9 @@ isn't its own.
   `ACCESS SHARE` mode, which conflicts only with a schema change, reads their columns, validates the
   statement again against them, and runs it in the same transaction. A field added, renamed, removed
   or moved to the trash during the call therefore either waits for the call to end or is seen by that
-  validation, so it does not turn a name the validator accepted into a function call: the test that
-  renames a field during calls won 194 of 225 tries before this, and 0 of 225 since, on 16 and 17.
+  validation, so it does not turn a name the validator accepted into a function call: a reviewer's
+  harness that renames a field during calls got the function called in 194 of 225 tries before this,
+  and in 0 of 225 since, on 16 and 17.
   That costs each call one more round trip (the lock), a catalog query and a second validation. A
   schema change on a table that a running statement names waits for it to end (at most its 5
   seconds), and reads that queue behind that change wait with it. A call that waits more than 2
@@ -330,7 +360,10 @@ isn't its own.
   parser's string equal to Postgres's identifier each time. And a differential test
   (`tests/integration/sql-differential.spec.ts`) asks Postgres 16 and 17 which functions, relations,
   operators and types each statement it accepts resolves to, the type of every cast and constant
-  included, and fails on anything outside the lists. Its corpus is hand-written statements, 3,000
+  included, and fails on anything outside the lists. It also asks what Postgres calls each FROM
+  item of the statement and which columns it gives it, and fails unless the names are the
+  validator's, one for one, and every column the validator holds certain is one Postgres has. Its
+  corpus is hand-written statements, 3,000
   seeded lexical variations, and seeded statements of the forms that reach a function, a relation or
   a type without a call in the parser's tree:
   - qualified names after every kind of FROM item;
@@ -342,32 +375,44 @@ isn't its own.
   - CTEs named like catalog relations;
   - a cast to every type in `pg_catalog`;
   - names spelled as the fifteen value words: a WITH query, an alias, a column-list entry and a
-    company table of that name, with a function's name after them.
+    company table or field of that name, with a function's name after them;
+  - every call of every listed function as a FROM item (over 200 spellings Postgres takes), with
+    and without an alias, its name as written and as Postgres has it given to a subquery or a WITH
+    query elsewhere, with a function's name after it;
+  - the column names Postgres makes up: a subquery's column with no alias, a function's in FROM, a
+    VALUES list's, the merged column of `JOIN … USING`, `WITH ORDINALITY`, and column lists that
+    rename some of them.
 
   The same test also runs a keyword sweep. Every key word Postgres knows (`pg_get_keywords()`) and
-  every one the parser's grammar names goes into 28 positions, bare and quoted: where a statement
-  declares a name, where it refers to one, and as a value, a call, a cast and a FROM item. That is
-  about 45,000 statements on 17, of which the validator accepts about 29,000, and Postgres is asked
-  about each one accepted. With each rule turned off in turn (the column rule, the name rule, the
-  cast list, the value-word rule) it finds leaks in the forms that rule guards.
+  every one the parser's grammar names goes into 30 positions, bare in lower and upper case and
+  quoted: where a statement declares a name, where it refers to one, and as a value, a call, a cast
+  and a FROM item. That is about 100,000 statements on 17, of which the validator accepts about
+  68,000, and Postgres is asked about each one accepted. Each word is also written as a function in
+  FROM, and the name Postgres gives that relation is bound elsewhere in the statement as a second
+  word. With each rule turned off in turn (the column rule, the name rule, the cast list, the
+  value-word rule, the alias rule) it finds leaks in the forms that rule guards.
 
   That is evidence for the forms it covers, not a proof. Layer one is a positive definition tested
-  by a differential comparison over those forms, and it has been broken four times. Four
-  independent reviews of 1.19.0 before its release each found a way past it, and each way was
-  closed:
+  by a differential comparison over those forms, and it has been broken five times. Five
+  independent reviews of 1.19.0 before its release each found a way past it:
   - a nested comment;
   - function-call notation, with no trick at all;
   - names the parser and Postgres compare differently (a quoted name with a space at either end,
     names over 63 bytes), and the `_regclass` spelling of an array type;
-  - a name spelled as one of the value words above.
+  - a name spelled as one of the value words above;
+  - a function in FROM that Postgres calls by another name than the one written (`trim(…)`, which
+    it calls `btrim`).
 
-  With the validator off, layer two kept every one of them to the company's own rows: none read a
-  row of another company or of `kyoube_meta`. What they still reached is listed under What remains:
-  the catalog and, without the start step, the 72 functions. Every gap was a place where the
-  validator's parser and Postgres read a statement differently, or a list that missed a spelling.
-  A fifth review may find another; What remains says what it would expose. A nested comment,
-  function-call notation and a quoted name with a space at either end were in released versions
-  too, where there was no layer two (below).
+  Each of the five was closed in the validator, and each was contained by layer two: with the
+  validator off, none read a row of another company or of `kyoube_meta`. What they still reached is
+  listed under What remains: the catalog and, without the start step, the 72 functions. Every gap
+  was a place where the validator's parser and Postgres read a statement differently, or a list that
+  missed a spelling. Nothing here says the fifth was the last; What remains says what another would
+  expose. That is why the catalog is not meant to stay with the validator alone: a third layer, in
+  which Postgres itself analyses each statement before it runs and the plugin checks what Postgres
+  says it references, is planned. It is not in this release. A nested comment, function-call
+  notation and a quoted name with a space at either end were in released versions too, where there
+  was no layer two (below).
 
   **Layer two, the session** (`src/db/sql-reader.ts`), decides what a statement that runs can
   reach, whatever the validator missed. The statement runs in a session of its own, logged in as
@@ -392,7 +437,7 @@ isn't its own.
   privilege on another company's schema or on `kyoube_meta`. The evidence for layer two comes from
   three places. The same matrix sends each of its attacks straight into a reader session, with the
   validator off and without the start step, on Postgres 16 and 17, and Postgres refuses each one.
-  Three adversarial reviews on both held it, the last two with statements carried past layer one by
+  Four adversarial reviews on both held it, the last three with statements carried past layer one by
   the gaps above. And what it rests on is Postgres's own role and privilege checks, which do not
   depend on reading the statement.
 
@@ -1394,8 +1439,8 @@ Six residuals are known and accepted, documented in full in `docs/apps.md`:
   counters, role, schema and database names, other sessions' user and application names and the
   server's settings. Without the start step it could also wait, lock, notify, write WAL messages and
   end the company's other `sql_select` sessions. The validator is a positive definition tested
-  against Postgres, not a proof: four reviews of 1.19.0 each found a way past it, each was closed,
-  and a fifth may find another; see the Data section above.
+  against Postgres, not a proof: five reviews of 1.19.0 each found a way past it, and the reader
+  role kept each to the company's rows; see the Data section above.
 - **`viewer.name` is always empty in v1** — the host gives an app the viewer's id, not their display
   name (see `docs/apps.md`), so an app cannot greet a viewer by name.
 

@@ -369,11 +369,15 @@ table; only tables and fields get metadata rows.)
 Every company gets its own Postgres schema, `c_<hex>` (the company UUID without dashes), and its own
 `NOLOGIN` role, `kyoube_c_<hex>`, that owns that schema and nothing else (`ensureCompany` in
 `plugins/kyoube-apps/src/db/company-scope.ts` provisions both on first use, under an advisory lock so
-concurrent requests can't race). Every data operation — through the tools, the REST routes, or an app's
-runtime calls — runs inside a transaction that sets `search_path` to that schema alone, sets a statement
-timeout, and `SET LOCAL ROLE`s into the company's own role before touching anything (`withCompany`).
-Cross-company data access is therefore impossible at the Postgres level, not just at the plugin's: no
-other company role holds any privilege on a schema that isn't its own.
+concurrent requests can't race). Every operation on a company's rows — through the tools, the REST
+routes, or an app's runtime calls — runs inside a transaction that sets `search_path` to that schema
+(then `pg_temp`), sets a statement timeout, and `SET LOCAL ROLE`s into the company's own role before
+touching anything (`withCompany`). No other company's role holds any privilege on a schema that isn't
+its own. Those sessions log in as the plugin's login role, which can take any company's role, so for
+the statements the plugin builds itself (from checked names and bound values) the isolation rests on
+the plugin writing them correctly. Read-only SQL, where the caller writes the statement, runs in a
+session logged in as the company's reader, which can take no other company's role
+([SECURITY.md](../SECURITY.md#data)).
 
 ### Soft deletes and the purge job
 
