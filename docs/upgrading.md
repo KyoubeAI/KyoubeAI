@@ -859,10 +859,17 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   `studio-screenshots` the smoke leaves (CI artifact, or `STUDIO_SHOTS_DIR` locally).
 - **The image build stops at the `rebrand` step** with `rebrand verification failed:` and one or more
   lines: a sweep row that is not allowlisted, an anchor that matched other than once, a text file that
-  sniffs as binary, a dangling asset reference. The core changed something the brand transform relies
-  on. `docs/branding.md` ("After a core bump") says how to read the `rebrand:` block and what to change
+  sniffs as binary, a dangling asset reference, a `paperclip.ing` host on neither the host allowlist
+  nor the known residuals. The core changed something the brand transform relies on.
+  `docs/branding.md` ("After a core bump") says how to read the `rebrand:` block and what to change
   for each. Verification is the transform's default; never pass `--no-verify`, and never add an
   allowlist entry without a reason that holds, to make the build pass.
+  Every new `paperclip.ing` host must be classified at the bump: allowlisted only if no user sees it,
+  otherwise rewritten or, when that would change what the core does, a known residual marked "owner
+  decision pending". Three such decisions are open (`docs/branding.md`, "Brand leaks left in place"):
+  the agents' default git identity `noreply@paperclip.ing` (`github-launcher.ts`), the workspace
+  sync's commit identity (`git-workspace-sync.ts`), and the core skill's `Co-Authored-By` line
+  (`skills/paperclip` and its two releases).
 - **The image build stops at the `pwa` step** with `pwa verification failed:` and one or more lines.
   The core changed something the installable app and push notifications rely on; nothing was written.
   Each line names the file; read the new one in the core before changing anything:

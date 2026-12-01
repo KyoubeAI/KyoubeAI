@@ -64,6 +64,14 @@ The Studio design (colours, sidebar, Home, label renames such as Dashboard → H
    `packages`, `skills` and the rest must be **zero**. A handful of files that cannot be rewritten
    are listed as `known residual` with the reason (`SWEEP_KNOWN_RESIDUALS`) instead of failing.
 
+   In the same trees the sweep reads every host under upstream's domain (`paperclip.ing`,
+   `id.paperclip.ing`, …). Each must be classified, or the build fails naming its file and line:
+   on `HOST_ALLOWLIST` (hosts kept on purpose: the endpoints the server calls anywhere, the rest only
+   in the files they were classified in, each with why no user sees it), or a host entry of
+   `SWEEP_KNOWN_RESIDUALS` (a brand leak left as upstream ships it, pinned to its file and the text
+   the host sits in; see "Brand leaks left in place" below). A host entry covers only that host in
+   that text; the rest of the file is swept as usual.
+
 The build log carries the counts, the code-shaped list and the sweep table as `rebrand:` lines.
 `docker/rebrand/tests` pins every rule on fixtures; `scripts/brand-live-check.mjs` loads the sign-in
 page of a running stack in headless Chrome and checks what a person sees (it exits 2 when no Chrome
@@ -79,6 +87,8 @@ served title, manifest, icon, bundle and plugin catalogue.
 | The paperclip glyph used as an *attachment* icon | A generic icon in ~20 places; the brand instances (favicon, lockup, loading animation) are replaced. |
 | `FROM ghcr.io/paperclipai/paperclip:<version>`, `renovate.json`, `scripts/bump-core.sh` | Build inputs. |
 | `telemetry.paperclip.ing` endpoints | Never reached: the telemetry client is off (`DO_NOT_TRACK=1`), and the feedback upload is blocked by the standing core patches `feedback-share-off-*` (`SECURITY.md`, "Feedback votes stay on the instance"); pointing them at a host we do not run would only turn silence into errors. The vote dialog and the settings section that offered that upload still read "shared with KyoubeAI Labs" in the served bundle after the rebrand; since 1.19.0 neither is ever shown. |
+| The `pages.paperclip.ing` announcements feed | A URL the server fetches (overridable with `PAPERCLIP_ANNOUNCEMENTS_FEED_URL`; `docker-compose.yml` turns announcements off). Rewriting it would point at a feed that does not exist. |
+| `paperclip.ing`, `id.paperclip.ing`, `connect.paperclip.ing` in upstream's README, install, connector and development docs | No route serves them and no agent is handed them; `HOST_ALLOWLIST` lists each file with its reason. |
 | The Paperclip copyright notice in `NOTICE.md` and the "Built on" line in the README | The MIT license the core is distributed under requires the notice. |
 | Rows already stored in a database before the rebrand (old comments, run transcripts, agents' saved instructions, built-in agents created earlier) | Data, not code. New rows are branded. |
 
@@ -111,7 +121,30 @@ Read the `rebrand:` block in the build log, in this order:
 3. **The code-shaped list.** Matches in `packages` code the transform left alone as identifiers.
    It is empty on 2026.916.1; anything appearing there is either a genuine new identifier (fine) or
    display text the classifier misread (add the exact string to `phrases` in `brand.json`).
-4. **The `known residual` lines** — the hash-pinned `packages/db` migrations, the runner's pi inputs and the license notices.
+4. **The `known residual` lines** — the hash-pinned `packages/db` migrations, the runner's pi inputs and the license notices,
+   and the brand leaks waiting on an owner decision (below).
+5. **The `paperclip.ing hosts:` line** must end `on neither list 0`. The next core bump must classify
+   every new `paperclip.ing` host the build names (`? host <file>:<line>`):
+   - a host the code calls, or one in a file no user sees (not served, not handed to an agent, not
+     printed), goes on `HOST_ALLOWLIST` with its file and why no user sees it;
+   - a host a user or an outside party can see is a brand leak: rewrite it with a URL rule when it
+     is only display text; when rewriting would change what the core does, add a host entry to
+     `SWEEP_KNOWN_RESIDUALS` marked "owner decision pending", pinned to its file and text, and add it
+     to the list below.
+
+   Never allowlist a host a user can see to make the build pass.
+
+### Brand leaks left in place (owner decision pending)
+
+These are printed as `known residual … owner decision pending` lines. A user or an outside party
+can see them, and changing them changes what the core does, so the transform leaves them as upstream
+ships them until the owner decides:
+
+| What a user sees | Where it comes from |
+|---|---|
+| Agents' commits authored as `KyoubeAI <noreply@paperclip.ing>` when the agent has no connected GitHub identity and the repository sets none | `packages/adapter-utils/src/github-launcher.ts` (the managed git launcher's default `gitconfig`) |
+| The workspace sync's own merge and graft commits authored as `KyoubeAI <noreply@paperclip.ing>` | `packages/adapter-utils/src/git-workspace-sync.ts` (`GIT_SYNC_COMMIT_IDENTITY_ARGS`) |
+| A `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>` line on agents' commits | the bundled core skill `skills/paperclip/SKILL.md` and its two frozen releases `skills-releases/paperclip/{v0,v7-roster}/SKILL.md`, which tell every agent to add it |
 
 A moved lockup or loading icon means updating the anchor in `docker/rebrand/lib/svg.mjs` (and its
 fixture in `docker/rebrand/tests/svg.spec.mjs`).
