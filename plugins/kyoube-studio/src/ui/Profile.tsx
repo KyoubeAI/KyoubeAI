@@ -8,7 +8,8 @@ import { AssignForm, DutySwitch } from "./agent-actions.js";
 import { Icon } from "./icons.js";
 import { Avatar, usePolledData } from "./shared.js";
 import { ensureStyles } from "./styles.js";
-import { countText, timeAgo } from "./time.js";
+import { timeAgo } from "@kyoube/plugin-kit/ui";
+import { countText } from "./time.js";
 import { TeamOrg } from "./TeamOrg.js";
 
 const PROFILE_POLL_MS = 15_000;

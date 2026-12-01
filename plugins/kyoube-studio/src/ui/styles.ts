@@ -1,3 +1,5 @@
+import { ensureStyles as addStyles } from "@kyoube/plugin-kit/ui";
+
 /**
  * Studio's own styles, injected once into the host document. They read the
  * core's theme tokens (--foreground, --border, ...) and KyoubeAI's
@@ -286,11 +288,7 @@ const STYLE_ID = "kyoube-studio-styles";
 
 /** Adds the stylesheet to the host document once; safe to call from every component. */
 export function ensureStyles(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
-  if (!doc || doc.getElementById(STYLE_ID)) return;
-  const style = doc.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = CSS;
-  doc.head.appendChild(style);
+  addStyles(STYLE_ID, CSS, doc);
 }
 
 export const STUDIO_CSS = CSS;

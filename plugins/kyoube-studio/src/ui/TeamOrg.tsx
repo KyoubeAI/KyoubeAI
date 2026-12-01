@@ -8,7 +8,7 @@ import { useTeamData } from "./board-data.js";
 import { memberDetail } from "./nav.js";
 import { Avatar } from "./shared.js";
 import { ensureStyles } from "./styles.js";
-import { timeAgo } from "./time.js";
+import { timeAgo } from "@kyoube/plugin-kit/ui";
 
 const TEAM_POLL_MS = 15_000;
 const STATE_WORD = { working: "Working", waiting: "Waiting on you", attention: "Needs attention", paused: "Paused", idle: "Idle" } as const;

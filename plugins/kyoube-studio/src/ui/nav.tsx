@@ -8,7 +8,7 @@ import { useTeamData } from "./board-data.js";
 import { Icon } from "./icons.js";
 import { Avatar, SidebarLink, isActivePath } from "./shared.js";
 import { ensureStyles } from "./styles.js";
-import { timeAgo } from "./time.js";
+import { timeAgo } from "@kyoube/plugin-kit/ui";
 
 /** Agents listed before "All agents"; the rest are one click away. */
 export const TEAM_LIMIT = 8;

@@ -1,7 +1,7 @@
 import { definePlugin, type PaperclipPlugin, type PluginContext } from "@paperclipai/plugin-sdk";
 import type { ProfileAgentLike } from "./profile.js";
-import { ASK_LEVELS_STATE_KEY, isBuiltInAgent, levelOf, parseAskLevel, parseAskLevels, pruneAskLevels, withAskLevel, type AskLevels } from "./ask-levels.js";
-import { rulesTokenMatches, RULES_TOKEN_PATH } from "./rules-token.js";
+import { CLI_OR_ADMIN_FORBIDDEN_MESSAGE, createSerialized, isBuiltInAgent, isUnscoped, requireCliOrAdmin, rulesTokenMatches, RULES_TOKEN_PATH } from "@kyoube/plugin-kit/worker";
+import { ASK_LEVELS_STATE_KEY, levelOf, parseAskLevel, parseAskLevels, pruneAskLevels, withAskLevel, type AskLevels } from "./ask-levels.js";
 
 type Params = Record<string, unknown>;
 type HostGrant = Parameters<PluginContext["authorization"]["grants"]["set"]>[0]["grants"][number];
@@ -59,13 +59,15 @@ const CHANGE_AGENTS = "agents:configure";
 interface MemberLike { principalType: string; principalId: string; status: string; membershipRole: string | null }
 type GrantLike = { permissionKey: string; scope?: Record<string, unknown> | null };
 
-function isUnscoped(grant: GrantLike): boolean {
-  return grant.scope == null || Object.keys(grant.scope).length === 0;
-}
-
 function isCompanyAdmin(members: MemberLike[], userId: string | null): boolean {
   const me = members.find((member) => member.principalType === "user" && member.principalId === userId && member.status === "active");
   return me ? ADMIN_ROLES.has((me.membershipRole ?? "").toLowerCase()) : false;
+}
+
+/** The person's company role as the core stores it, or null when they are not an active member: what `isCompanyAdmin` reads. */
+function companyRoleOf(members: MemberLike[], userId: string): string | null {
+  const me = members.find((member) => member.principalType === "user" && member.principalId === userId && member.status === "active");
+  return me?.membershipRole ?? null;
 }
 
 function companyOf(params: Params): string {
@@ -76,11 +78,12 @@ function companyOf(params: Params): string {
   return companyId;
 }
 
-export const FORBIDDEN_MESSAGE = "forbidden: the kyoube CLI's rules token or a company owner or admin is required";
+export const FORBIDDEN_MESSAGE = CLI_OR_ADMIN_FORBIDDEN_MESSAGE;
 
 /** What the `ask-levels` route needs from the host; set up in `setup`, used by `onApiRequest`. */
 interface AskLevelsRoute {
-  isAdmin(companyId: string, userId: string): Promise<boolean>;
+  /** The person's company role, read fresh from the core. */
+  roleOf(companyId: string, userId: string): Promise<string | null>;
   list(companyId: string): Promise<AskLevels>;
 }
 
@@ -89,13 +92,7 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
   // `onApiRequest` runs outside `setup`, so its host adapter lives in this instance's closure.
   let askLevelsRoute: AskLevelsRoute | null = null;
   // Serialized per company: the ask levels are one stored map, changed by reading and writing it whole.
-  const lastCall = new Map<string, Promise<unknown>>();
-  const serialized = <T>(companyId: string, run: () => Promise<T>): Promise<T> => {
-    const result = (lastCall.get(companyId) ?? Promise.resolve()).then(run);
-    // A failed call must not break the chain for the next one; its own caller still sees the error.
-    lastCall.set(companyId, result.catch(() => undefined));
-    return result;
-  };
+  const serialized = createSerialized();
 
   return definePlugin({
     async setup(ctx: PluginContext) {
@@ -107,8 +104,8 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
       const readLevels = async (companyId: string): Promise<AskLevels> => parseAskLevels(await ctx.state.get(levelsScope(companyId)));
       const writeLevels = (companyId: string, levels: AskLevels) => ctx.state.set(levelsScope(companyId), levels);
       askLevelsRoute = {
-        async isAdmin(companyId, userId) {
-          return isCompanyAdmin((await ctx.access.members.list({ companyId })) as MemberLike[], userId);
+        async roleOf(companyId, userId) {
+          return companyRoleOf((await ctx.access.members.list({ companyId })) as MemberLike[], userId);
         },
         async list(companyId) {
           // A read: entries of agents that are gone are left out of the answer, and dropped from the state when a level is next changed.
@@ -233,12 +230,8 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
       try {
         // "board" admits every signed-in person: the caller must be the kyoube CLI, proven by the
         // rules token in the body, or a company owner or admin, read fresh from the core.
-        if (!(await rulesTokenMatches(tokenPath, (input.body as { rulesToken?: unknown } | undefined)?.rulesToken))) {
-          const userId = input.actor.userId ?? input.actor.actorId;
-          if (input.actor.actorType !== "user" || !userId || !(await route.isAdmin(input.companyId, userId))) {
-            return { status: 403, body: { error: FORBIDDEN_MESSAGE, code: "forbidden" } };
-          }
-        }
+        const refused = await requireCliOrAdmin(input, { tokenMatches: (presented) => rulesTokenMatches(tokenPath, presented), freshRole: route.roleOf });
+        if (refused) return refused;
         return { status: 200, body: { levels: await route.list(input.companyId) } };
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);

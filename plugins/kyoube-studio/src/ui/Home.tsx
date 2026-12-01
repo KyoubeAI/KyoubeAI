@@ -5,9 +5,10 @@ import { buildHome, type NeedItem, type NeedKind, type UpdateItem } from "../mod
 import { OPEN_LIMIT, settledUpdates, useHomeHistory, useTeamData, type HistoryPart } from "./board-data.js";
 import { Icon, type IconName } from "./icons.js";
 import { memberDetail } from "./nav.js";
-import { Avatar, useCompanyNavigation } from "./shared.js";
+import { timeAgo, useCompanyNavigation } from "@kyoube/plugin-kit/ui";
+import { Avatar } from "./shared.js";
 import { ensureStyles } from "./styles.js";
-import { greeting, longDate, plural, timeAgo } from "./time.js";
+import { greeting, longDate, plural } from "./time.js";
 
 const HOME_POLL_MS = 30_000;
 const TEAM_ON_HOME = 5;

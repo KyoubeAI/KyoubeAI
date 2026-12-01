@@ -12,7 +12,8 @@ import { memberDetail } from "../src/ui/nav.js";
 import { TeamOrg, toOrgAgent } from "../src/ui/TeamOrg.js";
 import { isActivePath } from "../src/ui/shared.js";
 import { ensureStyles, STUDIO_CSS } from "../src/ui/styles.js";
-import { greeting, timeAgo } from "../src/ui/time.js";
+import { timeAgo } from "@kyoube/plugin-kit/ui";
+import { greeting } from "../src/ui/time.js";
 import { answerIssueList, busyCompany, type CoreIssue } from "./fake-core.js";
 
 type BridgeGlobal = typeof globalThis & { __paperclipPluginBridge__?: { sdkUi?: Record<string, unknown> } };
