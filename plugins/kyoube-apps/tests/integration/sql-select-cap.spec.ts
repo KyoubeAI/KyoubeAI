@@ -2,6 +2,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DataError } from "../../src/data/errors.js";
 import { RecordsService } from "../../src/data/records-service.js";
 import { SchemaService } from "../../src/data/schema-service.js";
 import { assertReadOnlySelect } from "../../src/data/sql-select.js";
@@ -270,5 +271,14 @@ describe("sql_select's byte cap", () => {
     // A statement with a trailing line comment, which the wrapper once had to keep from swallowing its tail, is refused before it runs.
     expect(await code(records.sqlSelect(scope, "select title from deals where amount > $1 order by title -- a trailing comment", [5]))).toMatchObject({ code: "invalid" });
     expect(await code(records.sqlSelect(scope, "delete from deals"))).toMatchObject({ code: "invalid" });
+  });
+
+  it("answers 1,662 columns, and refuses 1,663 as the caller's mistake, naming the tool's limit", async () => {
+    const columns = (count: number) => `select ${Array.from({ length: count }, () => "'x'").join(", ")}`;
+    expect(summary(await records.sqlSelect(scope, columns(1662)))).toEqual({ columns: Array.from({ length: 1662 }, () => "?column?"), rows: 1, truncated: false });
+    // Not the driver's 54011, which names Postgres' 1,664 entries: the wrapper's two columns take the rest.
+    const refused = await records.sqlSelect(scope, columns(1663)).then(() => "resolved", (error: unknown) => error);
+    expect(refused).toBeInstanceOf(DataError);
+    expect(refused).toMatchObject({ code: "invalid", message: "invalid: the statement selects too many columns; sql_select answers at most 1,662" });
   });
 });

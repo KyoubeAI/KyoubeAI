@@ -90,6 +90,9 @@ function normalizeRow(row: Row): Row {
   return out;
 }
 
+/** The most columns a statement may select: Postgres' 1,664 less the wrapper's own (sql-wrapper.ts cappedSelect). */
+export const SQL_MAX_COLUMNS = 1664 - WRAPPER_COLUMNS;
+
 /** A row read with `rowMode: "array"`, made into the object node-pg itself builds: one key per name, in first-seen order, the last value of a repeated name winning. */
 function rowObject(fields: readonly FieldDef[], template: Row, values: readonly unknown[]): Row {
   const row: Row = { ...template };
@@ -350,7 +353,7 @@ export class RecordsService {
         return await validate(columns);
       }, params, { timeoutMs: 5000, caller: opts.caller, startedAt, rowMode: "array", minWorkMemBytes: SQL_WORK_MEM });
     } catch (error) {
-      throw mapPgError(error, { authoredSql: true }) ?? error;
+      throw mapPgError(error, { authoredSql: true, maxColumns: SQL_MAX_COLUMNS }) ?? error;
     }
     // Rows come as arrays because the last columns are the wrapper's.
     const rows = result.rows as unknown[][];
