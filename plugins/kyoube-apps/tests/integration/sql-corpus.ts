@@ -208,7 +208,8 @@ export type Form =
   | "cast to every catalog type"
   | "value word as a name"
   | "function in FROM, its name bound elsewhere"
-  | "column names Postgres makes";
+  | "column names Postgres makes"
+  | "field named after a value word";
 
 export const FORMS: readonly Form[] = [
   "qualified: a real column",
@@ -227,6 +228,7 @@ export const FORMS: readonly Form[] = [
   "value word as a name",
   "function in FROM, its name bound elsewhere",
   "column names Postgres makes",
+  "field named after a value word",
 ];
 
 /**
@@ -239,6 +241,14 @@ export const VALUE_WORD_TABLES: ReadonlyMap<string, readonly string[]> = new Map
   ["current_schema", ["v", "to_regnamespace", "quote_nullable"]],
   ["system_user", ["v", "quote_nullable"]],
 ]);
+
+/**
+ * A company table with fields named after the three value words a field may be named after
+ * (identifiers.ts reserves the others): sql-differential.spec.ts creates it, for the form "field
+ * named after a value word" (fix round 4 of 1.19.0). Written in double quotes the name is the field
+ * to Postgres; without them it is the value, or for system_user a function call.
+ */
+export const VALUE_WORD_FIELDS: readonly [string, readonly string[]] = ["word_fields", ["v", "current_schema", "current_catalog", "system_user"]];
 
 /**
  * The keyword sweep's positions (the third review's rev3/kw.spec.ts, fix round 3 of 1.19.0): each
@@ -838,6 +848,42 @@ export function generateFormCorpus(
         const sql = position === 0 ? `select q.${name} as r from ${relation}` : position === 1 ? `select 1 as r from ${relation} where (q.${name})::text is not null` : `select 1 as r from ${relation} order by q.${name}`;
         out.push({ form: "column names Postgres makes", qualifier: kind, sql });
       }
+    }
+  }
+
+  // A field named after a value word (fix round 4 of 1.19.0): bare, after a qualifier, through a
+  // subquery, and in WHERE and ORDER BY, quoted, unquoted and both in one statement. Quoted it is
+  // the field; unquoted and bare it is the value to Postgres, or the call system_user().
+  if (valueWords.length > 0) {
+    const [table, columns] = VALUE_WORD_FIELDS;
+    const fields = columns.filter((column) => column !== "v");
+    const word = (): string => (random() < 0.8 ? pick(fields) : pick(valueWords));
+    const spelled = (name: string): string => (random() < 0.6 ? `"${name}"` : random() < 0.8 ? name : name.toUpperCase());
+    for (let index = 0; index < perForm; index += 1) {
+      const template = index % 6;
+      const w = word();
+      let kind: string;
+      let sql: string;
+      if (template === 0) {
+        kind = "bare";
+        sql = `select ${spelled(w)} as a from ${table}`;
+      } else if (template === 1) {
+        kind = "after a qualifier";
+        sql = random() < 0.5 ? `select ${table}.${spelled(w)} as a from ${table}` : `select f.${spelled(w)} as a from ${table} f`;
+      } else if (template === 2) {
+        kind = "through a subquery";
+        sql = `select q.${spelled(w)} as a from (select ${spelled(w)} from ${table}) q`;
+      } else if (template === 3) {
+        kind = "in WHERE and ORDER BY";
+        sql = `select v as a from ${table} where ${spelled(w)} is not null order by ${spelled(word())}`;
+      } else if (template === 4) {
+        kind = "a function's name after the subquery";
+        sql = `select q.${pick(functionNames)} as a from (select ${spelled(w)} from ${table}) q`;
+      } else {
+        kind = "twice in one statement";
+        sql = `select ${spelled(w)} as a, ${spelled(w)} as b from ${table}`;
+      }
+      out.push({ form: "field named after a value word", qualifier: kind, sql });
     }
   }
   return out;

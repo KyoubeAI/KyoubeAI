@@ -40,6 +40,9 @@ beforeAll(async () => {
   await schema.createTable(a, { name: "current_schema", fields: [{ name: "to_regnamespace", kind: "text" }] }, actor);
   await schema.createTable(a, { name: "system_user", fields: [{ name: "quote_nullable", kind: "text" }] }, actor);
   await records.insert(a, "current_schema", [{ to_regnamespace: "a value" }], actor);
+  // And a field of any table: current_schema, current_catalog and system_user are open to fields too.
+  await schema.createTable(a, { name: "f2", fields: [{ name: "current_schema", kind: "text" }, { name: "current_catalog", kind: "text" }, { name: "system_user", kind: "text" }] }, actor);
+  await records.insert(a, "f2", [{ current_schema: "the field", current_catalog: "a catalog field", system_user: "a user field" }], actor);
 }, 60_000);
 afterAll(async () => { await db.close(); });
 
@@ -136,5 +139,20 @@ describe("the words Postgres reads as a value of its own", () => {
     const unquoted = await settle(records.sqlSelect(a, `select c.to_regnamespace as v from current_schema c`, []));
     expect(unquoted.error?.code).toBe("invalid");
     expect(unquoted.error?.message).toMatch(/Postgres reads current_schema .* as a value of its own/);
+  });
+
+  it("reads the company's field of that name when it is written in double quotes, and the value when it is not", async () => {
+    // The fourth review: the quoted form was refused as "a function call", which it is not.
+    expect((await records.sqlSelect(a, `select "current_schema" as s, "current_catalog" as c, "system_user" as u from f2`, [])).rows).toEqual([{ s: "the field", c: "a catalog field", u: "a user field" }]);
+    expect((await records.sqlSelect(a, `select q."current_schema" as s from (select "current_schema" from f2) q where q."current_schema" is not null`, [])).rows).toEqual([{ s: "the field" }]);
+    expect((await records.sqlSelect(a, "select f2.system_user as u from f2", [])).rows).toEqual([{ u: "a user field" }]);
+    // Without quotes Postgres reads the value: the schema's name, not the field.
+    expect((await records.sqlSelect(a, "select current_schema as s from f2", [])).rows).toEqual([{ s: a.schema }]);
+    // Both spellings in one statement, or system_user without quotes: refused, with the reason.
+    const both = await settle(records.sqlSelect(a, `select "current_schema" as s, current_schema as v from f2`, []));
+    expect(both.error?.code).toBe("invalid");
+    expect(both.error?.message).toMatch(/current_schema is not allowed in sql_select without quotes: Postgres reads it as a value of its own.*write it in double quotes/);
+    const call = await settle(records.sqlSelect(a, "select system_user as u from f2", []));
+    expect(call.error?.message).toMatch(/Postgres reads it as a call to the function system_user\(\), which is not on the list/);
   });
 });

@@ -122,8 +122,8 @@ to a `json` field is stored.
   - **What 1.19.0 changes.** The statement now runs as the company's own reader role (`kyoube_r_<hex>`,
     made at the company's first `sql_select`), which keeps rows and metadata in the company whatever
     the validator misses ([SECURITY.md](../SECURITY.md#data)). The validator is a tested definition,
-    not a proof: four reviews of 1.19.0 before its release each found a way past it, and each way was
-    closed. Each call is one Postgres login,
+    not a proof: five reviews of 1.19.0 before its release each found a way past it; each was
+    closed, and the reader role kept each one to the company's rows. Each call is one Postgres login,
     which adds about 8 ms. When the database has no free connection, or is starting up or shutting
     down, or no session comes free within 10 seconds (the plugin opens four at a time, three for one
     company), the call answers `provider_unavailable`, to retry.
@@ -173,18 +173,20 @@ to a `json` field is stored.
       reads a bare such word as the interval's fields and the validator cannot tell `as` was
       written. Give the column another name (`as days`).
     - **`system_user`.** It is refused.
-    - **Names that are SQL value words.** Postgres reads 15 words as a value of its own wherever they
-      are written without quotes: `current_date`, `current_time`, `current_timestamp`, `localtime`,
+    - **Names that are SQL value words.** Postgres reads 15 words as a value of its own where they
+      are written without quotes in place of a value: `current_date`, `current_time`, `current_timestamp`, `localtime`,
       `localtimestamp`, `current_role`, `current_user`, `session_user`, `system_user`, `user`,
       `current_catalog`, `current_schema`, `true`, `false` and `null`. None of them may name a WITH
       query, an alias (of a table, subquery, VALUES list, function or join), a column in an alias's
       column list, or a column alias, quoted or not and in any letter case. So `select name as "user"`,
       `with "current_date" as (…)` and `from deals as "user"` are refused. Use another name
       (`user_name`, `today`).
-    - **Tables named `current_schema`, `current_catalog` or `system_user`.** A company may have a
-      table with one of these names. Write its name in double quotes, and write the word quoted
-      everywhere in that statement: `select c.v from "current_schema" c`. Without quotes Postgres
-      reads the value, not the table, so `from current_schema` is refused.
+    - **Tables and fields named `current_schema`, `current_catalog` or `system_user`.** A company
+      may have a table or a field with one of these names. Write the name in double quotes, and write
+      the word quoted everywhere in that statement: `select c.v from "current_schema" c`,
+      `select "system_user" from logins`. Without quotes Postgres reads the value, not the table or
+      the field: `from current_schema` is refused, `select current_schema from logins` returns the
+      schema's name, and a statement that writes the word both ways is refused.
     - **Parameters.** A `$1` with no `params` is refused as "bind message supplies 0 parameters".
 
 - **Deleting a company needs owner-level rights now (security).** On 1.18 and every release before

@@ -41,10 +41,11 @@ import { unquotedWords } from "./sql-lexical.js";
  * to a relation of that name, and never as a function call (`transformColumnRef`, case 1). That holds
  * for names. The words its grammar reads as a value of its own (sql-functions.ts
  * KEYWORDS_READ_AS_VALUES: the value functions of `func_expr_common_subexpr` and the constants) are
- * not names where they are written without quotes, as a bare expression or as a FROM item. As a bare
- * expression this parser gives the value functions as keyword nodes, accepted only for the words
- * Postgres evaluates itself, and `system_user`, a call to the function system_user(), as a plain name,
- * which is refused. As a FROM item it gives `current_schema` and `system_user` as a table, which the
+ * not names where they are written without quotes as a bare expression, nor (the value functions)
+ * as a FROM item; after AS and after a dot Postgres reads them as names. As a bare expression this
+ * parser gives the value functions as keyword nodes, accepted only for the words Postgres evaluates
+ * itself, and `system_user`, a call to the function system_user(), as a plain name, which is refused
+ * unless the statement writes the word only in double quotes (a field of that name). As a FROM item it gives `current_schema` and `system_user` as a table, which the
  * third review of 1.19.0 turned into function-call notation: with a WITH query named "current_schema"
  * in scope, `"current_schema".to_regnamespace` was a column of that query here and the call
  * to_regnamespace(current_schema) in Postgres, which reads the FROM item as the value. So none of
@@ -276,7 +277,7 @@ export function assertNoValueKeywordNames(statement: Statement, text: string): v
   const declared = (name: string | undefined, what: string): void => {
     if (name === undefined || !isValueWord(name)) return;
     const word = name.toLowerCase();
-    throw new DataError("invalid", `"${name}" cannot be ${what} in sql_select: Postgres reads ${word} as a value of its own wherever it is written without quotes, so the name and its uses could mean different things; use another name, such as ${word}_value`);
+    throw new DataError("invalid", `"${name}" cannot be ${what} in sql_select: Postgres reads ${word} as a value of its own where it is written without quotes in place of a value, so the name and its uses could mean different things; use another name, such as ${word}_value`);
   };
   const unquoted = unquotedWords(text);
   const fromItem = (name: string): void => {
@@ -383,9 +384,15 @@ function refuseQualified(qualifier: string, name: string, why: string, derived: 
  * Throws DataError("invalid") unless every qualified reference in `statement` is a column the
  * validator can show, and no bare word is one Postgres reads as a function call. `tables` holds the
  * company's tables and their columns; a table missing from it has no columns the validator knows.
+ * `text` is the statement the tree was parsed from: a bare name spelled as a value function is a
+ * column only where it was written in double quotes (a company may name a field current_schema,
+ * current_catalog or system_user), and the tree does not say which was written. So such a name is
+ * accepted only when the statement writes the word nowhere without quotes, as for a table of that
+ * name (`assertNoValueKeywordNames`). After a dot Postgres reads the word as a name either way.
  */
-export function assertReferencesAreColumns(statement: Statement, tables: ReadonlyMap<string, readonly string[]>): void {
+export function assertReferencesAreColumns(statement: Statement, tables: ReadonlyMap<string, readonly string[]>, text: string): void {
   const model = new ColumnModel(statement, tables);
+  const unquoted = unquotedWords(text);
   walk(statement, (record) => {
     if (record.type === "keyword") {
       const keyword = String(record.keyword);
@@ -395,7 +402,10 @@ export function assertReferencesAreColumns(statement: Statement, tables: Readonl
     if (record.type !== "ref") return;
     const ref = record as { table?: { schema?: string; name: string }; name: string };
     if (!ref.table) {
-      if (SQL_FUNCTION_KEYWORDS.has(ref.name)) throw new DataError("invalid", `${ref.name} is not allowed in sql_select: Postgres reads it as a function call, which is not on the list`);
+      if (SQL_FUNCTION_KEYWORDS.has(ref.name) && unquoted.has(ref.name)) {
+        const reads = ref.name === "system_user" ? "a call to the function system_user(), which is not on the list" : "a value of its own";
+        throw new DataError("invalid", `${ref.name} is not allowed in sql_select without quotes: Postgres reads it as ${reads}, and this statement writes it so; to read a column called ${ref.name}, write it in double quotes ("${ref.name}") everywhere in the statement`);
+      }
       return;
     }
     if (ref.table.schema !== undefined) {

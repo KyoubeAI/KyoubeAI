@@ -13,7 +13,7 @@ import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import {
   ADVERSARIAL, ARGUMENT_SAMPLES, FORMS, generateCorpus, generateFormCorpus, KEYWORD_SWEEP_CALL_ARGUMENTS, KEYWORD_SWEEP_DECLARING, KEYWORD_SWEEP_NAMED_ELSEWHERE,
   KEYWORD_SWEEP_POSITIONS, keywordSweep, keywordSweepNamedElsewhere, LONG_TABLE, NAME_FORMS, ORDINARY, REVIEW_FROM_NAMES, SPECIAL_CALLS, UNNAMED_EXPRESSIONS,
-  VALUE_WORD_TABLES, type Form, type FormCase, type FromCall, type SweepCall, type UnnamedColumn,
+  VALUE_WORD_FIELDS, VALUE_WORD_TABLES, type Form, type FormCase, type FromCall, type SweepCall, type UnnamedColumn,
 } from "./sql-corpus.js";
 import { createTestDatabase } from "./setup.js";
 
@@ -93,7 +93,7 @@ const PER_FORM = 250;
 const MIN_ACCEPTED_PER_FORM = 20;
 /** How many off-list functions and types to sample from the live catalog. */
 const CATALOG_SAMPLE = 60;
-const TABLES = ["t", LONG_TABLE, ...VALUE_WORD_TABLES.keys()];
+const TABLES = ["t", LONG_TABLE, ...VALUE_WORD_TABLES.keys(), VALUE_WORD_FIELDS[0]];
 /** How many probe sessions the keyword sweep asks Postgres through at once. */
 const SWEEP_SESSIONS = 4;
 
@@ -131,6 +131,7 @@ beforeAll(async () => {
   await schema.createTable(other, { name: "t", fields }, { kind: "user", id: "u1" });
   await schema.createTable(scope, { name: LONG_TABLE, fields: [{ name: "v", kind: "text" }] }, { kind: "user", id: "u1" });
   for (const [name, columns] of VALUE_WORD_TABLES) await schema.createTable(scope, { name, fields: columns.map((column) => ({ name: column, kind: "text" })) }, { kind: "user", id: "u1" });
+  await schema.createTable(scope, { name: VALUE_WORD_FIELDS[0], fields: VALUE_WORD_FIELDS[1].map((column) => ({ name: column, kind: "text" })) }, { kind: "user", id: "u1" });
   tableColumns = await schema.listTableColumns(scope);
   probe = await db.pool.connect();
   castFunctions = new Set((await probe.query<{ oid: number }>("SELECT DISTINCT castfunc::int AS oid FROM pg_cast WHERE castfunc <> 0")).rows.map((row) => row.oid));
@@ -364,7 +365,7 @@ const withoutLexicalSubset = (sql: string): string => {
   const statement = parse(text)[0]!;
   assertNoValueKeywordNames(statement, text);
   assertFromItemsAreNamed(statement);
-  assertReferencesAreColumns(statement, tableColumns);
+  assertReferencesAreColumns(statement, tableColumns, text);
   return text;
 };
 /**
@@ -377,7 +378,7 @@ const withoutKeywordRule = (sql: string): string => {
   const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
   const statement = parse(text)[0]!;
   assertFromItemsAreNamed(statement);
-  assertReferencesAreColumns(statement, tableColumns);
+  assertReferencesAreColumns(statement, tableColumns, text);
   return text;
 };
 /**
@@ -391,7 +392,7 @@ const withoutFromAliasRule = (sql: string): string => {
   const text = assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
   const statement = parse(text)[0]!;
   assertNoValueKeywordNames(statement, text);
-  assertReferencesAreColumns(statement, tableColumns);
+  assertReferencesAreColumns(statement, tableColumns, text);
   return text;
 };
 
@@ -721,6 +722,8 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(stats.get("cast to every catalog type")!.leaksWithEveryCast).toBeGreaterThan(0);
     expect(stats.get("cast")!.leaksWithEveryCast).toBeGreaterThan(0);
     expect(stats.get("value word as a name")!.leaksWithoutKeywordRule).toBeGreaterThan(0);
+    // A bare system_user without quotes is a call; the column rule's check of bare words refuses it.
+    expect(stats.get("field named after a value word")!.leaksWithoutColumnRule).toBeGreaterThan(0);
     // The alias rule switched off: the form leaks, the fourth review's statement first among them,
     // and Postgres has names for FROM items that the validator has not. (One of the review's
     // statements chains two listed functions, md5 on upper, so it reaches nothing off the lists;

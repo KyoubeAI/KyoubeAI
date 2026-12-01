@@ -686,23 +686,25 @@ A function in FROM needs an alias: `from generate_series(1, 3) as g`, not `from 
 it is written (`trim(…)` is called `btrim`), so the validator reads only the names a statement
 gives. A table or a WITH query needs none.
 
-Fifteen words are a value of their own to Postgres wherever they stand without quotes:
+Fifteen words are a value of their own to Postgres where they stand without quotes in place of a
+value (and the first twelve as a FROM item too; after `AS` and after a dot it reads them as names):
 - `current_date`, `current_time`, `current_timestamp`, `localtime` and `localtimestamp`;
 - `current_user`, `session_user`, `user`, `current_role`, `system_user`, `current_schema` and
   `current_catalog`;
 - `true`, `false` and `null`.
 
 None of them may name a WITH query, an alias, a column alias or a column-list entry, quoted or not.
-So `select name as "user"` is refused: write `user_name`. A company table named `current_schema`,
-`current_catalog` or `system_user` is written in double quotes everywhere in the statement
-(`select c.v from "current_schema" c`), since Postgres reads `from current_schema` as the value.
+So `select name as "user"` is refused: write `user_name`. A company table or field named
+`current_schema`, `current_catalog` or `system_user` is written in double quotes everywhere in the
+statement (`select c.v from "current_schema" c`, `select "system_user" from logins`), since without
+quotes Postgres reads the value, not the table or the field.
 
 The statement then runs as the company's own reader role. Whatever the validator misses, the
 statement cannot reach another company's rows or the plugin's metadata. What the validator alone
 keeps out is the database catalog (other companies' table and column names, row counts, role names,
-server settings). The validator is a tested definition, not a proof. Four reviews of 1.19.0 before
-its release each found a way past it, and each way was closed
-([SECURITY.md](../SECURITY.md#data)).
+server settings). The validator is a tested definition, not a proof. Five reviews of 1.19.0 before
+its release each found a way past it; each was closed, and the reader role kept each one to the
+company's rows ([SECURITY.md](../SECURITY.md#data)).
 (Apps have no SQL call; this is the agents' and the REST route's tool.)
 
 A connection call crosses the same bridge and is the one way an app reaches the outside. The frame still

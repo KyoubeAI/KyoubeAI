@@ -24,6 +24,8 @@ const COLUMNS = new Map<string, string[]>([
   ["current_schema", [...SYSTEM, "v", "to_regnamespace"]],
   ["system_user", [...SYSTEM, "v", "quote_nullable"]],
   ["current_catalog", [...SYSTEM, "v"]],
+  // And a field: the same three names are open to a field of any table.
+  ["f2", [...SYSTEM, "v", "current_schema", "current_catalog", "system_user"]],
 ]);
 const check = (sql: string): string => assertReadOnlySelect(sql, { allowedTables: [...COLUMNS.keys()], tableColumns: COLUMNS });
 const parses = (sql: string): boolean => {
@@ -124,6 +126,29 @@ describe("the words Postgres reads as a value of its own", () => {
     // without an alias the relation would be called by a name the statement never wrote.
     expect(() => check("select * from current_time(3)")).toThrow("needs an alias");
     expect(() => check(`select * from current_time(3) as "current_time"`)).toThrow(/Postgres reads .* as a value of its own/);
+  });
+
+  it("reads a field of that name when it is written in double quotes everywhere in the statement", () => {
+    // The fourth review: `select "current_schema" from f2` was refused as "a function call", which a
+    // quoted name never is to Postgres. It reads the field.
+    expect(check(`select "current_schema" from f2`)).toBe(`select "current_schema" from f2`);
+    expect(check(`select "system_user", "current_catalog" from f2 where "current_schema" is not null order by "system_user"`)).toContain(`"current_catalog"`);
+    expect(check(`select f2."current_schema", f."system_user" from f2 join f2 f on f.id = f2.id`)).toContain(`f."system_user"`);
+    expect(check(`select q."current_schema" from (select "current_schema" from f2) q`)).toContain(`q."current_schema"`);
+    // After a dot Postgres reads the word as a name, quoted or not; the parser reads system_user so too.
+    expect(check("select f2.system_user from f2")).toBe("select f2.system_user from f2");
+  });
+
+  it("refuses the field's name where the statement also writes the word without quotes, and says what is true", () => {
+    // The tree does not say which spelling a bare name had; the statement's text does.
+    const reason = (word: string): RegExp => new RegExp(`${word} is not allowed in sql_select without quotes: .*to read a column called ${word}, write it in double quotes \\("${word}"\\) everywhere in the statement`);
+    expect(() => check(`select "current_schema", current_schema from f2`)).toThrow(reason("current_schema"));
+    expect(() => check(`select "current_schema" from f2 where v = current_schema`)).toThrow(reason("current_schema"));
+    expect(() => check(`select "system_user" from f2 where system_user is not null`)).toThrow(reason("system_user"));
+    expect(() => check("select system_user from f2")).toThrow(/system_user is not allowed in sql_select without quotes: Postgres reads it as a call to the function system_user\(\), which is not on the list/);
+    expect(() => check(`select "current_catalog" from f2 where CURRENT_CATALOG = 'x'`)).toThrow(/Postgres reads it as a value of its own/);
+    // Without quotes Postgres reads the value, not the field: accepted as the value it is.
+    expect(check("select current_schema from f2")).toBe("select current_schema from f2");
   });
 
   it("still accepts the values themselves where Postgres reads them as values", () => {

@@ -65,9 +65,9 @@ tool could reach, who may delete a company, and what need-to-know hides.
     (other companies' table and column names, select choices, counts and activity counters, role and
     schema names, settings) and, without the start step below, the functions it revokes.
   - **The validator.** It is a positive definition of the statements it accepts, tested by a
-    differential comparison with Postgres; it is not a proof. Four reviews of 1.19.0 before its
-    release each found a way past it, and each way was closed; the reader role kept every one of
-    them to the company's rows. It now accepts only a small set of
+    differential comparison with Postgres; it is not a proof. Five reviews of 1.19.0 before its
+    release each found a way past it; each was closed, and the reader role kept every one of them
+    to the company's rows. It now accepts only a small set of
     SQL's lexical forms: no comments, no dollar quoting, no `E''`, `U&''`, `B''`, `X''` or `N''`
     strings, no two strings joined across a line break, no control characters and no character
     outside ASCII except inside quoted strings; put such text in a `$n` parameter.
@@ -85,9 +85,10 @@ tool could reach, who may delete a company, and what need-to-know hides.
     `from generate_series(1, 3) as g`. Postgres names a function in FROM without an alias itself,
     and not always as it is written (`trim(…)` is called `btrim`).
   - **Value words.** The fifteen words Postgres reads as a value of its own (`current_date`,
-    `user`, `current_schema`, `true` and the rest) may not name a WITH query, an alias or a column,
-    quoted or not. A company table named `current_schema`, `current_catalog` or `system_user` must
-    be written in double quotes ([docs/upgrading.md](docs/upgrading.md)).
+    `user`, `current_schema`, `true` and the rest) may not name a WITH query, an alias, a column
+    alias or an entry of an alias's column list, quoted or not. A company table or field named
+    `current_schema`, `current_catalog` or `system_user` must be written in double quotes
+    ([docs/upgrading.md](docs/upgrading.md)).
   - **The start step.** A new start step, `kyoube harden-apps-db`, revokes from PUBLIC in the Apps
     database the 72 built-in functions a statement has no use for (`set_config`, `query_to_xml`,
     `ts_stat`, `pg_sleep`, the advisory locks and more). It also removes every reader's password,

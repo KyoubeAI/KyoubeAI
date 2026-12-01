@@ -107,12 +107,12 @@ Example `POST /tables` body:
   subquery computes or a function in FROM returns (`(select count(*) as n from deals) q`,
   `generate_series(1, 3) as g(n)`, `unnest($1::text[]) as u(tag)`) and select that; `q.count` or `u.u` is refused,
   because Postgres would read it as a function call. `system_user` is refused too.
-  Never name anything after a word Postgres reads as a value of its own: `current_date`, `current_time`,
+  Never name anything after a word Postgres reads as a value of its own where a value is expected: `current_date`, `current_time`,
   `current_timestamp`, `localtime`, `localtimestamp`, `current_user`, `session_user`, `user`, `current_role`,
   `system_user`, `current_schema`, `current_catalog`, `true`, `false`, `null`. `as "user"` or
-  `with "current_date" as (…)` is refused, quoted or not; write `user_name`, `today`. A table named
-  `current_schema`, `current_catalog` or `system_user` is written in double quotes everywhere
-  (`select c.v from "current_schema" c`).
+  `with "current_date" as (…)` is refused, quoted or not; write `user_name`, `today`. A table or a field named
+  `current_schema`, `current_catalog` or `system_user` is written in double quotes everywhere in the statement
+  (`select c.v from "current_schema" c`, `select "system_user" from logins`); without quotes it is the value.
   It may reference only this company's own tables, by plain name (`deals`, `contacts`) with no schema prefix.
   Anything else — `pg_catalog`, `information_schema`, `kyoube_meta`, another company's schema — is rejected;
   list and describe tables to introspect instead.

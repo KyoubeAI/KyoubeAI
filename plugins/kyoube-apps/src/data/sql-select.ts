@@ -311,7 +311,7 @@ export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions
   const { text, statement } = parseReadOnlySelect(sql, options);
   assertNoValueKeywordNames(statement, text);
   assertFromItemsAreNamed(statement);
-  assertReferencesAreColumns(statement, options.tableColumns ?? new Map());
+  assertReferencesAreColumns(statement, options.tableColumns ?? new Map(), text);
   return text;
 }
 
