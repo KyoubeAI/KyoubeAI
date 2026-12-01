@@ -33,7 +33,7 @@ import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.j
  */
 const LOCK_TIMEOUT_MS = 2000;
 
-/** How many reader sessions one plugin process opens at a time; further calls wait. */
+/** How many reader sessions one plugin process opens at a time; further calls wait, by company in turn (ReaderSlots). */
 const MAX_CONCURRENT = 4;
 /** Per reader role, at the database, whatever the plugin's processes do. */
 const CONNECTION_LIMIT = 8;
@@ -103,32 +103,101 @@ const LOCKED_COLUMNS_SQL =
   "LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped " +
   "WHERE c.relkind = 'r' AND c.relname = ANY($2::text[]) ORDER BY c.relname, a.attnum";
 
-class Slots {
-  private free: number;
-  private readonly waiting: Array<() => void> = [];
-  constructor(size: number) { this.free = size; }
-  async take(): Promise<() => void> {
-    if (this.free > 0) this.free -= 1;
-    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+/**
+ * The reader sessions one plugin process opens at a time, shared by every company it serves, and
+ * who gets the next one (fix round 3 of 1.19.0). Until then this was one queue in arrival order, so
+ * one company's calls held every slot and every other company's waited behind all of them: the third
+ * review measured a `select 1` waiting 5.1 s behind four 5 s statements of another company, and
+ * 15.6 s behind twelve.
+ *
+ * - At most `total` calls run at once (the plugin's MAX_CONCURRENT), and no company runs more than
+ *   `total - 1` of them, so no company ever holds every slot.
+ * - A slot that comes free goes first to a call of a company with nothing running, the one that has
+ *   waited longest; so such a call waits for at most one slot to be released, however many calls
+ *   other companies have queued, unless other companies with nothing running came first (each of
+ *   which takes one slot).
+ * - Otherwise the companies with calls waiting take turns: the one given a slot longest ago first,
+ *   among those below their share. A company can still keep its share busy for as long as it sends
+ *   calls.
+ */
+export class ReaderSlots {
+  private readonly perCompany: number;
+  private running = 0;
+  private readonly runningBy = new Map<string, number>();
+  /** Calls waiting, per company, in arrival order. */
+  private readonly waiting = new Map<string, Array<{ arrived: number; grant: () => void }>>();
+  /** When each company with a call running or waiting was last given a slot. */
+  private readonly lastServed = new Map<string, number>();
+  private arrivals = 0;
+  private grants = 0;
+
+  constructor(private readonly total: number) {
+    this.perCompany = Math.max(1, total - 1);
+  }
+
+  /** Waits for a slot for a call of `companyId`; the function it resolves to gives the slot back (once). */
+  take(companyId: string): Promise<() => void> {
+    return new Promise((resolve) => {
+      const queue = this.waiting.get(companyId) ?? [];
+      queue.push({ arrived: this.arrivals++, grant: () => resolve(this.releaser(companyId)) });
+      this.waiting.set(companyId, queue);
+      this.dispatch();
+    });
+  }
+
+  private releaser(companyId: string): () => void {
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.free += 1;
+      this.running -= 1;
+      const left = (this.runningBy.get(companyId) ?? 1) - 1;
+      if (left > 0) this.runningBy.set(companyId, left);
+      else this.runningBy.delete(companyId);
+      if (left <= 0 && !this.waiting.has(companyId)) this.lastServed.delete(companyId);
+      this.dispatch();
     };
+  }
+
+  private dispatch(): void {
+    while (this.running < this.total) {
+      const company = this.next();
+      if (company === undefined) return;
+      const queue = this.waiting.get(company)!;
+      const call = queue.shift()!;
+      if (queue.length === 0) this.waiting.delete(company);
+      this.running += 1;
+      this.runningBy.set(company, (this.runningBy.get(company) ?? 0) + 1);
+      this.lastServed.set(company, this.grants++);
+      call.grant();
+    }
+  }
+
+  /** The company whose call gets the next slot, by the rules above; undefined when none may have one. */
+  private next(): string | undefined {
+    let best: string | undefined;
+    let bestKey: readonly number[] | undefined;
+    for (const [company, queue] of this.waiting) {
+      const running = this.runningBy.get(company) ?? 0;
+      if (running >= this.perCompany) continue;
+      const key = running === 0 ? [0, queue[0]!.arrived, 0] : [1, this.lastServed.get(company) ?? -1, queue[0]!.arrived];
+      if (bestKey === undefined || key[0]! < bestKey[0]! || (key[0] === bestKey[0] && (key[1]! < bestKey[1]! || (key[1] === bestKey[1] && key[2]! < bestKey[2]!)))) {
+        best = company;
+        bestKey = key;
+      }
+    }
+    return best;
   }
 }
 
 export class SqlReader {
-  private readonly slots: Slots;
+  private readonly slots: ReaderSlots;
   /** Readers this process has provisioned and logged in as; dropped again when a login fails. */
   private readonly ready = new Map<string, Promise<void>>();
   private readonly secret: string;
 
   constructor(private readonly pool: Pool, private readonly options: SqlReaderOptions) {
-    this.slots = new Slots(options.maxConcurrent ?? MAX_CONCURRENT);
+    this.slots = new ReaderSlots(options.maxConcurrent ?? MAX_CONCURRENT);
     // The reader's password is derived from the login role's, so every process of the plugin
     // derives the same one and none of them has to store it. A process sets it when it first
     // provisions a reader, and again when a login fails: `kyoube harden-apps-db` removes every
@@ -161,7 +230,7 @@ export class SqlReader {
     }
     if (!this.options.connectionString) throw new Error("sql_select needs the database's connection string (KYOUBE_DATABASE_URL) to open its own session");
     const timeout = Math.max(100, Math.floor(opts.timeoutMs));
-    const release = await this.slots.take();
+    const release = await this.slots.take(scope.companyId);
     try {
       let client: pg.Client;
       try {

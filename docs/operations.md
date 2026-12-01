@@ -752,8 +752,10 @@ Read-only SQL (`data_sql_select` and `POST /sql`, [docs/apps.md](apps.md)) opens
 of the company's reader role for each statement and closes it afterwards. Three things bound how
 many there are:
 
-- **4 at a time per server.** The core runs one worker process for the Apps plugin, and that worker
-  runs at most four statements at once. Further calls wait until one finishes.
+- **4 at a time per server, at most 3 of them for one company.** The core runs one worker process
+  for the Apps plugin, and that worker runs at most four statements at once, for all companies
+  together. Further calls wait, and a session that comes free goes first to a company with nothing
+  running (the one waiting longest); otherwise the companies with calls waiting take turns.
 - **8 per company**, at the database, however many servers share it: each reader role has
   `CONNECTION LIMIT 8`.
 - **The database's `max_connections`**, which these share with the core's connections and the
@@ -782,6 +784,39 @@ If you see either often, look at who holds the connections; sql_select's session
 docker compose exec db psql -U kyoubeai -d postgres -c \
   "select usename, application_name, count(*) from pg_stat_activity group by 1, 2 order by 3 desc"
 ```
+
+### How long a call waits for a session
+
+Since 1.19.0 one company cannot hold all four sessions, so a call from a company with nothing
+running waits for at most one session to come free, however many calls other companies have queued.
+A session is held for one call:
+- logging in and checking the reader;
+- waiting for the tables it reads (at most 2 seconds);
+- the statement (at most 5 seconds).
+
+So the wait is at most one call's remaining time, which is usually 5 seconds or less.
+
+Measured with the tool's 5-second statements on Postgres 17:
+- a `select 1` from another company took 9 to 11 ms while one company kept 4 or 12 slow statements
+  going;
+- it took 4.9 s while two companies kept 12 each going.
+
+A company working alone gets three sessions, not four: one is always left for a company that has
+nothing running, because a running statement cannot be stopped to make room.
+
+What remains:
+- **Turns between busy companies.** A company that keeps sending slow statements keeps its three
+  sessions busy, and the other companies share the fourth. While two companies do that, every call of
+  a third waits for one session to come free, up to one call's time.
+- **Several new companies at once.** When more companies with nothing running arrive at the same
+  moment than there are free sessions, they are served in arrival order, one session each. The fifth
+  of five such companies can wait for a second session to come free.
+- **Once a company has a call running,** its next calls take turns with the other companies' calls.
+  The bound above is for its first call.
+- **No limit on waiting.** Nothing limits how many calls wait or for how long: a call waits for its
+  turn however long the queue is, and the agent or app that sent it waits with it.
+- **Per server.** The four sessions are per server: servers that share one database each have their
+  own four, and only `CONNECTION LIMIT 8` and `max_connections` bound them together.
 
 ## Resource limits
 

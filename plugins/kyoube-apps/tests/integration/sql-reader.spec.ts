@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RecordsService } from "../../src/data/records-service.js";
@@ -498,4 +499,65 @@ describe("SqlReader when the server will not take one more session", () => {
     }
     expect((await reader.select(c, wrap("select 1 as one"), [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
   });
+});
+
+describe("SqlReader's sessions, shared by every company the process serves, under a flood (fix round 3)", () => {
+  // The third review's shapes, with a shorter statement time so the suite stays quick (set
+  // KYOUBE_SQL_FLOOD_STATEMENT_MS=5000 for the tool's own). Each slow statement runs until its
+  // statement_timeout cancels it.
+  const STATEMENT_MS = Number(process.env.KYOUBE_SQL_FLOOD_STATEMENT_MS ?? 1500);
+  const SLOW = "select count(*) as n from generate_series(1, 2000000000) g(n)";
+  const measured: Record<string, number> = {};
+  const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+  const slow = (scope: CompanyScope) => settle(reader.select(scope, wrap(SLOW), [], { timeoutMs: STATEMENT_MS }));
+  async function timed(scope: CompanyScope): Promise<{ ms: number; rows: unknown[] }> {
+    const start = performance.now();
+    const result = await reader.select(scope, wrap("select 1 as one"), [], { timeoutMs: 5000 });
+    return { ms: performance.now() - start, rows: result.rows };
+  }
+  /** The most sessions `role` had open at once while `until` was pending, from pg_stat_activity. */
+  async function peakSessions(role: string, until: Promise<unknown>): Promise<number> {
+    let done = false;
+    void until.finally(() => { done = true; });
+    let peak = 0;
+    while (!done) {
+      const row = (await db.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = $1", [role])).rows[0]!;
+      peak = Math.max(peak, row.n);
+      await pause(25);
+    }
+    return peak;
+  }
+  afterAll(() => {
+    if (process.env.KYOUBE_SQL_FLOOD_STATS) writeFileSync(process.env.KYOUBE_SQL_FLOOD_STATS, JSON.stringify({ statementMs: STATEMENT_MS, ...measured }, null, 2));
+  });
+
+  it("starts another company's call at once while one company floods with four or twelve slow statements, and never gives it every session", async () => {
+    for (const flood of [4, 12]) {
+      const calls = Promise.all(Array.from({ length: flood }, () => slow(a)));
+      const peak = peakSessions(readerRoleFor(A), calls);
+      await pause(300);
+      const other = await timed(b);
+      expect(other.rows).toEqual([{ one: 1 }]);
+      measured[`flood${flood}OtherCompanyMs`] = Math.round(other.ms);
+      expect(other.ms, `flood ${flood}`).toBeLessThan(STATEMENT_MS / 2);
+      const results = await calls;
+      // Each slow statement ran to its statement_timeout: the flood was real.
+      expect(results.map((result) => result.error?.code)).toEqual(Array.from({ length: flood }, () => "57014"));
+      measured[`flood${flood}PeakSessionsOfFlooder`] = await peak;
+      expect(await peak, `flood ${flood}`).toBeLessThanOrEqual(3);
+    }
+  }, 120_000);
+
+  it("starts the call of a company with nothing running within one statement's time while two others flood with twelve each", async () => {
+    const calls = Promise.all([...Array.from({ length: 12 }, () => slow(a)), ...Array.from({ length: 12 }, () => slow(c))]);
+    await pause(300);
+    const other = await timed(b);
+    expect(other.rows).toEqual([{ one: 1 }]);
+    measured.twoFloodersOtherCompanyMs = Math.round(other.ms);
+    // It waits for one slot to come free (each slot holds a statement of STATEMENT_MS, less the
+    // 300 ms already run), and runs.
+    expect(other.ms).toBeLessThan(STATEMENT_MS + 500);
+    const results = await calls;
+    expect(results.every((result) => result.error?.code === "57014")).toBe(true);
+  }, 120_000);
 });
