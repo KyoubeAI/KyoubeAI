@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ADAPTER_TYPE } from "./constants.js";
+import { asNonEmptyString } from "./values.js";
 import type { AdapterSkillContext, AdapterSkillEntry, AdapterSkillSnapshot } from "./types.js";
 
 interface RuntimeSkillEntry {
@@ -19,10 +20,6 @@ function asObject(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
-}
-
-function asNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 export function resolveAntigravityHome(config: Record<string, unknown>): string {

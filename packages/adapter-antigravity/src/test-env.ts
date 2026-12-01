@@ -6,18 +6,15 @@ import { ADAPTER_TYPE, AGY_CLI, ANTIGRAVITY_MODELS, DEFAULT_MODEL, INSTALL_HINT,
 import { inheritableServerEnv } from "./env.js";
 import { detectModel } from "./models.js";
 import { resolveAntigravityHome } from "./skills.js";
+import { asNonEmptyString } from "./values.js";
 import type {
   AdapterEnvironmentCheck,
   AdapterEnvironmentTestContext,
   AdapterEnvironmentTestResult,
 } from "./types.js";
 
-function cfgString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
 export function resolveAntigravityCommand(config: Record<string, unknown>): string {
-  return cfgString(config.agyCommand) || cfgString(config.command) || AGY_CLI;
+  return asNonEmptyString(config.agyCommand) || asNonEmptyString(config.command) || AGY_CLI;
 }
 
 function buildSearchPath(config: Record<string, unknown>): string {
@@ -84,7 +81,7 @@ export async function testEnvironment(
   const checks: AdapterEnvironmentCheck[] = [];
 
   // 1. Working directory check
-  const cwd = cfgString(config.cwd) || process.cwd();
+  const cwd = asNonEmptyString(config.cwd) || process.cwd();
   if (!path.isAbsolute(cwd)) {
     checks.push({
       code: "antigravity_cwd_invalid",
@@ -163,10 +160,10 @@ export async function testEnvironment(
       ? (config.env as Record<string, unknown>)
       : {};
   const hasApiKey =
-    Boolean(cfgString(envCfg.GEMINI_API_KEY)) ||
-    Boolean(cfgString(envCfg.GOOGLE_API_KEY)) ||
-    Boolean(cfgString(process.env.GEMINI_API_KEY)) ||
-    Boolean(cfgString(process.env.GOOGLE_API_KEY));
+    Boolean(asNonEmptyString(envCfg.GEMINI_API_KEY)) ||
+    Boolean(asNonEmptyString(envCfg.GOOGLE_API_KEY)) ||
+    Boolean(asNonEmptyString(process.env.GEMINI_API_KEY)) ||
+    Boolean(asNonEmptyString(process.env.GOOGLE_API_KEY));
 
   const home = resolveAntigravityHome(config);
   const oauthCandidates = [
@@ -208,7 +205,7 @@ export async function testEnvironment(
   }
 
   // 4. Model check
-  const configuredModel = cfgString(config.model);
+  const configuredModel = asNonEmptyString(config.model);
   const detected = await detectModel().catch(() => null);
   const effectiveModel = configuredModel || detected?.model || DEFAULT_MODEL;
   const knownModel = ANTIGRAVITY_MODELS.some((m) => m.id === effectiveModel);

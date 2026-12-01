@@ -19,6 +19,7 @@ import {
 } from "./parse.js";
 import { reconcileAntigravitySkills, resolveAntigravityHome } from "./skills.js";
 import { findExecutable, resolveAntigravityCommand } from "./test-env.js";
+import { asNonEmptyString } from "./values.js";
 import type {
   AdapterExecutionContext,
   AdapterExecutionResult,
@@ -90,10 +91,6 @@ function asObject(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
-}
-
-function cfgString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 function cfgNumber(value: unknown): number | undefined {
@@ -243,15 +240,15 @@ function renderWakePayloadSection(
   if (Object.keys(wake).length === 0) return "";
   const lines: string[] = ["## KyoubeAI Wake Context"];
 
-  const reason = cfgString(wake.reason);
+  const reason = asNonEmptyString(wake.reason);
   if (reason) lines.push(`- Wake reason: ${reason}`);
 
   const issue = asObject(wake.issue);
-  const issueId = cfgString(issue.id);
-  const identifier = cfgString(issue.identifier);
-  const title = cfgString(issue.title);
-  const status = cfgString(issue.status);
-  const priority = cfgString(issue.priority);
+  const issueId = asNonEmptyString(issue.id);
+  const identifier = asNonEmptyString(issue.identifier);
+  const title = asNonEmptyString(issue.title);
+  const status = asNonEmptyString(issue.status);
+  const priority = asNonEmptyString(issue.priority);
   if (issueId || identifier || title) {
     lines.push(
       `- Issue: ${[identifier, title].filter(Boolean).join(" — ") || issueId}${issueId ? ` (id: ${issueId})` : ""}`,
@@ -261,25 +258,25 @@ function renderWakePayloadSection(
   if (priority) lines.push(`- Priority: ${priority}`);
 
   if (!options.suppressIssueDescription) {
-    const description = cfgString(issue.description);
+    const description = asNonEmptyString(issue.description);
     if (description) {
       lines.push("", "### Issue Description", description);
     }
   }
 
   const executionStage = asObject(wake.executionStage);
-  const wakeRole = cfgString(executionStage.wakeRole);
+  const wakeRole = asNonEmptyString(executionStage.wakeRole);
   if (wakeRole) {
     lines.push(`- Execution stage role: ${wakeRole}`);
     const reviewReq = asObject(executionStage.reviewRequest);
-    const reviewInstructions = cfgString(reviewReq.instructions);
+    const reviewInstructions = asNonEmptyString(reviewReq.instructions);
     if (reviewInstructions) {
       lines.push(`- Review instructions: ${reviewInstructions}`);
     }
   }
 
   const questionResponse = asObject(wake.questionResponse);
-  const questionSummary = cfgString(questionResponse.summaryMarkdown);
+  const questionSummary = asNonEmptyString(questionResponse.summaryMarkdown);
   if (questionSummary) {
     lines.push("", "### Answered Question Response", questionSummary);
   }
@@ -289,19 +286,19 @@ function renderWakePayloadSection(
     lines.push("", "### Recent Comments");
     comments.forEach((rawComment, idx) => {
       const c = asObject(rawComment);
-      const author = [cfgString(c.authorType), cfgString(c.authorId)].filter(Boolean).join(" ") || "unknown";
-      const createdAt = cfgString(c.createdAt) || "unknown";
-      const body = cfgString(c.body) || "";
-      lines.push(`${idx + 1}. comment ${cfgString(c.id) ?? "unknown"} at ${createdAt} by ${author}:`, body, "");
+      const author = [asNonEmptyString(c.authorType), asNonEmptyString(c.authorId)].filter(Boolean).join(" ") || "unknown";
+      const createdAt = asNonEmptyString(c.createdAt) || "unknown";
+      const body = asNonEmptyString(c.body) || "";
+      lines.push(`${idx + 1}. comment ${asNonEmptyString(c.id) ?? "unknown"} at ${createdAt} by ${author}:`, body, "");
     });
   }
 
-  const connectorSkills = cfgString(wake.connectorSkillInstructions);
+  const connectorSkills = asNonEmptyString(wake.connectorSkillInstructions);
   if (connectorSkills) {
     lines.push("", "## Assigned connector skills", connectorSkills);
   }
 
-  const connInstructions = cfgString(asObject(wake.connectionInstructions).text);
+  const connInstructions = asNonEmptyString(asObject(wake.connectionInstructions).text);
   if (connInstructions) {
     lines.push("", connInstructions);
   }
@@ -316,27 +313,27 @@ export function buildPrompt(
   options: { resumedSession?: boolean } = {},
 ): string {
   const context = asObject(ctx.context);
-  const template = cfgString(config.promptTemplate) || ANTIGRAVITY_DEFAULT_PROMPT_TEMPLATE;
+  const template = asNonEmptyString(config.promptTemplate) || ANTIGRAVITY_DEFAULT_PROMPT_TEMPLATE;
   const taskId =
-    cfgString(context.taskId) ||
-    cfgString(context.issueId) ||
-    cfgString(asObject(context.paperclipWake).issue && asObject(asObject(context.paperclipWake).issue).id) ||
-    cfgString(config.taskId) ||
+    asNonEmptyString(context.taskId) ||
+    asNonEmptyString(context.issueId) ||
+    asNonEmptyString(asObject(context.paperclipWake).issue && asObject(asObject(context.paperclipWake).issue).id) ||
+    asNonEmptyString(config.taskId) ||
     "";
-  const taskTitle = cfgString(context.taskTitle) || cfgString(config.taskTitle) || "";
-  const taskBody = cfgString(context.taskBody) || cfgString(config.taskBody) || "";
+  const taskTitle = asNonEmptyString(context.taskTitle) || asNonEmptyString(config.taskTitle) || "";
+  const taskBody = asNonEmptyString(context.taskBody) || asNonEmptyString(config.taskBody) || "";
   const commentId =
-    cfgString(context.commentId) ||
-    cfgString(context.wakeCommentId) ||
-    cfgString(config.commentId) ||
+    asNonEmptyString(context.commentId) ||
+    asNonEmptyString(context.wakeCommentId) ||
+    asNonEmptyString(config.commentId) ||
     "";
-  const wakeReason = cfgString(context.wakeReason) || cfgString(config.wakeReason) || "";
+  const wakeReason = asNonEmptyString(context.wakeReason) || asNonEmptyString(config.wakeReason) || "";
   const agentName = ctx.agent?.name || "Antigravity Agent";
-  const companyName = cfgString(context.companyName) || cfgString(config.companyName) || "";
-  const projectName = cfgString(context.projectName) || cfgString(config.projectName) || "";
+  const companyName = asNonEmptyString(context.companyName) || asNonEmptyString(config.companyName) || "";
+  const projectName = asNonEmptyString(context.projectName) || asNonEmptyString(config.projectName) || "";
 
   let paperclipApiUrl =
-    cfgString(config.paperclipApiUrl) ||
+    asNonEmptyString(config.paperclipApiUrl) ||
     env.PAPERCLIP_API_URL ||
     process.env.PAPERCLIP_API_URL ||
     "http://127.0.0.1:3100/api";
@@ -345,25 +342,25 @@ export function buildPrompt(
   }
 
   const fullTaskMarkdown =
-    cfgString(context.paperclipTaskMarkdownAssignment) ||
-    cfgString(context.paperclipTaskMarkdown) ||
+    asNonEmptyString(context.paperclipTaskMarkdownAssignment) ||
+    asNonEmptyString(context.paperclipTaskMarkdown) ||
     "";
   const compactTaskMarkdown =
-    cfgString(context.paperclipTaskMarkdownAssignmentCompact) ||
-    cfgString(context.paperclipTaskMarkdownCompact) ||
+    asNonEmptyString(context.paperclipTaskMarkdownAssignmentCompact) ||
+    asNonEmptyString(context.paperclipTaskMarkdownCompact) ||
     fullTaskMarkdown;
   const communicationGuidance =
     options.resumedSession === true
       ? ""
       : joinPromptSections([
-          cfgString(context.paperclipTaskCommunicationGuidance),
-          cfgString(context.paperclipFreshSessionHandoffMarkdown),
+          asNonEmptyString(context.paperclipTaskCommunicationGuidance),
+          asNonEmptyString(context.paperclipFreshSessionHandoffMarkdown),
         ]);
   const taskContextMarkdown =
     options.resumedSession === true
       ? compactTaskMarkdown
       : joinPromptSections([communicationGuidance, fullTaskMarkdown]);
-  const sessionHandoffMarkdown = cfgString(context.paperclipSessionHandoffMarkdown) || "";
+  const sessionHandoffMarkdown = asNonEmptyString(context.paperclipSessionHandoffMarkdown) || "";
   const wakePrompt = renderWakePayloadSection(context.paperclipWake, {
     suppressIssueDescription: taskContextMarkdown.length > 0,
   });
@@ -571,14 +568,14 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const context = asObject(ctx.context);
 
   const commandName = resolveAntigravityCommand(config);
-  const configuredModel = cfgString(config.model);
+  const configuredModel = asNonEmptyString(config.model);
   const detected = !configuredModel ? await detectModel().catch(() => null) : null;
   const model = resolveModelId(configuredModel || detected?.model || DEFAULT_MODEL);
   const effort =
-    cfgString(config.effort) ||
-    cfgString(config.thinkingEffort) ||
-    cfgString(config.reasoningEffort);
-  const mode = cfgString(config.mode);
+    asNonEmptyString(config.effort) ||
+    asNonEmptyString(config.thinkingEffort) ||
+    asNonEmptyString(config.reasoningEffort);
+  const mode = asNonEmptyString(config.mode);
   const dangerouslySkipPermissions =
     cfgBoolean(config.dangerouslySkipPermissions) ?? cfgBoolean(config.yolo) ?? true;
   const disableSlashCommands = cfgBoolean(config.disableSlashCommands) === true;
@@ -591,9 +588,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
   const sessionParams = asObject(ctx.runtime?.sessionParams);
   const savedSessionId = persistSession
-    ? cfgString(sessionParams.sessionId) ||
-      cfgString(sessionParams.conversationId) ||
-      cfgString(ctx.runtime?.sessionId) ||
+    ? asNonEmptyString(sessionParams.sessionId) ||
+      asNonEmptyString(sessionParams.conversationId) ||
+      asNonEmptyString(ctx.runtime?.sessionId) ||
       null
     : null;
 
@@ -628,7 +625,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   }
 
   // 2. Load managed instructions file if provided
-  const instructionsFilePath = cfgString(config.instructionsFilePath);
+  const instructionsFilePath = asNonEmptyString(config.instructionsFilePath);
   let agentInstructions = "";
   if (instructionsFilePath) {
     try {
@@ -679,31 +676,31 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const workspaceObj = asObject(context.paperclipWorkspace);
   // As the upstream local adapters (Claude's among them): the core's workspace wins over
   // config.cwd, except that an agent's own home folder gives way to a configured folder.
-  const configuredCwd = cfgString(config.cwd);
+  const configuredCwd = asNonEmptyString(config.cwd);
   const coreWorkspaceCwd =
-    cfgString(workspaceObj.source) === "agent_home" && configuredCwd
+    asNonEmptyString(workspaceObj.source) === "agent_home" && configuredCwd
       ? undefined
-      : cfgString(workspaceObj.cwd) || cfgString(context.workspaceCwd);
+      : asNonEmptyString(workspaceObj.cwd) || asNonEmptyString(context.workspaceCwd);
   const workspaceCwd =
-    coreWorkspaceCwd || configuredCwd || cfgString(config.workspaceDir) || process.cwd();
+    coreWorkspaceCwd || configuredCwd || asNonEmptyString(config.workspaceDir) || process.cwd();
 
-  const workspaceMappings: Array<[string, string | undefined]> = [
+  const workspaceMappings: Array<[string, string | null]> = [
     ["PAPERCLIP_WORKSPACE_CWD", workspaceCwd],
-    ["PAPERCLIP_WORKSPACE_SOURCE", cfgString(workspaceObj.source) ?? cfgString(context.workspaceSource)],
-    ["PAPERCLIP_WORKSPACE_STRATEGY", cfgString(workspaceObj.strategy) ?? cfgString(context.workspaceStrategy)],
-    ["PAPERCLIP_WORKSPACE_ID", cfgString(workspaceObj.workspaceId) ?? cfgString(context.workspaceId)],
-    ["PAPERCLIP_WORKSPACE_REPO_URL", cfgString(workspaceObj.repoUrl) ?? cfgString(context.workspaceRepoUrl)],
-    ["PAPERCLIP_WORKSPACE_REPO_REF", cfgString(workspaceObj.repoRef) ?? cfgString(context.workspaceRepoRef)],
-    ["PAPERCLIP_WORKSPACE_BRANCH", cfgString(workspaceObj.branchName) ?? cfgString(context.workspaceBranch)],
-    ["PAPERCLIP_WORKSPACE_WORKTREE_PATH", cfgString(workspaceObj.worktreePath) ?? cfgString(context.workspaceWorktreePath)],
-    ["AGENT_HOME", cfgString(context.agentHome)],
+    ["PAPERCLIP_WORKSPACE_SOURCE", asNonEmptyString(workspaceObj.source) ?? asNonEmptyString(context.workspaceSource)],
+    ["PAPERCLIP_WORKSPACE_STRATEGY", asNonEmptyString(workspaceObj.strategy) ?? asNonEmptyString(context.workspaceStrategy)],
+    ["PAPERCLIP_WORKSPACE_ID", asNonEmptyString(workspaceObj.workspaceId) ?? asNonEmptyString(context.workspaceId)],
+    ["PAPERCLIP_WORKSPACE_REPO_URL", asNonEmptyString(workspaceObj.repoUrl) ?? asNonEmptyString(context.workspaceRepoUrl)],
+    ["PAPERCLIP_WORKSPACE_REPO_REF", asNonEmptyString(workspaceObj.repoRef) ?? asNonEmptyString(context.workspaceRepoRef)],
+    ["PAPERCLIP_WORKSPACE_BRANCH", asNonEmptyString(workspaceObj.branchName) ?? asNonEmptyString(context.workspaceBranch)],
+    ["PAPERCLIP_WORKSPACE_WORKTREE_PATH", asNonEmptyString(workspaceObj.worktreePath) ?? asNonEmptyString(context.workspaceWorktreePath)],
+    ["AGENT_HOME", asNonEmptyString(context.agentHome)],
   ];
   for (const [key, val] of workspaceMappings) {
     if (val) env[key] = val;
   }
 
   // A conversation's files and paths belong to the directory it started in; resume it only there.
-  const savedCwd = cfgString(sessionParams.cwd);
+  const savedCwd = asNonEmptyString(sessionParams.cwd);
   const prevSessionId =
     savedSessionId && savedCwd && path.resolve(savedCwd) !== path.resolve(workspaceCwd)
       ? null
@@ -732,14 +729,14 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   if (ctx.authToken) env.PAPERCLIP_API_KEY = ctx.authToken;
 
   const envTaskId =
-    cfgString(context.taskId) || cfgString(context.issueId) || cfgString(config.taskId);
+    asNonEmptyString(context.taskId) || asNonEmptyString(context.issueId) || asNonEmptyString(config.taskId);
   if (envTaskId) env.PAPERCLIP_TASK_ID = envTaskId;
-  const envWakeReason = cfgString(context.wakeReason) || cfgString(config.wakeReason);
+  const envWakeReason = asNonEmptyString(context.wakeReason) || asNonEmptyString(config.wakeReason);
   if (envWakeReason) env.PAPERCLIP_WAKE_REASON = envWakeReason;
   const envCommentId =
-    cfgString(context.commentId) ||
-    cfgString(context.wakeCommentId) ||
-    cfgString(config.commentId);
+    asNonEmptyString(context.commentId) ||
+    asNonEmptyString(context.wakeCommentId) ||
+    asNonEmptyString(config.commentId);
   if (envCommentId) env.PAPERCLIP_WAKE_COMMENT_ID = envCommentId;
 
   env.PATH = mergedPath;

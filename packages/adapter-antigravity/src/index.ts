@@ -4,6 +4,7 @@ import { execute } from "./execute.js";
 import { detectModel, listModels, refreshModels } from "./models.js";
 import { listAntigravitySkills, syncAntigravitySkills } from "./skills.js";
 import { resolveAntigravityCommand, testEnvironment } from "./test-env.js";
+import { asNonEmptyString } from "./values.js";
 import type {
   AdapterRuntimeCommandSpec,
   AdapterSessionCodec,
@@ -42,21 +43,17 @@ export {
 } from "./skills.js";
 export { resolveAntigravityCommand, testEnvironment } from "./test-env.js";
 
-function readNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
 export const sessionCodec: AdapterSessionCodec = {
   deserialize(raw: unknown) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
     const record = raw as Record<string, unknown>;
     const sessionId =
-      readNonEmptyString(record.sessionId) ??
-      readNonEmptyString(record.conversationId) ??
-      readNonEmptyString(record.conversation_id) ??
-      readNonEmptyString(record.session_id);
+      asNonEmptyString(record.sessionId) ??
+      asNonEmptyString(record.conversationId) ??
+      asNonEmptyString(record.conversation_id) ??
+      asNonEmptyString(record.session_id);
     if (!sessionId) return null;
-    const cwd = readNonEmptyString(record.cwd);
+    const cwd = asNonEmptyString(record.cwd);
     return {
       sessionId,
       conversationId: sessionId,
@@ -66,12 +63,12 @@ export const sessionCodec: AdapterSessionCodec = {
   serialize(params: Record<string, unknown> | null) {
     if (!params) return null;
     const sessionId =
-      readNonEmptyString(params.sessionId) ??
-      readNonEmptyString(params.conversationId) ??
-      readNonEmptyString(params.conversation_id) ??
-      readNonEmptyString(params.session_id);
+      asNonEmptyString(params.sessionId) ??
+      asNonEmptyString(params.conversationId) ??
+      asNonEmptyString(params.conversation_id) ??
+      asNonEmptyString(params.session_id);
     if (!sessionId) return null;
-    const cwd = readNonEmptyString(params.cwd);
+    const cwd = asNonEmptyString(params.cwd);
     return {
       sessionId,
       conversationId: sessionId,
@@ -81,10 +78,10 @@ export const sessionCodec: AdapterSessionCodec = {
   getDisplayId(params: Record<string, unknown> | null) {
     if (!params) return null;
     const id =
-      readNonEmptyString(params.sessionId) ??
-      readNonEmptyString(params.conversationId) ??
-      readNonEmptyString(params.conversation_id) ??
-      readNonEmptyString(params.session_id);
+      asNonEmptyString(params.sessionId) ??
+      asNonEmptyString(params.conversationId) ??
+      asNonEmptyString(params.conversation_id) ??
+      asNonEmptyString(params.session_id);
     return id ? id.slice(0, 16) : null;
   },
 };
