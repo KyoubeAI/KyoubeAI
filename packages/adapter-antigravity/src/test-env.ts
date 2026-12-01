@@ -3,7 +3,7 @@ import { constants as fsConstants, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ADAPTER_TYPE, AGY_CLI, ANTIGRAVITY_MODELS, DEFAULT_MODEL, INSTALL_HINT, SIGN_IN_HINT } from "./constants.js";
-import { inheritableServerEnv } from "./env.js";
+import { antigravitySearchPath, inheritableServerEnv } from "./env.js";
 import { detectModel } from "./models.js";
 import { resolveAntigravityHome } from "./skills.js";
 import { asNonEmptyString } from "./values.js";
@@ -15,16 +15,6 @@ import type {
 
 export function resolveAntigravityCommand(config: Record<string, unknown>): string {
   return asNonEmptyString(config.agyCommand) || asNonEmptyString(config.command) || AGY_CLI;
-}
-
-function buildSearchPath(config: Record<string, unknown>): string {
-  const home = resolveAntigravityHome(config);
-  const localBin = path.join(home, ".local", "bin");
-  const userLocalBin = path.join(os.homedir(), ".local", "bin");
-  const currentPath =
-    process.env.PATH ??
-    "/usr/local/bin:/opt/homebrew/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin";
-  return [localBin, userLocalBin, currentPath].filter(Boolean).join(path.delimiter);
 }
 
 export async function findExecutable(
@@ -77,7 +67,7 @@ export async function testEnvironment(
 ): Promise<AdapterEnvironmentTestResult> {
   const config = (ctx.config ?? {}) as Record<string, unknown>;
   const command = resolveAntigravityCommand(config);
-  const searchPath = buildSearchPath(config);
+  const searchPath = antigravitySearchPath(resolveAntigravityHome(config));
   const checks: AdapterEnvironmentCheck[] = [];
 
   // 1. Working directory check

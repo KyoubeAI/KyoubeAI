@@ -6,7 +6,7 @@ import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { execute } from "../src/index.js";
+import { execute, refreshModels, testEnvironment } from "../src/index.js";
 
 type RunInput = Omit<Parameters<typeof execute>[0], "onLog" | "runtime"> & { runtime?: Parameters<typeof execute>[0]["runtime"] };
 
@@ -267,5 +267,54 @@ describe("the environment a run hands agy", () => {
     expect(result.exitCode).toBe(0);
     const received = JSON.parse(await readFile(path.join(tmp, "env.json"), "utf8")) as Record<string, string>;
     expect(withPlaceholders(received, tmp)).toEqual(envCase.expected);
+  });
+});
+
+/** A stand-in for agy that answers a run, `--version` and `models`, writing the PATH each was given next to itself. */
+async function writePathRecordingAgy(tmp: string): Promise<string> {
+  const agy = path.join(tmp, "fake-agy-path");
+  await writeFile(
+    agy,
+    [
+      `#!${process.execPath}`,
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      "const kind = process.argv.includes('models') ? 'models' : process.argv.includes('--version') ? 'version' : 'run';",
+      "fs.writeFileSync(path.join(__dirname, `path-${kind}.txt`), process.env.PATH ?? '<unset>');",
+      "if (kind === 'models') process.stdout.write('gemini-4-argon-high\\tGemini 4 Argon (High)\\n');",
+      "else if (kind === 'version') process.stdout.write('1.4.12\\n');",
+      "else { process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok' } }) + '\\n')); }",
+    ].join("\n"),
+  );
+  await chmod(agy, 0o755);
+  return agy;
+}
+
+describe("the PATH every process the adapter starts searches", () => {
+  it.each([
+    ["the server's PATH", "/srv/bin:/usr/bin", "<tmp>/pc-home/.local/bin:/home/srv/.local/bin:/srv/bin:/usr/bin"],
+    ["an empty server PATH, which leaves no empty entry (an empty entry would search the current folder)", "", "<tmp>/pc-home/.local/bin:/home/srv/.local/bin"],
+    ["no server PATH, which falls back to the same default everywhere", undefined, `<tmp>/pc-home/.local/bin:/home/srv/.local/bin:${DEFAULT_PATH}`],
+  ])("is the same for a run, the environment test and the model list, with %s", async (_label, serverPath, expected) => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "agy-path-"));
+    const agy = await writePathRecordingAgy(tmp);
+    const server: Record<string, string> = { HOME: "/home/srv", PAPERCLIP_HOME: `${tmp}/pc-home` };
+    if (serverPath !== undefined) server.PATH = serverPath;
+    await withServerEnv(server, async () => {
+      await execute({
+        runId: "run-path",
+        agent: { id: "a1", companyId: "c1", name: "A", adapterType: "antigravity_local", adapterConfig: {} },
+        runtime: NO_SESSION,
+        config: { command: agy, model: MODEL, cwd: `${tmp}/ws` },
+        context: {},
+        onLog: async () => {},
+      });
+      await testEnvironment({ companyId: "c1", adapterType: "antigravity_local", config: { command: agy, model: MODEL, cwd: `${tmp}/ws` } });
+      await refreshModels({ config: { command: agy } });
+    });
+    const searched = async (kind: string) => (await readFile(path.join(tmp, `path-${kind}.txt`), "utf8")).split(tmp).join("<tmp>");
+    expect(await searched("run")).toBe(expected);
+    expect(await searched("version")).toBe(expected);
+    expect(await searched("models")).toBe(expected);
   });
 });

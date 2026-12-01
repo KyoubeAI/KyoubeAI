@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { AGY_CLI, ANTIGRAVITY_MODELS, DEFAULT_MODEL } from "./constants.js";
-import { inheritableServerEnv } from "./env.js";
+import { antigravitySearchPath, inheritableServerEnv } from "./env.js";
 import type { AdapterModel } from "./types.js";
 
 /**
@@ -60,12 +60,9 @@ export function parseModelsOutput(stdout: string): AdapterModel[] {
 
 function buildSearchEnv(): NodeJS.ProcessEnv {
   const home = process.env.PAPERCLIP_HOME?.trim() || os.homedir();
-  const localBin = path.join(home, ".local", "bin");
-  const userLocalBin = path.join(os.homedir(), ".local", "bin");
-  const currentPath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
   return {
     ...inheritableServerEnv(),
-    PATH: `${localBin}:${userLocalBin}:${currentPath}`,
+    PATH: antigravitySearchPath(home),
   };
 }
 

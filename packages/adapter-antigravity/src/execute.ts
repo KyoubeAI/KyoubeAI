@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import {
   ADAPTER_TYPE,
@@ -10,7 +9,7 @@ import {
   INSTALL_HINT,
   SIGN_IN_HINT,
 } from "./constants.js";
-import { isServerOnlyEnvKey } from "./env.js";
+import { antigravitySearchPath, isServerOnlyEnvKey } from "./env.js";
 import { detectModel, inferProviderFromModel, resolveModelId } from "./models.js";
 import {
   detectAntigravityAuthRequired,
@@ -646,13 +645,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   }
 
   // 3. Build environment
-  const home = resolveAntigravityHome(config);
-  const localBin = path.join(home, ".local", "bin");
-  const userLocalBin = path.join(os.homedir(), ".local", "bin");
-  const basePath =
-    process.env.PATH ??
-    "/usr/local/bin:/opt/homebrew/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin";
-  const mergedPath = [localBin, userLocalBin, basePath].filter(Boolean).join(path.delimiter);
+  const mergedPath = antigravitySearchPath(resolveAntigravityHome(config));
 
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
