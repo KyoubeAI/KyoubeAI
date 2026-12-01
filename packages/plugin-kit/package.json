@@ -1,0 +1,37 @@
+{
+  "name": "@kyoube/plugin-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The helpers KyoubeAI's plugins share: bundled from source into each plugin at build time, never installed beside one",
+  "license": "BUSL-1.1",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./worker": {
+      "types": "./src/worker/index.ts",
+      "import": "./src/worker/index.ts"
+    },
+    "./ui": {
+      "types": "./src/ui/index.ts",
+      "import": "./src/ui/index.ts"
+    }
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@paperclipai/plugin-sdk": "2026.1117.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.5",
+    "happy-dom": "^20.14.5",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

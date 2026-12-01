@@ -113,6 +113,7 @@ The workspace is the private root and these build-time or deployable members:
 | `plugins/kyoube-license/` | `@kyoube/plugin-license` | The Licence settings page and the attention chip. It reads files on the home volume, never the core database (see `docs/licensing.md`). |
 | `packages/kyoube-app-sdk/` | `@kyoube/app-sdk` | `window.kyoube`, injected into every app's iframe. |
 | `packages/license/` | `@kyoube/license` | Licence keys: the `KYB1` format, signing and verifying, the licence status, and `enforce.mjs`, the seat check the core's sign-up hook calls (see `docs/licensing.md`). |
+| `packages/plugin-kit/` | `@kyoube/plugin-kit` | The helpers the plugins share instead of copying (role reads, the rules token, action parameters, bridge errors, small UI hooks), and the project-folder rule the Files tab and `kyoube doctor` both apply. Two entries, `@kyoube/plugin-kit/worker` and `@kyoube/plugin-kit/ui`; it has no build: each plugin (and the `kyoube` CLI) lists it as a `devDependency` and bundles its source, so nothing loads it at run time and `pnpm deploy --prod` leaves it out. |
 
 The `@kyoube/license` package is built first when you run `pnpm -r`. To run a dependent's script on its own (`docker/bootstrap`, `docker/core-patches`, `plugins/kyoube-license`), run `pnpm --filter @kyoube/license build` once first.
 

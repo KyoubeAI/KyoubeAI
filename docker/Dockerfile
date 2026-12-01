@@ -20,12 +20,14 @@ COPY packages/kyoube-app-sdk/package.json packages/kyoube-app-sdk/
 COPY packages/adapter-antigravity/package.json packages/adapter-antigravity/
 COPY packages/license/package.json packages/license/
 COPY packages/visibility/package.json packages/visibility/
+COPY packages/plugin-kit/package.json packages/plugin-kit/
 RUN pnpm install --frozen-lockfile
 COPY docker/bootstrap docker/bootstrap
 COPY plugins plugins
 # .dockerignore excludes **/dist, so the app SDK bundle the apps plugin inlines
 # into its UI is built here from source by `pnpm -r build` (topologically
-# ordered by the plugin's workspace:* devDependency on it).
+# ordered by the plugin's workspace:* devDependency on it). @kyoube/plugin-kit
+# has no build: each plugin and the bootstrap CLI bundle its source.
 COPY packages packages
 RUN pnpm -r build \
  && pnpm --filter @kyoube/bootstrap deploy --prod /out/bootstrap \
