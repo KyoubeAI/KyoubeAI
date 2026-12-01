@@ -760,6 +760,22 @@ COMPANY_HEX="$(printf '%s' "$COMPANY_ID" | tr -d '-' | tr 'A-F' 'a-f')"
 api_post "/sql" "{\"companyId\":\"$COMPANY_ID\",\"sql\":\"select session_user::text as s, current_user::text as u\"}" >"$TMP/sql-reader.json"
 jq -e --arg hex "$COMPANY_HEX" '(.rows[0].s == "kyoube_r_" + $hex) and (.rows[0].u == "kyoube_c_" + $hex)' "$TMP/sql-reader.json" >/dev/null \
   || { echo "POST /sql did not run as this company's reader (kyoube_r_$COMPANY_HEX) in its role (kyoube_c_$COMPANY_HEX): $(cat "$TMP/sql-reader.json")" >&2; exit 1; }
+# sql_select's layer three in a real container: Postgres analyses every statement in the reader's
+# session before it runs, and the plugin judges what it refers to. Doctor's line says the check is
+# active and on which Postgres: the major version this stack's database runs, which the judge must
+# know. And an ordinary statement with a parameter and a join answers 200: it went through that
+# analysis, and ran with the parameter type Postgres inferred there.
+PG_MAJOR="$(compose exec -T db psql -U kyoubeai -d kyoube -Atc 'show server_version_num' | tr -d '\r\n ' | cut -c1-2)"
+compose exec -T app kyoube doctor >"$TMP/doctor-sql.log" || true
+grep -Eq "^ok +apps sql isolation +72 built-in functions revoked from PUBLIC; .*; every statement is checked against Postgres's own analysis of it \(Postgres ${PG_MAJOR}\.[0-9]+" "$TMP/doctor-sql.log" \
+  || { echo "doctor did not report that sql_select checks every statement against the analysis of Postgres $PG_MAJOR:" >&2; cat "$TMP/doctor-sql.log" >&2; exit 1; }
+STATUS="$(curl -sS -o "$TMP/sql-join.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -X POST "$API/sql" --data "$(jq -nc --arg companyId "$COMPANY_ID" \
+    --arg sql 'select a.name, count(b.id)::int as same_stage from smoke_contacts a join smoke_contacts b on b.stage = a.stage where a.stage = $1 group by a.name' \
+    '{companyId: $companyId, sql: $sql, params: ["customer"]}')")"
+[[ "$STATUS" == "200" ]] || { echo "expected 200 for a statement with a parameter and a join, got $STATUS $(cat "$TMP/sql-join.json")" >&2; exit 1; }
+jq -e '.rows == [{"name": "Grace", "same_stage": 1}]' "$TMP/sql-join.json" >/dev/null \
+  || { echo "POST /sql with a parameter and a join did not answer Grace's row: $(cat "$TMP/sql-join.json")" >&2; exit 1; }
 # Layer one: ways past earlier validators are refused before they reach Postgres, each as HTTP 400
 # with the code "invalid" and its own rule's reason (any other 400 would not be this refusal): a
 # quoted name the parser trimmed (fix round 2 of 1.19.0), a WITH query named like a value Postgres
