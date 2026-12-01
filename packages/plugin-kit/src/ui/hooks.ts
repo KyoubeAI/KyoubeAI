@@ -3,9 +3,9 @@ import { usePluginAction, type PluginActionFn } from "@paperclipai/plugin-sdk/ui
 
 /**
  * `usePluginAction(key)` as a function whose identity never changes, so it can sit in an effect's
- * dependencies (ruling P1-R15: the host's action functions are not referentially stable, and an
- * effect that lists one re-runs whenever it is remade). Each call goes to the action of the latest
- * render.
+ * dependencies (ruling P1-R15: the host does not guarantee the same action function from one
+ * render to the next, and an effect that lists one re-runs whenever it is remade). Each call goes
+ * to the action of the latest render.
  */
 export function useStableAction(key: string): PluginActionFn {
   const action = usePluginAction(key);

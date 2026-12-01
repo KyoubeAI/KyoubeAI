@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MarkdownBlock, usePluginAction, usePluginToast } from "@paperclipai/plugin-sdk/ui";
+import { formatBytes, useStableAction } from "@kyoube/plugin-kit/ui";
 import { errorCodeFrom, errorText } from "./error-code.js";
-import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, startsAsRasterImage, toEditorText, withLineEnding, type LineEnding } from "./format.js";
+import { breadcrumbs, bytesToBase64, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, startsAsRasterImage, toEditorText, withLineEnding, type LineEnding } from "./format.js";
 import { buildPreviewSrcdoc, imageMimeOf, inlineHtmlAssets, isHtml, isSvg } from "./html-preview.js";
 
 export const button = "rounded border px-2 py-1 text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -98,7 +99,7 @@ export type FilesLayout = "wide" | "stacked";
 export function ProjectFiles({ projectId, layout }: { projectId: string; layout: FilesLayout }) {
   const toast = usePluginToast();
   const notify = useCallback<Notify>((title, tone = "success") => { toast({ title, tone }); }, [toast]);
-  const getAccess = usePluginAction("files.workspaces");
+  const getAccess = useStableAction("files.workspaces");
   const [access, setAccess] = useState<Access | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
@@ -145,7 +146,7 @@ export function ProjectFiles({ projectId, layout }: { projectId: string; layout:
 function Browser(props: { projectId: string; workspace: WorkspaceInfo; access: Access; notify: Notify; layout: FilesLayout }) {
   const { projectId, workspace, access, notify, layout } = props;
   const scope = useMemo(() => ({ projectId, workspaceId: workspace.id }), [projectId, workspace.id]);
-  const list = usePluginAction("files.list");
+  const list = useStableAction("files.list");
   const stat = usePluginAction("files.stat");
   const create = usePluginAction("files.create");
   const upload = usePluginAction("files.upload");
@@ -427,8 +428,8 @@ function NameForm(props: { label: string; initial?: string; submitLabel: string;
  */
 function FileView(props: { scope: { projectId: string; workspaceId: string }; path: string; access: Access; notify: Notify; onClose: () => void; onChanged: () => void }) {
   const { scope, path, access, notify } = props;
-  const read = usePluginAction("files.read");
-  const stat = usePluginAction("files.stat");
+  const read = useStableAction("files.read");
+  const stat = useStableAction("files.stat");
   const write = usePluginAction("files.write");
   const [file, setFile] = useState<ReadResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -614,7 +615,7 @@ function name0(path: string): string {
  */
 function HtmlPreview(props: { html: string; path: string; scope: { projectId: string; workspaceId: string } }) {
   const { html, path, scope } = props;
-  const read = usePluginAction("files.read");
+  const read = useStableAction("files.read");
   const [doc, setDoc] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const dir = parentOf(path);

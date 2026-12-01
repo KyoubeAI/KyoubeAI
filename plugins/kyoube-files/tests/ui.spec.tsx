@@ -7,8 +7,9 @@ import { ProjectFiles } from "../src/ui/ProjectFiles.js";
 import { ProjectFilesTab } from "../src/ui/ProjectFilesTab.js";
 import { GlobalFilesButton, issueRefFromPath, TaskFilesPanel } from "../src/ui/GlobalFilesButton.js";
 import { filesTabPath, ProjectSidebarItem } from "../src/ui/ProjectSidebarItem.js";
-import { breadcrumbs, bytesToBase64, formatBytes, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, startsAsRasterImage, toEditorText, withLineEnding } from "../src/ui/format.js";
-import { bridgeErrorMessage, errorCodeFrom, errorText } from "../src/ui/error-code.js";
+import { bridgeErrorMessage, formatBytes } from "@kyoube/plugin-kit/ui";
+import { breadcrumbs, bytesToBase64, formatWhen, imageTypeOf, isMarkdown, joinPath, lineEndingOf, parentOf, startsAsRasterImage, toEditorText, withLineEnding } from "../src/ui/format.js";
+import { errorCodeFrom, errorText } from "../src/ui/error-code.js";
 
 type BridgeGlobal = typeof globalThis & { __paperclipPluginBridge__?: { sdkUi?: Record<string, unknown> } };
 
@@ -358,6 +359,48 @@ describe("the open file in the editor", () => {
     await type("one\ntwo\nthree\n");
     await act(async () => { button("Save")!.click(); });
     expect(writes(calls)).toEqual([expect.objectContaining({ content: "one\r\ntwo\r\nthree\r\n" })]);
+  });
+});
+
+// Ruling P1-R15: the host does not promise the same action function on every render. The tab's
+// effects take their actions through useStableAction, so a host that hands out a new function each
+// render does not re-read the access or re-list the folder on every render.
+describe("action functions the host makes anew on every render", () => {
+  let container: HTMLElement;
+  let root: Root;
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  it("reads the access and lists the folder once, and not again on a render that changes nothing", async () => {
+    vi.useFakeTimers();
+    installBridge();
+    const calls: string[] = [];
+    let accessReads = 0;
+    const handlers: Record<string, Handler> = {
+      // Bounded, so a tab that re-reads on every render stops instead of looping for ever.
+      "files.workspaces": () => (++accessReads > 5 ? new Promise(() => {}) : access),
+      "files.list": () => ({ path: "", exists: true, entries: [fileEntry(1000)], cut: false }),
+    };
+    const sdkUi = (globalThis as BridgeGlobal).__paperclipPluginBridge__!.sdkUi!;
+    sdkUi.usePluginAction = (action: string) => async (params: Record<string, unknown> = {}) => {
+      calls.push(action);
+      return (handlers[action] ?? (() => ({})))(params);
+    };
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root.render(createElement(ProjectFiles, { projectId: "p1", layout: "wide" })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => root.render(createElement(ProjectFiles, { projectId: "p1", layout: "wide" })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(container.querySelector('button[title="notes.txt"]')).not.toBeNull();
+    expect(calls.filter((action) => action === "files.workspaces")).toHaveLength(1);
+    expect(calls.filter((action) => action === "files.list")).toHaveLength(1);
   });
 });
 

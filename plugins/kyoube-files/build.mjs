@@ -4,8 +4,8 @@ import { readFile, rm } from "node:fs/promises";
 await rm("dist", { recursive: true, force: true });
 
 // Worker-side bundles: the runtime dependencies (package.json `dependencies`) stay external
-// (shipped via pnpm deploy); @kyoube/visibility is a workspace devDependency, bundled in so
-// `pnpm deploy --prod` needs no copy of it.
+// (shipped via pnpm deploy); @kyoube/visibility and @kyoube/plugin-kit are workspace
+// devDependencies, bundled in so `pnpm deploy --prod` needs no copy of them.
 const { dependencies } = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
 const runtimeDependencies = Object.keys(dependencies ?? {});
 

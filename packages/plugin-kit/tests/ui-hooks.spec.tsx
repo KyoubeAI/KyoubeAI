@@ -28,7 +28,7 @@ beforeEach(() => {
   (globalThis as BridgeGlobal).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as BridgeGlobal).__paperclipPluginBridge__ = {
     sdkUi: {
-      // Like the host's, a new function on every render (ruling P1-R15).
+      // A new function on every render, which the host is free to do (ruling P1-R15).
       usePluginAction: (key: string) => {
         const render = renders;
         return async (params?: Record<string, unknown>) => {

@@ -1,17 +1,3 @@
-/** Bytes as a short human figure: `0 B`, `12 KB`, `1.5 MB`. */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value < 10 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)} ${units[unit]}`;
-}
-
 /** A modification time relative to now (`just now`, `5 min ago`, `2 h ago`, `3 d ago`), or the date when older. */
 export function formatWhen(mtimeMs: number, now: number = Date.now()): string {
   const seconds = Math.max(0, Math.round((now - mtimeMs) / 1000));

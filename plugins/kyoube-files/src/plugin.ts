@@ -1,6 +1,7 @@
 import { definePlugin, type PaperclipPlugin, type PluginContext, type PluginWorkspace } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import { createPolicyReader, type PolicyReader } from "@kyoube/visibility";
+import { paramReaders } from "@kyoube/plugin-kit/worker";
 import { RoleResolver } from "./auth.js";
 import { FilesError } from "./errors.js";
 import { WorkspaceFiles } from "./fs-service.js";
@@ -37,33 +38,18 @@ export interface WorkspaceSummary {
 const KB = 1024;
 const MB = 1024 * 1024;
 
-function str(params: Params, key: string): string {
-  const value = params[key];
-  if (typeof value !== "string" || value.length === 0) throw new FilesError("invalid", `${key} is required`);
-  return value;
-}
-
-function optionalNumber(params: Params, key: string): number | null {
-  const value = params[key];
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new FilesError("invalid", `${key} must be a number`);
-  return value;
-}
-
 /**
- * The host's company scope wins (the same rule as the terminal and apps
- * plugins): a caller-supplied `companyId` is only a fallback for a bridge call
- * the host did not scope; a different one alongside a host scope is a spoofing
- * attempt and is rejected outright.
+ * The kit's readers of an action's params, refusing with FilesError "invalid". `companyOf`: the
+ * host's company scope wins (the same rule as the terminal and apps plugins); a caller-supplied
+ * `companyId` is only a fallback for a bridge call the host did not scope, and a different one
+ * alongside a host scope is a spoofing attempt and is rejected outright.
  */
-function companyOf(context: PluginPerformActionContext, params: Params): string {
-  const claimed = typeof params.companyId === "string" && params.companyId.length > 0 ? params.companyId : null;
-  if (context.companyId && claimed && claimed !== context.companyId) {
-    throw new FilesError("invalid", "companyId does not match the authorized company scope");
-  }
-  const companyId = context.companyId ?? claimed;
-  if (!companyId) throw new FilesError("invalid", "companyId is required");
-  return companyId;
+const readers = paramReaders((message) => new FilesError("invalid", message));
+const { str, companyOf } = readers;
+
+/** An optional finite number, or null when not given. */
+function optionalNumber(params: Params, key: string): number | null {
+  return readers.optionalNumber(params, key) ?? null;
 }
 
 /** The two lookups of a project's folders the plugin asks the core for. */
