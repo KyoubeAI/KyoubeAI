@@ -834,8 +834,8 @@ Measured with 1.5-second statements on Postgres 16 and 17:
 
 What remains:
 - **Busy companies keep their share.** A company that keeps sending slow statements keeps a session
-  busy each time its turn comes, and three while no other company is waiting. Every other company's
-  call then waits for a session to come free, up to one call's time for each company ahead of it.
+  busy each time its turn comes, and three while no other company is waiting. Another company's call
+  then waits for sessions to come free, as above: nothing ends a running statement early.
 - **Once a company has a call running,** its further calls wait until no company with nothing
   running is waiting, and then take turns with the other companies' further calls. The guarantee
   above is for a company with nothing running.
