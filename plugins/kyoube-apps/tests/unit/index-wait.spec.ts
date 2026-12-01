@@ -1,7 +1,8 @@
 import type { PluginContext } from "@paperclipai/plugin-sdk";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { DataIndexBusy, DataIndexGate, indexWaitBound, withIndexWait } from "../../src/db/data-indexes.js";
+import { DataIndexBusy, DataIndexGate } from "../../src/db/data-indexes.js";
+import { indexWaitBound, withIndexWait } from "../../src/index-wait.js";
 import { registerToolHandlers, TOOL_INDEX_WAIT_MS } from "../../src/tool-runtime.js";
 
 describe("how long a schema change waits for an index build, by who asked for it", () => {

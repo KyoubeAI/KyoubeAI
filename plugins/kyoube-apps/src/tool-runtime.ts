@@ -3,7 +3,7 @@ import { z } from "zod";
 import { DataError } from "./data/errors.js";
 import type { DataActor } from "./data/permissions.js";
 import type { CallerKind } from "./db/sql-reader.js";
-import { withIndexWait } from "./db/data-indexes.js";
+import { withIndexWait } from "./index-wait.js";
 
 /**
  * How a tool was reached. `caller` is who is waiting for its answer: `tool` when the core's tool

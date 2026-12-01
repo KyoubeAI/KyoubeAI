@@ -1,7 +1,7 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 import type { Pool, PoolClient } from "pg";
 import { quoteIdent } from "../data/identifiers.js";
+import { indexWaitBound } from "../index-wait.js";
 
 /**
  * The indexes the plugin keeps on every company table, for the orders it reads them in itself:
@@ -88,23 +88,6 @@ export interface DataIndexOptions {
 /** How long a schema change waits for a build of its table's index before it is refused (DataIndexGate.change). */
 const CHANGE_WAIT_MS = 15_000;
 
-/** A shorter wait than the gate's own, for the schema changes made inside one call (`withIndexWait`). */
-const callWait = new AsyncLocalStorage<number>();
-
-/**
- * Runs `work` with every schema change in it waiting at most `ms` for a build of its table's index
- * (and never longer than the gate's own bound): for a call whose host gives up sooner than the gate
- * would, so that its caller hears the gate's conflict and not the host's timeout.
- */
-export function withIndexWait<T>(ms: number, work: () => Promise<T>): Promise<T> {
-  return callWait.run(ms, work);
-}
-
-/** The wait `withIndexWait` set for the call this runs in, if any. */
-export function indexWaitBound(): number | undefined {
-  return callWait.getStore();
-}
-
 /** A schema change refused because a build of its table's index was still running at the gate's bound. */
 export class DataIndexBusy extends Error {
   constructor(readonly tableId: string) {
@@ -166,7 +149,7 @@ export class DataIndexGate {
 
   /** Waits until no build of these tables is running, or the bound has passed (the call's own, if shorter). */
   private async untilFree(tableIds: readonly string[]): Promise<void> {
-    const until = Date.now() + Math.min(this.waitMs, callWait.getStore() ?? Infinity);
+    const until = Date.now() + Math.min(this.waitMs, indexWaitBound() ?? Infinity);
     for (let ahead = this.running([this.builds], tableIds); ahead.length > 0; ahead = this.running([this.builds], tableIds)) {
       const left = until - Date.now();
       if (left <= 0) return;
