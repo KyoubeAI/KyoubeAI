@@ -1,7 +1,7 @@
 import esbuild from "esbuild";
-import { readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { assertManifestKeepsOutWorkerPackages, WORKER_EXTERNAL } from "./manifest-guard.mjs";
+import { WORKER_EXTERNAL, writeGuardedBundle } from "./manifest-guard.mjs";
 
 await rm("dist", { recursive: true, force: true });
 
@@ -21,7 +21,8 @@ const sdkJs = await readFile(sdkPath, "utf8").catch((error) => {
 // zod and the inlined skill markdown with it rather than resolving either at
 // runtime. So it must not reach the worker's runtime code either: the build fails, naming the
 // module and the imports that reached it, when it holds a module of a package the worker loads
-// from node_modules (manifest-guard.mjs; pg did, at d6666b3, and could not load there).
+// from node_modules (manifest-guard.mjs; pg did, at d6666b3, and could not load there). It is
+// written to dist only once that check has passed, so a failed build leaves no manifest behind.
 const manifest = await esbuild.build({
   entryPoints: { manifest: "src/manifest.ts" },
   outdir: "dist",
@@ -33,9 +34,11 @@ const manifest = await esbuild.build({
   loader: { ".md": "text" },
   sourcemap: true,
   metafile: true,
+  write: false,
   logLevel: "info",
 });
-assertManifestKeepsOutWorkerPackages(manifest.metafile);
+await mkdir("dist", { recursive: true });
+await writeGuardedBundle(manifest, writeFile);
 
 // Worker bundle: the runtime dependencies stay external (shipped via pnpm
 // deploy); @kyoube/license is a workspace devDependency, bundled in so

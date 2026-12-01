@@ -1,7 +1,7 @@
 import esbuild from "esbuild";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { MANIFEST_ALLOWED_PACKAGES, WORKER_EXTERNAL, assertManifestKeepsOutWorkerPackages, packageOf } from "../../manifest-guard.mjs";
+import { MANIFEST_ALLOWED_PACKAGES, WORKER_EXTERNAL, assertManifestKeepsOutWorkerPackages, packageOf, writeGuardedBundle } from "../../manifest-guard.mjs";
 
 /**
  * build.mjs's guard: the manifest bundle is built whole and imported with no node_modules beside
@@ -10,8 +10,8 @@ import { MANIFEST_ALLOWED_PACKAGES, WORKER_EXTERNAL, assertManifestKeepsOutWorke
  */
 const PLUGIN = fileURLToPath(new URL("../..", import.meta.url));
 
-async function graphOf(contents: string) {
-  const result = await esbuild.build({
+async function bundleOf(contents: string) {
+  return esbuild.build({
     absWorkingDir: PLUGIN,
     stdin: { contents, resolveDir: PLUGIN, sourcefile: "entry.ts", loader: "ts" },
     outdir: "dist",
@@ -25,8 +25,8 @@ async function graphOf(contents: string) {
     loader: { ".md": "text" },
     logLevel: "silent",
   });
-  return result.metafile;
 }
+const graphOf = async (contents: string) => (await bundleOf(contents)).metafile;
 
 describe("the manifest bundle's guard", () => {
   it("names a package's own name from any node_modules layout", () => {
@@ -36,9 +36,28 @@ describe("the manifest bundle's guard", () => {
     expect(packageOf("src/manifest.ts")).toBeNull();
   });
 
-  it("allows exactly what the manifest carried before 1.19.0 among the worker's external packages", () => {
-    expect([...MANIFEST_ALLOWED_PACKAGES].sort()).toEqual(["@paperclipai/plugin-sdk", "pgsql-ast-parser", "zod"]);
+  it("allows exactly what the manifest carries among the worker's external packages", () => {
+    expect([...MANIFEST_ALLOWED_PACKAGES].sort()).toEqual(["@paperclipai/plugin-sdk", "zod"]);
     expect(WORKER_EXTERNAL).toContain("pg");
+    expect(WORKER_EXTERNAL).toContain("pgsql-ast-parser");
+  });
+
+  it("fails on a graph that reaches the SQL parser, which the manifest has no use for and no longer carries", async () => {
+    const metafile = await graphOf('import { referencedTables } from "./src/data/sql-select.ts"; export default { tables: referencedTables };');
+    expect(() => assertManifestKeepsOutWorkerPackages(metafile)).toThrow(/package "pgsql-ast-parser"/);
+  });
+
+  it("writes the bundle only once the guard has passed: a failed build leaves no manifest that cannot load", async () => {
+    const written: string[] = [];
+    const write = async (path: string): Promise<void> => { written.push(path); };
+    const broken = await bundleOf('import { SqlReader } from "./src/db/sql-reader.ts"; export default { reader: SqlReader };');
+    expect(broken.outputFiles.length).toBeGreaterThan(0);
+    await expect(writeGuardedBundle(broken, write)).rejects.toThrow(/package "pg"/);
+    expect(written).toEqual([]);
+    const clean = await bundleOf('import { z } from "zod"; export default { schema: z.string() };');
+    await writeGuardedBundle(clean, write);
+    expect(written.length).toBe(clean.outputFiles.length);
+    expect(written.some((path) => path.endsWith(".js"))).toBe(true);
   });
 
   it("fails on a graph that reaches pg, naming the module and the imports that reached it", async () => {

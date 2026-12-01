@@ -11,10 +11,11 @@
 export const WORKER_EXTERNAL = ["@paperclipai/plugin-sdk", "@paperclipai/plugin-sdk/*", "pg", "pgsql-ast-parser", "zod"];
 
 /**
- * The packages of WORKER_EXTERNAL the manifest may carry: exactly the ones it carried before 1.19.0
- * (7a1cbc7), which load as ES modules or as CommonJS with no `require` of their own at load.
+ * The packages of WORKER_EXTERNAL the manifest may carry: exactly the ones it carries, which load
+ * as ES modules or as CommonJS with no `require` of their own at load. The SQL parser was allowed
+ * while the manifest still reached it (until d734697); it has no use for it, so it is refused too.
  */
-export const MANIFEST_ALLOWED_PACKAGES = ["zod", "pgsql-ast-parser", "@paperclipai/plugin-sdk"];
+export const MANIFEST_ALLOWED_PACKAGES = ["zod", "@paperclipai/plugin-sdk"];
 
 /** The package an esbuild input path belongs to (the last node_modules segment), or null for own source. */
 export function packageOf(input) {
@@ -55,4 +56,13 @@ export function assertManifestKeepsOutWorkerPackages(metafile, external = WORKER
     `dist/manifest.js would carry modules the worker loads from node_modules, and the manifest is imported without them:\n${found.join("\n")}\n` +
       `Import what the manifest needs as a type, or move it to a module that does not import the package.`,
   );
+}
+
+/**
+ * Writes a bundle esbuild built with `write: false` once the guard has passed, and not at all when
+ * it fails: a build that fails then leaves no dist/manifest.js on disk that cannot load.
+ */
+export async function writeGuardedBundle(result, write, external = WORKER_EXTERNAL, allowed = MANIFEST_ALLOWED_PACKAGES) {
+  assertManifestKeepsOutWorkerPackages(result.metafile, external, allowed);
+  for (const file of result.outputFiles) await write(file.path, file.contents);
 }
