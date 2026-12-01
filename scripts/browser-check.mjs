@@ -41,7 +41,8 @@ import path from "node:path";
 import { APP_CSP, buildSrcdoc, newAppNonce } from "../plugins/kyoube-apps/src/ui/apps/srcdoc.ts";
 import { ALL_SRCDOC_CASES } from "../plugins/kyoube-apps/tests/fixtures/srcdoc-cases.ts";
 import { Page, withBrowser } from "./lib/cdp.mjs";
-import { dumpDom, findChrome } from "./lib/headless-chrome.mjs";
+import { readAttrVerdict, requireChrome, runShapes } from "./lib/check-kit.mjs";
+import { dumpDom } from "./lib/headless-chrome.mjs";
 
 /**
  * Stands in for the real SDK bundle, which this script deliberately does not
@@ -93,14 +94,6 @@ const CHECKER = `<script>(function () {
     nonceGlobal: "__kyoubeNonce" in window,
   }));
 })();</script>`;
-
-/** The checker's verdict, read back off the attribute it set on `<html>`. */
-function readVerdict(dom) {
-  const match = /data-kyoube-check="([^"]*)"/.exec(dom);
-  if (!match) throw new Error("the checker script did not run (no data-kyoube-check attribute in the dumped DOM)");
-  const decoded = match[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
-  return JSON.parse(decoded);
-}
 
 function problemsFor(shape, verdict, dom, nonce) {
   const problems = [];
@@ -172,48 +165,22 @@ async function webRtcProblems(chrome, dir) {
 }
 
 async function main() {
-  const chrome = findChrome();
-  if (!chrome) {
-    // A CI runner ships Chrome, so a check that cannot find it there has stopped checking: fail.
-    if (/^(1|true)$/i.test(process.env.CI ?? "")) {
-      console.log("FAIL: no Chrome found on a CI runner (CI=true); the app-policy browser check cannot run (set CHROME_PATH)");
-      return 2;
-    }
-    console.log("SKIPPED: no Chrome found (set CHROME_PATH to run the app-policy browser check)");
-    return 0;
-  }
+  const { chrome, exitCode } = requireChrome("app-policy browser check");
+  if (!chrome) return exitCode;
   console.log(`browser-check: ${chrome}`);
   const dir = await mkdtemp(path.join(tmpdir(), "kyoube-browser-check-"));
   const profile = await mkdtemp(path.join(tmpdir(), "kyoube-chrome-profile-"));
   let failures = 0;
   try {
-    for (const [index, shape] of ALL_SRCDOC_CASES.entries()) {
+    failures += await runShapes(ALL_SRCDOC_CASES, async (shape, index) => {
       const file = path.join(dir, `case-${String(index).padStart(2, "0")}.html`);
       const nonce = newAppNonce();
       await writeFile(file, buildSrcdoc(shape.source, STUB_SDK, nonce) + CHECKER, "utf8");
-      let problems;
-      try {
-        const dom = dumpDom(chrome, profile, file);
-        problems = problemsFor(shape, readVerdict(dom), dom, nonce);
-      } catch (error) {
-        problems = [error instanceof Error ? error.message : String(error)];
-      }
-      if (problems.length === 0) {
-        console.log(`  ok    ${shape.name}`);
-      } else {
-        failures += 1;
-        console.log(`  FAIL  ${shape.name}`);
-        for (const problem of problems) console.log(`          ${problem}`);
-      }
-    }
-    const rtc = await webRtcProblems(chrome, dir).catch((error) => [`the WebRTC probe could not run: ${error instanceof Error ? error.message : String(error)}`]);
-    if (rtc.length > 0) {
-      failures += 1;
-      console.log("  FAIL  webrtc probe");
-      for (const problem of rtc) console.log(`          ${problem}`);
-    } else {
-      console.log("  ok    webrtc probe");
-    }
+      const dom = dumpDom(chrome, profile, file);
+      return problemsFor(shape, readAttrVerdict(dom, "data-kyoube-check"), dom, nonce);
+    });
+    failures += await runShapes([{ name: "webrtc probe" }], () => webRtcProblems(chrome, dir)
+      .catch((error) => [`the WebRTC probe could not run: ${error instanceof Error ? error.message : String(error)}`]));
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(profile, { recursive: true, force: true }).catch(() => {});
