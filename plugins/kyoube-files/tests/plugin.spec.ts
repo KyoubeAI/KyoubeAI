@@ -9,7 +9,7 @@ import type { Project } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import manifest, { PLUGIN_VERSION } from "../src/manifest.js";
 import { WorkspaceFiles } from "../src/fs-service.js";
-import { createFilesPlugin, resolveWorkspaces } from "../src/plugin.js";
+import { createFilesPlugin, resolveWorkspace, resolveWorkspaces, WORKSPACE_MEMO_MS } from "../src/plugin.js";
 
 const COMPANY = "11111111-1111-4111-8111-111111111111";
 const OTHER_COMPANY = "22222222-2222-4222-8222-222222222222";
@@ -546,6 +546,18 @@ describe("workspace folders the plugin will not open", () => {
     }
   });
 
+  it("judges the folder on every request, though the core's answer naming it is kept for a moment", async () => {
+    const work = path.join(base, "work");
+    await mkdir(work);
+    const { act, opened } = await withFolder(work);
+    expect(await act("files.list", { path: "" })).toMatchObject({ exists: true });
+    // The folder is swapped for a link to KyoubeAI's settings folder within the moment the answer is kept.
+    await rm(work, { recursive: true });
+    await symlink(path.join(home, "kyoube"), work);
+    await expect(act("files.list", { path: "" })).rejects.toThrow("forbidden: this project's folder is KyoubeAI's own settings folder");
+    expect(opened).toEqual([work]);
+  });
+
   it("opens the folder a link leads to, so what was checked is what is listed", async () => {
     const work = path.join(base, "work");
     await mkdir(work);
@@ -593,6 +605,114 @@ describe("resolveWorkspaces", () => {
     });
     await expect(resolveWorkspaces(harness.ctx.projects, OTHER_PROJECT, COMPANY)).rejects.toThrow("not_found");
     expect(await resolveWorkspaces(harness.ctx.projects, PROJECT, COMPANY)).toEqual([{ id: "ws-1", name: "Primary", path: root, isPrimary: true, source: "configured" }]);
+  });
+});
+
+describe("resolveWorkspace", () => {
+  const row = (id: string, path: string, isPrimary: boolean) => ({ id, projectId: PROJECT, name: id, path, repoUrl: null, repoRef: null, defaultRef: null, isPrimary, createdAt: "2026-01-01", updatedAt: "2026-01-01" });
+  function folders(rows: ReturnType<typeof row>[]) {
+    const harness = createTestHarness({ manifest, config: {} });
+    harness.seed({ projects: [project(PROJECT, COMPANY, "Smoke")], projectWorkspaces: rows });
+    const listed = vi.spyOn(harness.ctx.projects, "listWorkspaces");
+    return { projects: harness.ctx.projects, listed };
+  }
+  it("answers the folder the whole list would, listing the other workspaces only when the primary is not the one wanted", async () => {
+    const withPath = folders([row("ws-1", root, true), row("ws-2", secondRoot, false), row("ws-3", "", false)]);
+    for (const folderId of [null, "ws-1", "ws-2"]) {
+      const all = await resolveWorkspaces(withPath.projects, PROJECT, COMPANY);
+      expect(await resolveWorkspace(withPath.projects, PROJECT, COMPANY, folderId), String(folderId)).toEqual(folderId ? all.find((item) => item.id === folderId) : all[0]);
+    }
+    for (const folderId of ["ws-3", "ws-9"]) await expect(resolveWorkspace(withPath.projects, PROJECT, COMPANY, folderId), folderId).rejects.toThrow("not_found: no such workspace in this project");
+    withPath.listed.mockClear();
+    await resolveWorkspace(withPath.projects, PROJECT, COMPANY, null);
+    await resolveWorkspace(withPath.projects, PROJECT, COMPANY, "ws-1");
+    expect(withPath.listed).not.toHaveBeenCalled();
+    // A primary with no folder of its own: the first configured one with a path, as before.
+    const pathless = folders([row("ws-1", "", true), row("ws-2", secondRoot, false)]);
+    expect(await resolveWorkspace(pathless.projects, PROJECT, COMPANY, null)).toMatchObject({ id: "ws-2", isPrimary: false });
+    await expect(resolveWorkspace(pathless.projects, PROJECT, COMPANY, "ws-1")).rejects.toThrow("not_found: no such workspace in this project");
+    const none = folders([row("ws-1", "", true)]);
+    await expect(resolveWorkspace(none.projects, PROJECT, COMPANY, null)).rejects.toThrow("not_found: this project has no folder");
+    await expect(resolveWorkspace(none.projects, OTHER_PROJECT, COMPANY, null)).rejects.toThrow("not_found: project not found in this company");
+  });
+});
+
+describe("the core's answer about a project's folders", () => {
+  /** The plugin over the usual project, on a clock the test moves, with the core's two lookups counted. */
+  async function counted(opts: { secondWorkspace?: boolean } = {}) {
+    const harness = createTestHarness({ manifest, config: {} });
+    harness.seed({
+      accessMembers: MEMBERS,
+      projects: [project(PROJECT, COMPANY, "Smoke"), project(HIDDEN_PROJECT, COMPANY, "Vault"), project(OTHER_PROJECT, OTHER_COMPANY, "Elsewhere")],
+      projectWorkspaces: [
+        { id: `${PROJECT}:managed`, projectId: PROJECT, name: "Smoke", path: root, repoUrl: null, repoRef: null, defaultRef: null, isPrimary: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+        ...(opts.secondWorkspace ? [{ id: "ws-2", projectId: PROJECT, name: "Second", path: secondRoot, repoUrl: null, repoRef: null, defaultRef: null, isPrimary: false, createdAt: "2026-01-01", updatedAt: "2026-01-01" }] : []),
+        { id: `${HIDDEN_PROJECT}:managed`, projectId: HIDDEN_PROJECT, name: "Vault", path: hiddenRoot, repoUrl: null, repoRef: null, defaultRef: null, isPrimary: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" },
+      ],
+    });
+    const clock = { at: 1_000_000 };
+    const primary = vi.spyOn(harness.ctx.projects, "getPrimaryWorkspace");
+    const listed = vi.spyOn(harness.ctx.projects, "listWorkspaces");
+    const plugin = createFilesPlugin({ policyReader: createPolicyReader({ dir: policyDir, checkMs: 0 }), now: () => clock.at });
+    await plugin.definition.setup(harness.ctx);
+    const act = <T,>(key: string, params: Record<string, unknown>, actor = ADMIN, companyId = COMPANY) =>
+      harness.performAction<T>(key, { projectId: PROJECT, ...params }, { actor, companyId });
+    return { act, clock, primary, listed };
+  }
+
+  it("is asked once for a burst of requests about one project, and the other workspaces are not listed to open the primary", async () => {
+    const { act, clock, primary, listed } = await counted({ secondWorkspace: true });
+    await writeFile(path.join(root, "a.txt"), "a");
+    // The Files tab's own calls, and an HTML preview reading the files a page uses.
+    await act("files.list", { path: "", workspaceId: `${PROJECT}:managed` });
+    for (let i = 0; i < 9; i += 1) await act("files.read", { path: "a.txt", workspaceId: `${PROJECT}:managed` });
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(listed).not.toHaveBeenCalled();
+    // The tab's folder picker, and a request for the second workspace, list them, once.
+    await act("files.workspaces", {});
+    await act("files.list", { path: "", workspaceId: "ws-2" });
+    expect(listed).toHaveBeenCalledTimes(1);
+    expect(primary).toHaveBeenCalledTimes(1);
+    // Asked again once the answer is WORKSPACE_MEMO_MS old.
+    clock.at += WORKSPACE_MEMO_MS - 1;
+    await act("files.read", { path: "a.txt" });
+    expect(primary).toHaveBeenCalledTimes(1);
+    clock.at += 1;
+    await act("files.read", { path: "a.txt" });
+    expect(primary).toHaveBeenCalledTimes(2);
+  });
+
+  it("still checks each person on each request: a kept answer never lets in a role, a group or a company that is refused", async () => {
+    const { act, primary } = await counted();
+    await writeFile(path.join(root, "a.txt"), "a");
+    await writeFile(path.join(hiddenRoot, "secret.txt"), "s");
+    // The admin's requests keep both projects' answers.
+    expect(await act("files.read", { path: "a.txt" })).toMatchObject({ content: "a" });
+    expect(await act("files.read", { path: "secret.txt", projectId: HIDDEN_PROJECT })).toMatchObject({ content: "s" });
+    await restrict({ [PROJECT]: ["member-1", "viewer-1"] });
+    await expect(act("files.read", { path: "secret.txt", projectId: HIDDEN_PROJECT }, MEMBER)).rejects.toThrow("forbidden: this project is outside what you can see");
+    await expect(act("files.write", { path: "a.txt", content: "b" }, VIEWER)).rejects.toThrow("forbidden");
+    await expect(act("files.list", { path: "" }, STRANGER)).rejects.toThrow("forbidden");
+    // Another company's scope asks the core for its own answer, which does not have the project.
+    await expect(act("files.list", { path: "" }, STRANGER, OTHER_COMPANY)).rejects.toThrow("not_found");
+    expect(await act<{ canRead: boolean; workspaces: unknown[] }>("files.workspaces", { projectId: HIDDEN_PROJECT }, MEMBER)).toMatchObject({ canRead: false, workspaces: [] });
+    expect(await readFile(path.join(root, "a.txt"), "utf8")).toBe("a");
+    expect(primary.mock.calls.filter(([, companyId]) => companyId === COMPANY)).toHaveLength(2);
+  });
+
+  it("opens a folder the core moved once the kept answer is WORKSPACE_MEMO_MS old, and keeps no failed lookup", async () => {
+    const { act, clock, primary } = await counted();
+    await writeFile(path.join(secondRoot, "moved.txt"), "m");
+    expect((await act<{ entries: unknown[] }>("files.list", { path: "" })).entries).toEqual([]);
+    const moved = { id: "ws-moved", projectId: PROJECT, name: "Moved", path: secondRoot, repoUrl: null, repoRef: null, defaultRef: null, isPrimary: true, createdAt: "2026-01-01", updatedAt: "2026-01-01" };
+    primary.mockResolvedValue(moved);
+    expect((await act<{ entries: unknown[] }>("files.list", { path: "" })).entries).toEqual([]);
+    clock.at += WORKSPACE_MEMO_MS;
+    expect((await act<{ entries: Array<{ name: string }> }>("files.list", { path: "" })).entries.map((entry) => entry.name)).toEqual(["moved.txt"]);
+    clock.at += WORKSPACE_MEMO_MS;
+    primary.mockRejectedValueOnce(new Error("host unavailable"));
+    await expect(act("files.list", { path: "" })).rejects.toThrow("host unavailable");
+    expect((await act<{ entries: Array<{ name: string }> }>("files.list", { path: "" })).entries.map((entry) => entry.name)).toEqual(["moved.txt"]);
   });
 });
 

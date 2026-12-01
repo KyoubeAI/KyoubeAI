@@ -66,6 +66,35 @@ function companyOf(context: PluginPerformActionContext, params: Params): string 
   return companyId;
 }
 
+/** The two lookups of a project's folders the plugin asks the core for. */
+export type ProjectFolders = Pick<PluginContext["projects"], "getPrimaryWorkspace" | "listWorkspaces">;
+
+/** How long the core's answer about one project's folders serves every request about that project. */
+export const WORKSPACE_MEMO_MS = 3_000;
+
+async function primaryOf(projects: ProjectFolders, projectId: string, companyId: string): Promise<PluginWorkspace> {
+  const primary = await projects.getPrimaryWorkspace(projectId, companyId);
+  if (!primary) throw new FilesError("not_found", "project not found in this company");
+  return primary;
+}
+
+function primarySummary(primary: PluginWorkspace): WorkspaceSummary | null {
+  if (!primary.path) return null;
+  return { id: primary.id, name: primary.name, path: primary.path, isPrimary: true, source: primary.id.endsWith(":managed") ? "managed" : "configured" };
+}
+
+async function foldersAfter(projects: ProjectFolders, primary: PluginWorkspace, projectId: string, companyId: string): Promise<WorkspaceSummary[]> {
+  const out: WorkspaceSummary[] = [];
+  const first = primarySummary(primary);
+  if (first) out.push(first);
+  const rows: PluginWorkspace[] = await projects.listWorkspaces(projectId, companyId);
+  for (const row of rows) {
+    if (row.id === primary.id || !row.path) continue;
+    out.push({ id: row.id, name: row.name, path: row.path, isPrimary: false, source: "configured" });
+  }
+  return out;
+}
+
 /**
  * The folders of one project, as the plugin lets people browse them. The
  * primary entry is what `ctx.projects.getPrimaryWorkspace` reports, which is
@@ -76,18 +105,51 @@ function companyOf(context: PluginPerformActionContext, params: Params): string 
  * directory, so what people see here is what agents work in. Any further
  * configured workspaces of the project come after it.
  */
-export async function resolveWorkspaces(projects: PluginContext["projects"], projectId: string, companyId: string): Promise<WorkspaceSummary[]> {
-  const primary = await projects.getPrimaryWorkspace(projectId, companyId);
-  if (!primary) throw new FilesError("not_found", "project not found in this company");
-  const out: WorkspaceSummary[] = [];
-  const managed = primary.id.endsWith(":managed");
-  if (primary.path) out.push({ id: primary.id, name: primary.name, path: primary.path, isPrimary: true, source: managed ? "managed" : "configured" });
-  const rows: PluginWorkspace[] = await projects.listWorkspaces(projectId, companyId);
-  for (const row of rows) {
-    if (row.id === primary.id || !row.path) continue;
-    out.push({ id: row.id, name: row.name, path: row.path, isPrimary: false, source: "configured" });
+export async function resolveWorkspaces(projects: ProjectFolders, projectId: string, companyId: string): Promise<WorkspaceSummary[]> {
+  return foldersAfter(projects, await primaryOf(projects, projectId, companyId), projectId, companyId);
+}
+
+/**
+ * The one folder a request opens: `folderId`, or the first of `resolveWorkspaces` when none is
+ * named. When that is the primary and it has a path, the project's other workspaces are not
+ * listed: the answer is the same without them.
+ */
+export async function resolveWorkspace(projects: ProjectFolders, projectId: string, companyId: string, folderId: string | null): Promise<WorkspaceSummary> {
+  const primary = await primaryOf(projects, projectId, companyId);
+  const first = primarySummary(primary);
+  if (first && (!folderId || folderId === primary.id)) return first;
+  const workspaces = await foldersAfter(projects, primary, projectId, companyId);
+  const workspace = folderId ? workspaces.find((item) => item.id === folderId) : workspaces[0];
+  if (!workspace) throw new FilesError("not_found", folderId ? "no such workspace in this project" : "this project has no folder");
+  return workspace;
+}
+
+/**
+ * The core's two lookups of a project's folders, each answer kept for WORKSPACE_MEMO_MS from when
+ * it was asked and shared by every request about that project in that company within that time. An
+ * answer names folders and decides nothing about who may open them, so it is the same for every
+ * person: it is keyed by company and project alone, and every check of the person (role, need-to-know)
+ * and of the folder itself (`judgeWorkspaceRoot`, `opensAsJudged`) still runs on each request. A
+ * lookup that failed is not kept.
+ */
+export function rememberedFolders(projects: ProjectFolders, now: () => number): ProjectFolders {
+  const kept = new Map<string, { at: number; value: Promise<unknown> }>();
+  function remembered<T>(key: string, load: () => Promise<T>): Promise<T> {
+    const at = now();
+    const hit = kept.get(key);
+    if (hit !== undefined && at - hit.at < WORKSPACE_MEMO_MS) return hit.value as Promise<T>;
+    for (const [other, entry] of kept) if (at - entry.at >= WORKSPACE_MEMO_MS) kept.delete(other);
+    const entry = { at, value: load() };
+    kept.set(key, entry);
+    entry.value.catch(() => {
+      if (kept.get(key) === entry) kept.delete(key);
+    });
+    return entry.value;
   }
-  return out;
+  return {
+    getPrimaryWorkspace: (projectId, companyId) => remembered(JSON.stringify(["primary", companyId, projectId]), () => projects.getPrimaryWorkspace(projectId, companyId)),
+    listWorkspaces: (projectId, companyId) => remembered(JSON.stringify(["list", companyId, projectId]), () => projects.listWorkspaces(projectId, companyId)),
+  };
 }
 
 export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
@@ -101,6 +163,7 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
       const roles = new RoleResolver(ctx.access.members, { now: deps.now });
       const createFiles = deps.createFiles ?? ((root, opts) => new WorkspaceFiles(root, opts));
       const policyReader = deps.policyReader ?? createPolicyReader();
+      const folders = rememberedFolders(ctx.projects, deps.now ?? Date.now);
       // The config is rendered once at container start, so the home is read once.
       let home: Promise<string> | null = null;
       const kyoubeHome = () => (home ??= (deps.kyoubeHome ?? (() => readKyoubeHome()))());
@@ -153,9 +216,7 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
         if (!(await projectVisibleFor(policyReader, companyId, { userId, role }, projectId))) {
           throw new FilesError("forbidden", "this project is outside what you can see");
         }
-        const workspaces = await resolveWorkspaces(ctx.projects, projectId, companyId);
-        const workspace = folderId ? workspaces.find((item) => item.id === folderId) : workspaces[0];
-        if (!workspace) throw new FilesError("not_found", folderId ? "no such workspace in this project" : "this project has no folder");
+        const workspace = await resolveWorkspace(folders, projectId, companyId, folderId);
         const refuse = (reason: string) => new FilesError("forbidden", `this project's folder is ${reason}, which project files never open; set the project's folder to one of its own`);
         const judged = await judgeWorkspaceRoot(workspace.path, await kyoubeHome(), companyId, projectId);
         if ("refused" in judged) throw refuse(judged.refused);
@@ -201,7 +262,7 @@ export function createFilesPlugin(deps: FilesPluginDeps): PaperclipPlugin {
         // project, learns only that the tab is closed to them — not the
         // folder's path.
         const canRead = mayRead && (await projectVisibleFor(policyReader, companyId, { userId, role }, projectId));
-        const workspaces = canRead ? await resolveWorkspaces(ctx.projects, projectId, companyId) : [];
+        const workspaces = canRead ? await resolveWorkspaces(folders, projectId, companyId) : [];
         return {
           role,
           canRead,
