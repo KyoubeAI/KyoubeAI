@@ -176,7 +176,9 @@ stores only which app a task came from.
 `watch` stops at `done` or `cancelled`, after 30 minutes, when the app closes, or when the task can no
 longer be read (`not_found`, `forbidden` or `disabled`). A passing failure such as a timeout is waited
 out: after two in a row the host waits 10 seconds, then 20 and 40, and at most a minute between checks,
-until one succeeds. A page in a background tab checks nothing, and checks once when it is shown again.
+until one succeeds. In a background tab a watch makes one check when it is started (or started again)
+there and none after that; once the page is shown again, each watch that skipped a check makes one at
+once.
 
 ## Publishing an app that uses tasks
 

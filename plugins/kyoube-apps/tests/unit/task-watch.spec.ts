@@ -210,6 +210,21 @@ describe("TaskWatcher", () => {
     expect(h.polls).toHaveLength(3);
   });
 
+  it("polls once when a watch is started, or started again, in a hidden page, and nothing more until the page is shown (docs/app-tasks.md)", async () => {
+    const h = harness(async () => task("working"));
+    h.hide();
+    h.watcher.start("t1");
+    await h.flush();
+    for (let i = 0; i < 12; i += 1) await h.tick();
+    expect(h.polls).toHaveLength(1);
+    h.watcher.start("t1");
+    await h.flush();
+    for (let i = 0; i < 12; i += 1) await h.tick();
+    expect(h.polls).toHaveLength(2);
+    await h.show();
+    expect(h.polls).toHaveLength(3);
+  });
+
   it("polls nothing extra when the page is shown again before a tick was skipped", async () => {
     const h = harness(async () => task("working"));
     h.watcher.start("t1");
