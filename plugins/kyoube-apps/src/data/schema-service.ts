@@ -83,11 +83,31 @@ function trashName(name: string, now: number): string {
   return `_trash_${name.slice(0, budget)}_${stamp}`;
 }
 
+function sqlState(error: unknown): unknown {
+  return typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined;
+}
+
 /** True for the Postgres errors a trashName() collision (truncated-name reuse within the same second) can raise. */
 function isDuplicateNameError(error: unknown): boolean {
-  const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined;
+  const code = sqlState(error);
   return code === "42P07" /* duplicate_table */ || code === "42701" /* duplicate_column */;
 }
+
+/** A change decided on one table, whose name another table has taken since (SchemaService.sameTable). */
+function replaced(name: string): DataError {
+  return new DataError("conflict", `table "${name}" was replaced by another table of that name while this change waited; look at it again before changing it`);
+}
+
+/** The field `removeField` takes off, or the refusal it gives: missing, or read by an AI column. */
+function removable(info: TableInfo, name: string): FieldInfo {
+  const removed = info.fields.find((field) => field.name === name);
+  if (!removed) throw new DataError("not_found", `field "${name}" not found on "${info.name}"`);
+  const fed = info.fields.find((field) => field.options.decision?.sourceFields.includes(name));
+  if (fed) throw new DataError("invalid", `field "${name}" feeds AI column "${fed.name}"; remove that column or change its sources first`);
+  return removed;
+}
+
+type Queryable = Pool | PoolClient;
 
 export class SchemaService {
   /**
@@ -132,7 +152,16 @@ export class SchemaService {
    * `before` runs once the gate has let the change through, inside it, just before the change: the
    * guardrail's check of an agent's call (DataService.guarded). A person's "Allow once" is spent
    * there, so it is spent only on a change that is then made, never on one the gate refuses, and no
-   * build of the table can start between the two.
+   * build of the table can start between the two. The methods that pass one read their table again
+   * first (sameTable), so the check is never made on a table that has lost its name while the change
+   * waited at the gate, and hand it the id of the table the change will act on.
+   *
+   * The tables were read before the wait, and the change acts on them by name; so `change` starts by
+   * reading them again on its own transaction (lockedTable, sameTargets) and refuses when another
+   * table has taken a name meanwhile. That refusal comes after `before`: only a table replaced while
+   * the guardrail's check itself ran meets it, and an allowance that check spent was for the table
+   * that lost the name, which the guardrail would refuse to the new one anyway (its fingerprint
+   * carries the table's id).
    */
   private async changing<T>(tables: ReadonlyArray<{ id: string; name: string }>, change: () => Promise<T>, before?: () => Promise<void>): Promise<T> {
     try {
@@ -235,11 +264,17 @@ export class SchemaService {
     for (const field of fields) {
       if (field.kind === "relation") targets.push(await this.tableRow(scope, field.options.relationTable!));
     }
+    const gated = new Set(targets.map((target) => target.id));
     const definitions = [SYSTEM_DDL, ...fields.map((field) => columnDefinition(field, name))].join(", ");
     // Made here rather than by the column default, so the plugin's indexes (named after it) are
     // made with the table, in the same transaction, by the role that owns it.
     const tableId = randomUUID();
-    await this.changing(targets, () => this.run(scope, async ({ client, asOwner }) => {
+    await this.changing(targets, () => this.run(scope, async ({ client, asOwner, asCompany }) => {
+      if (targets.length > 0) {
+        await asOwner();
+        await this.sameTargets(client, scope, fields, gated, "required");
+        await asCompany();
+      }
       await client.query(`CREATE TABLE ${quoteIdent(name)} (${definitions})`);
       await client.query(dataIndexStatement(tableId, name, "created_at"));
       if (fields.some(isAiColumn)) await client.query(dataIndexStatement(tableId, name, "updated_at_id"));
@@ -257,12 +292,21 @@ export class SchemaService {
   async addField(scope: CompanyScope, table: string, rawField: unknown, audit?: AuditPlan<string>): Promise<TableInfo> {
     const info = await this.getTable(scope, table);
     const field = normalizeFieldSpec(rawField);
-    if (info.fields.some((existing) => existing.name === field.name)) throw new DataError("conflict", `field "${field.name}" already exists on "${info.name}"`);
-    assertAiSources(field, info.fields, info.name);
+    const fits = (fields: FieldSpec[]) => {
+      if (fields.some((existing) => existing.name === field.name)) throw new DataError("conflict", `field "${field.name}" already exists on "${info.name}"`);
+      assertAiSources(field, fields, info.name);
+    };
+    fits(info.fields);
     const target = field.kind === "relation" ? await this.tableRow(scope, field.options.relationTable!) : null;
     const row = await this.tableRow(scope, info.name);
+    const gated = new Set([row.id, ...(target ? [target.id] : [])]);
     let build: DataIndexTarget | null = null;
-    await this.changing(target ? [row, target] : [row], () => this.run(scope, async ({ client, asOwner }) => {
+    await this.changing(target ? [row, target] : [row], () => this.run(scope, async (scoped) => {
+      const { client, asOwner } = scoped;
+      await this.lockedTable(scoped, scope, row, "ACCESS EXCLUSIVE", async (current) => {
+        fits(current.fields);
+        await this.sameTargets(client, scope, [field], gated, "required");
+      });
       await client.query(`ALTER TABLE ${quoteIdent(info.name)} ADD COLUMN ${columnDefinition(field, info.name)}`);
       // The fill job reads an AI column's table in (updated_at, id) order (RecordsService.scanForAi).
       // Not built here, under ALTER TABLE's lock, which every reader and writer of the table would
@@ -322,7 +366,17 @@ export class SchemaService {
     const row = await this.tableRow(scope, info.name);
     // Only a change of the column's constraints touches the table itself.
     const altered = (patch.required !== undefined && patch.required !== current.required) || (choicesChanged && next.options.choices !== undefined);
-    await this.changing(altered ? [row] : [], () => this.run(scope, async ({ client, asOwner }) => {
+    await this.changing(altered ? [row] : [], () => this.run(scope, async (scoped) => {
+      const { client, asOwner } = scoped;
+      // Only an altering change waits at the gate; the field must still be there, and an AI column's
+      // new sources still fields of the table. A change of the field's words alone takes no lock and
+      // never waits, as before.
+      if (altered) {
+        await this.lockedTable(scoped, scope, row, "ACCESS EXCLUSIVE", (now) => {
+          if (!now.fields.some((field) => field.name === name)) throw new DataError("not_found", `field "${name}" not found on "${info.name}"`);
+          if (patch.decision !== undefined) assertAiSources(next, now.fields.filter((field) => field.name !== name), info.name);
+        });
+      }
       const t = quoteIdent(info.name);
       if (patch.required !== undefined && patch.required !== current.required) {
         await client.query(`ALTER TABLE ${t} ALTER COLUMN ${quoteIdent(name)} ${patch.required ? "SET" : "DROP"} NOT NULL`);
@@ -367,23 +421,27 @@ export class SchemaService {
     return (await this.tableRow(scope, assertIdentifier(name, "table name"))).id;
   }
 
-  /** The table and the field's checked name, or the not_found `removeField` gives for either. */
-  async tableWithField(scope: CompanyScope, table: string, fieldName: string): Promise<{ info: TableInfo; name: string }> {
-    const info = await this.getTable(scope, table);
+  /**
+   * `before` is the guardrail's check of an agent's call (see `changing`), given the id of the table
+   * the removal will act on.
+   */
+  async removeField(scope: CompanyScope, table: string, fieldName: string, hard: boolean, audit?: AuditPlan<string>, before?: (tableId: string) => Promise<void>): Promise<TableInfo> {
+    const row = await this.tableRow(scope, assertIdentifier(table, "table name"));
     const name = assertIdentifier(fieldName, "field name");
-    if (!info.fields.some((field) => field.name === name)) throw new DataError("not_found", `field "${name}" not found on "${info.name}"`);
-    return { info, name };
-  }
-
-  async removeField(scope: CompanyScope, table: string, fieldName: string, hard: boolean, audit?: AuditPlan<string>, before?: () => Promise<void>): Promise<TableInfo> {
-    const { info, name } = await this.tableWithField(scope, table, fieldName);
-    const fed = info.fields.find((field) => field.options.decision?.sourceFields.includes(name));
-    if (fed) throw new DataError("invalid", `field "${name}" feeds AI column "${fed.name}"; remove that column or change its sources first`);
-    const row = await this.tableRow(scope, info.name);
+    const info = await this.hydrate(row);
     // Dropping a relation column drops its foreign key, which locks the table it points at.
-    const removed = info.fields.find((field) => field.name === name)!;
+    const removed = removable(info, name);
     const target = hard && removed.kind === "relation" ? await this.tableRow(scope, removed.options.relationTable!).catch(() => null) : null;
-    await this.changing(target ? [row, target] : [row], () => this.run(scope, async ({ client, asOwner }) => {
+    const gated = new Set([row.id, ...(target ? [target.id] : [])]);
+    // The removal's own checks, on the table as it is after a wait: the field is there and feeds no
+    // AI column, and the table its foreign key locks is one the gate was asked about.
+    const fits = async (db: Queryable, now: TableInfo) => {
+      const field = removable(now, name);
+      if (hard) await this.sameTargets(db, scope, [field], gated, "optional");
+    };
+    await this.changing(target ? [row, target] : [row], () => this.run(scope, async (scoped) => {
+      const { client, asOwner } = scoped;
+      await this.lockedTable(scoped, scope, row, "ACCESS EXCLUSIVE", (now) => fits(client, now));
       const t = quoteIdent(info.name);
       await client.query(`ALTER TABLE ${t} DROP CONSTRAINT IF EXISTS ${quoteIdent(choicesConstraintName(info.name, name))}`);
       if (hard) await client.query(`ALTER TABLE ${t} DROP COLUMN ${quoteIdent(name)}`);
@@ -400,31 +458,30 @@ export class SchemaService {
       await asOwner();
       await client.query("DELETE FROM kyoube_meta.fields WHERE table_id = $1 AND name = $2", [row.id, name]);
       return info.name;
-    }, audit), before);
+    }, audit), before && (async () => {
+      await fits(this.pool, (await this.sameTable(this.pool, scope, row)).info);
+      await before(row.id);
+    }));
     return this.getTable(scope, info.name);
   }
 
-  async dropTable(scope: CompanyScope, table: string, hard: boolean, audit?: AuditPlan<string>, before?: () => Promise<void>): Promise<void> {
+  /** `before` as for `removeField`. */
+  async dropTable(scope: CompanyScope, table: string, hard: boolean, audit?: AuditPlan<string>, before?: (tableId: string) => Promise<void>): Promise<void> {
     const row = await this.tableRow(scope, assertIdentifier(table, "table name"));
     const trash = trashName(row.name, Date.now());
     // Dropped for good, the table takes its foreign keys with it, which lock the tables they point at.
-    const targets: TableRow[] = [];
-    if (hard) {
-      for (const field of (await this.hydrate(row)).fields) {
-        if (field.kind === "relation") {
-          const target = await this.tableRow(scope, field.options.relationTable!).catch(() => null);
-          if (target) targets.push(target);
-        }
-      }
-    }
-    await this.changing([row, ...targets], () => this.run(scope, async ({ client, asOwner, asCompany }) => {
+    const targets = hard ? await this.relationTargets(this.pool, scope, (await this.hydrate(row)).fields) : [];
+    const gated = new Set([row.id, ...targets.map((target) => target.id)]);
+    await this.changing([row, ...targets], () => this.run(scope, async (scoped) => {
+      const { client, asOwner } = scoped;
       // Ruling P4-R16: the reference check reads kyoube_meta, so it runs as the owner and — the
       // point of the ruling — *inside* this transaction, on the same snapshot as the drop. Run
       // before the transaction (as it was), it could pass while another session was still
       // committing a relation field, and the drop would go ahead on a referenced table.
-      await asOwner();
-      await this.assertNotReferenced(client, scope, row.name);
-      await asCompany();
+      await this.lockedTable(scoped, scope, row, "ACCESS EXCLUSIVE", async (now) => {
+        if (hard) await this.sameTargets(client, scope, now.fields, gated, "optional");
+        await this.assertNotReferenced(client, scope, row.name);
+      });
       if (hard) await client.query(`DROP TABLE ${quoteIdent(row.name)} CASCADE`);
       else {
         try {
@@ -438,18 +495,27 @@ export class SchemaService {
       if (hard) await client.query("DELETE FROM kyoube_meta.tables WHERE id = $1", [row.id]);
       else await client.query("UPDATE kyoube_meta.tables SET status = 'trashed', trash_name = $2, trashed_at = now(), updated_at = now() WHERE id = $1", [row.id, trash]);
       return row.name;
-    }, audit), before);
+    }, audit), before && (async () => {
+      const now = await this.sameTable(this.pool, scope, row);
+      if (hard) await this.sameTargets(this.pool, scope, now.info.fields, gated, "optional");
+      await before(row.id);
+    }));
   }
 
-  async renameTable(scope: CompanyScope, table: string, newName: string, audit?: AuditPlan<string>, before?: () => Promise<void>): Promise<TableInfo> {
+  /** `before` as for `removeField`. */
+  async renameTable(scope: CompanyScope, table: string, newName: string, audit?: AuditPlan<string>, before?: (tableId: string) => Promise<void>): Promise<TableInfo> {
     const row = await this.tableRow(scope, assertIdentifier(table, "table name"));
     const target = assertIdentifier(newName, "table name");
-    const taken = await this.pool.query("SELECT 1 FROM kyoube_meta.tables WHERE company_id = $1 AND name = $2 AND status = 'active'", [scope.companyId, target]);
-    if (taken.rowCount) throw new DataError("conflict", `table "${target}" already exists`);
-    // Snapshot the fields before the transaction: their choices constraints (named
-    // after the *old* table name) need renaming alongside the table itself, below.
-    const info = await this.hydrate(row);
-    await this.changing([row], () => this.run(scope, async ({ client, asOwner }) => {
+    const free = async () => {
+      const taken = await this.pool.query("SELECT 1 FROM kyoube_meta.tables WHERE company_id = $1 AND name = $2 AND status = 'active'", [scope.companyId, target]);
+      if (taken.rowCount) throw new DataError("conflict", `table "${target}" already exists`);
+    };
+    await free();
+    await this.changing([row], () => this.run(scope, async (scoped) => {
+      const { client, asOwner } = scoped;
+      // The fields as they are now: their choices constraints (named after the *old* table name)
+      // need renaming alongside the table itself, below.
+      const info = await this.lockedTable(scoped, scope, row, "ACCESS EXCLUSIVE");
       await client.query(`ALTER TABLE ${quoteIdent(row.name)} RENAME TO ${quoteIdent(target)}`);
       // Postgres does not rename constraints when their table is renamed, so a
       // choices CHECK constraint would otherwise keep living under its old name.
@@ -483,7 +549,11 @@ export class SchemaService {
         );
       }
       return target;
-    }, audit), before);
+    }, audit), before && (async () => {
+      await this.sameTable(this.pool, scope, row);
+      await free();
+      await before(row.id);
+    }));
     return this.getTable(scope, target);
   }
 
@@ -496,8 +566,9 @@ export class SchemaService {
     const row = await this.tableRow(scope, info.name);
     // No IF NOT EXISTS: a duplicate index name should fail, and now maps to a
     // "conflict" DataError via run()/mapPgError instead of silently no-op'ing.
-    await this.changing([row], () => this.run(scope, async ({ client }) => {
-      await client.query(`CREATE ${unique ? "UNIQUE " : ""}INDEX ${quoteIdent(name)} ON ${quoteIdent(info.name)} (${names.map(quoteIdent).join(", ")})`);
+    await this.changing([row], () => this.run(scope, async (scoped) => {
+      await this.lockedTable(scoped, scope, row, "SHARE");
+      await scoped.client.query(`CREATE ${unique ? "UNIQUE " : ""}INDEX ${quoteIdent(name)} ON ${quoteIdent(info.name)} (${names.map(quoteIdent).join(", ")})`);
       return info.name;
     }, audit));
     return { name };
@@ -592,8 +663,75 @@ export class SchemaService {
     if (ref) throw new DataError("conflict", `table "${tableName}" is referenced by "${ref.table_name}"."${ref.field_name}"; remove that field first`);
   }
 
-  private async tableRow(scope: CompanyScope, name: string): Promise<TableRow> {
-    const result = await this.pool.query<TableRow>(
+  /**
+   * The table a change was decided on, read again by name after the change has waited (Phase B
+   * review, I-1). A change reads its table first, then may wait: at the index builds' gate (up to
+   * 15 s) and, for an agent's drop, rename or field removal, through the guardrail's check (up to
+   * 12 s). It then acts on the table by name and on its metadata by id; had another table taken the
+   * name meanwhile, the change would hit that table while writing the old one's metadata. So the name
+   * must still be the same table's: gone gives the usual not_found, another table `conflict`. Returns
+   * the table's row and fields as they are now, for the change's own checks.
+   */
+  private async sameTable(db: Queryable, scope: CompanyScope, decided: { id: string; name: string }): Promise<{ row: TableRow; info: TableInfo }> {
+    const row = await this.tableRow(scope, decided.name, db);
+    if (row.id !== decided.id) throw replaced(decided.name);
+    return { row, info: await this.hydrate(row, db) };
+  }
+
+  /**
+   * `sameTable` as the first thing a change does on its own transaction: the table is locked by
+   * name in the mode its change takes anyway (so the change waits no longer than it did), and its
+   * metadata is then read on the same transaction. Every change to a table's name or columns takes
+   * that lock in its first statement and writes the metadata in the same transaction, so what is
+   * read here is what the change acts on until it commits. `check` runs on that, as the owner (it
+   * may read `kyoube_meta`); the session is back in the company role when this returns.
+   */
+  private async lockedTable(scoped: ScopedClient, scope: CompanyScope, decided: { id: string; name: string }, mode: "ACCESS EXCLUSIVE" | "SHARE", check?: (now: TableInfo) => Promise<void> | void): Promise<TableInfo> {
+    const { client, asOwner, asCompany } = scoped;
+    try {
+      await client.query(`LOCK TABLE ${quoteIdent(decided.name)} IN ${mode} MODE`);
+    } catch (error) {
+      if (sqlState(error) === "42P01") throw new DataError("not_found", `table "${decided.name}" not found`);
+      throw error;
+    }
+    await asOwner();
+    const { info } = await this.sameTable(client, scope, decided);
+    await check?.(info);
+    await asCompany();
+    return info;
+  }
+
+  /** The active tables these fields' relations point at (their foreign keys lock them); a missing one is left out. */
+  private async relationTargets(db: Queryable, scope: CompanyScope, fields: readonly FieldSpec[]): Promise<TableRow[]> {
+    const targets: TableRow[] = [];
+    for (const field of fields) {
+      if (field.kind !== "relation") continue;
+      const target = await this.tableRow(scope, field.options.relationTable!, db).catch((error: unknown) => {
+        if (error instanceof DataError && error.code === "not_found") return null;
+        throw error;
+      });
+      if (target) targets.push(target);
+    }
+    return targets;
+  }
+
+  /**
+   * After a wait: the tables these fields' relations point at must still be ones the gate was asked
+   * about (`gated`, by id), or a build of a table that took one's name could be running while the
+   * change locks it. A missing target is the usual not_found when the change needs it
+   * ("required": it makes the foreign key), and is skipped when the change only drops one.
+   */
+  private async sameTargets(db: Queryable, scope: CompanyScope, fields: readonly FieldSpec[], gated: ReadonlySet<string>, missing: "required" | "optional"): Promise<void> {
+    for (const field of fields) {
+      if (field.kind !== "relation") continue;
+      const name = field.options.relationTable!;
+      const [target] = missing === "required" ? [await this.tableRow(scope, name, db)] : await this.relationTargets(db, scope, [field]);
+      if (target && !gated.has(target.id)) throw replaced(name);
+    }
+  }
+
+  private async tableRow(scope: CompanyScope, name: string, db: Queryable = this.pool): Promise<TableRow> {
+    const result = await db.query<TableRow>(
       "SELECT id, name, display_name, description, created_at, updated_at FROM kyoube_meta.tables WHERE company_id = $1 AND name = $2 AND status = 'active'",
       [scope.companyId, name],
     );
@@ -601,8 +739,8 @@ export class SchemaService {
     return result.rows[0];
   }
 
-  private async hydrate(row: TableRow): Promise<TableInfo> {
-    const fields = await this.pool.query<FieldRow>(
+  private async hydrate(row: TableRow, db: Queryable = this.pool): Promise<TableInfo> {
+    const fields = await db.query<FieldRow>(
       "SELECT name, display_name, description, kind, required, options, position FROM kyoube_meta.fields WHERE table_id = $1 ORDER BY position, name",
       [row.id],
     );

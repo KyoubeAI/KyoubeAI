@@ -260,8 +260,7 @@ export class DataService {
     const hard = (await getCompanySettings(this.pool, companyId)).hardDelete;
     const info = await this.schema.removeField(scope, table, field, hard,
       (name) => this.entry(companyId, actor, "remove_field", name, { field, hard }),
-      () => this.guarded(companyId, actor, { operation: "remove_field", table, field, params: { table, field } }, guard,
-        async () => { await this.schema.tableWithField(scope, table, field); return this.schema.tableId(scope, table); }));
+      (tableId) => this.guarded(companyId, actor, { operation: "remove_field", table, field, params: { table, field } }, guard, async () => tableId));
     await this.notify(companyId, actor, "remove_field", info.name, `removed field ${field} from ${info.name}`);
     return info;
   }
@@ -271,8 +270,8 @@ export class DataService {
     const hard = (await getCompanySettings(this.pool, companyId)).hardDelete;
     await this.schema.dropTable(scope, table, hard,
       (name) => this.entry(companyId, actor, "drop_table", name, { hard }),
-      () => this.guarded(companyId, actor, { operation: "drop_table", table, params: { table }, countRows: () => this.records.count(scope, table) }, guard,
-        () => this.schema.tableId(scope, table)));
+      (tableId) => this.guarded(companyId, actor, { operation: "drop_table", table, params: { table }, countRows: () => this.records.count(scope, table) }, guard,
+        async () => tableId));
     await this.notify(companyId, actor, "drop_table", table, `dropped table ${table}${hard ? "" : " (recoverable for 30 days)"}`);
     return { ok: true };
   }
@@ -281,8 +280,8 @@ export class DataService {
     const scope = await this.authorize(companyId, actor, "schema", "rename a table");
     const info = await this.schema.renameTable(scope, table, newName,
       (name) => this.entry(companyId, actor, "rename_table", name, { from: table }),
-      () => this.guarded(companyId, actor, { operation: "rename_table", table, newName, params: { table, newName } }, guard,
-        () => this.schema.tableId(scope, table)));
+      (tableId) => this.guarded(companyId, actor, { operation: "rename_table", table, newName, params: { table, newName } }, guard,
+        async () => tableId));
     await this.notify(companyId, actor, "rename_table", info.name, `renamed table ${table} to ${info.name}`);
     return info;
   }
@@ -559,6 +558,9 @@ export class DataService {
    * the same name. A throw stops the change; nothing has been written by then. A schema change runs
    * it inside the index builds' gate, after the gate has let the change through
    * (SchemaService.changing), so a person's "Allow once" is never spent on a change the gate refuses.
+   * There SchemaService has just read the table again and confirmed the field, and hands over the id
+   * of the table its change will act on; the change refuses, on its own transaction, if another
+   * table has taken the name since (SchemaService.lockedTable).
    */
   private async guarded(companyId: string, actor: DataActor, action: Omit<GuardedAction, "companyId" | "actor" | "guard">, guard: GuardContext | undefined, target: () => Promise<string>): Promise<void> {
     const check = this.hooks.guardAgentAction;
