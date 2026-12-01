@@ -3,6 +3,7 @@
  * `tasks:assign` grant that covers what they may assign. The core facts this rests on are in
  * docs/superpowers/specs/2026-10-09-user-groups-design.md §4.
  */
+import { isManagerRole } from "@kyoube/plugin-kit/worker";
 import { canExtendPolicy, isProtected, managerIds, sameGrants, withoutProtection, withProtection, type AgentRow, type Grant, type Policy } from "./policy.js";
 
 export interface AgentAccess { agentId: string; allowedUserIds: string[] }
@@ -57,7 +58,6 @@ const ASSIGN = "tasks:assign";
 const sorted = (ids: Iterable<string>) => [...new Set(ids)].sort();
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const isUnscoped = (grant: Grant) => grant.scope === null || Object.keys(grant.scope).length === 0;
-const isManagerRole = (role: string | null) => role === "owner" || role === "admin";
 const sameGrant = (a: Grant | null, b: Grant | null) => (a === null || b === null ? a === b : sameGrants([a], [b]));
 const scopedTo = (ids: string[]): Grant => ({ permissionKey: ASSIGN, scope: { agentIds: ids.length > 0 ? sorted(ids) : [NO_AGENT] } });
 

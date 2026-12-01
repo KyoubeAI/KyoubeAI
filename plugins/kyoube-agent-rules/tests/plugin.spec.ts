@@ -9,7 +9,6 @@ import pkg from "../package.json" with { type: "json" };
 import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { rulesTokenMatches } from "../src/rules-token.js";
 
 /** The kyoube CLI's rules token (ruling R18), in a temporary file the tests point the plugin at. */
 const TOKEN = "ab".repeat(32);
@@ -433,19 +432,6 @@ describe("kyoube.agent-rules routes: rules token, or owner or admin", () => {
     await plugin.definition.setup({ ...harness.ctx, access: { ...harness.ctx.access, members: { ...harness.ctx.access.members, list: async () => { throw new Error("host down"); } } } });
     expect(await plugin.definition.onApiRequest!(request("groups.apply", "user", COMPANY, { agents: [] }))).toMatchObject({ status: 500, body: { error: "groups.apply failed: host down" } });
     expect(calls).toEqual([]);
-  });
-});
-
-describe("rulesTokenMatches", () => {
-  it("matches only the file's exact token, and refuses when the file is missing or empty", async () => {
-    expect(await rulesTokenMatches(TOKEN_PATH, TOKEN)).toBe(true);
-    expect(await rulesTokenMatches(TOKEN_PATH, `${TOKEN}0`)).toBe(false);
-    expect(await rulesTokenMatches(TOKEN_PATH, undefined)).toBe(false);
-    expect(await rulesTokenMatches(MISSING_TOKEN_PATH, TOKEN)).toBe(false);
-    const empty = path.join(TOKEN_DIR, "empty");
-    writeFileSync(empty, "\n");
-    expect(await rulesTokenMatches(empty, "")).toBe(false);
-    expect(await rulesTokenMatches(empty, "\n")).toBe(false);
   });
 });
 

@@ -1,8 +1,8 @@
 import { definePlugin, type PaperclipPlugin, type PluginContext } from "@paperclipai/plugin-sdk";
+import { CLI_OR_ADMIN_FORBIDDEN_MESSAGE, createSerialized, isBuiltInAgent, requireCliOrAdmin, rulesTokenMatches, RULES_TOKEN_PATH } from "@kyoube/plugin-kit/worker";
 import { applyGroups, handToGroups, parseAccess, parseGroupsRecord, type GroupsPort } from "./groups.js";
 import { EMPTY_RECORD, reconcileGuard, revertGuard, type GuardPort, type GuardRecord } from "./guard.js";
 import { PLUGIN_ID } from "./manifest.js";
-import { rulesTokenMatches, RULES_TOKEN_PATH } from "./rules-token.js";
 import type { Grant } from "./policy.js";
 
 type HostGrant = Parameters<PluginContext["authorization"]["grants"]["set"]>[0]["grants"][number];
@@ -29,31 +29,13 @@ export function parseRecord(value: unknown): GuardRecord {
   };
 }
 
-function plain(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
-/**
- * Whether core's metadata marks an agent as one of its bundled agents, by core's
- * own rule (readBuiltInAgentMarker, server/src/services/built-in-agent-metadata.ts):
- * a non-blank key and a featureKeys list of non-blank strings. Core refuses to add
- * or change a marker it would read, so an agent cannot give itself one and drop
- * out of the top-agent count; a looser check would let it.
- */
-function isBuiltIn(metadata: unknown): boolean {
-  const marker = plain(plain(metadata)?.paperclipBuiltInAgent);
-  if (marker === null || typeof marker.key !== "string" || marker.key.trim() === "") return false;
-  const { featureKeys } = marker;
-  return Array.isArray(featureKeys) && featureKeys.filter((key) => typeof key === "string" && key.trim() !== "").length === featureKeys.length;
-}
-
 /** The guardrail's view of the host, built only from the plugin SDK. */
 export function portFromContext(ctx: PluginContext): GuardPort {
   const scope = (companyId: string) => ({ scopeKind: "company" as const, scopeId: companyId, stateKey: RECORD_KEY });
   return {
     async listAgents(companyId) {
       const rows = await ctx.agents.list({ companyId });
-      return rows.map((agent) => ({ id: agent.id, name: agent.name, status: agent.status, reportsTo: agent.reportsTo ?? null, builtIn: isBuiltIn(agent.metadata) }));
+      return rows.map((agent) => ({ id: agent.id, name: agent.name, status: agent.status, reportsTo: agent.reportsTo ?? null, builtIn: isBuiltInAgent(agent.metadata) }));
     },
     async getPolicy(companyId, agentId) {
       const record = await ctx.authorization.policies.get({ companyId, resourceType: "agent", resourceId: agentId });
@@ -139,10 +121,6 @@ export function companyRoleFromContext(ctx: PluginContext): CompanyRoleReader {
   };
 }
 
-function isManager(role: string | null): boolean {
-  return role === "owner" || role === "admin";
-}
-
 export interface AgentRulesPluginDeps {
   /** Tests swap the host adapters for fakes; production adapts `ctx`. */
   port?: (ctx: PluginContext) => GuardPort;
@@ -151,7 +129,7 @@ export interface AgentRulesPluginDeps {
   rulesTokenPath?: string;
 }
 
-export const FORBIDDEN_MESSAGE = "forbidden: the kyoube CLI's rules token or a company owner or admin is required";
+export const FORBIDDEN_MESSAGE = CLI_OR_ADMIN_FORBIDDEN_MESSAGE;
 
 export function createAgentRulesPlugin(deps: AgentRulesPluginDeps = {}): PaperclipPlugin {
   const tokenPath = deps.rulesTokenPath ?? RULES_TOKEN_PATH;
@@ -163,13 +141,7 @@ export function createAgentRulesPlugin(deps: AgentRulesPluginDeps = {}): Papercl
   let roleOf: CompanyRoleReader | null = null;
   let logError: ((message: string, meta?: Record<string, unknown>) => void) | null = null;
   // Serialized per company, so a reconcile and a revert never interleave their reads and writes of the record.
-  const lastCall = new Map<string, Promise<unknown>>();
-  const serialized = <T>(companyId: string, run: () => Promise<T>): Promise<T> => {
-    const result = (lastCall.get(companyId) ?? Promise.resolve()).then(run);
-    // A failed call must not break the chain for the next one; its own caller still sees the error.
-    lastCall.set(companyId, result.catch(() => undefined));
-    return result;
-  };
+  const serialized = createSerialized();
 
   return definePlugin({
     async setup(ctx: PluginContext) {
@@ -194,12 +166,8 @@ export function createAgentRulesPlugin(deps: AgentRulesPluginDeps = {}): Papercl
         // "board" admits every signed-in person. Before any work, the caller must be the kyoube CLI,
         // proven by the rules token in the body (ruling R18), or a company owner or admin, by a fresh
         // read of the core's members list (ruling R13).
-        if (!(await rulesTokenMatches(tokenPath, (input.body as { rulesToken?: unknown } | undefined)?.rulesToken))) {
-          const userId = input.actor.userId ?? input.actor.actorId;
-          if (input.actor.actorType !== "user" || !userId || !isManager(await readRole(input.companyId, userId))) {
-            return { status: 403, body: { error: FORBIDDEN_MESSAGE, code: "forbidden" } };
-          }
-        }
+        const refused = await requireCliOrAdmin(input, { tokenMatches: (presented) => rulesTokenMatches(tokenPath, presented), freshRole: readRole });
+        if (refused) return refused;
         // Agents user groups restrict: the manager rule never unprotects them.
         const keep = async () => new Set((await groups.readGroupsRecord(input.companyId)).required);
         if (input.routeKey === "guard.reconcile") return { status: 200, body: await serialized(input.companyId, async () => reconcileGuard(guard, input.companyId, await keep())) };

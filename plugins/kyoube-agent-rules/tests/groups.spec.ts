@@ -24,6 +24,10 @@ describe("planPerson", () => {
     expect(planPerson({ role: "admin", original: BROAD, liveAgentIds: LIVE, access: ACCESS, userId: "u-out" })).toEqual(BROAD);
     expect(planPerson({ role: "operator", original: BROAD, liveAgentIds: LIVE, access: [], userId: "u-out" })).toEqual(BROAD);
   });
+  it("knows an owner or admin whatever the case of the role (the kit's isManagerRole, as the Apps plugin's groups)", () => {
+    expect(planPerson({ role: "Owner", original: BROAD, liveAgentIds: LIVE, access: ACCESS, userId: "u-out" })).toEqual(BROAD);
+    expect(planPerson({ role: "ADMIN", original: BROAD, liveAgentIds: LIVE, access: ACCESS, userId: "u-out" })).toEqual(BROAD);
+  });
   it("leaves a grant someone scoped by hand alone", () => {
     expect(planPerson({ role: "operator", original: scoped(["a3"]), liveAgentIds: LIVE, access: ACCESS, userId: "u-out" })).toBe("custom");
   });
