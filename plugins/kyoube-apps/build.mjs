@@ -71,7 +71,12 @@ await buildSqlThread("dist/sql-parse-thread.mjs");
 if (!(await readFile("dist/worker.js", "utf8")).includes('"./sql-parse-thread.mjs"')) throw new Error("dist/worker.js does not start the validator's thread from ./sql-parse-thread.mjs: build.mjs ships it under that name");
 await checkSqlThread(new URL("./dist/sql-parse-thread.mjs", import.meta.url));
 
-// Browser bundle: everything bundled except what the Paperclip host provides.
+// Browser bundle: everything bundled except what the Paperclip host provides. Identifiers and
+// syntax are minified (every browser that opens a page downloads it); whitespace is not, because
+// esbuild then drops its `// src/ui/<file>` module markers, which scripts/plugin-css-check.mjs
+// reads to name the source file of a Tailwind class the core's stylesheet lacks. The exports the
+// manifest's slots name keep their names, and nothing in the UI reads a function's or a class's
+// own name at run time. The source map still ships beside the bundle.
 await esbuild.build({
   entryPoints: { "ui/index": "src/ui/index.tsx" },
   outdir: "dist",
@@ -82,6 +87,8 @@ await esbuild.build({
   external: ["react", "react-dom", "react/jsx-runtime", "@paperclipai/plugin-sdk/ui"],
   loader: { ".css": "text" },
   define: { __KYOUBE_APP_SDK__: JSON.stringify(sdkJs) },
+  minifyIdentifiers: true,
+  minifySyntax: true,
   sourcemap: true,
   logLevel: "info",
 });
