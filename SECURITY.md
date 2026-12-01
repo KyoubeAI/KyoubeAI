@@ -1921,7 +1921,15 @@ signed-in user (agents are refused; they have the folder already). The user's co
 against the plugin's `readRoles` (default: every role) or `writeRoles` (default: every role but
 `viewer`) under **Settings → Plugins → Kyoube Files**. Reads take the same 30-second membership cache as
 the Data page; every mutation reads the members API afresh, so a demoted or removed member can browse
-for at most 30 more seconds and can change nothing from the moment the change lands. Project
+for at most 30 more seconds and can change nothing from the moment the change lands. Which folder is
+the project's is remembered too, for less time: the core's answer to the plugin's two lookups of a
+project's folders (its primary workspace, and the list of its workspaces) is kept for 3 seconds from
+when it was asked, keyed by company and project alone, and shared by every request about that project
+in that company, writes included; a lookup that failed is not kept. It holds what the core says the
+folders are and nothing about any person: the role check, need-to-know and the folder's own checks
+below still run on every request. So for up to 3 seconds after a project is deleted or its folder is
+pointed elsewhere, its old folder still opens, for reading and for writing, to people who pass those
+checks, in the Files tab and through the assistant connections' files tools alike. Project
 visibility follows the company's visibility mode (`docs/groups.md`, "Visibility"): in an open company
 it is company-wide, so the company role is the right unit, and in a need-to-know company the plugin
 checks the same policy before it serves a folder, so a restricted person reaches only the projects of
@@ -1993,7 +2001,8 @@ another project's configured folder when it is not under `<home>/instances`: in 
 company, a hidden project's own folder outside the instance folder is not protected from a
 restricted person who may edit another project. So who may edit projects matters, and `readRoles`
 should be no wider than the people trusted with whatever a project's folder can reach. The check is
-made on each action against the folder as it is at that moment; a link put in place of the folder or
+made on each action against the folder as the disk has it at that moment (which folder is the
+project's may be up to 3 seconds old, as said above); a link put in place of the folder or
 one of its parents in the instant between that last check and the action's own reads and writes is
 not caught. Agents that run in a project's folder are not confined by this rule at all: it protects
 people browsing, not the agent runtime (see [Trust zones](#trust-zones)).
