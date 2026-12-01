@@ -18,7 +18,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { dumpDom, findChrome } from "./lib/headless-chrome.mjs";
+import { requireChrome } from "./lib/check-kit.mjs";
+import { dumpDom } from "./lib/headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const base = (process.argv[2] ?? "http://localhost:3199").replace(/\/+$/, "");
@@ -32,11 +33,8 @@ function visibleText(dom) {
 }
 
 async function main() {
-  const chrome = findChrome();
-  if (!chrome) {
-    console.log("SKIPPED: no Chrome found (set CHROME_PATH to run the brand live check)");
-    return 2;
-  }
+  const { chrome, exitCode } = requireChrome("brand live check", { live: true });
+  if (!chrome) return exitCode;
   const brand = JSON.parse(await readFile(path.join(ROOT, "docker", "brand", "brand.json"), "utf8"));
   const profile = await mkdtemp(path.join(tmpdir(), "kyoube-brand-check-"));
   const problems = [];
