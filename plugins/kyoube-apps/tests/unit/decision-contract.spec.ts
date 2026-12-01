@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  answerStatus, assertRequestSize, MAX_REQUEST_BYTES, parseDecideRequest, parseQuestions, questionFingerprint,
+  answerStatus, assertRequestSize, MAX_REQUEST_BYTES, parseQuestions, questionFingerprint,
   reviewThreshold, UNSURE, withUnsure, type Question,
 } from "../../src/decisions/contract.js";
 import { DataError } from "../../src/data/errors.js";
@@ -41,14 +41,6 @@ describe("parseQuestions", () => {
   it("refuses unknown keys and out-of-range thresholds", () => {
     expect(code(() => parseQuestions({ q: { ...refund, extra: true } }))).toBe("invalid");
     expect(code(() => parseQuestions({ q: { ...refund, review: 1.5 } }))).toBe("invalid");
-  });
-});
-
-describe("parseDecideRequest", () => {
-  it("takes text or an object as state", () => {
-    expect(parseDecideRequest({ state: "hello", questions: { refund } }).state).toBe("hello");
-    expect(parseDecideRequest({ state: { body: "hello" }, questions: { refund } }).state).toEqual({ body: "hello" });
-    expect(code(() => parseDecideRequest({ state: "", questions: { refund } }))).toBe("invalid");
   });
 });
 

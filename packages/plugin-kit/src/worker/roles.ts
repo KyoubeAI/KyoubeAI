@@ -20,7 +20,7 @@ interface CacheEntry {
  * or `resolveRole` with `fresh`) asks the host again and refreshes the cache for later readers, so
  * a demotion or removal cannot be outrun by a warm cache where that matters (rulings P4-R13 and
  * P4-R36). Concurrent reads of one company share one listing, and a failed listing is not cached.
- * Each plugin adds its own `assertAllowed`, which throws its own error.
+ * A plugin that refuses by role adds its own `assertAllowed` (Terminal, Files), which throws its own error.
  */
 export class RoleResolver {
   private readonly cache = new Map<string, CacheEntry | Promise<CacheEntry>>();

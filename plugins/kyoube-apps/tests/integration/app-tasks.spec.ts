@@ -221,7 +221,7 @@ describe("publishing task templates (Review Focus 4)", () => {
   it("needs a person when the current version's templates have no recorded agent, even for unchanged text", async () => {
     await published("t-unmapped", { draft_reply: template() });
     // A version made current with no mapping (as an older build could leave it): no agent may pick one by name.
-    await taskStore.setTaskAgents(await versionId("t-unmapped", 1), null);
+    await db.pool.query("UPDATE kyoube_meta.app_versions SET task_agents = NULL WHERE id = $1", [await versionId("t-unmapped", 1)]);
     await apps.update(C, AGENT, "t-unmapped", manifest("t-unmapped", { draft_reply: template() }), SOURCE.replace("<body>", "<body><!--v2-->"));
     await expect(apps.publish(C, AGENT, "t-unmapped", undefined, { tasksConfirmed: true })).rejects.toMatchObject({ code: "forbidden", message: expect.stringContaining("task templates") });
     await expect(apps.publish(C, AGENT, "t-unmapped", 1)).rejects.toMatchObject({ code: "forbidden" });
@@ -353,7 +353,7 @@ describe("runtime tasks", () => {
 
   it("answers disabled when the version has no stored agent, or the installation has no task service", async () => {
     await published("t-noagent", { draft_reply: template() });
-    await taskStore.setTaskAgents(await versionId("t-noagent", 1), null);
+    await db.pool.query("UPDATE kyoube_meta.app_versions SET task_agents = NULL WHERE id = $1", [await versionId("t-noagent", 1)]);
     await expect(apps.runtimeTaskStart(C, MEMBER, "t-noagent", "draft_reply", {})).rejects.toMatchObject({ code: "disabled" });
     const bare = new AppService({ pool: db.pool, data });
     await published("t-off", { draft_reply: template() });

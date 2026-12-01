@@ -1,7 +1,7 @@
 import { DataError } from "../data/errors.js";
 import { BackgroundAccess } from "../host-scope.js";
 import type { ProviderTarget } from "./client.js";
-import { SECRET_CACHE_MS, SecretCache } from "../secrets/cache.js";
+import { SECRET_CACHE_MS, type SecretCache } from "../secrets/cache.js";
 
 export const PROVIDER_PRESETS = {
   typesafe: "https://api.typesafe.ai",
@@ -96,11 +96,8 @@ export { SECRET_CACHE_MS };
 
 export interface ProviderResolverDeps {
   getConfig(companyId: string): Promise<Record<string, unknown>>;
-  resolveSecret(ref: unknown, companyId: string): Promise<string>;
-  now?(): number;
-  ttlMs?: number;
-  /** Shared with the other secret users in the plugin; one is made from `resolveSecret` when absent. */
-  cache?: SecretCache;
+  /** Shared with the other secret users in the plugin: the key is read through it (`SecretCache.get`). */
+  cache: SecretCache;
   /** What the host refused the plugin's background work; shared with the activity log. One is made when absent. */
   background?: BackgroundAccess;
 }
@@ -111,11 +108,7 @@ export class ProviderResolver {
 
   constructor(private readonly deps: ProviderResolverDeps) {
     this.background = deps.background ?? new BackgroundAccess();
-    this.cache = deps.cache ?? new SecretCache({
-      resolve: (binding, companyId) => deps.resolveSecret(binding, companyId),
-      now: deps.now,
-      ttlMs: deps.ttlMs,
-    });
+    this.cache = deps.cache;
   }
 
   /**

@@ -9,6 +9,7 @@ import { ProviderResolver } from "../../src/decisions/config.js";
 import { DecisionService, type DecisionActivity, type DecisionServiceDeps } from "../../src/decisions/service.js";
 import { setDecisionSettings } from "../../src/decisions/store.js";
 import { BackgroundAccess } from "../../src/host-scope.js";
+import { SecretCache } from "../../src/secrets/cache.js";
 import type { HostScope } from "../host-scope.js";
 import { createTestDatabase } from "./setup.js";
 
@@ -48,7 +49,7 @@ function hostWired(host: HostScope, activity: DecisionActivity[]): Pick<Decision
   return {
     providers: new ProviderResolver({
       getConfig: host.configGet,
-      resolveSecret: host.gate("secrets.resolve", (_ref: unknown, companyId: string) => companyId, async () => "k"),
+      cache: new SecretCache({ resolve: host.gate("secrets.resolve", (_ref: unknown, companyId: string) => companyId, async () => "k") }),
       background: access,
     }),
     onActivity: (event) => access.call(event.companyId, "activity.log", () => log(event)),

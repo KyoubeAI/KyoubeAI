@@ -3,7 +3,7 @@ import { definePlugin, type PaperclipPlugin, type PluginContext, type PluginLogg
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import type { Pool } from "pg";
 import { createPolicyReader, VISIBILITY_DIR, type PolicyReader } from "@kyoube/visibility";
-import { paramReaders, rulesTokenMatches, RULES_TOKEN_PATH, type KyoubeConfig } from "@kyoube/plugin-kit/worker";
+import { paramReaders, RoleResolver, rulesTokenMatches, RULES_TOKEN_PATH, type KyoubeConfig } from "@kyoube/plugin-kit/worker";
 import { handleApiRequest, handleRoute, ok } from "./api-routes.js";
 import { handleAppsApiRequest } from "./apps/api-routes.js";
 import { MAX_APP_NOTES } from "./apps/manifest.js";
@@ -15,7 +15,7 @@ import { handleDecisionsApiRequest } from "./decisions/api-routes.js";
 import { handleGroupsApiRequest, keptMemberIds, liveAgentIds } from "./groups/api-routes.js";
 import { AiColumnService } from "./decisions/columns.js";
 import { SecretCache } from "./secrets/cache.js";
-import { API_KEY_CONFIG_PATH, ProviderResolver, validateDecisionsConfig } from "./decisions/config.js";
+import { ProviderResolver, validateDecisionsConfig } from "./decisions/config.js";
 import { asBackgroundWork, BackgroundAccess } from "./host-scope.js";
 import { handleConnectionsApiRequest } from "./connections/api-routes.js";
 import { handleMcpApiRequest } from "./mcp/api-routes.js";
@@ -40,7 +40,6 @@ import { dataIndexBuilds, startDataIndexes, type DataIndexBuilds, type DataIndex
 import { runMetaMigrations } from "./db/migrate.js";
 import { createPool as defaultCreatePool } from "./db/pool.js";
 import { APPS_SKILL_KEY, DATA_SKILL_KEY, DECISIONS_SKILL_KEY, FILL_JOB_KEY, PLUGIN_ID, PURGE_JOB_KEY, VISIBILITY_JOB_KEY } from "./manifest.js";
-import { RoleResolver } from "./roles.js";
 import { registerTools } from "./tools.js";
 
 export interface AppsPluginDeps {
@@ -154,10 +153,9 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
   let hostMembers: PluginContext["access"]["members"] | null = null;
   let hostAgents: PluginContext["agents"] | null = null;
   let hostRoles: RoleResolver | null = null;
-  // The decision service and the provider resolver live in this closure for the same reason the
-  // other services do (ruling P2-R5); `onConfigChanged` drops the resolver's cached keys.
+  // The decision service lives in this closure for the same reason the other services do (ruling
+  // P2-R5); `onConfigChanged` drops the cached keys from the secret cache it reads them through.
   let decisions: DecisionService | null = null;
-  let providers: ProviderResolver | null = null;
   let backgroundAccess: BackgroundAccess | null = null;
   // One secret cache for every secret the plugin reads; never module-level, so each worker setup starts cold.
   let secretCache: SecretCache | null = null;
@@ -200,6 +198,11 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       pool = dbPool;
       logger = ctx.logger;
       await (deps.migrate ?? runMetaMigrations)(dbPool, deps.migrationsDir);
+      // The caller's company role: the kit's reader (30 s cache per company). Ruling P4-R13: schema
+      // changes, grant and settings changes, and an app's publish/rollback/archive take
+      // `resolveFresh`, so a demotion or removal cannot be outrun by up to 30 seconds of cached
+      // membership. Reads and row writes stay on `resolveRole`: they run far more often, and the same
+      // staleness there costs at most one stale read or write.
       const roles = new RoleResolver(ctx.access.members);
       // What the host refused the plugin's background work: the settings read and the activity log.
       const access = new BackgroundAccess({ info: (message, meta) => ctx.logger.info(message, meta), warn: (message, meta) => ctx.logger.warn(message, meta) });
@@ -290,10 +293,8 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       const providerResolver = new ProviderResolver({
         cache,
         getConfig: (companyId) => ctx.config.get(companyId),
-        resolveSecret: (ref, companyId) => ctx.secrets.resolve(ref as never, { companyId, configPath: API_KEY_CONFIG_PATH }),
         background: access,
       });
-      providers = providerResolver;
       const decisionService = (deps.createDecisionService ?? ((decisionDeps) => new DecisionService(decisionDeps)))({
         pool: dbPool,
         data: dataService,
@@ -826,7 +827,6 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         service = null;
         apps = null;
         decisions = null;
-        providers = null;
         backgroundAccess = null;
         secretCache = null;
         connectionService = null;

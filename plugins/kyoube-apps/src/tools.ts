@@ -4,11 +4,7 @@ import { FIELD_KINDS } from "./data/field-kinds.js";
 import { ACCESS_LEVELS } from "./data/permissions.js";
 import type { DataService } from "./data/service.js";
 import { GUARD_NOTE, guardFrom, guardToolParams } from "./decisions/guardrail.js";
-import { declarationsFor, formatToolResult, registerToolHandlers, type ToolDefinition } from "./tool-runtime.js";
-
-// Re-exported for callers (and Phase 2's tests) that formatted a tool result
-// through this module before the runtime was shared with the Apps tools.
-export { formatToolResult, type ToolDefinition };
+import { declarationsFor, registerToolHandlers, type ToolDefinition } from "./tool-runtime.js";
 
 const identifier = z.string().min(1).max(63).describe("lowercase snake_case name, e.g. contacts");
 const fieldSpec = z.object({

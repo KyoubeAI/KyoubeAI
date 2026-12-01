@@ -2,11 +2,16 @@ import { describe, expect, it } from "vitest";
 import { DECISIONS_CONFIG_SCHEMA, parseProviderSettings, ProviderResolver, validateDecisionsConfig } from "../../src/decisions/config.js";
 import { DataError } from "../../src/data/errors.js";
 import manifest from "../../src/manifest.js";
-import { SECRET_CALL_RETRY_MS } from "../../src/secrets/cache.js";
+import { SECRET_CALL_RETRY_MS, SecretCache } from "../../src/secrets/cache.js";
 import { asBackgroundWork, BackgroundAccess } from "../../src/host-scope.js";
 import { createHostScope, type HostScope } from "../host-scope.js";
 
 const KEY = { type: "secret_ref", secretId: "11111111-1111-4111-8111-111111111111", version: "latest" };
+
+/** The resolver as the plugin builds it: the key read through a SecretCache over the host's lookup. */
+function providerResolver(deps: { getConfig: (companyId: string) => Promise<Record<string, unknown>>; resolveSecret: (ref: unknown, companyId: string) => Promise<string>; now?: () => number; background?: BackgroundAccess }) {
+  return new ProviderResolver({ getConfig: deps.getConfig, background: deps.background, cache: new SecretCache({ resolve: (ref, companyId) => deps.resolveSecret(ref, companyId), now: deps.now }) });
+}
 
 function problem(raw: Record<string, unknown>): string {
   try { parseProviderSettings(raw); return "none"; } catch (error) { return error instanceof DataError ? `${error.code}: ${error.message}` : String(error); }
@@ -45,7 +50,7 @@ describe("ProviderResolver", () => {
   function resolver(config: Record<string, unknown>) {
     let clock = 0;
     const lookups: unknown[] = [];
-    const r = new ProviderResolver({
+    const r = providerResolver({
       getConfig: async () => config,
       resolveSecret: async (ref) => { lookups.push(ref); return `key-${lookups.length}`; },
       now: () => clock,
@@ -76,7 +81,7 @@ describe("ProviderResolver", () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const lookups: unknown[] = [];
-    const r = new ProviderResolver({ getConfig: async () => config, resolveSecret: async (ref) => { lookups.push(ref); await gate; return "key-1"; } });
+    const r = providerResolver({ getConfig: async () => config, resolveSecret: async (ref) => { lookups.push(ref); await gate; return "key-1"; } });
     const pending = Array.from({ length: 8 }, () => r.resolve("c1"));
     await new Promise((resolve) => setTimeout(resolve, 0));
     release();
@@ -89,7 +94,7 @@ describe("ProviderResolver", () => {
   it("never lets a lookup started before a config change fill the cache after it", async () => {
     const releases: Array<() => void> = [];
     let n = 0;
-    const r = new ProviderResolver({
+    const r = providerResolver({
       getConfig: async () => config,
       resolveSecret: async () => { n += 1; const value = `key-${n}`; await new Promise<void>((resolve) => releases.push(resolve)); return value; },
     });
@@ -117,7 +122,7 @@ describe("ProviderResolver", () => {
     let fail = true;
     let n = 0;
     let clock = 0;
-    const r = new ProviderResolver({ getConfig: async () => config, resolveSecret: async () => { n += 1; if (fail) throw new Error("secrets offline"); return "key-ok"; }, now: () => clock });
+    const r = providerResolver({ getConfig: async () => config, resolveSecret: async () => { n += 1; if (fail) throw new Error("secrets offline"); return "key-ok"; }, now: () => clock });
     const failed = await Promise.all([r.resolve("c1"), r.resolve("c1")].map((p) => p.catch((error: unknown) => error)));
     expect(failed.map((error) => (error as DataError).code)).toEqual(["disabled", "disabled"]);
     expect(n).toBe(1);
@@ -130,7 +135,7 @@ describe("ProviderResolver", () => {
     // The core allows 30 lookups a minute per company and plugin, failed ones counted, shared with every connection.
     let clock = 0;
     let lookups = 0;
-    const r = new ProviderResolver({ getConfig: async () => config, resolveSecret: async () => { lookups += 1; throw new Error("Secret is not bound to plugin"); }, now: () => clock });
+    const r = providerResolver({ getConfig: async () => config, resolveSecret: async () => { lookups += 1; throw new Error("Secret is not bound to plugin"); }, now: () => clock });
     for (let i = 0; i < 40; i++) {
       await expect(r.resolve("c1")).rejects.toMatchObject({ code: "disabled" });
       clock += 300;
@@ -146,7 +151,7 @@ describe("ProviderResolver", () => {
   });
   it("answers disabled when no provider is set or the secret cannot be read", async () => {
     await expect(resolver({}).r.resolve("c1")).rejects.toMatchObject({ code: "disabled" });
-    const broken = new ProviderResolver({ getConfig: async () => config, resolveSecret: async () => { throw new Error("binding_missing sk-123"); } });
+    const broken = providerResolver({ getConfig: async () => config, resolveSecret: async () => { throw new Error("binding_missing sk-123"); } });
     const error = await broken.resolve("c1").catch((e: unknown) => e);
     expect(error).toMatchObject({ code: "disabled" });
     expect(String((error as Error).message)).not.toContain("sk-123");
@@ -161,7 +166,7 @@ describe("ProviderResolver outside a request (the fill job, a fill an action sta
       info: (message, meta) => logs.push({ level: "info", message, meta }),
       warn: (message, meta) => logs.push({ level: "warn", message, meta }),
     });
-    const r = new ProviderResolver({
+    const r = providerResolver({
       getConfig: host.configGet,
       resolveSecret: host.gate("secrets.resolve", (_ref: unknown, companyId: string) => companyId, async () => "key-1"),
       background,
@@ -209,7 +214,7 @@ describe("ProviderResolver outside a request (the fill job, a fill an action sta
   });
 
   it("still fails on a settings read that fails for any other reason", async () => {
-    const r = new ProviderResolver({ getConfig: async () => { throw new Error("host went away"); }, resolveSecret: async () => "k" });
+    const r = providerResolver({ getConfig: async () => { throw new Error("host went away"); }, resolveSecret: async () => "k" });
     await expect(r.settings("c1")).rejects.toThrow("host went away");
   });
 

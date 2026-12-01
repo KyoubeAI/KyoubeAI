@@ -134,11 +134,11 @@ describe("AppTaskStore", () => {
     expect(audit.rows[0]).toMatchObject({ operation: "app_task_cancel", actor_kind: "user", actor_id: "user-1" });
   });
 
-  it("task agents round-trip, including null", async () => {
+  it("reads a version's task agents, and null for none or for an unknown version", async () => {
     expect(await store.getTaskAgents(versionId)).toBeNull();
-    await store.setTaskAgents(versionId, { summarise: "agent-1", triage: "agent-2" });
+    await db.pool.query("UPDATE kyoube_meta.app_versions SET task_agents = $2::jsonb WHERE id = $1", [versionId, JSON.stringify({ summarise: "agent-1", triage: "agent-2" })]);
     expect(await store.getTaskAgents(versionId)).toEqual({ summarise: "agent-1", triage: "agent-2" });
-    await store.setTaskAgents(versionId, null);
+    await db.pool.query("UPDATE kyoube_meta.app_versions SET task_agents = NULL WHERE id = $1", [versionId]);
     expect(await store.getTaskAgents(versionId)).toBeNull();
     expect(await store.getTaskAgents("99999999-9999-4999-8999-999999999999")).toBeNull();
   });

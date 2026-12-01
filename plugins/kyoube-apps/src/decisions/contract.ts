@@ -21,7 +21,6 @@ export const UNSURE = "unsure";
 export const UNSURE_DESCRIPTION = "None of the options clearly fits";
 
 export type Surface = "agents" | "columns" | "apps" | "guardrail";
-export const SURFACES: readonly Surface[] = ["agents", "columns", "apps", "guardrail"];
 
 export const questionKeySchema = z.string().regex(QUESTION_KEY_RE, "keys must match ^[a-z][a-z0-9_]{0,39}$");
 const review = z.number().min(0).max(1).optional();
@@ -88,12 +87,6 @@ export function parseQuestion(raw: unknown, path = "question"): Question {
 export function parseQuestions(raw: unknown): Record<string, Question> {
   const parsed = questionsSchema.safeParse(raw);
   if (!parsed.success) throw new DataError("invalid", issueText(parsed.error, "questions"));
-  return parsed.data;
-}
-
-export function parseDecideRequest(raw: unknown): DecideRequest {
-  const parsed = decideRequestSchema.safeParse(raw);
-  if (!parsed.success) throw new DataError("invalid", issueText(parsed.error, ""));
   return parsed.data;
 }
 

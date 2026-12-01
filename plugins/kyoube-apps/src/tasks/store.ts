@@ -149,10 +149,4 @@ export class AppTaskStore {
       return result.rows[0]?.task_agents ?? null;
     });
   }
-
-  async setTaskAgents(versionId: string, agents: Record<string, string> | null): Promise<void> {
-    await this.run(() =>
-      this.pool.query("UPDATE kyoube_meta.app_versions SET task_agents = $2::jsonb WHERE id = $1", [versionId, agents === null ? null : JSON.stringify(agents)]),
-    );
-  }
 }
