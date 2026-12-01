@@ -18,7 +18,6 @@ import { FIXTURES, JUDGE_TABLES, type JudgeFixture } from "./sql-judge-statement
  * FIXTURES, or for a new major version).
  */
 const A = "7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a";
-const WRAP = (sql: string): string => `SELECT * FROM (\n${sql}\n) AS kyoube_q LIMIT 1001`;
 
 export interface RecordedTree { name: string; sql: string; tree: string; locked: number[]; facts: CatalogRow[]; expect: "accepted" | { kind: string; subject: string } }
 export interface RecordedTrees { serverVersion: string; own: string; trees: RecordedTree[] }
@@ -71,7 +70,7 @@ async function record(fixture: JudgeFixture): Promise<RecordedTree> {
       await client.query(extended(`CREATE FUNCTION pg_temp.kyoube_bare() RETURNS void LANGUAGE sql BEGIN ATOMIC ${sql}; END`));
       tree = (await client.query<{ body: string }>("SELECT prosqlbody::text AS body FROM pg_catalog.pg_proc WHERE proname = 'kyoube_bare' AND pronamespace = pg_my_temp_schema()")).rows[0]!.body;
     } else {
-      tree = (await analyseStatement(client, WRAP(sql))).body;
+      tree = (await analyseStatement(client, sql)).body;
     }
     let facts: CatalogRow[] = [];
     try {

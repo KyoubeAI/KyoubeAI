@@ -18,9 +18,8 @@ import { createTestDatabase } from "./setup.js";
  */
 const A = "9a9a9a9a-9a9a-4a9a-8a9a-9a9a9a9a9a9a";
 const B = "9b9b9b9b-9b9b-4b9b-8b9b-9b9b9b9b9b9b";
-const WRAP = (sql: string): string => `SELECT * FROM (\n${sql}\n) AS kyoube_q LIMIT 1001`;
-/** A statement that takes several seconds on any machine, and reads no table. */
-const SLOW = "select count(*) as n from generate_series(1, 60000000) as g(n)";
+/** A statement that takes far longer than any limit here on any machine, and reads no table. */
+const SLOW = "select count(*) as n from generate_series(1, 600000000) as g(n)";
 
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let a: CompanyScope;
@@ -105,19 +104,19 @@ describe("a sql_select call's one deadline", () => {
     const busy = await small.connect();
     try {
       const reader = new SqlReader(small, { connectionString: db.url, callBudgetMs: 700 });
-      const call = await timed(reader.select(a, async () => WRAP("select 1 as one"), [], { timeoutMs: 5000 }));
+      const call = await timed(reader.select(a, async () => "select 1 as one", [], { timeoutMs: 5000 }));
       expect(call.error?.code).toBe("provider_unavailable");
       expect(call.error?.message).toMatch(/ran out of time while preparing the company's reader role/);
       expect(call.ms).toBeGreaterThan(600);
       expect(call.ms).toBeLessThan(1300);
       // Four more, at once: every one answers at its deadline, so none of them kept a session of the four.
-      const more = await Promise.all([1, 2, 3, 4, 5, 6].map(() => timed(reader.select(a, async () => WRAP("select 1 as one"), [], { timeoutMs: 5000 }))));
+      const more = await Promise.all([1, 2, 3, 4, 5, 6].map(() => timed(reader.select(a, async () => "select 1 as one", [], { timeoutMs: 5000 }))));
       for (const each of more) {
         expect(each.error?.code).toBe("provider_unavailable");
         expect(each.ms).toBeLessThan(1600);
       }
       busy.release();
-      await vi.waitFor(async () => expect(((await reader.select(a, async () => WRAP("select 1 as one"), [], { timeoutMs: 5000 })).rows)).toEqual([{ one: 1 }]), { timeout: 15_000, interval: 200 });
+      await vi.waitFor(async () => expect(((await reader.select(a, async () => "select 1 as one", [], { timeoutMs: 5000 })).rows)).toEqual([{ one: 1 }]), { timeout: 15_000, interval: 200 });
     } finally {
       await small.end();
     }
@@ -170,19 +169,19 @@ describe("a sql_select call's one deadline", () => {
     const scopes = [];
     for (const id of ids) scopes.push(await ensureCompany(db.pool, id));
     const reader = new SqlReader(db.pool, { connectionString: db.url, maxConcurrent: 8 });
-    const calls = await Promise.all(scopes.map((scope) => timed(reader.select(scope, async () => WRAP("select 1 as one"), [], { timeoutMs: 5000 }))));
+    const calls = await Promise.all(scopes.map((scope) => timed(reader.select(scope, async () => "select 1 as one", [], { timeoutMs: 5000 }))));
     expect(calls.map((call) => call.error?.message)).toEqual(ids.map(() => undefined));
   }, 30_000);
 
   it("cuts a statement short when the call's time runs out first, and says so, not that the statement was slow", async () => {
     const reader = new SqlReader(db.pool, { connectionString: db.url, callBudgetMs: 700 });
-    const cut = await timed(reader.select(a, async () => WRAP(SLOW), [], { timeoutMs: 5000 }));
+    const cut = await timed(reader.select(a, async () => SLOW, [], { timeoutMs: 5000 }));
     expect(cut.error?.code).toBe("provider_unavailable");
     expect(cut.error?.message).toMatch(/sql_select ran out of time while running the (statement|call)/);
     expect(cut.ms).toBeLessThan(1300);
     // With time to spare, the statement's own limit is what ends it, and the tool says the query was too slow.
     const roomy = new SqlReader(db.pool, { connectionString: db.url });
-    const slow = await timed(roomy.select(a, async () => WRAP(SLOW), [], { timeoutMs: 300 }));
+    const slow = await timed(roomy.select(a, async () => SLOW, [], { timeoutMs: 300 }));
     expect(slow.error?.code).toBe("57014");
     expect(slow.ms).toBeLessThan(1500);
     await noSessionLeft();
@@ -190,32 +189,81 @@ describe("a sql_select call's one deadline", () => {
 
   it("holds the whole call to its deadline when every step is slow at once: the queue, the locks and the statement", async () => {
     // One session for the process, so the call first waits for it; then its table is locked; then its statement is slow.
-    const reader = new SqlReader(db.pool, { connectionString: db.url, maxConcurrent: 1, callBudgetMs: 3000 });
-    const ahead = timed(reader.select(b, async () => WRAP(SLOW), [], { timeoutMs: 1000 }));
+    const reader = new SqlReader(db.pool, { connectionString: db.url, maxConcurrent: 1, callBudgetMs: 3600 });
+    const ahead = timed(reader.select(b, async () => SLOW, [], { timeoutMs: 1000 }));
     await new Promise((resolve) => setTimeout(resolve, 100));
     const held = await holdTable("first", 1800);
     const call = await timed(reader.select(a, async (session) => {
       await session.lockTables(["first"]);
-      return WRAP(`${SLOW}, first f`);
+      return `${SLOW}, first f`;
     }, [], { timeoutMs: 5000 }));
-    // About 0.9 s for the session, 0.8 s more for the table, and the statement gets the 1.3 s that are left, not its 5.
+    // About 0.9 s for the session, 0.8 s more for the table, and the statement gets the 1.9 s that are left, not its 5.
     expect(call.error?.code).toBe("provider_unavailable");
     expect(call.error?.message).toMatch(/ran out of time while running the (statement|call)/);
-    expect(call.ms).toBeGreaterThan(2700);
-    expect(call.ms).toBeLessThan(3600);
+    expect(call.ms).toBeGreaterThan(3300);
+    expect(call.ms).toBeLessThan(4200);
     expect((await ahead).error?.code).toBe("57014");
     await held.released;
     await noSessionLeft();
     // The session is free again.
-    expect((await reader.select(a, async () => WRAP("select 1 as one"), [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
+    expect((await reader.select(a, async () => "select 1 as one", [], { timeoutMs: 5000 })).rows).toEqual([{ one: 1 }]);
   }, 30_000);
+
+  it("gives an agent's tool call nine seconds and the host's calls twenty-five, and a wait for a session three and ten", async () => {
+    // One session, held for 4.5 seconds by another company's statement.
+    const reader = new SqlReader(db.pool, { connectionString: db.url, maxConcurrent: 1 });
+    const holding = timed(reader.select(b, async () => SLOW, [], { timeoutMs: 4500, caller: "host" }));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const [tool, host, unnamed] = await Promise.all([
+      timed(reader.select(a, async () => "select 1 as one", [], { timeoutMs: 5000, caller: "tool" })),
+      timed(reader.select(a, async () => "select 1 as one", [], { timeoutMs: 5000, caller: "host" })),
+      timed(reader.select(a, async () => "select 1 as one", [], { timeoutMs: 5000 })),
+    ]);
+    // The tool call is withdrawn after three seconds, which leaves it six of its nine to run in, well inside the gateway's ten.
+    expect(tool.error?.message).toBe("provider_unavailable: sql_select could not get a database session within 3 seconds: every session it may use was busy with other calls; try again in a moment");
+    expect(tool.ms).toBeGreaterThan(2800);
+    expect(tool.ms).toBeLessThan(3600);
+    // The host's call may wait ten, and is served when the session comes free; so is one that does not say who it is for.
+    for (const call of [host, unnamed]) {
+      expect((call.ok as { rows: unknown[] }).rows).toEqual([{ one: 1 }]);
+      expect(call.ms).toBeGreaterThan(4000);
+    }
+    expect((await holding).error?.code).toBe("57014");
+    await noSessionLeft();
+  }, 30_000);
+
+  it("ends an agent's tool call within nine seconds whatever it waits for, and a host's call within twenty-five", async () => {
+    const reader = new SqlReader(db.pool, { connectionString: db.url });
+    // The table stays locked for as long as either call could wait; the lock's own two seconds end both first.
+    const held = await holdTable("third", 2600);
+    const tool = await timed(new RecordsService(db.pool, schema, reader).sqlSelect(a, "select v from third", [], { caller: "tool" }));
+    expect(tool.error?.code).toBe("provider_unavailable");
+    expect(tool.ms).toBeLessThan(2700);
+    await held.released;
+    // A login that never answers: the tool call ends at nine seconds, not at the connection's ten.
+    const sockets: Socket[] = [];
+    const server = createServer((socket) => { sockets.push(socket); socket.on("error", () => {}); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = new URL(db.url);
+      url.host = `127.0.0.1:${(server.address() as { port: number }).port}`;
+      const silent = new RecordsService(db.pool, schema, new SqlReader(db.pool, { connectionString: url.toString() }));
+      const call = await timed(silent.sqlSelect(a, "select 1 as one", [], { caller: "tool" }));
+      expect(call.error?.code).toBe("provider_unavailable");
+      expect(call.ms).toBeGreaterThan(8500);
+      expect(call.ms).toBeLessThan(9700);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 40_000);
 
   it("never lets a call outlast its deadline, whatever is held: a hundred calls against a locked table, a slow statement and a small budget", async () => {
     const reader = new SqlReader(db.pool, { connectionString: db.url, callBudgetMs: 1200, queueDeadlineMs: 10_000 });
     const tool = new RecordsService(db.pool, schema, reader);
     const held = await holdTable("second", 2500);
     const calls = await Promise.all(Array.from({ length: 100 }, (_, index) => timed(
-      index % 3 === 0 ? tool.sqlSelect(a, "select v from second", []) : index % 3 === 1 ? reader.select(b, async () => WRAP(SLOW), [], { timeoutMs: 5000 }) : tool.sqlSelect(b, "select 1 as one", []),
+      index % 3 === 0 ? tool.sqlSelect(a, "select v from second", []) : index % 3 === 1 ? reader.select(b, async () => SLOW, [], { timeoutMs: 5000 }) : tool.sqlSelect(b, "select 1 as one", []),
     )));
     const slowest = Math.max(...calls.map((call) => call.ms));
     expect(slowest).toBeLessThan(1900);

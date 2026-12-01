@@ -68,7 +68,8 @@ async function call(
   // Ruling P2-R23: the actor comes from the host-authenticated `input.actor` only.
   const actor: DataActor = { kind: "user", id: input.actor.userId ?? input.actor.actorId, runId: null };
   try {
-    const result = await runTool(tool.definition, services[tool.service], input.companyId, actor, args, log);
+    // This route is the host's own RPC into the plugin (30 seconds), not the tool gateway's 10.
+    const result = await runTool(tool.definition, services[tool.service], input.companyId, actor, args, log, { caller: "host" });
     if ("error" in result) {
       const status = result.dataError ? statusForError(result.dataError) : 500;
       if (result.dataError && status < 500) {

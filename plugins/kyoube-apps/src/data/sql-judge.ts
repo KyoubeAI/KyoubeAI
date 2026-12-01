@@ -1,15 +1,16 @@
 import { ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, CONSTANT_ONLY_TYPES, SQL_SYNTAX_FUNCTIONS, VALUE_ONLY_TYPES } from "./sql-functions.js";
 import { NODE_INVENTORY, type NodeInventory } from "./sql-node-inventory.js";
 import { NodeTextError, readNodeText, type PgNode, type PgValue } from "./sql-node-text.js";
+import { STATEMENT_ALIAS, WRAPPER_FUNCTIONS } from "./sql-wrapper.js";
 
 /**
  * Layer three of sql_select's isolation (1.19.0): what a statement references is decided from
  * Postgres's own reading of it.
  *
  * Before a statement runs, Postgres analyses it in the reader's session (src/db/sql-probe.ts: the
- * statement, wrapped exactly as it will run, is made the body of a temporary function written
- * `BEGIN ATOMIC`, which Postgres analyses and stores without running; the function is rolled back
- * before the statement runs). The stored tree names everything the statement refers to by OID,
+ * statement, inside the plugin's own wrapper exactly as it will run, is made the body of a
+ * temporary function written `BEGIN ATOMIC`, which Postgres analyses and stores without running;
+ * the function is rolled back before the statement runs). The stored tree names everything the statement refers to by OID,
  * after every name has been resolved, every overload chosen and every coercion inserted, so nothing
  * here depends on how the statement was spelled. Five reviews got past the JavaScript validator
  * (layer one), each time where pgsql-ast-parser and Postgres read one text two ways; this reads no
@@ -45,6 +46,11 @@ import { NodeTextError, readNodeText, type PgNode, type PgValue } from "./sql-no
  *   xmin, cmax, tableoid: tid, xid, cid, oid) is refused as well.
  * - **Collations.** Every collation must be a built-in of pg_catalog.
  * - **Constraints.** A constraint a GROUP BY rests on must be one of a locked company table.
+ * - **The wrapper.** The tree is the wrapper's and, inside it, the caller's statement
+ *   (sql-wrapper.ts says how the two are told apart: by position). The wrapper's own levels are held
+ *   to the same rules, may call WRAPPER_FUNCTIONS besides, and may hold no parameter; they must
+ *   hold the statement exactly once, and not as a LATERAL item. Inside the statement nothing may
+ *   refer to a query level above the statement's own top.
  *
  * "Built-in" is an OID below 16384 (FirstNormalObjectId): made by initdb, and so pinned. Nothing
  * a company's role, its reader or the plugin's login role can do drops, replaces or renames one.
@@ -77,7 +83,8 @@ export class JudgeRefusal extends Error {
   }
 }
 
-export type FunctionUse = "call" | "cast" | "frame";
+/** How a function is used: called by the caller's statement, called by the wrapper's own text, inserted by Postgres as a coercion, or the offset function of a RANGE frame. */
+export type FunctionUse = "call" | "wrapper-call" | "cast" | "frame";
 export type TypeUse = "value" | "cast" | "constant";
 
 /** Everything a stored tree refers to, by OID. */
@@ -92,6 +99,8 @@ export interface TreeReferences {
   /** How many Query nodes the tree holds, and which node tags, for tests and measurements. */
   queries: number;
   tags: Set<string>;
+  /** How many times the wrapper's own levels hold the caller's statement: exactly once, or the tree is refused. */
+  statements: number;
 }
 
 /**
@@ -125,7 +134,7 @@ export const ACCEPTED_NODES: Readonly<Record<string, Readonly<Record<string, Rul
     jointype: "in:JoinType", joinmergedcols: "-", joinaliasvars: "walk", joinleftcols: "ints", joinrightcols: "ints", join_using_alias: "walk",
     functions: "walk", funcordinality: "-",
     values_lists: "walk", coltypes: "types", coltypmods: "ints", colcollations: "colls",
-    ctename: "-", ctelevelsup: "-", self_reference: "-",
+    ctename: "-", ctelevelsup: "custom", self_reference: "-",
     lateral: "-", inFromCl: "-", securityQuals: "zero",
   },
   RTEPERMISSIONINFO: { relid: "rel", inh: "-", requiredPerms: "custom", checkAsUser: "zero", selectedCols: "-", insertedCols: "zero", updatedCols: "zero" },
@@ -145,12 +154,12 @@ export const ACCEPTED_NODES: Readonly<Record<string, Readonly<Record<string, Rul
     cterecursive: "-", cterefcount: "-", ctecolnames: "names", ctecoltypes: "types", ctecoltypmods: "ints", ctecolcollations: "colls",
   },
   SETOPERATIONSTMT: { op: "in:SetOperation", all: "-", larg: "walk", rarg: "walk", colTypes: "types", colTypmods: "ints", colCollations: "colls", groupClauses: "walk" },
-  VAR: { varno: "-", varattno: "-", vartype: "type", vartypmod: "-", varcollid: "coll", varnullingrels: "-", varlevelsup: "-", varnosyn: "-", varattnosyn: "-", location: "-" },
+  VAR: { varno: "-", varattno: "-", vartype: "type", vartypmod: "-", varcollid: "coll", varnullingrels: "-", varlevelsup: "custom", varnosyn: "-", varattnosyn: "-", location: "-" },
   CONST: { consttype: "custom", consttypmod: "-", constcollid: "coll", constlen: "-", constbyval: "-", constisnull: "-", location: "-", constvalue: "-" },
   PARAM: { paramkind: "custom", paramid: "-", paramtype: "type", paramtypmod: "-", paramcollid: "coll", location: "-" },
   AGGREF: {
     aggfnoid: "func", aggtype: "type", aggcollid: "coll", inputcollid: "coll", aggtranstype: "zero", aggargtypes: "types", aggdirectargs: "walk", args: "walk",
-    aggorder: "walk", aggdistinct: "walk", aggfilter: "walk", aggstar: "-", aggvariadic: "-", aggkind: "-", aggpresorted: "-", agglevelsup: "-", aggsplit: "zero",
+    aggorder: "walk", aggdistinct: "walk", aggfilter: "walk", aggstar: "-", aggvariadic: "-", aggkind: "-", aggpresorted: "-", agglevelsup: "custom", aggsplit: "zero",
     aggno: "-", aggtransno: "-", location: "-",
   },
   WINDOWFUNC: { winfnoid: "func", wintype: "type", wincollid: "coll", inputcollid: "coll", args: "walk", aggfilter: "walk", runCondition: "zero", winref: "-", winstar: "-", winagg: "-", location: "-" },
@@ -215,7 +224,11 @@ function isZero(value: PgValue): boolean {
 }
 
 class Collector {
-  readonly refs: TreeReferences = { relations: new Set(), functions: new Map(), operators: new Map(), types: new Map(), collations: new Set(), constraints: new Set(), queries: 0, tags: new Set() };
+  readonly refs: TreeReferences = { relations: new Set(), functions: new Map(), operators: new Map(), types: new Map(), collations: new Set(), constraints: new Set(), queries: 0, tags: new Set(), statements: 0 };
+  /** Whose text the node being walked is: the plugin's wrapper, or the caller's statement inside it. */
+  private territory: "wrapper" | "statement" = "wrapper";
+  /** Inside the statement: how many query levels below its own top the walk is (0 at the top). */
+  private depth = 0;
 
   constructor(private readonly inventory: NodeInventory) {}
 
@@ -249,7 +262,8 @@ class Collector {
   private func(oid: PgValue, use: FunctionUse, where: string): void {
     if (typeof oid !== "number" || oid === 0) throw new JudgeRefusal("function", where, "the statement calls a function sql_select cannot identify");
     const uses = this.refs.functions.get(oid) ?? new Set();
-    uses.add(use);
+    // A call the wrapper's own text makes is held to the wrapper's list; one the statement makes, to the caller's.
+    uses.add(use === "call" && this.territory === "wrapper" ? "wrapper-call" : use);
     this.refs.functions.set(oid, uses);
   }
 
@@ -289,14 +303,49 @@ class Collector {
       throw new JudgeRefusal("unknown-node", tag, "the statement uses a construct sql_select does not know, so it cannot be checked and is refused");
     }
     this.refs.tags.add(tag);
-    if (tag === "QUERY") this.refs.queries += 1;
+    const query = tag === "QUERY";
+    if (query) {
+      this.refs.queries += 1;
+      if (this.territory === "statement") this.depth += 1;
+    }
     // The node's own check first: what kind of range table entry this is decides which fields it has.
     this.custom(node);
+    // The caller's statement: the wrapper's subquery called STATEMENT_ALIAS, found in the wrapper's own levels only.
+    const statement = tag === "RANGETBLENTRY" && this.territory === "wrapper" && this.isStatementEntry(node);
     for (const [name, value] of Object.entries(fields)) {
       const where = `${tag}.${name}`;
       const rule = Object.hasOwn(rules, name) ? rules[name]! : undefined;
       if (rule === undefined) throw new JudgeRefusal("unknown-field", where, "the statement's tree holds a field sql_select does not know, so it cannot be checked and is refused");
-      this.field(rule, value, where, tag);
+      if (statement && name === "subquery") {
+        this.refs.statements += 1;
+        this.territory = "statement";
+        // The statement's own top Query brings this to 0.
+        this.depth = -1;
+        this.field(rule, value, where, tag);
+        this.territory = "wrapper";
+      } else {
+        this.field(rule, value, where, tag);
+      }
+    }
+    if (query && this.territory === "statement") this.depth -= 1;
+  }
+
+  /** Whether a range table entry of the wrapper's own levels is the caller's statement: a subquery the wrapper calls STATEMENT_ALIAS. */
+  private isStatementEntry(node: PgNode): boolean {
+    const { fields } = node;
+    const alias = fields.alias;
+    if (fields.rtekind !== (this.inventory.enums.RTEKind ?? {}).RTE_SUBQUERY) return false;
+    if (typeof alias !== "object" || alias === null || alias.kind !== "node" || alias.tag !== "ALIAS" || alias.fields.aliasname !== STATEMENT_ALIAS) return false;
+    // Not LATERAL: no column of the wrapper is in the statement's sight.
+    if (fields.lateral !== false) throw new JudgeRefusal("statement", "wrapper", "sql_select's own wrapper holds the statement in a form its judge does not allow, so it is refused");
+    return true;
+  }
+
+  /** Inside the statement, a reference `levelsUp` query levels above the node's own must stay within the statement. */
+  private within(levelsUp: PgValue, where: string): void {
+    if (this.territory !== "statement") return;
+    if (typeof levelsUp !== "number" || levelsUp < 0 || levelsUp > this.depth) {
+      throw new JudgeRefusal("statement", where, "the statement refers to something outside itself, which sql_select does not allow");
     }
   }
 
@@ -387,9 +436,12 @@ class Collector {
         } else if (kind === kinds.RTE_SUBQUERY) {
           // A subquery the statement wrote. A view would carry its relation here once rewritten; an analysed tree has none.
           if (!isZero(fields.relid ?? null) || !isZero(fields.relkind ?? null)) throw new JudgeRefusal("relation", "RANGETBLENTRY.relid", "sql_select may read only this company's tables");
+        } else if (kind === kinds.RTE_CTE) {
+          // A WITH query of the statement's own, not one of a level above it.
+          this.within(fields.ctelevelsup ?? null, "RANGETBLENTRY.ctelevelsup");
         } else if (kind === kinds.RTE_TABLEFUNC) {
           throw new JudgeRefusal("node", "TABLEFUNC", `${REFUSED_NODES.TABLEFUNC} not allowed in sql_select`);
-        } else if (kind !== kinds.RTE_JOIN && kind !== kinds.RTE_FUNCTION && kind !== kinds.RTE_VALUES && kind !== kinds.RTE_CTE) {
+        } else if (kind !== kinds.RTE_JOIN && kind !== kinds.RTE_FUNCTION && kind !== kinds.RTE_VALUES) {
           throw new JudgeRefusal("node", `RANGETBLENTRY.rtekind ${String(kind)}`, "the statement reads from something sql_select does not allow in FROM");
         }
         return;
@@ -405,8 +457,16 @@ class Collector {
       case "PARAM": {
         const kinds = this.inventory.enums.ParamKind ?? {};
         if (fields.paramkind !== kinds.PARAM_EXTERN && fields.paramkind !== kinds.PARAM_SUBLINK) throw new JudgeRefusal("node", `PARAM.paramkind ${String(fields.paramkind)}`, "the statement holds a parameter of a kind sql_select does not allow");
+        // The wrapper is the plugin's constant text: a $n in its own levels is not the wrapper's.
+        if (fields.paramkind === kinds.PARAM_EXTERN && this.territory === "wrapper") throw new JudgeRefusal("statement", "wrapper", "sql_select's own wrapper holds a parameter, which its judge does not allow, so the statement is refused");
         return;
       }
+      case "VAR":
+        this.within(fields.varlevelsup ?? null, "VAR.varlevelsup");
+        return;
+      case "AGGREF":
+        this.within(fields.agglevelsup ?? null, "AGGREF.agglevelsup");
+        return;
       case "FUNCEXPR": {
         const format = fields.funcformat;
         const coercion = format === explicitCast || format === implicitCast;
@@ -491,6 +551,8 @@ export function collectReferences(body: string, major: number, inventories: Read
   }
   const collector = new Collector(inventory);
   collector.walk(query, "body");
+  // The plugin's wrapper holds the caller's statement exactly once (sql-wrapper.ts).
+  if (collector.refs.statements !== 1) throw new JudgeRefusal("statement", "wrapper", "the statement is not inside sql_select's own wrapper as its judge expects it, so it is refused");
   return collector.refs;
 }
 
@@ -572,8 +634,9 @@ export function judgeReferences(refs: TreeReferences, rows: readonly CatalogRow[
     const name = row?.name ?? `with OID ${oid}`;
     if (!row || !builtIn(row)) throw new JudgeRefusal("function", `function ${oid}`, `function "${row?.schema ?? "?"}.${name}" is not allowed in sql_select`);
     for (const use of uses) {
-      const allowed = use === "cast" ? row.flag : use === "frame" ? row.name === "in_range" : ALLOWED_SQL_FUNCTIONS.has(row.name ?? "") || SQL_SYNTAX_FUNCTIONS.has(row.name ?? "");
-      if (!allowed) throw new JudgeRefusal("function", `function ${row.name} (${use})`, `function "${name}" is not allowed in sql_select`);
+      const listed = ALLOWED_SQL_FUNCTIONS.has(row.name ?? "") || SQL_SYNTAX_FUNCTIONS.has(row.name ?? "");
+      const allowed = use === "cast" ? row.flag : use === "frame" ? row.name === "in_range" : use === "wrapper-call" ? listed || WRAPPER_FUNCTIONS.has(row.name ?? "") : listed;
+      if (!allowed) throw new JudgeRefusal("function", `function ${row.name} (${use === "wrapper-call" ? "call" : use})`, `function "${name}" is not allowed in sql_select`);
     }
   }
   for (const [oid, codes] of refs.operators) {

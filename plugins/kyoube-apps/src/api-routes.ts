@@ -157,7 +157,7 @@ async function dispatch(service: DataService, input: PluginApiRequestInput, comp
     case "rows.get": return service.get(companyId, actor, param(input, "table"), param(input, "id"));
     case "rows.update": { const b = parseBody("rows.update", input.body); return service.update(companyId, actor, param(input, "table"), { ids: b.ids, where: b.where }, b.patch, undefined, guardFrom(input.body)); }
     case "rows.delete": { const b = parseBody("rows.delete", input.body); return service.delete(companyId, actor, param(input, "table"), { ids: b.ids, where: b.where }, undefined, guardFrom(input.body)); }
-    case "sql.select": { const b = parseBody("sql.select", input.body); return service.sqlSelect(companyId, actor, b.sql, b.params ?? []); }
+    case "sql.select": { const b = parseBody("sql.select", input.body); return service.sqlSelect(companyId, actor, b.sql, b.params ?? [], { caller: "host" }); }
     case "tables.review": {
       const field = typeof input.query.field === "string" && input.query.field ? input.query.field : null;
       const number = (key: string) => (typeof input.query[key] === "string" && /^\d+$/.test(input.query[key] as string) ? Number(input.query[key]) : undefined);

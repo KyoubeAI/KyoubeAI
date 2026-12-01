@@ -1,6 +1,7 @@
 import type { ClientBase, QueryConfig } from "pg";
 import { DataError, mapPgError } from "../data/errors.js";
-import { catalogQuery, collectReferences, judgeReferences, type CatalogRow, type JudgeRefusal, type TreeReferences } from "../data/sql-judge.js";
+import { catalogQuery, collectReferences, judgeReferences, type CatalogRow, type TreeReferences } from "../data/sql-judge.js";
+import { wrapStatement } from "../data/sql-wrapper.js";
 
 /**
  * Layer three of sql_select's isolation (1.19.0), the part that asks Postgres: before a statement
@@ -9,20 +10,23 @@ import { catalogQuery, collectReferences, judgeReferences, type CatalogRow, type
  *
  * How Postgres is asked, in the statement's own transaction, after its tables are locked and
  * before the transaction is made read-only (src/db/sql-reader.ts):
- *   1. `PREPARE` the statement, exactly as it will run. Postgres parses it, refuses more than one
+ *   1. `PREPARE` the caller's statement on its own. Postgres parses it, refuses more than one
  *      command, and infers the type of each `$n` as it does for an unnamed statement; the types are
- *      read from pg_prepared_statements and the statement is deallocated.
+ *      read from pg_prepared_statements and the statement is deallocated. That Postgres took it as
+ *      one whole statement is also what keeps it inside the wrapper's parentheses in step 2
+ *      (src/data/sql-wrapper.ts).
  *   2. Under a savepoint, `CREATE FUNCTION pg_temp.kyoube_probe(<those types>) RETURNS void
- *      LANGUAGE sql BEGIN ATOMIC <the same text>; END`. Postgres analyses the body as it analyses a
- *      statement to run it and stores the result (`pg_proc.prosqlbody`); nothing of the statement
- *      is planned or executed. The arguments have no names, so `$n` is the only way the body can
- *      refer to one, and a name in it resolves as it does at the top level.
+ *      LANGUAGE sql BEGIN ATOMIC <the statement in the plugin's wrapper, the text that will run>;
+ *      END`. Postgres analyses the body as it analyses a statement to run it and stores the result
+ *      (`pg_proc.prosqlbody`); nothing of the statement is planned or executed. The arguments have
+ *      no names, so `$n` is the only way the body can refer to one, and a name in it resolves as it
+ *      does at the top level.
  *   3. Read the stored tree, and roll back to the savepoint: the function, its catalog rows and the
  *      session's temporary schema, if this made it, are gone before the statement runs, whatever
  *      happens next.
  *   4. Read the tree (sql-judge.ts collectReferences), look every OID it holds up in the catalog,
  *      in the same transaction, and hold each to the rules (judgeReferences).
- * The statement then runs with the same parameter types given to Postgres outright, so the
+ * The wrapped statement then runs with the same parameter types given to Postgres outright, so the
  * analysis that runs is the analysis that was judged: same text, same types, same search_path,
  * same role, same transaction, the tables locked throughout.
  *
@@ -40,6 +44,8 @@ const PROBE_NAME = "kyoube_probe";
 
 /** What a probe found, for the caller that runs the statement and for tests. */
 export interface ProbeResult {
+  /** The statement in the plugin's wrapper: the text Postgres analysed, and the text to run. */
+  text: string;
   /** The type of each `$n`, as Postgres inferred it: given back to Postgres when the statement runs. */
   parameterTypes: number[];
   references: TreeReferences;
@@ -78,16 +84,18 @@ function analysisError(error: unknown): unknown {
   return new DataError("invalid", typeof message === "string" && message.length > 0 ? message : "Postgres would not analyse the statement", { cause: error });
 }
 
-/** Postgres's analysis of a statement: the type it inferred for each `$n`, and the tree it stored. */
-export interface Analysis { parameterTypes: number[]; body: string }
+/** Postgres's analysis of a statement: the type it inferred for each `$n`, the tree it stored, and the text that tree is of (the statement in the wrapper: what runs). */
+export interface Analysis { parameterTypes: number[]; body: string; text: string }
 
 /**
- * Steps 1 to 3 above, in `client`'s open transaction: has Postgres analyse `text` (one statement,
- * wrapped as it will run) and returns what it stored. Nothing of it is left in the session or the
- * catalog when this returns; when it throws, the caller must roll the transaction back.
+ * Steps 1 to 3 above, in `client`'s open transaction: has Postgres take `statement` (the caller's,
+ * as the validator returned it) as one statement on its own, then analyse it inside the plugin's
+ * wrapper, and returns what it stored. Nothing of it is left in the session or the catalog when
+ * this returns; when it throws, the caller must roll the transaction back.
  */
-export async function analyseStatement(client: ClientBase, text: string): Promise<Analysis> {
-  await client.query(extended(`PREPARE ${PROBE_NAME} AS ${text}`)).catch((error: unknown) => { throw analysisError(error); });
+export async function analyseStatement(client: ClientBase, statement: string): Promise<Analysis> {
+  const text = wrapStatement(statement);
+  await client.query(extended(`PREPARE ${PROBE_NAME} AS ${statement}`)).catch((error: unknown) => { throw analysisError(error); });
   const prepared = (await client.query(
     "SELECT parameter_types::pg_catalog.oid[]::pg_catalog.text AS oids, parameter_types::pg_catalog.text[] AS names FROM pg_catalog.pg_prepared_statements " +
       `WHERE name OPERATOR(pg_catalog.=) '${PROBE_NAME}'; DEALLOCATE ${PROBE_NAME}; SAVEPOINT ${PROBE_NAME}`,
@@ -106,7 +114,7 @@ export async function analyseStatement(client: ClientBase, text: string): Promis
   )) as unknown as Array<{ rows: Array<{ body: string | null }> }>;
   const bodies = stored[0]?.rows ?? [];
   if (bodies.length !== 1 || typeof bodies[0]!.body !== "string") throw new Error("sql_select's probe could not read the statement's analysed tree");
-  return { parameterTypes, body: bodies[0]!.body };
+  return { parameterTypes, body: bodies[0]!.body, text };
 }
 
 /** Step 4: reads an analysis, looks up what it refers to in `client`'s transaction, and judges it. */
@@ -125,9 +133,9 @@ export async function judgeAnalysis(client: ClientBase, analysis: Analysis, opts
 }
 
 /**
- * Asks Postgres to analyse `text` (one statement, wrapped as it will run) in `client`'s open
- * transaction and judges the result. `major` is the server's major version, `lockedRelations` the
- * OIDs of the company tables this transaction holds a lock on.
+ * Asks Postgres to analyse `statement` (the caller's, one statement) inside the plugin's wrapper in
+ * `client`'s open transaction and judges the result. `major` is the server's major version,
+ * `lockedRelations` the OIDs of the company tables this transaction holds a lock on.
  *
  * Throws JudgeRefusal when the statement refers to anything the rules do not allow, or its tree
  * cannot be read. A Postgres error from analysing the statement (its own syntax error, an unknown
@@ -135,13 +143,8 @@ export async function judgeAnalysis(client: ClientBase, analysis: Analysis, opts
  * the probe's own commands is thrown as it is too, and the caller refuses the call.
  * On every path that throws, the transaction must be rolled back by the caller.
  */
-export async function probeStatement(client: ClientBase, text: string, opts: { major: number; lockedRelations: ReadonlySet<number> }): Promise<ProbeResult> {
-  const analysis = await analyseStatement(client, text);
+export async function probeStatement(client: ClientBase, statement: string, opts: { major: number; lockedRelations: ReadonlySet<number> }): Promise<ProbeResult> {
+  const analysis = await analyseStatement(client, statement);
   const references = await judgeAnalysis(client, analysis, opts);
-  return { parameterTypes: analysis.parameterTypes, references };
-}
-
-/** What the caller of sql_select hears for a statement the judge refused: the tool's ordinary `invalid`. */
-export function refusalToDataError(refusal: JudgeRefusal): DataError {
-  return new DataError("invalid", refusal.message, { cause: refusal });
+  return { text: analysis.text, parameterTypes: analysis.parameterTypes, references };
 }

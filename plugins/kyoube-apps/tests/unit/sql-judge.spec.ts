@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ACCEPTED_NODES, catalogQuery, collectReferences, judgeReferences, JudgeRefusal, SUPPORTED_POSTGRES_MAJORS, type CatalogRow } from "../../src/data/sql-judge.js";
 import { NODE_INVENTORY, type NodeInventory } from "../../src/data/sql-node-inventory.js";
+import { STATEMENT_ALIAS, WRAPPER_FUNCTIONS, wrapStatement } from "../../src/data/sql-wrapper.js";
 import { parseFieldList } from "../../src/data/sql-node-text.js";
 
 /**
@@ -230,6 +231,79 @@ describe.each(SUPPORTED_POSTGRES_MAJORS)("the judge over trees recorded from Pos
       expect(got.subject, from).toBe(subject);
       expect(["statement", "node", "unknown-node", "relation"], from).toContain(got.kind);
     }
+  });
+
+  it("tells the plugin's wrapper from the caller's statement by position, and holds the statement exactly once", () => {
+    // The wrapper is what sql-wrapper.ts writes: every recorded tree but the hand-wrapped ones holds one statement.
+    expect(wrapStatement("select 1")).toBe(`SELECT * FROM (\nselect 1\n) AS ${STATEMENT_ALIAS} LIMIT 1001`);
+    expect(collectReferences(plain.tree, major).statements).toBe(1);
+    for (const name of ["a statement outside any wrapper", "a wrapper that holds two statements", "a wrapper that holds the statement LATERAL"]) {
+      const tree = byName(name);
+      expect(verdict(tree.tree, major, tree.facts, tree.locked), name).toEqual({ kind: "statement", subject: "wrapper" });
+    }
+    // A relation the statement itself calls kyoube_q is inside the statement already, and changes nothing.
+    const inner = plain.tree.replace(":aliasname orders ", `:aliasname ${STATEMENT_ALIAS} `);
+    expect(inner).not.toBe(plain.tree);
+    expect(collectReferences(inner, major).statements).toBe(1);
+    // The wrapper's entry under another name is no statement at all.
+    expect(refusal(plain.tree.replace(new RegExp(`:aliasname ${STATEMENT_ALIAS} `, "g"), ":aliasname kyoube_other "), major)).toMatchObject({ kind: "statement", subject: "wrapper" });
+  });
+
+  it("lets the wrapper's own level call what WRAPPER_FUNCTIONS names, and the statement nothing more than the caller's list", () => {
+    const inWrapper = byName("a call off the list in the wrapper's own level");
+    const inStatement = byName("the same call inside the statement");
+    const brokeOut = byName("a statement that closed the wrapper's subquery and wrote a second one");
+    // Today the wrapper calls nothing of its own.
+    expect([...WRAPPER_FUNCTIONS]).toEqual([]);
+    expect(verdict(inWrapper.tree, major, inWrapper.facts, inWrapper.locked)).toEqual({ kind: "function", subject: "function pg_column_size (call)" });
+    const functions = WRAPPER_FUNCTIONS as Set<string>;
+    functions.add("pg_column_size");
+    try {
+      // Named for the wrapper, the call is accepted in the wrapper's level and nowhere in the statement.
+      expect(verdict(inWrapper.tree, major, inWrapper.facts, inWrapper.locked)).toBe("accepted");
+      expect(verdict(inStatement.tree, major, inStatement.facts, inStatement.locked)).toEqual({ kind: "function", subject: "function pg_column_size (call)" });
+      expect(verdict(brokeOut.tree, major, brokeOut.facts, brokeOut.locked)).toEqual({ kind: "function", subject: "function pg_sleep (call)" });
+    } finally {
+      functions.delete("pg_column_size");
+    }
+  });
+
+  it("refuses a statement that refers to a query level above its own top, and accepts one that refers to its own outer levels", () => {
+    const outer = byName("a statement that refers to a column of the wrapper");
+    expect(verdict(outer.tree, major, outer.facts, outer.locked)).toEqual({ kind: "statement", subject: "VAR.varlevelsup" });
+    const own = byName("subqueries that refer to the statement's own outer levels");
+    expect(verdict(own.tree, major, own.facts, own.locked)).toBe("accepted");
+    expect(own.tree).toMatch(/:varlevelsup 2 /);
+    expect(own.tree).toMatch(/:agglevelsup 1 /);
+    // Each level counter pushed one past the statement's top: a column, an aggregate, a WITH query.
+    const deepest = (tree: string, field: string): string => {
+      const levels = [...tree.matchAll(new RegExp(` :${field} (\\d+) `, "g"))].map((match) => Number(match[1]));
+      const most = Math.max(...levels);
+      const at = tree.lastIndexOf(` :${field} ${most} `);
+      // Deeper than the statement nests at all, so it is past the top wherever it stands.
+      return `${tree.slice(0, at)} :${field} ${most + 20} ${tree.slice(at + ` :${field} ${most} `.length)}`;
+    };
+    expect(refusal(deepest(own.tree, "varlevelsup"), major)).toMatchObject({ kind: "statement", subject: "VAR.varlevelsup" });
+    expect(refusal(deepest(own.tree, "agglevelsup"), major)).toMatchObject({ kind: "statement", subject: "AGGREF.agglevelsup" });
+    const withQuery = byName("a WITH query and a recursive one");
+    expect(withQuery.tree).toMatch(/:ctelevelsup 1 /);
+    expect(refusal(deepest(withQuery.tree, "ctelevelsup"), major)).toMatchObject({ kind: "statement", subject: "RANGETBLENTRY.ctelevelsup" });
+    // One level up from the statement's own top is the wrapper: refused, at exactly that step. (The first column
+    // in the tree is the statement's; the last ones are the wrapper's own, which may refer where they like.)
+    const top = plain.tree.indexOf(" :varlevelsup 0 ");
+    expect(refusal(`${plain.tree.slice(0, top)} :varlevelsup 1 ${plain.tree.slice(top + " :varlevelsup 0 ".length)}`, major)).toMatchObject({ kind: "statement", subject: "VAR.varlevelsup" });
+    const wrappers = plain.tree.lastIndexOf(" :varlevelsup 0 ");
+    expect(collectReferences(`${plain.tree.slice(0, wrappers)} :varlevelsup 1 ${plain.tree.slice(wrappers + " :varlevelsup 0 ".length)}`, major).statements).toBe(1);
+  });
+
+  it("refuses a parameter in the wrapper's own level", () => {
+    // The wrapper's LIMIT, the last one in the tree, made a parameter.
+    const params = byName("parameters");
+    const at = params.tree.lastIndexOf(" :limitCount {");
+    const end = params.tree.indexOf(" :limitOption", at);
+    const tree = `${params.tree.slice(0, at)} :limitCount {PARAM :paramkind 0 :paramid 1 :paramtype 20 :paramtypmod -1 :paramcollid 0 :location -1}${params.tree.slice(end)}`;
+    expect(refusal(tree, major)).toMatchObject({ kind: "statement", subject: "wrapper" });
+    expect(verdict(params.tree, major, params.facts, params.locked)).toBe("accepted");
   });
 
   it("is not misled by names a statement chooses that look like the tree's own text", () => {

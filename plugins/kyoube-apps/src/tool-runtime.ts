@@ -2,6 +2,15 @@ import type { PluginContext, PluginToolDeclaration } from "@paperclipai/plugin-s
 import { z } from "zod";
 import { DataError } from "./data/errors.js";
 import type { DataActor } from "./data/permissions.js";
+import type { CallerKind } from "./db/sql-reader.js";
+
+/**
+ * How a tool was reached. `caller` is who is waiting for its answer: `tool` when the core's tool
+ * gateway called it for an agent (the gateway waits 10 seconds), `host` when the MCP route did
+ * (the core's RPC waits 30). A tool whose work can wait (sql_select's wait for a session) takes its
+ * time limit from it.
+ */
+export interface ToolCall { caller: CallerKind }
 
 /**
  * One agent tool: its declaration and the call it makes on a service. The
@@ -15,7 +24,7 @@ export interface ToolDefinition<S> {
   description: string;
   schema: z.ZodTypeAny;
   // `params` is this tool's own parsed schema output, which differs per tool.
-  run: (service: S, companyId: string, actor: DataActor, params: any) => Promise<unknown>;
+  run: (service: S, companyId: string, actor: DataActor, params: any, call?: ToolCall) => Promise<unknown>;
 }
 
 /** The longest tool text an agent (or a person's assistant) gets before the truncation note. */
@@ -47,7 +56,9 @@ export type ToolRunResult = { content: string; data: unknown } | { error: string
  * Runs one tool for a given actor: validates `params`, calls the tool, and turns
  * the outcome into a result. Agent tools and MCP calls share it, so both get the
  * same validation text and error masking. `dataError` is returned for callers
- * (the MCP route) that map it to a status; the agent handler drops it.
+ * (the MCP route) that map it to a status; the agent handler drops it. `call`
+ * says how the tool was reached; without it the tool is taken to be an agent's
+ * call through the gateway, the caller that waits the shorter time.
  */
 export async function runTool<S>(
   tool: ToolDefinition<S>,
@@ -56,6 +67,7 @@ export async function runTool<S>(
   actor: DataActor,
   params: unknown,
   logWarn?: (message: string, meta: Record<string, unknown>) => void,
+  call: ToolCall = { caller: "tool" },
 ): Promise<ToolRunResult> {
   const parsed = tool.schema.safeParse(params ?? {});
   if (!parsed.success) {
@@ -63,7 +75,7 @@ export async function runTool<S>(
     return { error: `invalid: ${text}`, dataError: new DataError("invalid", text) };
   }
   try {
-    const data = await tool.run(service, companyId, actor, parsed.data);
+    const data = await tool.run(service, companyId, actor, parsed.data, call);
     return { content: formatToolResult(data), data };
   } catch (error) {
     const message = error instanceof DataError ? error.message : `error: ${error instanceof Error ? error.message : String(error)}`;
@@ -97,7 +109,7 @@ export function registerToolHandlers<S>(ctx: PluginContext, definitions: ToolDef
       // unconditional schema access and is plugin-internal only; no actor built
       // here may ever carry that kind.
       const actor: DataActor = { kind: "agent", id: runCtx.agentId, runId: runCtx.runId };
-      const result = await runTool(tool, service, runCtx.companyId, actor, params, (message, meta) => ctx.logger.warn(message, meta));
+      const result = await runTool(tool, service, runCtx.companyId, actor, params, (message, meta) => ctx.logger.warn(message, meta), { caller: "tool" });
       return "error" in result ? { error: result.error } : { content: result.content, data: result.data };
     });
   }

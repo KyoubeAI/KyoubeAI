@@ -292,6 +292,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
         onMutation: dataActivity.log,
         onMutationError: dataActivity.onError,
         groupLevels: (companyId, userId) => groupService.levelsForUser(companyId, userId),
+        log: (message, meta) => ctx.logger.warn(message, meta),
       });
       service = dataService;
       const cache = new SecretCache({
@@ -509,7 +510,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       action("data.insert", (c, a, p) => dataService.insert(c, a, str(p, "table"), Array.isArray(p.rows) ? p.rows : []));
       action("data.update", (c, a, p) => dataService.update(c, a, str(p, "table"), { ids: p.ids as string[] | undefined, where: p.where }, (p.patch ?? {}) as Record<string, unknown>, undefined, guardFrom(p)));
       action("data.delete", (c, a, p) => dataService.delete(c, a, str(p, "table"), { ids: p.ids as string[] | undefined, where: p.where }, undefined, guardFrom(p)));
-      action("data.sql_select", (c, a, p) => dataService.sqlSelect(c, a, str(p, "sql"), Array.isArray(p.params) ? p.params : []));
+      action("data.sql_select", (c, a, p) => dataService.sqlSelect(c, a, str(p, "sql"), Array.isArray(p.params) ? p.params : [], { caller: "host" }));
       action("data.grants", async (c, a) => {
         const [settings, grants, agents] = await Promise.all([dataService.getSettings(c, a), dataService.listAgentGrants(c, a), ctx.agents.list({ companyId: c })]);
         return { settings, grants, agents: agents.map((agent) => ({ id: agent.id, name: agent.name, status: agent.status })) };

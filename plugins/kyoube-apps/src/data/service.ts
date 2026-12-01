@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { SqlReader, type CallerKind } from "../db/sql-reader.js";
 import type { AiCellsView, AiColumnHooks, AiRowWrite, CellCounts, ReviewEntry } from "./ai-hooks.js";
 import { ensureCompany, schemaNameFor, type CompanyScope } from "../db/company-scope.js";
 import type { GuardAgentAction, GuardContext, GuardedAction } from "../decisions/guardrail.js";
@@ -57,6 +58,12 @@ export interface DataServiceDeps {
   groupLevels?: (companyId: string, userId: string) => Promise<GroupLevel[]>;
   onMutation?: (event: MutationEvent) => Promise<void>;
   onMutationError?: (error: unknown, event: MutationEvent) => void;
+  /**
+   * The operator's log, for what read-only SQL's third layer refuses (a statement the validator
+   * accepted and Postgres's analysis did not bear out, a tree it cannot read, a Postgres version it
+   * does not know): one line per kind, never a statement. Absent, such lines go to stderr.
+   */
+  log?: (message: string, meta?: Record<string, unknown>) => void;
 }
 
 const TRASH_RETENTION_MS = 30 * 86_400_000;
@@ -106,7 +113,7 @@ export class DataService {
     this.onMutation = deps.onMutation;
     this.onMutationError = deps.onMutationError;
     this.schema = new SchemaService(deps.pool);
-    this.records = new RecordsService(deps.pool, this.schema);
+    this.records = new RecordsService(deps.pool, this.schema, new SqlReader(deps.pool, { connectionString: (deps.pool as { options?: { connectionString?: string } }).options?.connectionString, log: deps.log }));
   }
 
   /**
@@ -324,9 +331,10 @@ export class DataService {
     return this.records.count(scope, table, where);
   }
 
-  async sqlSelect(companyId: string, actor: DataActor, sql: string, params: unknown[] = []): Promise<{ columns: string[]; rows: Row[]; truncated: boolean }> {
+  /** `opts.caller`: who is waiting for the answer, an agent's tool call or the host (RecordsService.sqlSelect). */
+  async sqlSelect(companyId: string, actor: DataActor, sql: string, params: unknown[] = [], opts: { caller?: CallerKind } = {}): Promise<{ columns: string[]; rows: Row[]; truncated: boolean }> {
     const scope = await this.authorize(companyId, actor, "read", "run SQL");
-    return this.records.sqlSelect(scope, sql, params);
+    return this.records.sqlSelect(scope, sql, params, opts);
   }
 
   // ---- AI columns (docs/decisions.md) ----------------------------------------

@@ -7,6 +7,16 @@ import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.j
 import { probeStatement } from "./sql-probe.js";
 
 /**
+ * Who is waiting for a call's answer, which decides how long the call may take. `tool`: an agent's
+ * tool call, which reaches the plugin through the core's tool gateway; the gateway answers the
+ * agent itself (504 `tool_timeout`) after 10 seconds, while the worker carries on. `host`: the REST
+ * route, a UI action and the MCP route, which the core's host-to-worker RPC gives 30 seconds.
+ * (Core 2026.1117.0: `DEFAULT_TOOL_TIMEOUT_MS` in server/dist/services/tool-gateway.js, and
+ * `DEFAULT_RPC_TIMEOUT_MS` in server/dist/services/plugin-worker-manager.js.)
+ */
+export type CallerKind = "tool" | "host";
+
+/**
  * Layer two of sql_select's isolation (1.19.0): the session a caller's statement runs in.
  *
  * Every release before 1.19.0 ran the statement on the plugin's shared pool, as the login role
@@ -37,10 +47,12 @@ import { probeStatement } from "./sql-probe.js";
  * only this file's own commands and Postgres's analysis of the statement, never the statement.
  * A server whose major version the judge does not know is refused outright, with no fallback.
  *
- * One deadline covers the whole call (CALL_BUDGET_MS): waiting for a session, provisioning and
- * logging in, the table locks, the probe and the statement each draw on what is left of it, and a
- * step that runs out answers a retryable `provider_unavailable`. So a call has answered, and its
- * session is closed, before the core stops waiting for it.
+ * One deadline covers the whole call (CALL_BUDGET_MS, by who is calling): waiting for a session,
+ * provisioning and logging in, the table locks, the probe and the statement each draw on what is
+ * left of it, and a step that runs out answers a retryable `provider_unavailable`. So a call has
+ * answered, and its session is closed, before the core stops waiting for it: nine seconds for an
+ * agent's tool call (the core's tool gateway waits ten), twenty-five for the REST route, an action
+ * and the MCP route (the core's RPC waits thirty).
  */
 
 /**
@@ -50,12 +62,19 @@ import { probeStatement } from "./sql-probe.js";
  */
 const LOCK_TIMEOUT_MS = 2000;
 /**
- * How long a whole call may take, from the moment it asks for a session to its answer. The core
- * gives a call into the plugin 30 seconds (its host-to-worker RPC, for a tool, the REST route and
- * an action alike) and then answers the caller itself, while the worker carries on; this ends
- * every call five seconds before that.
+ * How long a whole call may take, from the moment it asks for a session to its answer: less than
+ * its caller waits (CallerKind), so that a call has answered, and has given its session back,
+ * before the core answers in its place. A call the core has given up on would otherwise still take
+ * a session and run its statement for nobody. One second is left to a tool call for the way to the
+ * worker and back, five to a host call.
  */
-const CALL_BUDGET_MS = 25_000;
+const CALL_BUDGET_MS: Readonly<Record<CallerKind, number>> = { tool: 9_000, host: 25_000 };
+/**
+ * What a call keeps for itself once it has a session: its statement's five seconds and one more
+ * for the login, the locks and the probe. A call waits for a session only as long as leaves it
+ * that (and a third of its time at least: tests give a call less than this).
+ */
+const RESERVED_AFTER_QUEUE_MS = 6_000;
 /** How long a login may take to connect, within what is left of the call. */
 const CONNECT_TIMEOUT_MS = 10_000;
 /** How long reading the locked tables' columns and Postgres's analysis of the statement (the probe) may take together, within what is left of the call. */
@@ -65,8 +84,9 @@ const CHECK_TIMEOUT_MS = 5000;
 const MAX_CONCURRENT = 4;
 /**
  * How long a call waits for one of those sessions before it is answered busy: at most this, and
- * never past the call's own deadline (CALL_BUDGET_MS), so a call the core has stopped waiting for
- * is no longer in the queue and never takes a session.
+ * no longer than leaves it time to run (RESERVED_AFTER_QUEUE_MS): ten seconds for a host call,
+ * three for a tool call. A call that has waited that long is withdrawn, so one the core has
+ * stopped waiting for is no longer in the queue and never takes a session.
  */
 const QUEUE_DEADLINE_MS = 10_000;
 /**
@@ -93,7 +113,7 @@ export interface SqlReaderOptions {
   /** How long a call waits for a session, and how many of one company may wait (tests shorten both). */
   queueDeadlineMs?: number;
   maxWaitingPerCompany?: number;
-  /** How long a whole call may take (tests shorten it). */
+  /** How long a whole call may take, whoever calls (tests shorten it). */
   callBudgetMs?: number;
   /** Where the lines about refused statements go (the plugin's logger); the default is the process's stderr. */
   log?: (message: string, meta?: Record<string, unknown>) => void;
@@ -150,15 +170,18 @@ export interface ReaderSession {
 /**
  * The statement to run, or how to build it in the session that runs it.
  *
- * A function is how sql_select calls this (RecordsService.sqlSelect): the statement it returns is
- * analysed by Postgres and judged (layer three) before it runs, against the tables the function
- * locked. A string is run as it stands, in the reader's session and under every rule of layer two,
- * but unjudged: that form is for the tests of layer two alone, and nothing in the plugin passes one.
+ * A function is how sql_select calls this (RecordsService.sqlSelect): it returns the caller's
+ * statement, as the validator accepted it. The reader puts that into the plugin's wrapper
+ * (src/data/sql-wrapper.ts, the one place a statement is wrapped), Postgres analyses the result and
+ * the judge decides (layer three), against the tables the function locked, and then it runs. A
+ * string is run as it stands, in the reader's session and under every rule of layer two, but
+ * unwrapped and unjudged: that form is for the tests of layer two alone, and nothing in the plugin
+ * passes one.
  */
 export type ReaderStatement = string | ((session: ReaderSession) => Promise<string>);
 
 const LOCKED_COLUMNS_SQL =
-  "SELECT c.oid::int AS oid, c.relname::text AS name, a.attname::text AS column FROM pg_catalog.pg_class c " +
+  "SELECT c.oid::int8 AS oid, c.relname::text AS name, a.attname::text AS column FROM pg_catalog.pg_class c " +
   "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = $1 " +
   "LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped " +
   "WHERE c.relkind = 'r' AND c.relname = ANY($2::text[]) ORDER BY c.relname, a.attnum";
@@ -474,15 +497,19 @@ export class SqlReader {
    * (ReaderSlots), no connection, a lock waited for in vain (55P03) or a deadlock lost (40P01), or
    * the call's deadline passing in any step but the statement's own full allowance.
    */
-  async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number }): Promise<QueryResult> {
+  async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number; caller?: CallerKind }): Promise<QueryResult> {
     if (scope.schema !== schemaNameFor(scope.companyId) || scope.role !== roleNameFor(scope.companyId)) {
       throw new DataError("invalid", `company scope for "${scope.companyId}" does not match its derived schema/role`);
     }
     if (!this.options.connectionString) throw new Error("sql_select needs the database's connection string (KYOUBE_DATABASE_URL) to open its own session");
     const timeout = Math.max(100, Math.floor(opts.timeoutMs));
-    const deadline = new Deadline(this.options.callBudgetMs ?? CALL_BUDGET_MS);
+    // Every way into sql_select says who is waiting (the tool runtime, the REST route, the MCP route, the
+    // action); a call that does not is the host's.
+    const budget = this.options.callBudgetMs ?? CALL_BUDGET_MS[opts.caller ?? "host"];
+    const deadline = new Deadline(budget);
     // Rejects with a retryable error when no session came free in time: the call then opens none.
-    const release = await this.slots.take(scope.companyId, { deadlineMs: deadline.cap(this.options.queueDeadlineMs ?? QUEUE_DEADLINE_MS, "waiting for a database session") });
+    const queue = Math.min(this.options.queueDeadlineMs ?? QUEUE_DEADLINE_MS, Math.max(budget - RESERVED_AFTER_QUEUE_MS, budget / 3));
+    const release = await this.slots.take(scope.companyId, { deadlineMs: deadline.cap(queue, "waiting for a database session") });
     try {
       let session: { client: pg.Client; major: number };
       try {
@@ -623,7 +650,7 @@ export class SqlReader {
           at.step = "check";
           // Read after the lock is granted: Postgres takes a fresh catalog snapshot then, and no
           // schema change of these tables can commit until this transaction ends.
-          const rows = (await client.query<{ oid: number; name: string; column: string | null }>(LOCKED_COLUMNS_SQL, [scope.schema, [...names]])).rows;
+          const rows = (await client.query<{ oid: number | string; name: string; column: string | null }>(LOCKED_COLUMNS_SQL, [scope.schema, [...names]])).rows;
           for (const row of rows) {
             locked.add(Number(row.oid));
             const list = columns.get(row.name) ?? [];
@@ -633,13 +660,18 @@ export class SqlReader {
           return columns;
         },
       };
-      const text = typeof statement === "string" ? statement : await statement(session);
+      let text: string;
       let types: number[] | undefined;
-      if (typeof statement !== "string") {
-        // Layer three: Postgres analyses the statement here, in the transaction that holds the
-        // locks, and the judge decides from what it says. Nothing of the statement has run yet.
+      if (typeof statement === "string") {
+        text = statement;
+      } else {
+        const built = await statement(session);
+        // Layer three: Postgres analyses the statement here, inside the plugin's wrapper as it
+        // will run, in the transaction that holds the locks, and the judge decides from what it
+        // says. Nothing of the statement has run yet.
         try {
-          const probe = await probeStatement(client, text, { major, lockedRelations: locked });
+          const probe = await probeStatement(client, built, { major, lockedRelations: locked });
+          text = probe.text;
           types = probe.parameterTypes;
           this.counters.judged += 1;
         } catch (error) {

@@ -249,12 +249,25 @@ describe("the order of a call, and what is left behind", () => {
     }
     const steps = sent.map((text) => text.replace(/\s+/g, " "));
     const at = (pattern: RegExp): number => steps.findIndex((step) => pattern.test(step));
-    const order = [/^SELECT session_user/, /^BEGIN; SET LOCAL statement_timeout/, /LOCK TABLE/, /^SELECT c\.oid::int AS oid, c\.relname/, /^PREPARE kyoube_probe AS SELECT \* FROM \(/, /DEALLOCATE kyoube_probe; SAVEPOINT kyoube_probe/, /^CREATE FUNCTION pg_temp\.kyoube_probe\(text\) RETURNS void/, /prosqlbody/, /^SELECT 'function'::pg_catalog\.text AS class/, /^SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout/, /^SELECT \* FROM \( select title from deals/, /^ROLLBACK$/].map(at);
+    const order = [/^SELECT session_user/, /^BEGIN; SET LOCAL statement_timeout/, /LOCK TABLE/, /^SELECT c\.oid::int8 AS oid, c\.relname/, /^PREPARE kyoube_probe AS select title from deals where title = \$1$/, /DEALLOCATE kyoube_probe; SAVEPOINT kyoube_probe/, /^CREATE FUNCTION pg_temp\.kyoube_probe\(text\) RETURNS void/, /prosqlbody/, /^SELECT 'function'::pg_catalog\.text AS class/, /^SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout/, /^SELECT \* FROM \( select title from deals/, /^ROLLBACK$/].map(at);
     expect(order.every((index) => index >= 0), `${JSON.stringify(order)} ${JSON.stringify(steps.map((step) => step.slice(0, 60)))}`).toBe(true);
     expect(order).toEqual([...order].sort((x, y) => x - y));
     expect(steps).toHaveLength(order.length);
     // The read-only switch is the last thing before the statement, and nothing of the statement ran before it.
     expect(sent.find((text) => text.includes("prosqlbody"))).toMatch(/ROLLBACK TO SAVEPOINT kyoube_probe; RELEASE SAVEPOINT kyoube_probe$/);
+  });
+
+  it("has Postgres take the caller's statement as one whole statement before it goes into the wrapper, so it cannot write a part of the wrapper", async () => {
+    // Each of these would be valid SQL once inside the wrapper's parentheses, with a second FROM item of the wrapper's own level.
+    for (const sql of ["select 1 as a) AS x, (select 2 as b", "select 1 as a) AS kyoube_q, (select pg_sleep(0)) AS y, (select 2 as b", "select title from deals) AS kyoube_q LIMIT 1 OFFSET (select 1"]) {
+      const before = { ...reader.counters };
+      const result = await settle(alone.sqlSelect(a, sql, []));
+      expect(result.error?.message, sql).toMatch(/^invalid: syntax error at or near "\)"$/);
+      // Refused when Postgres was asked to take it on its own: nothing was judged, and nothing ran.
+      expect(reader.counters, sql).toEqual(before);
+    }
+    // And it is the wrapped text that is analysed and run: a statement cannot see the wrapper's limit or name.
+    expect((await alone.sqlSelect(a, "select count(*) as n from orders", [])).columns).toEqual(["n"]);
   });
 
   it("gives Postgres, when the statement runs, the parameter types it analysed the statement with", async () => {
@@ -302,11 +315,11 @@ describe("the order of a call, and what is left behind", () => {
         outcomes.failedInPostgres += 1;
       } else if (call % 40 === 9) {
         // Its own time limit, in a call whose deadline is far away.
-        expect((await settle(reader.select(a, async () => WRAP(slowly), [], { timeoutMs: 100 }))).error?.code).toBe("57014");
+        expect((await settle(reader.select(a, async () => slowly, [], { timeoutMs: 100 }))).error?.code).toBe("57014");
         outcomes.timedOut += 1;
       } else if (call % 40 === 19) {
         // The call's deadline, which closes the session under the running statement.
-        expect((await settle(tight.select(a, async () => WRAP(slowly), [], { timeoutMs: 5000 }))).error?.code).toBe("provider_unavailable");
+        expect((await settle(tight.select(a, async () => slowly, [], { timeoutMs: 5000 }))).error?.code).toBe("provider_unavailable");
         outcomes.cutOff += 1;
       } else {
         expect((await records.sqlSelect(a, "select count(*) as n from orders", [])).rows).toEqual([{ n: 2 }]);
@@ -343,6 +356,8 @@ describe("ways the analysis and the run might differ", () => {
     expect((await records.sqlSelect(a, "select ref from orders order by ref limit $1", [1])).rows).toEqual([{ ref: "a-1" }]);
     // The second parameter first.
     expect((await records.sqlSelect(a, "select $2::int - $1::int as d", [1, 10])).rows).toEqual([{ d: 9 }]);
+    // The shape scripts/smoke.sh sends to a real stack: a join, a select field compared with a parameter.
+    expect((await records.sqlSelect(a, "select a.title, count(b.id)::int as same_stage from deals a join deals b on b.stage = a.stage where a.stage = $1 group by a.title", ["won"])).rows).toEqual([{ title: "Big one", same_stage: 1 }]);
   });
 
   it("refuses, before anything runs, a parameter Postgres cannot type one way", async () => {
@@ -374,7 +389,7 @@ describe("ways the analysis and the run might differ", () => {
       // What the probe's own objects could at worst be mistaken for: a temporary table and a temporary function with a company table's and an allowed function's names.
       await client.query("CREATE TEMP TABLE deals (title text, planted text)");
       await client.query("CREATE FUNCTION pg_temp.lower(text) RETURNS text LANGUAGE sql RETURN 'planted'");
-      const analysis = await analyseStatement(client, WRAP("select lower(title) as l from deals"));
+      const analysis = await analyseStatement(client, "select lower(title) as l from deals");
       const references = await judgeAnalysis(client, analysis, { major, lockedRelations: locked });
       const table = (await client.query<{ oid: number }>("SELECT c.oid::int AS oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = 'deals'", [a.schema])).rows[0]!.oid;
       expect([...references.relations]).toEqual([table]);
@@ -542,7 +557,7 @@ describe("a server whose version the judge does not know", () => {
   it("refuses a tree of a version it knows that this server did not write", async () => {
     // Not reachable through the tool (the version is read from the session); the judge on its own refuses the mismatch.
     await asCompany(async (client, locked) => {
-      const analysis = await analyseStatement(client, WRAP("select title from deals"));
+      const analysis = await analyseStatement(client, "select title from deals");
       const other = major === 16 ? 17 : 16;
       expect(() => collectReferences(analysis.body, other)).toThrow(JudgeRefusal);
       const facts: CatalogRow[] = [];

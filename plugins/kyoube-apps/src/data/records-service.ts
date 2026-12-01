@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient, type WithCompanyOptions } from "../db/company-scope.js";
-import { SqlReader } from "../db/sql-reader.js";
+import { SqlReader, type CallerKind } from "../db/sql-reader.js";
 import type { AuditPlan } from "./audit.js";
 import { DataError, mapPgError, type MapPgErrorOptions } from "./errors.js";
 import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
@@ -8,6 +8,7 @@ import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
 import { quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
 import { assertReadOnlySelect, referencedTables } from "./sql-select.js";
+import { SQL_SELECT_ROW_LIMIT } from "./sql-wrapper.js";
 
 export type Row = Record<string, unknown>;
 
@@ -18,7 +19,7 @@ export interface RowTarget {
 
 const MAX_INSERT = 500;
 const MAX_AFFECTED = 1000;
-const SQL_LIMIT = 1000;
+const SQL_LIMIT = SQL_SELECT_ROW_LIMIT;
 const MAX_TARGET_IDS = 500;
 const MAX_BIND_PARAMS = 5000;
 
@@ -247,7 +248,13 @@ export class RecordsService {
     return count;
   }
 
-  async sqlSelect(scope: CompanyScope, sql: string, params: unknown[] = []): Promise<{ columns: string[]; rows: Row[]; truncated: boolean }> {
+  /**
+   * `opts.caller` says who is waiting for the answer (an agent's tool call, or the host: the REST
+   * route, an action, the MCP route), and so how long the call may take (sql-reader.ts
+   * CALL_BUDGET_MS). Every way into the tool says which (tests/unit/sql-caller.spec.ts); without it
+   * the call is taken to be the host's.
+   */
+  async sqlSelect(scope: CompanyScope, sql: string, params: unknown[] = [], opts: { caller?: CallerKind } = {}): Promise<{ columns: string[]; rows: Row[]; truncated: boolean }> {
     // Ruling P2-R28: the statement may reference nothing but this company's active tables, so
     // the allowlist is loaded first, with the pool — the company role cannot read kyoube_meta.
     // Their columns come with them: `t.name` is accepted only when `name` is one (sql-columns.ts).
@@ -272,12 +279,11 @@ export class RecordsService {
     try {
       result = await this.reader.select(scope, async (session) => {
         const columns = await session.lockTables(named);
-        const statement = validate(sql, columns);
-        // Wrapped on its own lines, as it always was (the validator refuses comments since 1.19.0).
-        // What is returned here is what Postgres analyses for the judge (layer three,
-        // src/db/sql-probe.ts) and then runs: the wrapper is part of it.
-        return `SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT ${SQL_LIMIT + 1}`;
-      }, params, { timeoutMs: 5000 });
+        // The caller's statement as the validator accepted it. The reader puts it into the plugin's
+        // wrapper (sql-wrapper.ts: the row cap), has Postgres analyse that for the judge (layer
+        // three, src/db/sql-probe.ts), and runs it.
+        return validate(sql, columns);
+      }, params, { timeoutMs: 5000, caller: opts.caller });
     } catch (error) {
       throw mapPgError(error, { authoredSql: true }) ?? error;
     }

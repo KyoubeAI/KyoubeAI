@@ -203,7 +203,7 @@ export const CONSTRUCTS: readonly JudgeStatement[] = [
  * written by sql-judge-fixtures.spec.ts), with what the judge must say of it: `accepted`, or the
  * kind and subject of its refusal. Small statements, so the recorded trees stay small. `bare` puts
  * the text in the function's body as it is, without sql_select's wrapper (which Postgres would not
- * take an INSERT inside). `OWN` is the company's schema, where the spec makes a function, an
+ * take an INSERT inside), or with a wrapper the fixture writes itself. `OWN` is the company's schema, where the spec makes a function, an
  * operator, a collation, a domain and a view to refer to.
  */
 export interface JudgeFixture { name: string; sql: string; bare?: boolean; expect: "accepted" | { kind: string; subject: string | RegExp } }
@@ -231,6 +231,7 @@ export const FIXTURES: readonly JudgeFixture[] = [
   { name: "SQL's special function forms", sql: "select trim(both 'x' from ref), substring(ref from 2 for 3), overlay(ref placing 'x' from 1), position('a' in ref), extract(year from placed), (due, due + 1) overlaps (current_date, current_date + 1) from orders", expect: "accepted" },
   { name: "named and variadic arguments, a collation", sql: "select make_date(year => 2024, month => 1, day => 2), concat(variadic array['a', 'b']), ref collate \"C\" from orders order by ref collate \"C\"", expect: "accepted" },
   { name: "whole rows handed to functions", sql: "select count(o), to_jsonb(o), row_to_json(q) from orders o, (select 1 as a) q group by o, q", expect: "accepted" },
+  { name: "subqueries that refer to the statement's own outer levels", sql: "select ref, (select name from customers c where c.id = o.customer), (select count(*) from orders i where i.customer = o.customer and exists (select 1 from customers c where c.id = i.customer and c.name <> o.ref)) from orders o where exists (select 1 from customers c where c.id = o.customer) group by o.id having sum(o.total) > (select count(o.qty) from customers)", expect: "accepted" },
   { name: "DISTINCT ON", sql: "select distinct on (customer) customer, ref from orders order by customer, placed desc", expect: "accepted" },
   { name: "names a statement chooses that look like the tree's own text", sql: "select 1 as \":funcid 1259\", 2 as \"{FUNCEXPR\", 3 as \"a b\", 4 as \"<>\", 5 as \"x\\\", 6 as \"1st\", 7 as \"(o 26)\" from (select 1 as \":relid 1259\") as \":rtekind 0 :relid 1259\"", expect: "accepted" },
   // Refused: a reference off the lists.
@@ -267,6 +268,14 @@ export const FIXTURES: readonly JudgeFixture[] = [
   { name: "an SQL/JSON constructor", sql: "select json_object('a': 1)", expect: { kind: "node", subject: "JSONCONSTRUCTOREXPR" } },
   { name: "IS JSON", sql: "select ref is json from orders", expect: { kind: "node", subject: "JSONISPREDICATE" } },
   { name: "a SEARCH clause", sql: "with recursive r(n) as (select 1 union all select n + 1 from r where n < 3) search depth first by n set o select n from r", expect: { kind: "node", subject: "COMMONTABLEEXPR.search_clause" } },
+  // Refused: the wrapper, written by the fixture, in a form the judge does not take for sql_select's own (sql-wrapper.ts).
+  { name: "a statement outside any wrapper", sql: "select ref from orders", bare: true, expect: { kind: "statement", subject: "wrapper" } },
+  { name: "a wrapper that holds two statements", sql: "SELECT * FROM (select 1 as a) AS kyoube_q WHERE EXISTS (SELECT 1 FROM (select 2 as b) AS kyoube_q)", bare: true, expect: { kind: "statement", subject: "wrapper" } },
+  { name: "a wrapper that holds the statement LATERAL", sql: "SELECT * FROM (select 1 as a) AS kyoube_x, LATERAL (select kyoube_x.a as b) AS kyoube_q", bare: true, expect: { kind: "statement", subject: "wrapper" } },
+  { name: "a statement that closed the wrapper's subquery and wrote a second one", sql: "SELECT * FROM (select 1 as a) AS x, (select pg_sleep(0)) AS kyoube_q LIMIT 1001", bare: true, expect: { kind: "function", subject: "function pg_sleep (call)" } },
+  { name: "a call off the list in the wrapper's own level", sql: "SELECT kyoube_q.*, pg_column_size(kyoube_q.*) AS kyoube_size FROM (select ref from orders) AS kyoube_q LIMIT 1001", bare: true, expect: { kind: "function", subject: "function pg_column_size (call)" } },
+  { name: "the same call inside the statement", sql: "SELECT kyoube_q.* FROM (select pg_column_size(ref) as s from orders) AS kyoube_q LIMIT 1001", bare: true, expect: { kind: "function", subject: "function pg_column_size (call)" } },
+  { name: "a statement that refers to a column of the wrapper", sql: "SELECT * FROM (select 1 as a) AS kyoube_x WHERE EXISTS (SELECT 1 FROM (select 2 as b where kyoube_x.a = 1) AS kyoube_q)", bare: true, expect: { kind: "statement", subject: "VAR.varlevelsup" } },
   // Refused: not a plain SELECT. Postgres would not take these inside sql_select's wrapper; the judge refuses them on their own.
   { name: "an INSERT", sql: "insert into orders (ref) values ('x')", bare: true, expect: { kind: "statement", subject: "QUERY.commandType" } },
   { name: "an UPDATE", sql: "update orders set ref = 'x'", bare: true, expect: { kind: "statement", subject: "QUERY.commandType" } },
