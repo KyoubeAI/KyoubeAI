@@ -1,3 +1,4 @@
+import { isManagerRole } from "@kyoube/plugin-kit/worker";
 import { DataError } from "../data/errors.js";
 
 /** A group's data level. Never "none": the browser-trusted Data reads assume every member can read (SECURITY.md). */
@@ -32,8 +33,5 @@ export function levelSource(role: string | null | undefined, levelledGroups: str
   return `role: ${role ?? "none"}`;
 }
 
-/** The roles groups never restrict: they are the people who manage groups. */
-export function isManagerRole(role: string | null | undefined): boolean {
-  const value = (role ?? "").toLowerCase();
-  return value === "owner" || value === "admin";
-}
+/** The roles groups never restrict, in any case: they are the people who manage groups (the kit's rule). */
+export { isManagerRole };

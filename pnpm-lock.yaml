@@ -221,6 +221,9 @@ importers:
       '@kyoube/license':
         specifier: workspace:*
         version: link:../../packages/license
+      '@kyoube/plugin-kit':
+        specifier: workspace:*
+        version: link:../../packages/plugin-kit
       '@kyoube/visibility':
         specifier: workspace:*
         version: link:../../packages/visibility

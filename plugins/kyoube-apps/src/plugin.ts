@@ -3,6 +3,7 @@ import { definePlugin, type PaperclipPlugin, type PluginContext, type PluginLogg
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import type { Pool } from "pg";
 import { createPolicyReader, VISIBILITY_DIR, type PolicyReader } from "@kyoube/visibility";
+import { paramReaders, rulesTokenMatches, RULES_TOKEN_PATH, type KyoubeConfig } from "@kyoube/plugin-kit/worker";
 import { handleApiRequest } from "./api-routes.js";
 import { handleAppsApiRequest } from "./apps/api-routes.js";
 import { MAX_APP_NOTES } from "./apps/manifest.js";
@@ -12,7 +13,6 @@ import { AppTaskStore } from "./tasks/store.js";
 import { registerAppTools } from "./apps/tools.js";
 import { handleDecisionsApiRequest } from "./decisions/api-routes.js";
 import { handleGroupsApiRequest, keptMemberIds, liveAgentIds } from "./groups/api-routes.js";
-import { rulesTokenMatches, RULES_TOKEN_PATH } from "./groups/rules-token.js";
 import { AiColumnService } from "./decisions/columns.js";
 import { SecretCache } from "./secrets/cache.js";
 import { API_KEY_CONFIG_PATH, ProviderResolver, validateDecisionsConfig } from "./decisions/config.js";
@@ -39,13 +39,12 @@ import { VisibilityWriter } from "./groups/visibility-writer.js";
 import { dataIndexBuilds, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexOptions, type DataIndexRun } from "./db/data-indexes.js";
 import { runMetaMigrations } from "./db/migrate.js";
 import { createPool as defaultCreatePool } from "./db/pool.js";
-import type { KyoubeRuntimeConfig } from "./kyoube-config.js";
 import { APPS_SKILL_KEY, DATA_SKILL_KEY, DECISIONS_SKILL_KEY, FILL_JOB_KEY, PLUGIN_ID, PURGE_JOB_KEY, VISIBILITY_JOB_KEY } from "./manifest.js";
 import { RoleResolver } from "./roles.js";
 import { registerTools } from "./tools.js";
 
 export interface AppsPluginDeps {
-  loadKyoubeConfig: () => Promise<KyoubeRuntimeConfig>;
+  loadKyoubeConfig: () => Promise<KyoubeConfig>;
   migrationsDir: string;
   createPool?: (url: string) => Pool;
   migrate?: (pool: Pool, dir: string) => Promise<unknown>;
@@ -94,11 +93,13 @@ export function actorFromAction(context: PluginPerformActionContext): DataActor 
   throw new DataError("forbidden", "data actions require a signed-in user or an agent run");
 }
 
-function str(params: Params, key: string): string {
-  const value = params[key];
-  if (typeof value !== "string" || value.length === 0) throw new DataError("invalid", `${key} is required`);
-  return value;
-}
+/**
+ * The kit's readers of an action's params, refusing with DataError "invalid". `companyOf` is ruling
+ * P2-R6: the host's company scope wins. A caller-supplied `companyId` is only a fallback for a
+ * bridge call the host did not scope; when the host did scope the call, a different
+ * `params.companyId` is a spoofing attempt, not a fallback, and is rejected outright.
+ */
+const { str, optionalStr, companyOf } = paramReaders((message) => new DataError("invalid", message), { scopeMismatch: "companyId does not match the authorised company" });
 
 /** The version union `AppService.get` takes; the merged runner asks for `"latest"`. */
 function versionRef(params: Params): number | "current" | "latest" {
@@ -113,14 +114,6 @@ function versionRef(params: Params): number | "current" | "latest" {
 function versionNumber(params: Params): number {
   const value = params.version;
   if (typeof value !== "number" || !Number.isInteger(value)) throw new DataError("invalid", "version must be an integer");
-  return value;
-}
-
-/** An optional string parameter: absent and null mean "not given"; anything else must be a string. */
-function optionalStr(params: Params, key: string): string | undefined {
-  const value = params[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") throw new DataError("invalid", `${key} must be a string`);
   return value;
 }
 
@@ -142,22 +135,6 @@ function optionalNotes(params: Params): string | null {
   if (typeof value !== "string") throw new DataError("invalid", "notes must be a string");
   if (value.length > MAX_APP_NOTES) throw new DataError("invalid", `notes must be at most ${MAX_APP_NOTES} characters`);
   return value;
-}
-
-/**
- * Ruling P2-R6: the host's company scope wins. A caller-supplied `companyId` is
- * only a fallback for a bridge call the host did not scope; when the host did
- * scope the call, a different `params.companyId` is a spoofing attempt, not a
- * fallback, and is rejected outright.
- */
-function companyOf(context: PluginPerformActionContext, params: Params): string {
-  const claimed = typeof params.companyId === "string" && params.companyId.length > 0 ? params.companyId : null;
-  if (context.companyId && claimed && claimed !== context.companyId) {
-    throw new DataError("invalid", "companyId does not match the authorised company");
-  }
-  const companyId = context.companyId ?? claimed;
-  if (!companyId) throw new DataError("invalid", "companyId is required");
-  return companyId;
 }
 
 export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {

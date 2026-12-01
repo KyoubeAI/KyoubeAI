@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { highestLevel, isManagerRole, isViewerRole, levelSource, parseGroupLevel } from "../../src/groups/levels.js";
+import { highestLevel, isViewerRole, levelSource, parseGroupLevel } from "../../src/groups/levels.js";
 
 describe("group levels", () => {
   it("parses the three group levels and nothing else", () => {
@@ -28,11 +28,5 @@ describe("group levels", () => {
     expect(isViewerRole("VIEWER")).toBe(true);
     expect(isViewerRole("operator")).toBe(false);
     expect(isViewerRole(undefined)).toBe(false);
-  });
-  it("treats owner and admin as managers", () => {
-    expect(isManagerRole("owner")).toBe(true);
-    expect(isManagerRole("Admin")).toBe(true);
-    expect(isManagerRole("operator")).toBe(false);
-    expect(isManagerRole(null)).toBe(false);
   });
 });

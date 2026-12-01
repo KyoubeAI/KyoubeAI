@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import type { AuditEntry } from "../data/audit.js";
+import { paramReaders } from "@kyoube/plugin-kit/worker";
 import { DataError } from "../data/errors.js";
 import { coerceValue } from "../data/field-kinds.js";
 import type { QuerySpec } from "../data/filter.js";
@@ -184,10 +185,12 @@ export function findAgentByName(agents: CompanyAgent[], name: string): CompanyAg
 // `where`, so a wrong shape has to surface as an "invalid" DataError here
 // instead of a TypeError escaping the DataError contract.
 
+// The kit's readers, refusing with DataError "invalid". Declared pure and read through functions,
+// so a bundle that uses none of them (dist/manifest.js reaches this module) carries none of them.
+const readers = /* @__PURE__ */ paramReaders((message) => new DataError("invalid", message));
+
 function str(params: Record<string, unknown>, key: string): string {
-  const value = params[key];
-  if (typeof value !== "string" || value.length === 0) throw new DataError("invalid", `${key} is required`);
-  return value;
+  return readers.str(params, key);
 }
 
 function optionalArray(params: Record<string, unknown>, key: string): unknown[] | undefined {
@@ -197,18 +200,15 @@ function optionalArray(params: Record<string, unknown>, key: string): unknown[] 
   return value;
 }
 
+function optionalNumber(params: Record<string, unknown>, key: string): number | undefined {
+  return readers.optionalNumber(params, key);
+}
+
 function stringArray(params: Record<string, unknown>, key: string): string[] | undefined {
   return optionalArray(params, key)?.map((entry) => {
     if (typeof entry !== "string") throw new DataError("invalid", `${key} must be an array of strings`);
     return entry;
   });
-}
-
-function optionalNumber(params: Record<string, unknown>, key: string): number | undefined {
-  const value = params[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new DataError("invalid", `${key} must be a number`);
-  return value;
 }
 
 function sortDirection(value: unknown): "asc" | "desc" | undefined {

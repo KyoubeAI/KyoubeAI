@@ -30,6 +30,7 @@
   "devDependencies": {
     "@kyoube/app-sdk": "workspace:*",
     "@kyoube/license": "workspace:*",
+    "@kyoube/plugin-kit": "workspace:*",
     "@kyoube/visibility": "workspace:*",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",

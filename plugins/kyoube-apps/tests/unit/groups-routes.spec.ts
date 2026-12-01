@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FORBIDDEN_MESSAGE, GROUP_API_ROUTES, handleGroupsApiRequest, keptMemberIds, liveAgentIds } from "../../src/groups/api-routes.js";
-import { rulesTokenMatches } from "../../src/groups/rules-token.js";
+import { rulesTokenMatches } from "@kyoube/plugin-kit/worker";
 
 const C = "88888888-8888-4888-8888-888888888888";
 /** The kyoube CLI's rules token (ruling R18), in a temporary file. */
