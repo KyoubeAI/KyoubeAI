@@ -830,7 +830,7 @@ export function generateFormCorpus(
       ["UNION, VALUES first", "(values ('a') union all select v from t) q", ["column1", "v"]],
       ["a star through two levels", "(select s.* from (select v, amount as n from t) s) q", ["v", "n", "amount"]],
       ["a star and a column list through two levels", "(select * from (select v, amount from t) as s(a)) q", ["a", "amount", "v"]],
-      ["a WITH query's star", "(with c(a) as (select v, name from t) select * from c) q", ["a", "name", "v"]],
+      ["a WITH query's star", "(with c as (select v as a, name from t) select * from c) q", ["a", "name", "v"]],
       ["a function's star", "(select * from generate_series(1, 2) as g) q", ["g", "generate_series"]],
       ["OUT parameters' star", "(select * from jsonb_each('{\"a\": 1}') as e) q", ["key", "value", "e"]],
     ];
@@ -848,6 +848,16 @@ export function generateFormCorpus(
         const sql = position === 0 ? `select q.${name} as r from ${relation}` : position === 1 ? `select 1 as r from ${relation} where (q.${name})::text is not null` : `select 1 as r from ${relation} order by q.${name}`;
         out.push({ form: "column names Postgres makes", qualifier: kind, sql });
       }
+    }
+    // Not sampled (the fifth review): every unnamed select-list item beside a named one, read by the
+    // named one. The validator accepts each, so Postgres is asked what it calls the subquery's columns
+    // for every item, and a name the validator held certain for the unnamed one (trim for trim(v),
+    // which Postgres calls btrim) would be found whether or not a statement used it. And each item
+    // read by the name it is written with, where it is written as a call, which must not be accepted.
+    for (const { expr } of unnamed) {
+      out.push({ form: "column names Postgres makes", qualifier: "a subquery's column with no alias, beside a named one", sql: `select q.x as r from (select ${expr}, 1 as x from t) q` });
+      const written = expr.match(/^([a-z_]+)\(/)?.[1];
+      if (written) out.push({ form: "column names Postgres makes", qualifier: "a subquery's column with no alias, by the name it is written with", sql: `select q.${written} as r from (select ${expr} from t) q` });
     }
   }
 

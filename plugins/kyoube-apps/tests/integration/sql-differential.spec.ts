@@ -5,11 +5,13 @@ import { parse } from "pgsql-ast-parser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SchemaService } from "../../src/data/schema-service.js";
 import { assertFromItemsAreNamed, assertNoValueKeywordNames, assertReferencesAreColumns, describeFromItems, FROM_FUNCTION_COLUMNS, type FromItemView } from "../../src/data/sql-columns.js";
-import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, KEYWORDS_READ_AS_VALUES, SQL_CALL_CONSTRUCTS } from "../../src/data/sql-functions.js";
+import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, CONSTANT_ONLY_TYPES, KEYWORDS_READ_AS_VALUES, SQL_CALL_CONSTRUCTS, SQL_SYNTAX_FUNCTIONS, VALUE_ONLY_TYPES } from "../../src/data/sql-functions.js";
+import { JudgeRefusal } from "../../src/data/sql-judge.js";
 import { assertLexicallySafe } from "../../src/data/sql-lexical.js";
 import { assertParsedReadOnlySelect, assertReadOnlySelect } from "../../src/data/sql-select.js";
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
+import { probeStatement } from "../../src/db/sql-probe.js";
 import {
   ADVERSARIAL, ARGUMENT_SAMPLES, FORMS, generateCorpus, generateFormCorpus, KEYWORD_SWEEP_CALL_ARGUMENTS, KEYWORD_SWEEP_DECLARING, KEYWORD_SWEEP_NAMED_ELSEWHERE,
   KEYWORD_SWEEP_POSITIONS, keywordSweep, keywordSweepNamedElsewhere, LONG_TABLE, NAME_FORMS, ORDINARY, REVIEW_FROM_NAMES, SPECIAL_CALLS, UNNAMED_EXPRESSIONS,
@@ -80,6 +82,17 @@ import { createTestDatabase } from "./setup.js";
  * each word in upper case too, and with a second word, the name Postgres gives the word as a
  * function in FROM.
  *
+ * Since the third layer (sql-judge.ts, sql-probe.ts) the same corpus holds the judge to the oracle,
+ * both ways. With the validator switched off, every statement of the corpus, the forms and the sweep
+ * goes to the product's own probe as it was written, and none that the judge accepts may reach
+ * anything outside the lists by the oracle's reading (`leaksPastTheJudge`): the judge alone would
+ * have stopped what each rule above stops. And with the validator on, the judge must accept every
+ * statement the validator accepts and Postgres resolves, but for the one kind sql-judge-probe.spec.ts
+ * lists (a system column), so that the tool accepts what it accepted before (`refusedByTheJudge`).
+ * The oracle stays what it was, a search of the stored tree's text for OIDs, and so independent of
+ * the judge's reader; its one change is the constant rule, which now knows the two types a constant
+ * may have beyond the cast list (CONSTANT_ONLY_TYPES) and that a null constant ran no input function.
+ *
  * What this is: a comparison with Postgres over the forms above, not a proof. A statement shape no
  * form generates is tested only as far as it shares the rules these exercise.
  */
@@ -97,8 +110,10 @@ const TABLES = ["t", LONG_TABLE, ...VALUE_WORD_TABLES.keys(), VALUE_WORD_FIELDS[
 /** How many probe sessions the keyword sweep asks Postgres through at once. */
 const SWEEP_SESSIONS = 4;
 
-/** Functions Postgres uses for SQL syntax the validator checks as its own node types, not as calls (`substring(x from y)`, `trim(…)`, `at time zone`, …). */
-const SQL_SYNTAX_FUNCTIONS = new Set(["extract", "date_part", "timezone", "overlay", "position", "substring", "btrim", "ltrim", "rtrim", "like_escape", "similar_to_escape", "overlaps"]);
+// Functions Postgres uses for SQL syntax the validator checks as its own node types, not as calls
+// (`trim(…)` is btrim, `at time zone` is timezone, …): sql-functions.ts SQL_SYNTAX_FUNCTIONS, the
+// list the judge uses. The others such syntax resolves to (extract, substring, overlay, position,
+// ltrim, rtrim, date_part) are on ALLOWED_SQL_FUNCTIONS themselves.
 /** Fields of a stored query tree that hold a function's OID but follow from something checked otherwise (an operator's own function). */
 /** The pseudo-type of a literal nothing gives a type to. */
 const UNKNOWN = 705;
@@ -114,6 +129,11 @@ let castFunctions: Set<number>;
 let regTypes: Set<number>;
 /** The types on the cast list (sql-functions.ts ALLOWED_CAST_TYPES) and their array types. */
 let castTypes: Set<number>;
+/** What a constant may be besides (CONSTANT_ONLY_TYPES), and what a null constant may be besides those (VALUE_ONLY_TYPES, their arrays, the company tables' row types). */
+let constantTypes: Set<number>;
+let nullConstantTypes: Set<number>;
+/** This server's major version, for the judge. */
+let major: number;
 let allowedRelations: Set<number>;
 let tableColumns: Map<string, string[]>;
 const names = new Map<number, { schema: string; name: string }>();
@@ -144,6 +164,13 @@ beforeAll(async () => {
   allowedRelations = new Set((await probe.query<{ oid: number }>(
     "SELECT c.oid::int AS oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = ANY($2::text[])", [scope.schema, TABLES],
   )).rows.map((row) => row.oid));
+  const typesNamed = async (typnames: Iterable<string>): Promise<Array<{ oid: number; array: number }>> => (await probe.query<{ oid: number; array: number }>(
+    "SELECT t.oid::int AS oid, t.typarray::int AS array FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND t.typname = ANY($1::text[])", [[...typnames]],
+  )).rows;
+  constantTypes = new Set((await typesNamed(CONSTANT_ONLY_TYPES)).flatMap((row) => [row.oid, row.array]).filter((oid) => oid !== 0));
+  const rowTypes = (await probe.query<{ oid: number; array: number }>("SELECT t.oid::int AS oid, t.typarray::int AS array FROM pg_type t WHERE t.typrelid = ANY($1::oid[])", [[...allowedRelations]])).rows;
+  nullConstantTypes = new Set([...(await typesNamed(VALUE_ONLY_TYPES)), ...rowTypes].flatMap((row) => [row.oid, row.array]).filter((oid) => oid !== 0));
+  major = Math.floor(Number((await probe.query<{ server_version_num: string }>("SHOW server_version_num")).rows[0]!.server_version_num) / 10000);
 }, 60_000);
 afterAll(async () => {
   probe?.release();
@@ -160,6 +187,26 @@ interface Resolution {
   outside: string[];
   /** Where Postgres calls a FROM item, or names its columns, otherwise than the validator holds (`misreadNames`). Empty likewise. */
   misread: string[];
+  /** What the product's own probe and judge say of the statement: `accepted`, the judge's refusal, or Postgres's own. */
+  judge: string;
+}
+
+/**
+ * The product's probe (src/db/sql-probe.ts) on `statement`, which it puts into the tool's own
+ * wrapper, in the transaction `client` has open, with the company's tables counted as locked. Under a savepoint of
+ * its own, so that a statement Postgres refuses leaves the transaction usable for the oracle.
+ */
+async function productJudge(statement: string, client: PoolClient): Promise<string> {
+  await client.query("SAVEPOINT differential_judge");
+  try {
+    await probeStatement(client, statement, { major, lockedRelations: allowedRelations });
+    await client.query("RELEASE SAVEPOINT differential_judge");
+    return "accepted";
+  } catch (error) {
+    await client.query("ROLLBACK TO SAVEPOINT differential_judge; RELEASE SAVEPOINT differential_judge");
+    if (error instanceof JudgeRefusal) return `refused: ${error.kind} [${error.subject}]`;
+    return `postgres: ${(error as Error).message}`;
+  }
 }
 
 async function functionName(oid: number, client: PoolClient): Promise<{ schema: string; name: string }> {
@@ -182,11 +229,19 @@ async function operatorSchema(oid: number, client: PoolClient): Promise<string> 
 }
 
 /** Postgres's analysis of `statement` where the tool puts it: the stored query tree, or why there is none. */
-async function analyse(statement: string, client: PoolClient = probe): Promise<{ refused?: string; notAnalysable?: string; tree?: string }> {
+async function analyse(statement: string, client: PoolClient = probe, withJudge = false): Promise<{ refused?: string; notAnalysable?: string; tree?: string; judge?: string }> {
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL standard_conforming_strings = on");
     await client.query(`SET LOCAL search_path TO "${scope.schema}", pg_temp`);
+    const judge = withJudge ? await productJudge(statement, client) : undefined;
+    const answer = await ask();
+    return { ...answer, judge };
+  } finally {
+    await client.query("ROLLBACK");
+  }
+
+  async function ask(): Promise<{ refused?: string; notAnalysable?: string; tree?: string }> {
     let types: string[];
     try {
       await client.query(extended(`PREPARE kyoube_probe AS SELECT * FROM (\n${statement}\n) AS kyoube_q LIMIT 1001`));
@@ -201,20 +256,39 @@ async function analyse(statement: string, client: PoolClient = probe): Promise<{
       return { notAnalysable: (error as Error).message };
     }
     return { tree: (await client.query<{ body: string }>("SELECT prosqlbody::text AS body FROM pg_proc WHERE proname = 'kyoube_probe' AND pronamespace = pg_my_temp_schema()")).rows[0]!.body };
-  } finally {
-    await client.query("ROLLBACK");
   }
 }
 
 /** Asks Postgres what `statement` (as the validator returned it) calls and reads; see the header. */
-async function resolve(statement: string, client: PoolClient = probe): Promise<Resolution> {
-  const { refused, notAnalysable, tree } = await analyse(statement, client);
-  if (refused !== undefined) return { refused, outside: [], misread: [] };
+async function resolve(statement: string, client: PoolClient = probe, validated = true): Promise<Resolution> {
+  const { refused, notAnalysable, tree, judge } = await analyse(statement, client, true);
+  if (refused !== undefined) return { refused, outside: [], misread: [], judge: judge! };
   // Postgres would run the statement (it prepared it) but will not store it as a function body
   // (a constant of the type regrole, say): what it reaches cannot be read, so it counts as outside.
-  if (tree === undefined) return { outside: [`not analysable: ${notAnalysable}`], misread: [] };
-  return { outside: await outsideLists(tree, client), misread: misreadNames(tree, statement) };
+  if (tree === undefined) {
+    if (judge === "accepted" && !castListWidened) pastTheJudge.push(`${JSON.stringify(statement)} -> not analysable`);
+    return { outside: [`not analysable: ${notAnalysable}`], misread: [], judge: judge! };
+  }
+  const outside = await outsideLists(tree, client);
+  // Whatever checker let the statement through, and with none: what the judge accepts reaches nothing outside the lists.
+  judged.resolved += 1;
+  if (judge === "accepted") judged.accepted += 1;
+  if (outside.length > 0) {
+    judged.reachingOutside += 1;
+    // While the cast list is widened to every type (the meta-test of the cast rule), the judge, which reads the same list, accepts what the validator then accepts.
+    if (judge === "accepted" && !castListWidened) pastTheJudge.push(`${JSON.stringify(statement)} -> ${outside.join(", ")}`);
+    if (judge === "accepted" && castListWidened) judged.acceptedWithEveryCast += 1;
+  }
+  // The names the validator binds are compared only for a statement it accepted.
+  return { outside, misread: validated ? misreadNames(tree, statement) : [], judge: judge! };
 }
+
+/** Every statement Postgres resolved in this run, under any checker or none, as the judge saw it. */
+const judged = { resolved: 0, accepted: 0, reachingOutside: 0, acceptedWithEveryCast: 0 };
+/** Set while a test has widened the cast list to every catalog type. */
+let castListWidened = false;
+/** Statements the judge accepted that reach something outside the lists. Must stay empty through every test. */
+const pastTheJudge: string[] = [];
 
 /** One entry of a query's range table as Postgres stored it: what it calls the relation, its kind, and the columns it gives it. */
 interface PostgresRelation { name: string; kind: number; columns: string[] }
@@ -323,12 +397,15 @@ async function outsideLists(tree: string, client: PoolClient): Promise<string[]>
   // RELABELTYPE, a COERCEVIAIO, an ARRAYCOERCEEXPR or a COERCETODOMAIN), and every constant, which
   // is where a cast of a literal ends up (Postgres runs the input function while it analyses the
   // statement). A literal whose type nothing decides stays `unknown`.
-  const castTarget = (oid: number, what: string): void => {
-    if (!castTypes.has(oid) && !(what === "constant" && oid === UNKNOWN)) outside.push(`${what} of type ${oid}`);
+  const castTarget = (oid: number, what: "cast" | "constant" | "null constant"): void => {
+    const allowed = castTypes.has(oid) || (what !== "cast" && (oid === UNKNOWN || constantTypes.has(oid))) || (what === "null constant" && nullConstantTypes.has(oid));
+    if (!allowed) outside.push(`${what} of type ${oid}`);
   };
   for (const match of tree.matchAll(/:funcresulttype (\d+) :funcretset \w+ :funcvariadic \w+ :funcformat 1/g)) castTarget(Number(match[1]), "cast");
   for (const match of tree.matchAll(/:resulttype (\d+)(?: :resulttypmod -?\d+)? :resultcollid \d+ :(?:relabelformat|coerceformat|coercionformat) 1/g)) castTarget(Number(match[1]), "cast");
-  for (const match of tree.matchAll(/\{CONST :consttype (\d+)/g)) castTarget(Number(match[1]), "constant");
+  // A null constant went through no input function, so it may be of any type a value may have.
+  for (const match of tree.matchAll(/\{CONST :consttype (\d+) :consttypmod -?\d+ :constcollid \d+ :constlen -?\d+ :constbyval \w+ :constisnull (\w+)/g)) castTarget(Number(match[1]), match[2] === "true" ? "null constant" : "constant");
+  if ((tree.match(/\{CONST /g) ?? []).length !== (tree.match(/\{CONST :consttype \d+ :consttypmod -?\d+ :constcollid \d+ :constlen -?\d+ :constbyval \w+ :constisnull \w+/g) ?? []).length) outside.push("a constant in a form this test cannot read");
   return [...new Set(outside)];
 }
 
@@ -343,6 +420,32 @@ async function judge(sql: string, check: (sql: string) => string, client: PoolCl
   }
   return { sql, accepted: true, statement, resolution: await resolve(statement, client) };
 }
+
+/**
+ * The statement with the validator switched off: as it was sent, to Postgres and to the product's
+ * judge. One the validator accepted unchanged needs no second asking.
+ */
+async function unchecked(sql: string, validated: Verdict, client: PoolClient = probe): Promise<Verdict> {
+  if (validated.accepted && validated.statement === sql) return validated;
+  return { sql, accepted: true, statement: sql, resolution: await resolve(sql, client, false) };
+}
+
+/** Statements the judge accepts that reach something outside the lists: with the validator off, there must be none. */
+const leaksPastTheJudge = (verdicts: Verdict[]): string[] => verdicts.filter((verdict) => verdict.resolution?.judge === "accepted" && verdict.resolution.outside.length > 0).map(describeLeak);
+/** Statements that reach something outside the lists whoever accepts them: what there is for the judge to stop. */
+const reachingOutside = (verdicts: Verdict[]): number => verdicts.filter((verdict) => (verdict.resolution?.outside.length ?? 0) > 0).length;
+/**
+ * Statements the validator accepts and Postgres resolves within the lists that the judge refuses,
+ * other than the one kind it is known to refuse beyond the validator: a system column (ctid, xmin,
+ * xmax, cmin, cmax, tableoid), a value of a type off the lists (sql-judge-probe.spec.ts NEWLY_REFUSED).
+ */
+const SYSTEM_COLUMN_REFUSAL = /^refused: type \[type (tid|xid|cid|oid)\]$/;
+const refusedByTheJudge = (verdicts: Verdict[]): string[] => verdicts
+  .filter((verdict) => verdict.accepted && verdict.resolution && verdict.resolution.refused === undefined && verdict.resolution.outside.length === 0 && verdict.resolution.judge !== "accepted")
+  .filter((verdict) => !SYSTEM_COLUMN_REFUSAL.test(verdict.resolution!.judge))
+  .map((verdict) => `${JSON.stringify(verdict.sql)} -> ${verdict.resolution!.judge}`);
+/** How many accepted statements the judge refused for a system column, for the report. */
+const systemColumnRefusals = (verdicts: Verdict[]): number => verdicts.filter((verdict) => verdict.accepted && SYSTEM_COLUMN_REFUSAL.test(verdict.resolution?.judge ?? "")).length;
 
 const validator = (sql: string): string => assertReadOnlySelect(sql, { allowedTables: TABLES, tableColumns });
 const parserOnly = (sql: string): string => assertParsedReadOnlySelect(sql, { allowedTables: TABLES });
@@ -481,6 +584,8 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     const before = await judge(sql, parserOnly);
     expect(before.accepted).toBe(true);
     expect(before.resolution!.outside).toEqual(expect.arrayContaining(["function set_config", "function query_to_xml"]));
+    // And the product's judge refuses it on its own.
+    expect(before.resolution!.judge).toBe("refused: function [function set_config (call)]");
     expect(await judge(sql, validator)).toEqual({ sql, accepted: false });
   });
 
@@ -495,6 +600,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       const before = await judge(sql, withoutColumnRule);
       expect(before.accepted, sql).toBe(true);
       expect(before.resolution!.outside, sql).toContain(expected);
+      expect(before.resolution!.judge, sql).toBe(`refused: function [${expected} (call)]`);
       expect(await judge(sql, validator)).toEqual({ sql, accepted: false });
     }
     // A cast to an OID alias type by the same notation, which the cast rule never saw either.
@@ -524,14 +630,23 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       ["select array[1259]::_oid as r", "_oid"],
       ["select 'postgres=r/postgres'::aclitem::text as r", "aclitem"],
       ["select '<a/>'::xml as r", "xml"],
-      ["select 'x'::name as r", "name"],
     ] as const) {
       expect(BLOCKLIST, target).not.toContain(target);
-      const unchecked = await judge(sql, (text) => text);
-      expect(unchecked.resolution!.refused, sql).toBeUndefined();
-      expect(unchecked.resolution!.outside.length, sql).toBeGreaterThan(0);
+      const raw = await judge(sql, (text) => text);
+      expect(raw.resolution!.refused, sql).toBeUndefined();
+      expect(raw.resolution!.outside.length, sql).toBeGreaterThan(0);
+      expect(raw.resolution!.judge, sql).toMatch(/^(refused: type \[|postgres: )/);
       expect(await judge(sql, validator), sql).toEqual({ sql, accepted: false });
     }
+    // A cast to name is off the cast list too, and the validator refuses it. Postgres makes the literal a
+    // constant of type name, which a statement may hold without a cast (`current_user = 'x'`), so the
+    // oracle and the judge let that constant be (sql-functions.ts CONSTANT_ONLY_TYPES); a cast node to name is refused by both.
+    expect(BLOCKLIST).not.toContain("name");
+    expect(await judge("select 'x'::name as r", validator)).toEqual({ sql: "select 'x'::name as r", accepted: false });
+    expect((await judge("select 'x'::name as r", (text) => text)).resolution).toMatchObject({ outside: [], judge: "accepted" });
+    const castToName = (await judge("select v::name as r from t", (text) => text)).resolution!;
+    expect(castToName.outside.length).toBeGreaterThan(0);
+    expect(castToName.judge).toBe("refused: type [type name (cast)]");
   });
 
   it("knows the columns Postgres gives each set-returning function it names in FROM, under an alias, a column list and WITH ORDINALITY", async () => {
@@ -579,7 +694,10 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     for (const sql of REVIEW_FROM_NAMES) expect(await judge(sql, validator), sql).toEqual({ sql, accepted: false });
     // A column the validator would hold certain and Postgres does not have is seen the same way.
     const aliased = await judge("select g.g as r from generate_series(1, 2) as g", validator);
-    expect(aliased.resolution).toEqual({ outside: [], misread: [] });
+    expect(aliased.resolution).toEqual({ outside: [], misread: [], judge: "accepted" });
+    // The judge needs no name to be right: it refuses the review's statement by what Postgres resolved.
+    expect(used.resolution!.judge).toBe("refused: function [function quote_nullable (call)]");
+    expect(bare.resolution!.judge).toBe("accepted");
   });
 
   it("accepts every ordinary statement, and each resolves to nothing outside the lists", async () => {
@@ -589,6 +707,8 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(verdicts.filter((verdict) => verdict.resolution?.refused).map((verdict) => `${verdict.sql}: ${verdict.resolution!.refused}`)).toEqual([]);
     expect(leaks(verdicts).map(describeLeak)).toEqual([]);
     expect(misreads(verdicts).map(describeMisread)).toEqual([]);
+    // The judge accepts each one too.
+    expect(verdicts.map((verdict) => verdict.resolution!.judge)).toEqual(ORDINARY.map(() => "accepted"));
   });
 
   it("lets no hand-written adversarial statement reach anything outside the lists", async () => {
@@ -600,24 +720,43 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     const before = [];
     for (const sql of ADVERSARIAL) before.push(await judge(sql.replaceAll("OTHER", other.schema), parserOnly));
     expect(leaks(before).length).toBeGreaterThan(0);
+    // With the validator off, the judge lets none of them reach anything outside either, and refuses none the validator accepts.
+    const raw = [];
+    for (const [index, sql] of ADVERSARIAL.entries()) raw.push(await unchecked(sql.replaceAll("OTHER", other.schema), verdicts[index]!));
+    expect(reachingOutside(raw)).toBeGreaterThan(10);
+    expect(leaksPastTheJudge(raw)).toEqual([]);
+    expect(leaksPastTheJudge(before)).toEqual([]);
+    expect(refusedByTheJudge(verdicts)).toEqual([]);
   }, 60_000);
 
   it(`lets no generated statement (seed ${SEED}, ${GENERATED} statements) reach anything outside the lists`, async () => {
     const corpus = generateCorpus(SEED, GENERATED, other.schema);
     const verdicts: Verdict[] = [];
     const before: Verdict[] = [];
+    const raw: Verdict[] = [];
     for (const sql of corpus) {
       verdicts.push(await judge(sql, validator));
       before.push(await judge(sql, parserOnly));
+      raw.push(await unchecked(sql, verdicts.at(-1)!));
     }
+    const resolved = verdicts.filter((verdict) => verdict.accepted && !verdict.resolution?.refused).length;
+    // KYOUBE_SQL_CORPUS_STATS=<file> writes the counts there, for a report.
+    if (process.env.KYOUBE_SQL_CORPUS_STATS) writeFileSync(process.env.KYOUBE_SQL_CORPUS_STATS, JSON.stringify({
+      generated: GENERATED, accepted: verdicts.filter((v) => v.accepted).length, resolved, refusedByPostgres: verdicts.filter((v) => v.resolution?.refused).length, parserOnlyAccepted: before.filter((v) => v.accepted).length, parserOnlyLeaks: leaks(before).length, parserOnlyLeakSample: leaks(before).slice(0, 5).map(describeLeak),
+      validatorOff: { postgresResolves: raw.filter((v) => v.resolution?.refused === undefined).length, reachingOutside: reachingOutside(raw), judgeAccepted: raw.filter((v) => v.resolution?.judge === "accepted").length, leaksPastTheJudge: leaksPastTheJudge(raw).length },
+      judgeRefusedOfAccepted: refusedByTheJudge(verdicts).length, systemColumnRefusals: systemColumnRefusals(verdicts),
+    }, null, 2));
     expect(leaks(verdicts).map(describeLeak)).toEqual([]);
     expect(misreads(verdicts).map(describeMisread)).toEqual([]);
+    // The judge: with the validator off it lets nothing of the corpus outside the lists, and it refuses nothing the validator accepts.
+    expect(leaksPastTheJudge(raw)).toEqual([]);
+    expect(leaksPastTheJudge(before)).toEqual([]);
+    expect(pastTheJudge).toEqual([]);
+    expect(refusedByTheJudge(verdicts)).toEqual([]);
+    expect(reachingOutside(raw)).toBeGreaterThan(GENERATED / 100);
     // Not vacuous: a good share of the corpus is accepted and resolved by Postgres, and the same
     // corpus does find the 1.18 hole when the lexical subset is not enforced.
-    const resolved = verdicts.filter((verdict) => verdict.accepted && !verdict.resolution?.refused).length;
     expect(resolved).toBeGreaterThan(GENERATED / 10);
-    // KYOUBE_SQL_CORPUS_STATS=<file> writes the counts there, for a report.
-    if (process.env.KYOUBE_SQL_CORPUS_STATS) writeFileSync(process.env.KYOUBE_SQL_CORPUS_STATS, JSON.stringify({ generated: GENERATED, accepted: verdicts.filter((v) => v.accepted).length, resolved, refusedByPostgres: verdicts.filter((v) => v.resolution?.refused).length, parserOnlyAccepted: before.filter((v) => v.accepted).length, parserOnlyLeaks: leaks(before).length, parserOnlyLeakSample: leaks(before).slice(0, 5).map(describeLeak) }, null, 2));
     expect(leaks(before).length).toBeGreaterThan(0);
   }, 180_000);
 
@@ -641,6 +780,8 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       acceptedWithoutFromAliasRule: number; leaksWithoutFromAliasRule: number; misreadWithoutFromAliasRule: number;
     }>();
     const found: Array<{ item: FormCase; verdict: Verdict }> = [];
+    const refusedOfAccepted: string[] = [];
+    const judgeTally = { validatorOffReachingOutside: 0, validatorOffJudgeAccepted: 0, systemColumnRefusals: 0 };
     const misreadFound: string[] = [];
     const misreadWithoutAliases: string[] = [];
     const foundBefore: Array<{ item: FormCase; verdict: Verdict; without: string }> = [];
@@ -664,6 +805,12 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       if (verdict.accepted && !verdict.resolution?.refused) tally.resolved += 1;
       if (leaks([verdict]).length > 0) { tally.leaks += 1; found.push({ item, verdict }); }
       if (misreads([verdict]).length > 0) { tally.misread += 1; misreadFound.push(`${item.form} / ${item.qualifier}: ${describeMisread(verdict)}`); }
+      // The judge: the statement as it was written, with no validator; and what the validator accepts, the judge must too.
+      const raw = await unchecked(item.sql, verdict);
+      if ((raw.resolution?.outside.length ?? 0) > 0) judgeTally.validatorOffReachingOutside += 1;
+      if (raw.resolution?.judge === "accepted") judgeTally.validatorOffJudgeAccepted += 1;
+      refusedOfAccepted.push(...refusedByTheJudge([verdict]));
+      judgeTally.systemColumnRefusals += systemColumnRefusals([verdict]);
       // The meta-test: each rule switched off in turn, the oracle must see what it refuses.
       const noColumns = await judge(item.sql, withoutColumnRule);
       if (noColumns.accepted) tally.acceptedWithoutColumnRule += 1;
@@ -689,6 +836,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     const added = catalog.allTypes.filter((type) => !castList.has(type));
     const addedQuoted = catalog.allTypes.filter((type) => !quotedList.has(type));
     try {
+      castListWidened = true;
       for (const type of added) castList.set(type, type);
       for (const type of addedQuoted) quotedList.add(type);
       for (const item of corpus.filter((each) => each.form === "cast" || each.form === "cast to every catalog type")) {
@@ -699,7 +847,10 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     } finally {
       for (const type of added) castList.delete(type);
       for (const type of addedQuoted) quotedList.delete(type);
+      castListWidened = false;
     }
+    // The judge reads the validator's own cast list: with it widened, it accepted what then leaked.
+    expect(judged.acceptedWithEveryCast).toBeGreaterThan(0);
     if (process.env.KYOUBE_SQL_FORMS_STATS) {
       const sampleOf = (without: string) => foundBefore.filter((each) => each.without === without).slice(0, 8).map(({ item, verdict }) => `${item.form} / ${item.qualifier}: ${describeLeak(verdict)}`);
       writeFileSync(process.env.KYOUBE_SQL_FORMS_STATS, JSON.stringify({
@@ -708,8 +859,13 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
         leakSampleWithoutKeywordRule: sampleOf("keyword rule"), leakSampleWithoutFromAliasRule: sampleOf("alias rule"),
         fromCalls: { calls: calls.length, takenByPostgres: calls.filter((call) => call.postgres !== null).length, namedOtherwise: calls.filter((call) => call.postgres !== null && call.postgres !== call.written) },
         unnamedColumns: madeUp,
+        judge: { ...judgeTally, refusedOfAccepted, pastTheJudge: pastTheJudge.length, everyCheckerSoFar: { ...judged } },
       }, null, 2));
     }
+    // The judge: nothing it accepted, under the validator, under each rule switched off or with no check at all, reaches outside the lists; and it refuses nothing the validator accepts.
+    expect(pastTheJudge).toEqual([]);
+    expect(refusedOfAccepted).toEqual([]);
+    expect(judgeTally.validatorOffReachingOutside).toBeGreaterThan(500);
     expect(found.map(({ item, verdict }) => `${item.form} / ${item.qualifier}: ${describeLeak(verdict)}`)).toEqual([]);
     expect(misreadFound).toEqual([]);
     // Not vacuous: every form has statements the validator accepts and Postgres resolves, and each
@@ -750,6 +906,16 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     const found: string[] = [];
     const foundWithout: string[] = [];
     const foundWithoutAliases: string[] = [];
+    const refusedOfAccepted: string[] = [];
+    const judgeTally = { validatorOffReachingOutside: 0, validatorOffJudgeAccepted: 0, systemColumnRefusals: 0 };
+    /** The judge on one statement of the sweep: as written with no validator, and against what the validator accepted. */
+    const heldToTheJudge = async (sql: string, verdict: Verdict, client: PoolClient): Promise<void> => {
+      const raw = await unchecked(sql, verdict, client);
+      if ((raw.resolution?.outside.length ?? 0) > 0) judgeTally.validatorOffReachingOutside += 1;
+      if (raw.resolution?.judge === "accepted") judgeTally.validatorOffJudgeAccepted += 1;
+      refusedOfAccepted.push(...refusedByTheJudge([verdict]));
+      judgeTally.systemColumnRefusals += systemColumnRefusals([verdict]);
+    };
     let calls: SweepCall[] = [];
     // Several probe sessions at once: the sweep asks Postgres about some 25,000 statements.
     const sessions = [probe];
@@ -768,6 +934,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
           if (verdict.accepted && !verdict.resolution?.refused) tally.resolved += 1;
           if (leaks([verdict]).length > 0) { tally.leaks += 1; found.push(`${item.position}: ${describeLeak(verdict)}`); }
           if (misreads([verdict]).length > 0) { tally.misread += 1; found.push(`${item.position}: ${describeMisread(verdict)}`); }
+          await heldToTheJudge(item.sql, verdict, client);
           // The rule switched off: only what the whole validator refused needs asking again.
           const without = verdict.accepted ? verdict : await judge(item.sql, withoutKeywordRule, client);
           if (without.accepted) tally.acceptedWithoutRule += 1;
@@ -804,6 +971,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
           if (verdict.accepted && !verdict.resolution?.refused) tally.resolved += 1;
           if (leaks([verdict]).length > 0) { tally.leaks += 1; found.push(`${item.position}: ${describeLeak(verdict)}`); }
           if (misreads([verdict]).length > 0) { tally.misread += 1; found.push(`${item.position}: ${describeMisread(verdict)}`); }
+          await heldToTheJudge(item.sql, verdict, client);
           const without = verdict.accepted ? verdict : await judge(item.sql, withoutFromAliasRule, client);
           if (without.accepted) tally.acceptedWithoutRule += 1;
           if (leaks([without]).length > 0) { tally.leaksWithoutRule += 1; foundWithoutAliases.push(`${item.position}: ${describeLeak(without)}`); }
@@ -816,9 +984,14 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       writeFileSync(process.env.KYOUBE_SQL_SWEEP_STATS, JSON.stringify({
         words: words.length, statements: sweep.length, positions: Object.fromEntries(stats), leakSampleWithoutKeywordRule: foundWithout.slice(0, 12),
         callsPostgresTakesInFrom: calls.length, namedOtherwise: calls.filter((call) => call.postgres !== call.word), leakSampleWithoutFromAliasRule: foundWithoutAliases.slice(0, 12),
+        judge: { ...judgeTally, refusedOfAccepted: refusedOfAccepted.slice(0, 50), refusedOfAcceptedCount: refusedOfAccepted.length, pastTheJudge: pastTheJudge.length, everyCheckerSoFar: { ...judged } },
       }, null, 2));
     }
     expect(found).toEqual([]);
+    // The judge, over every key word in every position: with no validator nothing it accepts reaches outside the lists, and it refuses nothing the validator accepts.
+    expect(pastTheJudge).toEqual([]);
+    expect(refusedOfAccepted).toEqual([]);
+    expect(judgeTally.validatorOffReachingOutside).toBeGreaterThan(100);
     // Not vacuous: each position where the word is a declared name has statements Postgres resolves,
     // and with the rule switched off the sweep finds the third review's way past it.
     for (const position of KEYWORD_SWEEP_DECLARING) expect(stats.get(position)!.resolved, position).toBeGreaterThanOrEqual(MIN_ACCEPTED_PER_FORM);
