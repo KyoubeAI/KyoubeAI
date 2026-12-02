@@ -1065,10 +1065,10 @@ What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 
 | Statement | Tree | Answer | The call | The plugin stands still | Write-ahead log |
 |---|---|---|---|---|---|
 | a two-table report | 9 kB | rows | 23 to 32 ms | under 1 ms | 4 to 6 kB |
-| 27 tables of 15 columns joined, or 10 of 100: the largest admitted | 0.86 to 0.92 MB | rows | 75 to 105 ms | 18 ms | 100 kB |
-| 40 tables joined | (2.0 MB) | `invalid`, by the shape | 5 to 20 ms, no session | under 5 ms | none |
-| 300 tables joined (7.4 kB of text) | (108 MB) | `invalid`, by the shape | 20 to 40 ms, no session (the parser's thread reads it first) | under 5 ms | none |
-| 650 tables joined (16 kB) | (513 MB) | `invalid`, by the text's length | 1 to 5 ms, no session | under 5 ms | none |
+| 27 tables of 15 columns joined, or 10 of 100: the largest admitted | 0.86 to 0.92 MB | rows | 55 to 105 ms | 15 to 32 ms | 100 kB |
+| 40 tables joined | (2.0 MB) | `invalid`, by the shape | 4 to 7 ms, no session | under 1 ms | none |
+| 300 tables joined (7.4 kB of text) | (108 MB) | `invalid`, by the shape | 21 to 28 ms, no session (the parser's thread reads it first) | under 1 ms | none |
+| 650 tables joined (16 kB) | (513 MB) | `invalid`, by the text's length | 2 to 3 ms, no session | under 1 ms | none |
 
 Before these bounds the last row held the plugin for about ten seconds, answered after 17 to 18
 seconds, took 2.8 GB of memory and wrote 46 MB of write-ahead log, and the row above it held the
