@@ -1645,6 +1645,71 @@ echo "    the operator's DELETE answers 403 company_delete_admin_required and th
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null
 
+echo "==> feedback votes stay on the instance, whatever is stored"
+# The core uploads a vote on an agent's output, with the agent's run log and session transcript, to
+# its vendor once sharing is allowed. The standing core patches feedback-share-off-*
+# (docker/core-patches/patches.mjs, SECURITY.md) keep every vote local. Here the stored preference
+# is "allowed", a trace is queued as an earlier version left it, and the export backend is a
+# receiver of the smoke's own inside the container (never an outside host): it must get nothing.
+# The voted comments are written to the database as an agent's, since an agent's own comment
+# through the API needs a heartbeat run.
+for FB_FILE in services/feedback.js services/feedback-share-client.js; do
+  [[ "$(compose exec -T app grep -c kyoube-feedback-share "/app/server/dist/$FB_FILE" | tr -d '\r')" == 1 ]] \
+    || { echo "the running server's $FB_FILE does not carry the kyoube-feedback-share marker once" >&2; exit 1; }
+done
+[[ "$(compose exec -T app sh -c 'grep -o kyoube-feedback-share /app/ui/dist/assets/*.js | wc -l' | tr -dc '0-9')" == 3 ]] \
+  || { echo "the served UI does not carry the three kyoube-feedback-share markers" >&2; exit 1; }
+fb_psql() { compose exec -T db psql -U kyoubeai -d kyoubeai -v ON_ERROR_STOP=1 -Atqc "$1" | tr -d '\r'; }
+fb_vote() { # comment-id vote allowSharing -> HTTP_STATUS, body in $TMP/feedback-vote.json
+  HTTP_STATUS="$(curl -sS -o "$TMP/feedback-vote.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -X POST "$BASE_URL/api/issues/$FB_TASK_ID/feedback-votes" --data "{\"targetType\":\"issue_comment\",\"targetId\":\"$1\",\"vote\":\"$2\",\"allowSharing\":$3}")"
+  [[ "$HTTP_STATUS" =~ ^2 ]] || { echo "the vote on $1 failed: $HTTP_STATUS $(cat "$TMP/feedback-vote.json")" >&2; exit 1; }
+}
+FB_AGENT_ID="$(jq -r '.id' "$TMP/agent-claude_local.json")"
+FB_TASK_ID="$(admin_task "smoke: feedback stays here")"
+FB_C1="$(fb_psql "insert into issue_comments (company_id, issue_id, author_agent_id, author_type, body) values ('$COMPANY_ID', '$FB_TASK_ID', '$FB_AGENT_ID', 'agent', 'smoke: the plan, first draft') returning id")"
+FB_C2="$(fb_psql "insert into issue_comments (company_id, issue_id, author_agent_id, author_type, body) values ('$COMPANY_ID', '$FB_TASK_ID', '$FB_AGENT_ID', 'agent', 'smoke: the plan, second draft') returning id")"
+# The first vote shares nothing on any build; its trace is then queued for upload in the database.
+fb_vote "$FB_C1" up false
+[[ "$(fb_psql "update feedback_exports set status = 'pending', destination = 'paperclip_labs_feedback_v1' where feedback_vote_id = '$(jq -r '.id' "$TMP/feedback-vote.json")' returning 1")" == 1 ]] \
+  || { echo "the first vote has no trace row to queue" >&2; exit 1; }
+[[ "$(fb_psql "update instance_settings set general = coalesce(general, '{}'::jsonb) || '{\"feedbackDataSharingPreference\":\"allowed\"}'::jsonb where singleton_key = 'default' returning 1")" == 1 ]] \
+  || { echo "the core has no instance settings row to store the preference in" >&2; exit 1; }
+# The core reads its instance .env without overriding the environment; the restart loads the
+# receiver's URL and runs the export worker's start-up pass over the queued trace.
+# shellcheck disable=SC2016  # expanded by the shell inside the container
+compose exec -T -u node app sh -c 'f="$(dirname "$PAPERCLIP_CONFIG")/.env"; if [ -e "$f" ]; then cp -p "$f" /tmp/kyoube-feedback.env; else rm -f /tmp/kyoube-feedback.env; fi; umask 077; printf "%s\n" PAPERCLIP_FEEDBACK_EXPORT_BACKEND_URL=http://127.0.0.1:39124 >>"$f"'
+compose restart app >/dev/null
+wait_core_ready
+wait_for_plugin_api
+compose exec -T -u node app sh -c 'cat > /tmp/push-live-check.mjs' <"$ROOT/scripts/push-live-check.mjs"
+compose exec -T -u node app sh -c ': > /tmp/kyoube-feedback.jsonl'
+compose exec -d -u node app node /tmp/push-live-check.mjs receiver 39124 /tmp/kyoube-feedback.jsonl
+for i in $(seq 1 20); do
+  compose exec -T -u node app node -e 'require("net").connect(39124, "127.0.0.1").on("connect", () => process.exit(0)).on("error", () => process.exit(1))' && break
+  sleep 0.5
+  [[ $i -eq 20 ]] && { echo "the feedback receiver never listened on 39124" >&2; exit 1; }
+done
+fb_vote "$FB_C2" down true
+jq -e '.sharedWithLabs == false and .sharedAt == null' "$TMP/feedback-vote.json" >/dev/null \
+  || { echo "a vote with allowSharing and \"allowed\" stored was recorded as shared: $(cat "$TMP/feedback-vote.json")" >&2; exit 1; }
+# An unpatched core sends the new vote at once and retries the queued one every 5 seconds.
+for _ in $(seq 1 12); do
+  [[ "$(compose exec -T -u node app sh -c 'wc -c < /tmp/kyoube-feedback.jsonl' | tr -dc '0-9')" == 0 ]] \
+    || { echo "the export backend received a feedback upload:" >&2; compose exec -T -u node app sh -c 'cut -c1-300 /tmp/kyoube-feedback.jsonl' >&2; exit 1; }
+  sleep 1
+done
+FB_ROWS="$(fb_psql "select e.status || '|' || coalesce(e.failure_reason, '-') || '|' || (e.exported_at is null) from feedback_exports e join feedback_votes v on v.id = e.feedback_vote_id where v.target_id in ('$FB_C1', '$FB_C2') order by v.created_at")"
+[[ "$FB_ROWS" == $'failed|Feedback export backend is not configured|true\nlocal_only|-|true' ]] \
+  || { echo "the queued trace was not dropped unsent, or the new vote was queued: $FB_ROWS" >&2; exit 1; }
+compose exec -T app kyoube doctor >"$TMP/doctor-feedback.log" || true
+grep -Eq '^WARN feedback sharing +off \(KyoubeAI core patch\): votes stay on this instance; stored preference: allowed \(.*; no vote recorded as uploaded$' "$TMP/doctor-feedback.log" \
+  || { echo "doctor does not warn about the stored \"allowed\":" >&2; grep 'feedback sharing' "$TMP/doctor-feedback.log" >&2; exit 1; }
+fb_psql "update instance_settings set general = general - 'feedbackDataSharingPreference' where singleton_key = 'default'"
+# shellcheck disable=SC2016  # expanded by the shell inside the container
+compose exec -T -u node app sh -c 'f="$(dirname "$PAPERCLIP_CONFIG")/.env"; if [ -e /tmp/kyoube-feedback.env ]; then mv /tmp/kyoube-feedback.env "$f"; else rm -f "$f"; fi; for p in /proc/[0-9]*; do if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "receiver 3[9]124"; then kill "${p#/proc/}"; fi; done'
+echo "    with \"allowed\" stored: the API vote stays local_only, the queued trace fails unsent, the receiver got nothing in 12s; doctor warns"
+
 echo "==> agent rules: the rules block, protected managers, people-only cards and escalation"
 # The entrypoint starts `kyoube agent-rules --watch`; it must be running.
 # shellcheck disable=SC2016  # expanded by the shell inside the container
@@ -2381,6 +2446,8 @@ grep -Eq '^ok +agent rules +in force in ' "$TMP/doctor.log" || { echo "doctor di
 grep -Eq '^ok +apps sql isolation +72 built-in functions revoked from PUBLIC' "$TMP/doctor.log" \
   || { echo "doctor did not report apps sql isolation ok with 72 built-in functions revoked after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +licence enforcement +active' "$TMP/doctor.log" || { echo "doctor did not report the licence enforcement active after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
+grep -Eq '^ok +feedback sharing +off \(KyoubeAI core patch\): votes stay on this instance; stored preference: none; no vote recorded as uploaded$' "$TMP/doctor.log" \
+  || { echo "doctor did not report feedback sharing off, with nothing stored or uploaded, after the restore:" >&2; grep 'feedback sharing' "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +licence +Free: 1 of 5 users' "$TMP/doctor.log" || { echo "doctor did not report Free: 1 of 5 users after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 [[ "$(compose exec -T app cat /kyoubeai/kyoube/instance-id | tr -d '\r')" == "$INSTANCE_ID_BEFORE" ]] || { echo "the instance ID changed across backup and restore" >&2; exit 1; }
 grep -Eq '^ok +harnesses in use .*pi_local \(1\)' "$TMP/doctor.log" || { echo "doctor did not pass 'harnesses in use':" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
