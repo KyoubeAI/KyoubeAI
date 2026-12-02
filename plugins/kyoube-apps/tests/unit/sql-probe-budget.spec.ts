@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PROBE_BASE_CHARGE, PROBE_BUDGET_BYTES, PROBE_WINDOW_MS, ProbeBudget, probeCharge, unknownProbeCharge } from "../../src/db/sql-probe-budget.js";
+import { MAX_EXPANDED_BYTES } from "../../src/data/sql-shape.js";
+import { PROBE_BASE_CHARGE, PROBE_BUDGET_BYTES, PROBE_WINDOW_MS, ProbeBudget, probeCharge, probeReservation, unknownProbeCharge } from "../../src/db/sql-probe-budget.js";
 
 /** The per-company budget of what sql_select's probe makes Postgres write (src/db/sql-probe-budget.ts; 1.19.0, fix round 3). */
 describe("ProbeBudget", () => {
@@ -38,7 +39,7 @@ describe("ProbeBudget", () => {
     expect(budget.spentBy("b")).toBe(0);
   });
 
-  it("frees a charge when it leaves the window, a second late at most, and forgets a company with nothing left", () => {
+  it("frees a charge when it leaves the window, a second late at most and never early, and forgets a company with nothing left", () => {
     const time = clock();
     const budget = new ProbeBudget({ bytes: 1000, now: time.now });
     budget.charge("a", 600);
@@ -51,6 +52,93 @@ describe("ProbeBudget", () => {
     time.advance(30_000);
     expect(budget.spentBy("a")).toBe(0);
     expect((budget as unknown as { spent: Map<string, unknown> }).spent.size).toBe(0);
+  });
+
+  it("keeps a charge 60 to 61 s after it was made, never less: everything charged in the last 60 s is in what it holds (fix round 4; it was 59 to 60 s)", () => {
+    for (const made of [1_999, 1_000]) {
+      let now = made;
+      const budget = new ProbeBudget({ now: () => now });
+      budget.charge("c", 20 * 1024 * 1024);
+      now = made + PROBE_WINDOW_MS;
+      expect(budget.spentBy("c"), `made at ${made}`).toBe(20 * 1024 * 1024);
+      now = 61_999;
+      expect(budget.spentBy("c"), `made at ${made}`).toBe(20 * 1024 * 1024);
+      now = 62_000;
+      expect(budget.spentBy("c"), `made at ${made}`).toBe(0);
+    }
+  });
+
+  it("reserves a probe's charge before it runs and settles it after: probes that start together cannot pass the budget between them", () => {
+    const time = clock();
+    const budget = new ProbeBudget({ bytes: 1000, now: time.now });
+    const first = budget.reserve("a", 400);
+    const second = budget.reserve("a", 400);
+    expect(budget.reservedBy("a")).toBe(800);
+    expect(answer(() => budget.reserve("a", 400))).toMatch(/^provider_unavailable: sql_select has checked as many statements/);
+    expect(answer(() => budget.reserve("a", 200))).toBe("ok");
+    expect(answer(() => budget.check("a"))).toMatch(/^provider_unavailable/);
+    first(100);
+    first(100);
+    expect(budget.spentBy("a")).toBe(100);
+    expect(budget.reservedBy("a")).toBe(600);
+    second(0);
+    expect(budget.reservedBy("a")).toBe(200);
+    expect(answer(() => budget.reserve("b", 1000))).toBe("ok");
+  });
+
+  /**
+   * The property the reader relies on: while no probe is charged more than it reserved, the charges of one
+   * company made in any 60 s stay within the budget, however probes are reserved, settled and timed, and
+   * with any number of companies, each within its own.
+   */
+  for (const companies of [1, 3]) {
+    it(`holds what ${companies === 1 ? "one company is" : "each of three companies is"} charged in any 60 s to the budget (random reservations and settlements)`, () => {
+      let state = 12345 + companies;
+      const random = (): number => {
+        state = (state * 1103515245 + 12345) % 2 ** 31;
+        return state / 2 ** 31;
+      };
+      const time = clock();
+      const budget = new ProbeBudget({ now: time.now });
+      const charges: Array<{ company: string; at: number; bytes: number }> = [];
+      const open: Array<{ company: string; settle: (bytes: number) => void; reserved: number; due: number }> = [];
+      let refused = 0;
+      let worst = 0;
+      for (let step = 0; step < 20_000; step += 1) {
+        time.advance(Math.floor(random() * 400));
+        const now = time.now();
+        for (const probe of open.filter((each) => each.due <= now)) {
+          const bytes = Math.floor(random() * probe.reserved);
+          probe.settle(bytes);
+          charges.push({ company: probe.company, at: now, bytes });
+          open.splice(open.indexOf(probe), 1);
+        }
+        const company = `c${Math.floor(random() * companies)}`;
+        const reserved = Math.floor(random() ** 3 * probeReservation(MAX_EXPANDED_BYTES));
+        try {
+          open.push({ company, settle: budget.reserve(company, reserved), reserved, due: now + Math.floor(random() * 3000) });
+        } catch {
+          refused += 1;
+        }
+        for (let c = 0; c < companies; c += 1) {
+          const inWindow = charges.filter((each) => each.company === `c${c}` && each.at > now - PROBE_WINDOW_MS).reduce((total, each) => total + each.bytes, 0);
+          worst = Math.max(worst, inWindow);
+        }
+        while (charges.length > 0 && charges[0]!.at <= now - 2 * PROBE_WINDOW_MS) charges.shift();
+      }
+      expect(worst).toBeLessThanOrEqual(PROBE_BUDGET_BYTES);
+      // The budget was reached, often: the property is not held by a light load.
+      expect(worst).toBeGreaterThan(0.9 * PROBE_BUDGET_BYTES);
+      expect(refused).toBeGreaterThan(1000);
+    });
+  }
+
+  it("reserves for a statement what the largest tree its expanded size allows would be charged: at most 6.1 MB, under two fifths of the minute's budget", () => {
+    expect(probeReservation(0)).toBe(probeCharge(4, 0));
+    expect(probeReservation(100_000)).toBe(probeCharge(100_004, 1000));
+    expect(probeReservation(MAX_EXPANDED_BYTES)).toBe(8192 + Math.ceil(1.5 * (MAX_EXPANDED_BYTES + 4)) + 256 * Math.ceil(MAX_EXPANDED_BYTES / 100));
+    // So a company with nothing spent can always run the largest statement layer one admits, and two of them in a minute.
+    expect(probeReservation(MAX_EXPANDED_BYTES)).toBeLessThan(PROBE_BUDGET_BYTES / 2.5);
   });
 
   it("drops companies that stopped calling once a window, so it holds only those charged lately", () => {

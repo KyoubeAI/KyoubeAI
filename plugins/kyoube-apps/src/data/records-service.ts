@@ -287,10 +287,13 @@ export class RecordsService {
      * columns it was given for every table the statement names (the rules are a function of the
      * text, the table names and those columns), else the thread is asked again with these.
      */
-    const validate = async (columns: ReadonlyMap<string, readonly string[]>): Promise<string> => {
+    const validate = async (columns: ReadonlyMap<string, readonly string[]>): Promise<string | { text: string; expandedBytes: number }> => {
       if (!verdict) return sql;
-      if (named.every((name) => sameColumns(tableColumns.get(name), columns.get(name)))) return verdict.text;
-      return (await validateOffLoop(sql, { allowedTables, tableColumns: columns }, pool, scope.companyId)).text;
+      const final = named.every((name) => sameColumns(tableColumns.get(name), columns.get(name)))
+        ? verdict
+        : await validateOffLoop(sql, { allowedTables, tableColumns: columns }, pool, scope.companyId);
+      // With its expanded size (sql-shape.ts), which the reader reserves the probe's charge by.
+      return { text: final.text, expandedBytes: final.expandedBytes };
     };
     // Layer two: not the shared pool, but a read-only session of the company's own reader role,
     // which can take no role but the company's (src/db/sql-reader.ts). It pins

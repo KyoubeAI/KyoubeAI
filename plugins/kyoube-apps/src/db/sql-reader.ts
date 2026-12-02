@@ -5,7 +5,7 @@ import { quoteIdent } from "../data/identifiers.js";
 import { JudgeRefusal, SUPPORTED_POSTGRES_MAJORS, unsupportedVersionMessage } from "../data/sql-judge.js";
 import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.js";
 import { ANALYSIS_TIMEOUT_MS, probeStatement } from "./sql-probe.js";
-import { ProbeBudget, type ProbeBudgetOptions } from "./sql-probe-budget.js";
+import { PROBE_BASE_CHARGE, ProbeBudget, probeReservation, unknownProbeCharge, type ProbeBudgetOptions } from "./sql-probe-budget.js";
 
 /**
  * Who is waiting for a call's answer, which decides how long the call may take. `tool`: an agent's
@@ -56,10 +56,15 @@ export type CallerKind = "tool" | "host";
  * counts from where the caller says the call began (RecordsService.sqlSelect: before it read the
  * tables' names and the statement), so what comes before a session is inside it. Postgres's own
  * analysis of the statement has a limit of its own besides, far below the statement's
- * (sql-probe.ts ANALYSIS_TIMEOUT_MS), and the tree it stores is read only within a size the
- * plugin walks in about 20 ms (MAX_TREE_BYTES). What a company's probes make Postgres write is
- * bounded too, whatever the validator admits: 16 MB a minute (sql-probe-budget.ts, checked when a
- * call begins and again before its probe). Before any of that, the statement's text is bounded,
+ * (sql-probe.ts ANALYSIS_TIMEOUT_MS), though Postgres does not stop at it while it expands the
+ * statement (a review measured 10.5 s and 8.9 GB past it): what bounds that is layer one's
+ * expanded size (src/data/sql-shape.ts), which refuses, before any session, a statement whose
+ * analysis would build more than a megabyte. The tree Postgres stores is read only within
+ * MAX_TREE_BYTES, which the judge walks in 41 to 46 ms at most measured, holding the event loop.
+ * What a company's probes make Postgres write is bounded on its own: one probe of a company at a
+ * time (ProbeTurns), its charge reserved from the expanded size before it runs and settled after,
+ * 16 MB in any minute (sql-probe-budget.ts), and a probe cut at the deadline keeps its company's
+ * turn until Postgres is done with it, charged at the worst rate. Before any of that, the statement's text is bounded,
  * and the validator reads it whole (parse, rules, shape count) in a thread of its own under a time
  * and a memory limit, the event loop making single passes over the text only
  * (src/data/sql-structure.ts, sql-parse-pool.ts, sql-thread.ts). So nothing a statement makes this process do
@@ -76,6 +81,17 @@ export type CallerKind = "tool" | "host";
  * before the statement's own time limit.
  */
 const LOCK_TIMEOUT_MS = 2000;
+/**
+ * How long a probe whose session was cut (the call's deadline passed, the connection was lost) is
+ * still counted as under way, at most, while its backend may still be analysing: Postgres does not
+ * stop the analysis of a statement when its client goes, nor at its statement_timeout, until it is
+ * done (R-1 of 1.19.0's fix round 4: a statement layer one admits is analysed in well under a
+ * second, but this does not count on it). The company's next probe waits for it, and it is charged
+ * at the unknown rate (sql-probe-budget.ts) for all of it.
+ */
+const CUT_PROBE_WAIT_MS = 60_000;
+/** How often the reader asks whether a cut probe's backend is still there. */
+const CUT_PROBE_POLL_MS = 100;
 /**
  * How long a whole call may take, from the moment it asks for a session to its answer: less than
  * its caller waits (CallerKind), so that a call has answered, and has given its session back,
@@ -192,8 +208,16 @@ export interface ReaderSession {
  * string is run as it stands, in the reader's session and under every rule of layer two, but
  * unwrapped and unjudged: that form is for the tests of layer two alone, and nothing in the plugin
  * passes one.
+ *
+ * The function may say, beside the statement, its expanded size (sql-shape.ts, as the validator
+ * counted it): what the probe is reserved by in the company's budget before it runs
+ * (sql-probe-budget.ts probeReservation). Without it (the validator switched off in a test) the
+ * probe is reserved its base charge only.
  */
-export type ReaderStatement = string | ((session: ReaderSession) => Promise<string>);
+export type ReaderStatement = string | ((session: ReaderSession) => Promise<string | BuiltStatement>);
+
+/** A statement the caller built in the session, with its expanded size. */
+export interface BuiltStatement { text: string; expandedBytes: number }
 
 const LOCKED_COLUMNS_SQL =
   "SELECT c.oid::int8 AS oid, c.relname::text AS name, a.attname::text AS column FROM pg_catalog.pg_class c " +
@@ -468,6 +492,38 @@ export interface ReaderCounters {
   largestTree: number;
   /** Calls answered busy because their company's probes had been charged its budget for the minute (sql-probe-budget.ts). */
   overBudget: number;
+  /** Probes whose session was cut while Postgres analysed (the call's deadline, a lost connection): each kept its company's turn until its backend finished. */
+  cutProbes: number;
+}
+
+/**
+ * One probe of a company at a time (1.19.0, fix round 4): Postgres's analysis of a statement is the
+ * one part of a call that nothing interrupts once it has begun, so a company's calls take turns at
+ * it, and a probe whose session was cut keeps its turn until its backend has finished.
+ */
+class ProbeTurns {
+  private readonly last = new Map<string, Promise<void>>();
+
+  /**
+   * Waits, through `wait`, until no other probe of `companyId` is under way; returns the function
+   * that ends this one's turn, to be called once. A call that gives up waiting hands its turn on as
+   * soon as the one before it ends.
+   */
+  async take(companyId: string, wait: (before: Promise<void>) => Promise<void>): Promise<() => void> {
+    const before = this.last.get(companyId) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => { release = resolve; });
+    const turn = before.then(() => mine);
+    this.last.set(companyId, turn);
+    void turn.then(() => { if (this.last.get(companyId) === turn) this.last.delete(companyId); });
+    try {
+      await wait(before);
+    } catch (error) {
+      void before.then(release);
+      throw error;
+    }
+    return release;
+  }
 }
 
 export class SqlReader {
@@ -476,9 +532,10 @@ export class SqlReader {
   private readonly ready = new Map<string, Promise<void>>();
   private readonly secret: string;
   /** What the judge refused, for the operator's log and for tests. */
-  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {}, largestTree: 0, overBudget: 0 };
+  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {}, largestTree: 0, overBudget: 0, cutProbes: 0 };
   /** What each company's probes made Postgres write in the last minute, and the bound on it. */
   readonly probeBudget: ProbeBudget;
+  private readonly probeTurns = new ProbeTurns();
   /** Kinds of refusal already logged: one line per kind and subject per process. */
   private readonly logged = new Set<string>();
 
@@ -699,23 +756,54 @@ export class SqlReader {
         text = statement;
       } else {
         const built = await statement(session);
+        const { text: builtText, expandedBytes } = typeof built === "string" ? { text: built, expandedBytes: undefined } : built;
         // Layer three: Postgres analyses the statement here, inside the plugin's wrapper as it
         // will run, in the transaction that holds the locks, and the judge decides from what it
         // says. Nothing of the statement has run yet.
         // Again now: calls that waited for a session while the budget ran out do not probe either.
         this.withinBudget(scope.companyId);
+        // One probe of the company at a time (ProbeTurns), and its charge reserved before it runs: the
+        // most the statement's expanded size allows it to be charged (sql-probe-budget.ts), settled
+        // with what it was charged once Postgres has said.
+        const done = await this.probeTurns.take(scope.companyId, (before) => deadline.within(before, "waiting for the company's previous check to finish"));
+        let handedOn = false;
         try {
-          const probe = await probeStatement(client, built, {
-            major, lockedRelations: locked, analysisTimeoutIsWhole: wholeAnalysis,
-            charge: (bytes) => this.probeBudget.charge(scope.companyId, bytes),
-          });
-          text = probe.text;
-          types = probe.parameterTypes;
-          this.counters.judged += 1;
-          this.counters.largestTree = Math.max(this.counters.largestTree, probe.treeBytes);
-        } catch (error) {
-          if (error instanceof JudgeRefusal) throw this.refused(error);
-          throw error;
+          const settle = this.reserveProbe(scope.companyId, expandedBytes === undefined ? PROBE_BASE_CHARGE : probeReservation(expandedBytes));
+          let charge = PROBE_BASE_CHARGE;
+          const started = performance.now();
+          try {
+            const probe = await probeStatement(client, builtText, {
+              major, lockedRelations: locked, analysisTimeoutIsWhole: wholeAnalysis,
+              charge: (bytes) => { charge = bytes; },
+            });
+            settle(charge);
+            text = probe.text;
+            types = probe.parameterTypes;
+            this.counters.judged += 1;
+            this.counters.largestTree = Math.max(this.counters.largestTree, probe.treeBytes);
+          } catch (error) {
+            const pid = (client as unknown as { processID?: unknown }).processID;
+            const ms = performance.now() - started;
+            if ((isConnectionFailure(error) || deadline.left() < 1) && typeof pid === "number") {
+              // The session is gone (the call's deadline, a lost connection), but its backend may still be
+              // analysing: the company's turn is kept, and the probe charged at the unknown rate for all the
+              // time it took, until Postgres is done with it.
+              handedOn = true;
+              this.counters.cutProbes += 1;
+              void this.cutProbeEnds(pid, started).then((total) => {
+                settle(Math.max(charge, unknownProbeCharge(total)));
+                done();
+              });
+            } else {
+              // A probe that ran to the analysis limit (Postgres's analysis is not stopped by it while it
+              // expands the statement, only after) is charged at the unknown rate for all of its time.
+              settle(ms >= ANALYSIS_TIMEOUT_MS ? Math.max(charge, unknownProbeCharge(ms)) : charge);
+            }
+            if (error instanceof JudgeRefusal) throw this.refused(error);
+            throw error;
+          }
+        } finally {
+          if (!handedOn) done();
         }
       }
       // Read-only from here on, and it cannot be undone: Postgres refuses to make a transaction
@@ -755,10 +843,39 @@ export class SqlReader {
     }
   }
 
+  /**
+   * How long since `started` the backend `pid` took to finish, once its session was cut: asked of the
+   * server through the plugin's own pool until it is gone, for CUT_PROBE_WAIT_MS at most.
+   */
+  private async cutProbeEnds(pid: number, started: number): Promise<number> {
+    for (;;) {
+      const ms = performance.now() - started;
+      if (ms >= CUT_PROBE_WAIT_MS) return ms;
+      let running = false;
+      try {
+        running = (await this.pool.query("SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid OPERATOR(pg_catalog.=) $1", [pid])).rows.length > 0;
+      } catch {
+        running = false;
+      }
+      if (!running) return performance.now() - started;
+      await new Promise((resolve) => setTimeout(resolve, CUT_PROBE_POLL_MS));
+    }
+  }
+
+  /** Reserves `bytes` of the company's budget for a probe (ProbeBudget.reserve): a refusal is counted and logged as withinBudget's is. */
+  private reserveProbe(companyId: string, bytes: number): (charged: number) => void {
+    return this.overBudget(companyId, () => this.probeBudget.reserve(companyId, bytes));
+  }
+
   /** Throws a retryable `provider_unavailable` when the company's probes have been charged its budget for the minute; counted, and logged once per company. */
   private withinBudget(companyId: string): void {
+    this.overBudget(companyId, () => this.probeBudget.check(companyId));
+  }
+
+  /** `work`, with a refusal for the company's budget counted, and logged once per company. */
+  private overBudget<T>(companyId: string, work: () => T): T {
     try {
-      this.probeBudget.check(companyId);
+      return work();
     } catch (error) {
       this.counters.overBudget += 1;
       const key = `budget ${companyId}`;
