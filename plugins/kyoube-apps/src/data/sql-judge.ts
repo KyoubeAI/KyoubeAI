@@ -1,4 +1,4 @@
-import { ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, CONSTANT_ONLY_TYPES, SQL_SYNTAX_FUNCTIONS, VALUE_ONLY_TYPES } from "./sql-functions.js";
+import { ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, CONSTANT_ONLY_TYPES, SQL_SYNTAX_FUNCTIONS, UNTYPED_LITERAL_TYPE, VALUE_ONLY_TYPES } from "./sql-functions.js";
 import { NODE_INVENTORY, type NodeInventory } from "./sql-node-inventory.js";
 import { NodeTextError, readNodeText, type PgNode, type PgValue } from "./sql-node-text.js";
 import { STATEMENT_ALIAS, WRAPPER_FUNCTIONS } from "./sql-wrapper.js";
@@ -41,9 +41,18 @@ import { STATEMENT_ALIAS, WRAPPER_FUNCTIONS } from "./sql-wrapper.js";
  *   (ALLOWED_QUOTED_CAST_TYPES) or an array of one; or, for a value that no cast names, `name`
  *   (what current_user and its kin return), `record` (a row), an array of either, or the row type
  *   of a company table locked for this statement. A cast's target must be on the cast list itself.
- *   A constant must be too, or `name` or `unknown`: Postgres ran the type's input function on its
- *   text when it analysed the statement. So a column of another type (the system columns ctid,
- *   xmin, cmax, tableoid: tid, xid, cid, oid) is refused as well.
+ *   A constant must be too, or one of CONSTANT_ONLY_TYPES (`name`, `unknown`, `jsonpath`): Postgres
+ *   ran the type's input function on its text when it analysed the statement. A NULL constant ran
+ *   none, and may be of any type a value or a constant may. `unknown`, the type of a literal that
+ *   nothing gave a type to, is accepted in exactly two places: as a constant's own type, and in
+ *   the list of an aggregate's argument types (`count(null)`); a column, a parameter, a function's
+ *   result or anything else of type `unknown` is refused. That is enough for every literal
+ *   Postgres leaves untyped (an argument of a function that takes any type, a ROW field, IS NULL's
+ *   operand), and it reaches nothing: an `unknown` holds its text and no OID, the catalog has no
+ *   cast from it, and what turns one into another type is either Postgres itself while it analyses
+ *   (which leaves a constant of that type here, judged as one) or a conversion node, whose target
+ *   is held to the cast list. So a column of another type (the system columns ctid, xmin, cmax,
+ *   tableoid: tid, xid, cid, oid) is refused as well.
  * - **Collations.** Every collation must be a built-in of pg_catalog.
  * - **Constraints.** A constraint a GROUP BY rests on must be one of a locked company table.
  * - **The wrapper.** The tree is the wrapper's and, inside it, the caller's statement
@@ -85,7 +94,8 @@ export class JudgeRefusal extends Error {
 
 /** How a function is used: called by the caller's statement, called by the wrapper's own text, inserted by Postgres as a coercion, or the offset function of a RANGE frame. */
 export type FunctionUse = "call" | "wrapper-call" | "cast" | "frame";
-export type TypeUse = "value" | "cast" | "constant";
+/** How a type is used: a value's, a cast's target, a constant's that is not NULL, a NULL constant's, or one of an aggregate's argument types. */
+export type TypeUse = "value" | "cast" | "constant" | "null" | "argument";
 
 /** Everything a stored tree refers to, by OID. */
 export interface TreeReferences {
@@ -110,7 +120,8 @@ export interface TreeReferences {
  * cast names), `coll`, `rel`, `rel0` (or 0), `func`,
  * `op`, `op0` (or 0). Node fields: `walk` (a node, a list of nodes or lists, or nothing, each
  * judged), `names` (a list of strings), `ints`, `types`, `colls`, `ops`, `constraints` (lists of
- * OIDs of that class). `custom` is judged by the node's own check below.
+ * OIDs of that class), `argtypes` (the types of an aggregate's arguments: as `types`, and an
+ * untyped literal's besides). `custom` is judged by the node's own check below.
  */
 type Rule = string;
 
@@ -158,7 +169,7 @@ export const ACCEPTED_NODES: Readonly<Record<string, Readonly<Record<string, Rul
   CONST: { consttype: "custom", consttypmod: "-", constcollid: "coll", constlen: "-", constbyval: "-", constisnull: "-", location: "-", constvalue: "-" },
   PARAM: { paramkind: "custom", paramid: "-", paramtype: "type", paramtypmod: "-", paramcollid: "coll", location: "-" },
   AGGREF: {
-    aggfnoid: "func", aggtype: "type", aggcollid: "coll", inputcollid: "coll", aggtranstype: "zero", aggargtypes: "types", aggdirectargs: "walk", args: "walk",
+    aggfnoid: "func", aggtype: "type", aggcollid: "coll", inputcollid: "coll", aggtranstype: "zero", aggargtypes: "argtypes", aggdirectargs: "walk", args: "walk",
     aggorder: "walk", aggdistinct: "walk", aggfilter: "walk", aggstar: "-", aggvariadic: "-", aggkind: "-", aggpresorted: "-", agglevelsup: "custom", aggsplit: "zero",
     aggno: "-", aggtransno: "-", location: "-",
   },
@@ -211,7 +222,7 @@ export function ruleSuitsKind(rule: Rule, kind: string): boolean {
   if (rule === "-") return kind !== "o" && kind !== "n";
   if (rule.startsWith("is:") || rule.startsWith("in:")) return kind === "i";
   if (["type", "type0", "cast", "coll", "rel", "rel0", "func", "op", "op0"].includes(rule)) return kind === "o";
-  if (["walk", "names", "ints", "types", "colls", "ops", "constraints"].includes(rule)) return kind === "n";
+  if (["walk", "names", "ints", "types", "argtypes", "colls", "ops", "constraints"].includes(rule)) return kind === "n";
   return false;
 }
 
@@ -370,6 +381,9 @@ class Collector {
       case "types":
         for (const oid of this.oids(value, where)) this.type(oid, "value", where);
         return;
+      case "argtypes":
+        for (const oid of this.oids(value, where)) this.type(oid, "argument", where);
+        return;
       case "colls":
         for (const oid of this.oids(value, where)) this.collation(oid);
         return;
@@ -452,7 +466,7 @@ class Collector {
         return;
       case "CONST":
         // A null constant went through no input function; any other did, through its type's.
-        this.type(fields.consttype ?? null, fields.constisnull === true ? "value" : "constant", "CONST.consttype");
+        this.type(fields.consttype ?? null, fields.constisnull === true ? "null" : "constant", "CONST.consttype");
         return;
       case "PARAM": {
         const kinds = this.inventory.enums.ParamKind ?? {};
@@ -660,13 +674,29 @@ export function judgeReferences(refs: TreeReferences, rows: readonly CatalogRow[
     const base = array ? { oid: row.ref, schema: row.ref_schema, name: row.ref_name } : { oid: row.oid, schema: row.schema, name: row.name };
     const display = array ? `${base.name}[]` : `${base.name}`;
     for (const use of uses) {
-      const listed = builtIn(base) && base.name !== null && (CAST_TYPES.has(base.name) || (use !== "cast" && (use === "constant" ? CONSTANT_ONLY_TYPES : VALUE_ONLY_TYPES).has(base.name)));
-      const ownRow = use === "value" && row.rel !== 0 && lockedRelations.has(row.rel);
+      const listed = builtIn(base) && base.name !== null && (CAST_TYPES.has(base.name) || typeAllowedBeyondCasts(use, base.name));
+      const ownRow = (use === "value" || use === "null" || use === "argument") && row.rel !== 0 && lockedRelations.has(row.rel);
       if (listed || ownRow) continue;
       if (use === "cast") throw new JudgeRefusal("type", `type ${display} (cast)`, `cast to "${display}" is not allowed in sql_select`);
       if (use === "constant") throw new JudgeRefusal("type", `type ${display} (constant)`, `a constant of type "${display}" is not allowed in sql_select`);
       throw new JudgeRefusal("type", `type ${display}`, `a value of type "${display}" is not allowed in sql_select${systemColumnHint(base.name)}`);
     }
+  }
+}
+
+/** Whether a type that is not on the cast list may be used so (the header's type rule); an array is asked about by its element type. */
+function typeAllowedBeyondCasts(use: TypeUse, name: string): boolean {
+  switch (use) {
+    case "cast":
+      return false;
+    case "constant":
+      return CONSTANT_ONLY_TYPES.has(name);
+    case "null":
+      return VALUE_ONLY_TYPES.has(name) || CONSTANT_ONLY_TYPES.has(name);
+    case "argument":
+      return VALUE_ONLY_TYPES.has(name) || name === UNTYPED_LITERAL_TYPE;
+    default:
+      return VALUE_ONLY_TYPES.has(name);
   }
 }
 

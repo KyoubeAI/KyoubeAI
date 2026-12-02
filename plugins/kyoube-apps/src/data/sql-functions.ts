@@ -185,7 +185,23 @@ export const VALUE_ONLY_TYPES: ReadonlySet<string> = new Set(["name", "record"])
 /**
  * Types a constant may have beyond the cast list. Postgres runs a type's input function on a
  * constant's text when it analyses the statement, so each of these must have one that reads only
- * that text: `unknown` (a string nothing gave a type to) and `name` (`current_user = 'x'` makes
- * 'x' a name).
+ * that text and reaches no object:
+ * - `unknown`: a string or NULL that nothing gave a type to. Postgres leaves one so where a
+ *   function takes any type (`concat(x, null)`, `jsonb_build_object('k', null)`, `count('x')`), in a
+ *   ROW and under IS NULL. Its input function copies the bytes. Nothing turns an `unknown` into
+ *   another type but a conversion Postgres writes into the tree, and the judge holds that
+ *   conversion's target to the cast list (sql-judge.ts): the catalog has no cast from `unknown`.
+ * - `name`: `current_user = 'x'` makes 'x' a name.
+ * - `jsonpath`: `meta @@ '$.a == 1'` makes the string a path. Its input function parses the path
+ *   and looks nothing up; a path reads only the jsonb value it is applied to (members, elements,
+ *   arithmetic, comparisons, `like_regex`, the type conversion methods): it names no table, no
+ *   function and no setting, and its regular expressions are interruptible like `~`'s. Only as a
+ *   constant: a cast to jsonpath stays off the cast list.
  */
-export const CONSTANT_ONLY_TYPES: ReadonlySet<string> = new Set(["name", "unknown"]);
+export const CONSTANT_ONLY_TYPES: ReadonlySet<string> = new Set(["name", "unknown", "jsonpath"]);
+
+/**
+ * The type of a literal that nothing gave a type to, where it is not a constant's own type: the
+ * list of an aggregate's argument types (`count(null)`). sql-judge.ts says where it is accepted.
+ */
+export const UNTYPED_LITERAL_TYPE = "unknown";

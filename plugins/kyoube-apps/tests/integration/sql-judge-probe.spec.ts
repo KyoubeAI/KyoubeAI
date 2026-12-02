@@ -491,7 +491,7 @@ describe("what analysing a statement runs", () => {
   const INPUT_FUNCTIONS: Record<string, string> = {
     text: "textin", varchar: "varcharin", bpchar: "bpcharin", int2: "int2in", int4: "int4in", int8: "int8in", numeric: "numeric_in", float4: "float4in", float8: "float8in",
     bool: "boolin", date: "date_in", time: "time_in", timetz: "timetz_in", timestamp: "timestamp_in", timestamptz: "timestamptz_in", interval: "interval_in",
-    json: "json_in", jsonb: "jsonb_in", uuid: "uuid_in", bytea: "byteain", name: "namein", unknown: "unknownin",
+    json: "json_in", jsonb: "jsonb_in", uuid: "uuid_in", bytea: "byteain", name: "namein", unknown: "unknownin", jsonpath: "jsonpath_in",
   };
 
   it("runs, for a constant of each allowed type, an input function that reads only its text", async () => {

@@ -65,7 +65,8 @@ describe.each(SUPPORTED_POSTGRES_MAJORS)("the judge over trees recorded from Pos
       "a cast to an OID alias type": ["type", "type regclass (cast)"],
       "a cast by function-call notation": ["type", "type regclass"],
       "a constant of a type off the list": ["type", "type xml (constant)"],
-      "a constant an operator gave a type off the list": ["type", "type jsonpath (constant)"],
+      "a constant of a type off the list, by a typed literal": ["type", "type point (constant)"],
+      "a cast through input and output to a type only a value may have": ["type", "type name (cast)"],
       "a system column": ["type", "type xid"],
       "a cast to a domain": ["node", "COERCETODOMAIN"],
       "XML": ["node", "XMLEXPR"],
@@ -132,6 +133,31 @@ describe.each(SUPPORTED_POSTGRES_MAJORS)("the judge over trees recorded from Pos
     const rowType = rows.facts.find((row) => row.class === "type" && row.rel !== 0)!;
     expect(rowType).toBeDefined();
     expect(verdict(rows.tree, major, rows.facts.map((row) => (row === rowType ? { ...row, rel: row.rel + 100000 } : row)), rows.locked)).toMatchObject({ kind: "type" });
+  });
+
+  it("accepts the type of an untyped literal as a constant's own and among an aggregate's argument types, and nowhere else", () => {
+    const untyped = byName("untyped NULLs and strings where a function takes any type, in a row and as an aggregate's argument");
+    const unknown = untyped.facts.find((row) => row.class === "type" && row.name === "unknown")!.oid;
+    expect(untyped.expect).toBe("accepted");
+    // Both a NULL and a string of that type, and count()'s argument type list.
+    expect(untyped.tree).toMatch(new RegExp(`\\{CONST :consttype ${unknown} [^}]*:constisnull true`));
+    expect(untyped.tree).toMatch(new RegExp(`\\{CONST :consttype ${unknown} [^}]*:constisnull false`));
+    expect(untyped.tree).toContain(`:aggargtypes (o ${unknown})`);
+    // The same type as a column's, a parameter's, a function's result, a CASE's, a row comparison's column or a set operation's column: refused.
+    const elsewhere: Array<[RegExp, string]> = [
+      [/:vartype \d+/, `:vartype ${unknown}`], [/:funcresulttype \d+/, `:funcresulttype ${unknown}`], [/:aggtype \d+/, `:aggtype ${unknown}`],
+    ];
+    for (const [from, to] of elsewhere) {
+      expect(untyped.tree, String(from)).toMatch(from);
+      expect(verdict(untyped.tree.replace(from, to), major, untyped.facts, untyped.locked), to).toEqual({ kind: "type", subject: "type unknown" });
+    }
+    const parameter = byName("parameters");
+    expect(verdict(parameter.tree.replace(/:paramtype \d+/, `:paramtype ${unknown}`), major, [...parameter.facts, ...untyped.facts.filter((row) => row.class === "type" && row.name === "unknown")], parameter.locked)).toEqual({ kind: "type", subject: "type unknown" });
+    // A path constant is a constant and nothing else: as a value's type it is refused.
+    const path = byName("a path constant an operator makes of a string");
+    const jsonpath = path.facts.find((row) => row.class === "type" && row.name === "jsonpath")!.oid;
+    expect(path.expect).toBe("accepted");
+    expect(verdict(path.tree.replace(/:vartype \d+/, `:vartype ${jsonpath}`), major, path.facts, path.locked)).toEqual({ kind: "type", subject: "type jsonpath" });
   });
 
   it("refuses a node it does not know, and logs only its tag", () => {
