@@ -231,19 +231,21 @@ tool could reach, who may delete a company, and what need-to-know hides.
   can still remove a company outside it ([SECURITY.md](SECURITY.md#who-can-delete-a-company)).
 - **Feedback votes stay on the instance.** In every release from 1.0.0 to 1.18.3, a Helpful or Needs
   work vote on an agent's output could be uploaded to the upstream core's vendor, at
-  `telemetry.paperclip.ing/feedback-traces`. The upload carried the task's title and context, the
-  agent's name, instructions and skills, and the run's full log and harness session transcript; the
-  core redacts only text shaped like a secret, an email address or a phone number. `DO_NOT_TRACK`
-  did not stop it. The first vote opened a dialog saying voted outputs would be "shared with
-  KyoubeAI Labs", though KyoubeAI never received anything. The first person to answer, any member
-  but a viewer, set the preference for the whole instance; after "Always allow" every vote by anyone
-  was uploaded. The experimental Conference Room (Board chat) asked on every vote. Three new
-  standing core patches (`feedback-share-off-*`) save votes locally only: nothing is queued or sent
-  whatever the stored preference, a vote an earlier version queued is never sent, and the dialog no
-  longer opens. The image sets the preference's default to "not allowed" and hides the setting.
-  `kyoube doctor` has a `feedback sharing` line. It warns when this instance had stored "allowed" or
-  the core's records show votes uploaded (it gives the count as a floor: deleting a task deletes its
-  record); then treat those runs as disclosed and rotate any secret that appeared in them
+  `telemetry.paperclip.ing/feedback-traces`. This was read in the released images of 1.2.0 to 1.18.2
+  except 1.7.0 and 1.17.0; 1.0.0, 1.1.0, 1.7.0, 1.17.0 and 1.18.3 were not checked in an image, and
+  each pins one of the cores read. The upload carried the task's title and context, the agent's
+  name, instructions and skills, and the run's full log and harness session transcript; the core
+  redacts only text shaped like a secret, an email address or a phone number. `DO_NOT_TRACK` did not
+  stop it. The first vote opened a dialog saying voted outputs would be "shared with KyoubeAI Labs",
+  though KyoubeAI never received anything. The first person to answer, any member but a viewer, set
+  the preference for the whole instance; after "Always allow" every vote by anyone was uploaded. The
+  experimental Conference Room (Board chat) asked on every vote. Three new standing core patches
+  (`feedback-share-off-*`) save votes locally only: nothing is queued or sent whatever the stored
+  preference, a vote an earlier version queued is never sent, and the dialog no longer opens. The
+  image sets the preference's default to "not allowed" and hides the setting. `kyoube doctor` has a
+  `feedback sharing` line. It warns when this instance had stored "allowed" or the core's records
+  show votes uploaded (it gives the count as a floor: deleting a task deletes its record); then
+  treat those runs as disclosed and rotate any secret that appeared in them
   ([SECURITY.md](SECURITY.md#feedback-votes-stay-on-the-instance)).
 - **Need-to-know reaches the rest of the core.** In 1.13.0 to 1.18.3, a person a need-to-know
   company restricts (an operator or viewer in no group that sees everything) could read content of

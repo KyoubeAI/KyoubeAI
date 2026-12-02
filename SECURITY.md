@@ -2167,10 +2167,15 @@ anything. The first person to answer, any member but a viewer who could see the 
 preference for the whole instance, with no admin check. After "Always allow", every vote by anyone
 was uploaded as above. The Conference Room (Board chat, an experimental page that is off by default)
 opened the dialog on every vote, whatever the setting. An admin could later choose "Don't allow" in
-Settings, but traces already queued were still sent. This was verified in the released 1.15.0 and
-1.18.2 images. The cores of the earlier releases (2026.916.1, 2026.1005.0 and 2026.1012.0) carry the
-same upload, the same first-answer rule and the same Board chat buttons; the dialog's rebranded
-wording was checked in the two images only.
+Settings, but traces already queued were still sent. This was read in the twenty released images at
+hand, 1.2.0 to 1.18.2 except 1.7.0 and 1.17.0. In each: the preference's starting value, the upload
+client and its address, the material it gathers, the vote's sharing decision and the first-answer
+rule, the dialog with its rebranded wording and the Conference Room's buttons, and the refusal of a
+viewer's vote. Each one's `feedback.js` and `feedback-share-client.js` are byte for byte those of
+the core it pins. 1.0.0, 1.1.0, 1.7.0, 1.17.0 and 1.18.3 were not checked in an image. Each pins a
+core read the same way (2026.916.1, 2026.1005.0 or 2026.1023.0, `KYOUBE_CORE_VERSION` in its
+`docker/Dockerfile`), with the brand rules of a release next to it that was read and no core patch
+that touches feedback.
 
 What to do after updating: run `kyoube doctor`.
 - If its `feedback sharing` line warns that the stored preference is "allowed", someone answered
