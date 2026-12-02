@@ -843,15 +843,21 @@ from anything else. Two things could, and did in every release up to 1.19.0's la
 - *Reading what Postgres makes of it.* 650 tables joined (16 kB) kept the loop for ten seconds.
   That is bounded too ([below](#how-large-a-statement-may-be)).
 
-Measured now, over a sweep of 132 statement shapes at every size up to and past each bound (2,926
-statements), and through the tool on Postgres 16 and 17 with another company calling meanwhile:
-for any statement, accepted, refused or given up on, the loop is kept at most 15 ms by reading it
-and its rules, and about 20 ms more by the check of the largest tree; the tests hold each to 50
-ms. A statement that is refused for its length is answered in 1 to 7 ms. One the parser cannot
-read within its limits is answered `provider_unavailable` in 0.5 to 1.0 seconds (its 96 MB are
-usually used up before its second), with the loop free throughout, and another company's calls took
-40 to 101 ms meanwhile (17 to 34 ms when nothing else is going on). The largest statement that is admitted answers in about 0.1 seconds (75 to 105 ms,
-most of it Postgres planning a join of 27 tables).
+Now the whole validator (the parse, its rules, the count of the statement's shape and of the tables
+it names) runs in that thread, and what the loop does with a statement's text is single passes over
+it: the check of its lexical forms, the count of its structure and the trim of its ends. On the
+worst inputs found for each (23 of them, at 20,000 characters, `tests/unit/sql-text-scans.spec.ts`)
+none keeps the loop more than 2.1 ms, and each grows in step with the text (before this round the
+trim took 0.46 s on 20,000 spaces). Over a generated sweep that nests every construct that can nest
+(16 kinds of subquery and WITH query, alone and two by two, and 4 kinds of expression) from one
+level to two past the bounds, 3,914 statements, the loop was kept at most 3.8 ms by any of them and
+the thread 63 ms (before this round the shape count ran on the loop, and a recursive WITH query
+nested 48 deep in other subqueries kept it for 121 seconds); the tests hold the loop to 50 ms, and
+the check of the largest tree to 50 ms (about 20). A statement that is refused for its length is
+answered in 1 to 7 ms. One the parser cannot read within its limits is answered `invalid` in 0.5 to
+1.0 seconds, with the loop free throughout ([below](#how-large-a-statement-may-be)). The largest
+statement that is admitted answers in about 0.1 seconds (75 to 105 ms, most of it Postgres
+planning a join of 27 tables).
 
 What this guarantees, and the tests hold it to (`tests/unit/sql-reader-slots.spec.ts`, and on
 Postgres 16 and 17 `tests/integration/sql-reader.spec.ts`):
@@ -977,9 +983,10 @@ a second). With the largest statement that is admitted, sent 1,000 times in a ro
 second, its TOAST table grew by 55 to 63 MB (about 60 kB a call) and was back to 1.2 MB, with no
 dead row, 30 to 40 seconds after the last call, when autovacuum had passed. So what a stream of
 large statements can hold on disk is what it writes in about a minute, and one statement writes
-at most about 0.3 MB of write-ahead log (the largest of any statement the validator admits, over
-the generated statements of `tests/integration/sql-shape-stored.spec.ts`; 0.1 MB for the join of
-27 tables). If autovacuum is switched off for the database,
+at most 0.4 MB of write-ahead log, as `tests/integration/sql-shape-stored.spec.ts` holds every
+statement the validator admits to (0.34 MB the most measured, over 4,500 generated ones; 0.1 MB for
+the join of 27 tables). And one company's checks write at most 16 MB a minute, whatever the
+validator admits ([below](#what-one-companys-checks-may-write)). If autovacuum is switched off for the database,
 or tuned not to visit the catalog, vacuum these four yourself; this shows where they stand:
 
 ```bash
@@ -1008,16 +1015,31 @@ way out: `invalid: a list in the statement has 1,001 items, and 1,000 are allowe
 a list of values as one array parameter (x = any($1::text[]))`; `invalid: the subqueries inside
 the statement's conditions and expressions hold 799 commas between them …, and 100 are allowed.
 Shorten those lists, or move such a subquery into a WITH query and join it` (a subquery in FROM or
-in WITH is not counted there). The statement is then parsed once, in one of two threads the plugin
-keeps for it, with 1 second and 96 MB: the parser reads some inputs two ways and takes twice as
-long for each such part, which no count of the text can foresee, so a statement that passes the
-bounds and still outlasts its second is given up on (`provider_unavailable: sql_select could not
-read the statement within 1000 ms … If it happens again the statement is too involved for it: write
-fewer subqueries inside conditions, shorter lists inside them, and less nesting`). The slowest
-statement the bounds admit, of all that were tried, takes the parser 65 ms. One company has one
-statement in a thread at a time, so a company that sends such statements keeps one thread busy and
-the other companies have the other. What that costs the process is those two threads: up to 112 MB
-each while one reads a statement it will not finish, given back when the thread is ended.
+in WITH is not counted there). The statement is then read once, in one of two threads the plugin
+keeps for it, with 1 second and 96 MB: the parse, the validator's rules and the count of its shape
+all run there, and what comes back is where the statement lies in its text and which of the
+company's tables it names, which the plugin checks before it believes them. The parser reads some
+inputs two ways and takes twice as long for each such part, which no count of the text can foresee,
+so a statement that passes the bounds and still outlasts its second or its memory is refused:
+`invalid: sql_select could not read the statement within 1000 ms and gave up. It is too involved for
+sql_select: write fewer subqueries inside conditions, shorter lists inside them, and less nesting,
+or split it into several statements` (or `within 96 MB of memory`). Either would happen again: the
+memory runs out in about half a second whatever else is going on, and the slowest statement the
+bounds admit, of all that were tried, takes the thread 65 ms, a fifteenth of its second.
+
+Who waits for whom. A company whose statement ran into a limit, or took longer than half a second,
+is kept to the first thread for a minute; the second thread serves the other companies, and those
+whose statements were read in time lately go first. Measured with a review's setup (12 seconds, one
+to four companies sending such statements three at a time, another company calling every 50 ms):
+the other company's calls took 1 ms at the median and 0.66 s at most (statements that run out of
+memory) or 1.13 s (out of time), and none was answered busy; before, two such companies had it
+wait 1.8 s at the median and answered 3 of its 8 calls busy, and four 5 of 6. A company whose very
+first call comes as several companies begin to send such statements can still wait behind their
+first ones: with four, measured once, it was answered busy after 2 seconds. What the threads cost
+the process: up to 112 MB each while one reads a statement it will not finish, given back when the
+thread is ended. A thread that cannot start (its file missing or failing as it loads) is logged
+once, every call is answered `provider_unavailable` at once meanwhile, and it is tried again after
+a pause that doubles from 1 to 30 seconds; it is logged again when it starts.
 
 **What Postgres makes of it.** Postgres's analysed form of a statement is not as long as its text.
 For every JOIN it writes out every column of everything that join brings together, and for every
@@ -1032,12 +1054,20 @@ and 17:
    column counted once for every JOIN it is under, a returned column twice for every SELECT level
    that returns it, and an eighth for every column of every FROM item. `a.*` counts the columns of
    `a` wherever it stands: in a subquery that returns an outer table whole, in `ROW(a.*)`, in a
-   comparison; a recursive WITH query counts what its body returns; and what the count cannot
-   place it counts as the widest table in sight. Measured, a joined column is about 160 bytes of
-   tree and a returned one about 300, so 6,000 is about one megabyte: of 1,498 statements
-   generated to make Postgres write columns out in every way found (30 forms, tables of 6 to 1,000
-   columns, and the statements of a review that got 16 to 88 MB past an earlier count), the
-   validator admits 912, and the largest tree Postgres stores for any of them is 0.92 MB. The
+   comparison, in a function's arguments, in a row of VALUES (`values (a.*)` is the whole of `a`).
+   Which `a` it is depends on Postgres's scoping (a subquery in FROM that is not LATERAL does not
+   see the items beside it, and its `a.*` is an outer level's `a`), so it counts the widest item
+   called `a` in sight; a recursive WITH query counts what its body returns; and what the count
+   cannot place it counts as the widest table in sight. Measured, a joined column is about 160
+   bytes of tree and a returned one about 300, so 6,000 is about one megabyte. As properties, on
+   Postgres 16 and 17: of 1,514 statements generated to make Postgres write columns out in every
+   way found (30 forms, tables of 6 to 1,000 columns, and the 74 statements of two reviews that got
+   16 to 93 MB past earlier counts), the validator admits 898, and the largest tree Postgres
+   stores for any of them is 0.92 MB; of 3,000 generated at random over the scoping rules (stars,
+   aliases reused at every level, VALUES, ROW, LATERAL and plain subqueries in FROM, recursive and
+   plain WITH queries, at random depth over tables of 6 to 1,000 columns), it admits 1,672, and the
+   largest is 1.07 MB, which the next bound refuses unread. None of them wrote more than 0.34 MB
+   of write-ahead log; the tests hold every admitted statement to 1.5 MB and 0.4 MB. The
    fifteen report statements of the test suite count 66 at most; a join of eight tables of thirty
    columns returning twenty named columns counts 1,160; ten tables of a hundred columns pass, and
    twenty-seven of fifteen. The answer says what to do:
@@ -1081,6 +1111,37 @@ The second and third bounds do not depend on the first. With the validator switc
 40 tables joined answer `invalid` in 50 ms (the tree's size), 100 in 0.15 seconds after 1.2 MB of
 write-ahead log, 300 in 1.2 to 1.4 seconds after 10 MB, and 650 in 2.1 to 2.2 seconds with little
 or nothing written (Postgres's second ran out); in none of them does the plugin read the tree or stand still.
+
+### What one company's checks may write
+
+Postgres writes the tree it stores for a statement to its write-ahead log before the check rolls it
+back, so a statement the shape count gets wrong costs the server's disk, replicas and backups even
+though it is refused. A review found such a statement (0.9 kB, storing 73 to 93 MB and writing 7.5
+to 9.5 MB of log a call), and one company sending it three at a time wrote 235 MB in 10 seconds.
+So, whatever the count says, every check is charged to its company what it made Postgres write,
+estimated from what Postgres says it stored, and a company charged **16 MB in the last minute** has
+its further `sql_select` calls answered `provider_unavailable: sql_select has checked as many
+statements for this company in the last minute as it allows …; try again in a moment` until the
+oldest charge falls out of the minute. The plugin logs it once per company. Other companies are not
+affected, and the window is kept per plugin process.
+
+- **The charge**: 8 kB, 1.5 times the tree's size as stored and 256 bytes for each dependency
+  Postgres records for it. Measured on 16 and 17 over 106 statements (5 forms, tables of 15 to
+  1,000 columns, 2 kB to 2.8 MB as stored), a check writes at most 21 kB + 1.1 times the size as
+  stored + 200 bytes a dependency, so the charge is at or above what each wrote; the tests check
+  that for every statement the validator admits in their sweeps. A check whose analysis ran into
+  its 1 second, or that failed after the tree may have been stored, is charged 32 MB for each
+  second it ran: Postgres was measured to write a tree's log at 12.8 MB a second at most, 13.5 MB
+  in one check cancelled at its limit.
+- **What it bounds**: 16 MB a minute, and the calls already under way when the minute's budget ran
+  out (three at most, each checked again just before its probe). With statements the validator
+  admits (0.4 MB each at most) that is 17.2 MB a minute; with one whose size it counted short,
+  16 + 3 × 13.5, about 57 MB. The review's flood now writes 21.4 MB, and then each call of that
+  company is answered busy at once (`tests/integration/sql-probe-budget.spec.ts`).
+- **What it costs others**: the realistic statements of the test suite are charged 11 to 17 kB a
+  call, so a company can send about 960 of the largest of them a minute, sixteen a second without a
+  pause. The most any admitted statement is charged is 456 kB (the tests hold 512 kB): 35 of those
+  a minute.
 
 ### What reaches the database's log
 

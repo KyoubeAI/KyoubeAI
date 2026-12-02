@@ -231,12 +231,19 @@ to a `json` field is stored.
       inside `exists (…)` or `in (select …)` is refused (`the subqueries inside the statement's
       conditions and expressions hold … commas …`): shorten it, or move the subquery into a WITH
       query and join it. The realistic statements of the test suite use 76 words and symbols.
-    - **A statement the validator cannot read in a second** answers `provider_unavailable: sql_select
-      could not read the statement within 1000 ms …`. Its parser reads some subqueries in conditions
-      two ways (`exists (select a, b)` without FROM, a subquery with ORDER BY inside `exists`), and
-      refuses one such as ambiguous, as before; many in one statement used to stop the plugin for
-      seconds, and now end in that answer. Write such a subquery with a FROM clause and without
-      ORDER BY, or as a WITH query.
+    - **A statement the validator cannot read in a second or in 96 MB** answers `invalid: sql_select
+      could not read the statement within 1000 ms and gave up. It is too involved for sql_select: …`
+      (or `within 96 MB of memory`); it is not retryable, since it would run out again. Its parser
+      reads some subqueries in conditions two ways (`exists (select a, b)` without FROM, a subquery
+      with ORDER BY inside `exists`), and refuses one such as ambiguous, as before; many in one
+      statement used to stop the plugin for seconds, and now end in that answer. Write such a
+      subquery with a FROM clause and without ORDER BY, or as a WITH query. A company that sends
+      such statements has them read on one of the two threads for a minute.
+    - **A company whose statements made the database store more than 16 MB in a minute** while
+      they were checked answers `provider_unavailable: sql_select has checked as many statements for
+      this company in the last minute as it allows …; try again in a moment` until the minute frees.
+      A realistic statement is charged 11 to 17 kB, so only a flood of the largest statements meets
+      it ([docs/operations.md](operations.md#what-one-companys-checks-may-write)).
     - **Names that are SQL value words.** Postgres reads 15 words as a value of its own where they
       are written without quotes in place of a value: `current_date`, `current_time`, `current_timestamp`, `localtime`,
       `localtimestamp`, `current_role`, `current_user`, `session_user`, `system_user`, `user`,

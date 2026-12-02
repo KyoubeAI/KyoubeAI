@@ -512,15 +512,24 @@ the plugin's own SQL.
   them is answered `invalid`, saying what to reduce
   ([`docs/operations.md`](docs/operations.md#how-large-a-statement-may-be)). The count of columns
   missed three forms at first (a recursive WITH query, `a.*` of an outer level, `a.*` inside an
-  expression), which a second review got 16 to 88 MB of stored tree through; it now counts them,
-  counts high where it cannot place a name, and is tested as a property: of 1,498 statements
-  generated to make Postgres write columns out, 912 are admitted, and the largest tree Postgres
-  stores for any of them is 0.92 MB.
+  expression), which a second review got 16 to 88 MB of stored tree through, and then two more
+  (`a.*` in a subquery in FROM that is not LATERAL, which is an outer level's `a`, and
+  `values (a.*)`), 73 to 93 MB; it now counts them, counts high where it cannot place a name, and is
+  tested as properties on 16 and 17: of 1,514 statements generated to make Postgres write columns
+  out, 898 are admitted and the largest tree Postgres stores for any of them is 0.92 MB, and of
+  3,000 generated at random over Postgres's scoping rules 1,672 are admitted and the largest is
+  1.07 MB (refused unread by the 1 MB bound); none wrote more than 0.34 MB of write-ahead log.
+  Because a count was wrong three times, what it costs when it is wrong is bounded on its own:
+  every check is charged to its company what it made Postgres write, and a company charged 16 MB
+  in a minute is answered busy until the minute frees, which holds a flood with a statement the
+  count got wrong to about 57 MB of log a minute (a review's wrote 235 MB in 10 seconds)
+  ([`docs/operations.md`](docs/operations.md#what-one-companys-checks-may-write)).
 
   And the statement's text is bounded before the validator parses it (2,500 words and symbols, 1,000
-  items in one list, and three more counts), and the parse runs in a thread of its own with a time
-  and a memory limit: the parser is not linear, and what it does with a statement must not be able
-  to stop the process that serves every company.
+  items in one list, and three more counts), and the validator (the parse, its rules and the count
+  of the statement's shape) runs in a thread of its own with a time and a memory limit: the parser
+  is not linear, and what it does with a statement must not be able to stop the process that serves
+  every company. A statement that runs into either limit is refused as `invalid`.
 
   What it rests on. Postgres's analysis is read in the form Postgres stores it in
   (`pg_proc.prosqlbody`, the output of its `nodeToString`). That form is internal to Postgres and
@@ -654,15 +663,19 @@ the plugin's own SQL.
     tell how long its own work took. Before it runs, Postgres may spend up to a second on each of
     the two steps of analysing it (milliseconds for a statement the validator accepts). The
     plugin's own process, which serves every company from one event loop, is kept from other
-    calls by one statement for 15 ms at most while it reads the statement and about 20 ms while
-    it checks Postgres's tree, as measured over a sweep of statement shapes; tests hold each to
-    50 ms. That rests on two things besides the bounds on a statement's text and shape: the
-    validator's parser, which is not linear and reads some inputs two ways, runs in a thread of
-    its own that is ended after one second or 96 MB; and Postgres's tree is read only within
-    1 MB. Until 1.19.0's last fixes neither held, in any release: one accepted statement of
-    1.7 kB kept every company's calls waiting for 13 seconds. A caller can still keep one of the
-    parser's two threads busy with statements it will not finish, a second each, and Postgres
-    busy for its limits; other companies' calls took 40 to 101 ms meanwhile, against 17 to 34.
+    calls by one statement for 3.8 ms at most while it reads the statement (single passes over
+    its text, at most 2.1 ms on 20,000 characters) and about 20 ms while it checks Postgres's tree,
+    as measured over a sweep that nests every construct that can nest to past the bounds; tests
+    hold each to 50 ms. That rests on two things besides the bounds on a statement's text and
+    shape: the validator, whose parser is not linear and reads some inputs two ways, runs whole in
+    a thread of its own that is ended after one second or 96 MB; and Postgres's tree is read only
+    within 1 MB. Until 1.19.0's last fixes neither held, in any release: one accepted statement of
+    1.7 kB kept every company's calls waiting for 13 seconds, and before the third round of fixes
+    the count of a statement's shape, on the event loop, could be kept 121 seconds by nesting. A
+    company that sends statements the validator cannot read is kept to one of its two threads for
+    a minute: with one to four such companies, another company's calls took 1 ms at the median and
+    1.13 s at most, none answered busy. A company's very first call as several such companies
+    begin can still wait behind their first statements.
   - **The form Postgres keeps a statement in.** Layer three reads it for 16 and 17. Postgres does
     not change it within a major version (stored views and rules are in it), and the reader refuses
     what it does not know; but it is no published interface, and a new major version needs a new

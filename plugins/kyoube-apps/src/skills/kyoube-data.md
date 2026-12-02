@@ -105,6 +105,8 @@ Example `POST /tables` body:
   (`where id = any($1::uuid[])`, `where stage = any($1::text[])`). Inside a condition (`exists (…)`,
   `x in (select …)`) keep a subquery's select list short and give it a FROM clause; if a statement is
   refused as "too involved" or for the commas of its subqueries, move the subquery into a WITH query and join it.
+  If sql_select answers busy because it has checked as many statements for the company as it allows in a minute,
+  wait a minute before the next, and write smaller statements rather than repeating large ones.
   Write it plainly: no comments (`--`, `/* */`), no `$$…$$` dollar quoting, no `E'…'`, `U&'…'`, `B'…'`,
   `X'…'` or `N'…'` strings, a space between a type and its literal (`date '2024-01-01'`), and no
   characters outside ASCII except inside quoted strings. Names are plain (`deals`, `d.title`) or, quoted,
