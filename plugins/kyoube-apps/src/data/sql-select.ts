@@ -340,7 +340,18 @@ export function prepareSelect(sql: string): string {
   assertLexicallySafe(sql);
   if (sql.trim().length === 0) throw new DataError("invalid", "sql must contain one SELECT statement");
   assertWithinStructure(sql);
-  return sql.replace(/^[ \t\r\n]+/, "").replace(/[ \t\r\n;]+$/, "");
+  // By hand, from each end, so that it is one pass: a pattern anchored at the end is tried from every
+  // run of white space in the text (19.9 kB of spaces inside a string took it half a second).
+  let start = 0;
+  let end = sql.length;
+  while (start < end && isWhiteSpace(sql.charCodeAt(start))) start += 1;
+  while (end > start && (isWhiteSpace(sql.charCodeAt(end - 1)) || sql.charCodeAt(end - 1) === 59 /* ; */)) end -= 1;
+  return sql.slice(start, end);
+}
+
+/** Space, tab, line feed and carriage return: the white space assertLexicallySafe admits outside quotes. */
+function isWhiteSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13;
 }
 
 /**
