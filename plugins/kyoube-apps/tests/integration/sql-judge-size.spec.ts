@@ -48,7 +48,11 @@ beforeAll(async () => {
   resetCompanyCache();
   await runMetaMigrations(db.pool, migrationsDirFrom(import.meta.url.replace("tests/integration/sql-judge-size.spec.ts", "src/db/migrate.ts")));
   schema = new SchemaService(db.pool);
-  reader = new SqlReader(db.pool, { connectionString: db.url, log: (message, meta) => logged.push({ message, meta }) });
+  // These tests send company A's largest statements, and larger ones with the validator off, again
+  // and again: they measure the size bounds, so the budget of what A's checks may write in a minute
+  // (src/db/sql-probe-budget.ts, which answers A busy after 16 MB; tests/integration/sql-probe-budget.spec.ts)
+  // is set out of their reach. The flood below meets it after about 117 calls with the default.
+  reader = new SqlReader(db.pool, { connectionString: db.url, log: (message, meta) => logged.push({ message, meta }), probeBudget: { bytes: Number.MAX_SAFE_INTEGER } });
   records = new RecordsService(db.pool, schema, reader);
   alone = new RecordsService(db.pool, schema, reader, { withoutValidator: true });
   a = await ensureCompany(db.pool, A);
