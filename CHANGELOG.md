@@ -139,7 +139,7 @@ tool could reach, who may delete a company, and what need-to-know hides.
     `invalid` (`… could not read the statement within 1000 ms and gave up. It is too involved for
     sql_select …`, or `within 96 MB of memory`). A company that sends such statements is kept to one
     of the two threads for a minute, so with one to four of them another company's calls took 1 ms
-    at the median and 1.13 s at most, and none was answered busy. A thread that cannot start is
+    at the median and 1.15 s at most, and none was answered busy. A thread that cannot start is
     logged once and tried again after a pause of 1 to 30 seconds. The realistic statements of the
     test suite use 76 words and symbols at most.
   - **One deadline for a call.** A call now has 9 seconds in all when an agent's tool call is

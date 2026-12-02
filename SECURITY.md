@@ -674,7 +674,7 @@ the plugin's own SQL.
     the count of a statement's shape, on the event loop, could be kept 121 seconds by nesting. A
     company that sends statements the validator cannot read is kept to one of its two threads for
     a minute: with one to four such companies, another company's calls took 1 ms at the median and
-    1.13 s at most, none answered busy. A company's very first call as several such companies
+    1.15 s at most, none answered busy. A company's very first call as several such companies
     begin can still wait behind their first statements.
   - **The form Postgres keeps a statement in.** Layer three reads it for 16 and 17. Postgres does
     not change it within a major version (stored views and rules are in it), and the reader refuses

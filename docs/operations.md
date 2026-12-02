@@ -1031,11 +1031,12 @@ Who waits for whom. A company whose statement ran into a limit, or took longer t
 is kept to the first thread for a minute; the second thread serves the other companies, and those
 whose statements were read in time lately go first. Measured with a review's setup (12 seconds, one
 to four companies sending such statements three at a time, another company calling every 50 ms):
-the other company's calls took 1 ms at the median and 0.66 s at most (statements that run out of
-memory) or 1.13 s (out of time), and none was answered busy; before, two such companies had it
+the other company's calls took 1 ms at the median and 0.74 s at most (statements that run out of
+memory) or 1.15 s (out of time), and none was answered busy; before, two such companies had it
 wait 1.8 s at the median and answered 3 of its 8 calls busy, and four 5 of 6. A company whose very
 first call comes as several companies begin to send such statements can still wait behind their
-first ones: with four, measured once, it was answered busy after 2 seconds. What the threads cost
+first ones: with four, measured once, it waited 1.4 seconds (2 seconds, and busy, is as long as
+a call waits for a thread). What the threads cost
 the process: up to 112 MB each while one reads a statement it will not finish, given back when the
 thread is ended. A thread that cannot start (its file missing or failing as it loads) is logged
 once, every call is answered `provider_unavailable` at once meanwhile, and it is tried again after
