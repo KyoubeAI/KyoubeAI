@@ -242,8 +242,9 @@ tool could reach, who may delete a company, and what need-to-know hides.
   whatever the stored preference, a vote an earlier version queued is never sent, and the dialog no
   longer opens. The image sets the preference's default to "not allowed" and hides the setting.
   `kyoube doctor` has a `feedback sharing` line. It warns when this instance had stored "allowed" or
-  the core records votes as uploaded; then treat those runs as disclosed and rotate any secret that
-  appeared in them ([SECURITY.md](SECURITY.md#feedback-votes-stay-on-the-instance)).
+  the core's records show votes uploaded (it gives the count as a floor: deleting a task deletes its
+  record); then treat those runs as disclosed and rotate any secret that appeared in them
+  ([SECURITY.md](SECURITY.md#feedback-votes-stay-on-the-instance)).
 - **Need-to-know reaches the rest of the core.** In 1.13.0 to 1.18.3, a person a need-to-know
   company restricts (an operator or viewer in no group that sees everything) could read content of
   tasks hidden from them through core pages and routes that need-to-know did not reach, among them:

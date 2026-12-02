@@ -260,6 +260,31 @@ async function instance({ service, client, stored, traces, operatorDefaults }) {
   const shareClient = createFeedbackTraceShareClientFromConfig({ feedbackExportBackendUrl: sink.url });
   return { db, notified, shareClient, svc: feedbackService(db, { shareClient }) };
 }
+// kyoube doctor's queries over the core database (docker/bootstrap/src/feedback-share.ts), run here over the
+// rows the real core code leaves. Only the two shapes those queries use are read, and only a column IS NOT
+// NULL or equal to a literal; anything else throws, so a changed query cannot pass unread.
+const { FEEDBACK_SHARING_SQL, FEEDBACK_UPLOADS_SQL } = await import("../../bootstrap/src/feedback-share.ts");
+const camel = (column) => column.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+function sqlWhere(predicate) {
+  const notNull = /^(\w+) IS NOT NULL$/.exec(predicate);
+  if (notNull) return (row) => row[camel(notNull[1])] !== null && row[camel(notNull[1])] !== undefined;
+  const equals = /^(\w+) = '([^']*)'$/.exec(predicate);
+  if (equals) return (row) => row[camel(equals[1])] === equals[2];
+  throw new Error(`a predicate this test does not read: ${predicate}`);
+}
+function doctorUploadCount(sql, rows) {
+  const count = /\(SELECT count\(\*\)::int FROM feedback_exports WHERE (.+?)\) AS \w+/.exec(sql);
+  if (!count) throw new Error(`no count over feedback_exports in: ${sql}`);
+  return rows.filter(sqlWhere(count[1])).length;
+}
+function feedbackExportsListing(sql, rows) {
+  const list = /^SELECT ([\w, ]+) FROM feedback_exports WHERE (.+?) ORDER BY (\w+)$/.exec(sql ?? "");
+  if (!list) throw new Error(`not a listing of feedback_exports: ${sql}`);
+  const columns = list[1].split(", ");
+  const order = camel(list[3]);
+  return rows.filter(sqlWhere(list[2])).sort((a, b) => a[order] - b[order]).map((row) => Object.fromEntries(columns.map((column) => [column, row[camel(column)]])));
+}
+
 const cast = (svc, allowSharing) => svc.saveIssueVote({ issueId: I, targetType: "issue_comment", targetId: COMMENT, vote: "up", authorUserId: "u-viewer", allowSharing });
 const traceOf = (db, voteId) => db.rows.feedbackExports.find((row) => row.feedbackVoteId === voteId);
 const companyWrites = (db) => db.writes.filter((write) => write.table === "companies");
@@ -389,6 +414,43 @@ describe("feedback-share-off", () => {
     expect(await svc.flushPendingFeedbackTraces()).toEqual({ attempted: 0, sent: 0, failed: 0 });
     await settled();
     expect(sink.received.slice(before)).toEqual([]);
+  });
+
+  it("patched, a vote uploaded before the update stays counted and listed by kyoube doctor's queries when it is voted again or changed; a trace never sent is in neither", async () => {
+    // Before the update: the core alone, with "allowed" stored, uploads the vote.
+    const before = await instance({ service: SERVICE, client: CLIENT, stored: "allowed" });
+    const { vote: first } = await cast(before.svc, true);
+    expect(await before.svc.flushPendingFeedbackTraces()).toEqual({ attempted: 1, sent: 1, failed: 0 });
+    const uploaded = { ...traceOf(before.db, first.id) };
+    expect(uploaded).toMatchObject({ status: "sent", attemptCount: 1 });
+    expect(uploaded.exportedAt).toBeInstanceOf(Date);
+    // After it: the patched files over the same database, as index.js wires them.
+    const { feedbackService } = loadService(patched(SERVICE, vote));
+    const { createFeedbackTraceShareClientFromConfig } = await importClient(patched(CLIENT, upload));
+    const after = feedbackService(before.db, { shareClient: createFeedbackTraceShareClientFromConfig({ feedbackExportBackendUrl: sink.url }) });
+    const received = sink.received.length;
+    // The same person votes again on the same agent message, then changes the vote.
+    await cast(after, true);
+    const { vote: changed } = await after.saveIssueVote({ issueId: I, targetType: "issue_comment", targetId: COMMENT, vote: "down", reason: "Too long", authorUserId: "u-viewer", allowSharing: true });
+    expect(changed.id).toBe(first.id);
+    expect(changed).toMatchObject({ vote: "down", sharedWithLabs: false, sharedAt: null });
+    // The core rewrites the trace on the vote's id: the status that said it was sent is gone...
+    const row = traceOf(before.db, first.id);
+    expect(row).toMatchObject({ status: "local_only", destination: null, vote: "down", attemptCount: 1 });
+    expect(row.payloadSnapshot).toMatchObject({ bundle: null });
+    // ...but not the moment it was uploaded, which only a successful upload writes (feedback.js:1528).
+    expect(row.exportedAt).toBe(uploaded.exportedAt);
+    // A trace an earlier version queued and never sent: the patched worker fails it, and it gets no such moment.
+    before.db.rows.feedbackExports.push({ id: "trace-queued", attemptCount: 0, createdAt: new Date("2026-11-02T10:00:00Z"), ...QUEUED, feedbackVoteId: "vote-queued", status: "pending" });
+    expect(await after.flushPendingFeedbackTraces()).toEqual({ attempted: 1, sent: 0, failed: 1 });
+    expect(before.db.rows.feedbackExports.find((trace) => trace.id === "trace-queued")).toMatchObject({ status: "failed", exportedAt: null });
+    await settled();
+    expect(sink.received.slice(received)).toEqual([]);
+    // What kyoube doctor counts, and the listing SECURITY.md and docs/operations.md give, over these rows.
+    const rows = before.db.rows.feedbackExports;
+    expect(rows).toHaveLength(2);
+    expect(doctorUploadCount(FEEDBACK_SHARING_SQL, rows)).toBe(1);
+    expect(feedbackExportsListing(FEEDBACK_UPLOADS_SQL, rows)).toEqual([{ issue_id: I, exported_at: uploaded.exportedAt }]);
   });
 
   it("patched, a first answer of allow sent straight to the API stores not allowed; with KyoubeAI's operator default nothing is stored", async () => {

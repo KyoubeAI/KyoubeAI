@@ -543,16 +543,24 @@ image also sets two core settings, in its own environment rather than through `.
 Neither can be changed from `.env`. A preference stored by an earlier version stays in the database,
 and the core no longer lets anyone change it, but it no longer does anything. `kyoube doctor`'s
 `feedback sharing` line shows it: `ok` when the patches are in the running server, `WARN` when the
-stored preference is "allowed" or the core records votes as uploaded (votes left the instance under
-an earlier version), and `FAIL` when a patch is missing. Once you have dealt with a stored "allowed"
-(see the security section linked above), remove it so the line stops warning about it:
+stored preference is "allowed" or the core's records show votes uploaded (votes left the instance
+under an earlier version), and `FAIL` when a patch is missing. Once you have dealt with a stored
+"allowed" (see the security section linked above), remove it so the line stops warning about it:
 
 ```sh
 docker compose exec -T db psql -U kyoubeai -d kyoubeai -c \
   "update instance_settings set general = general - 'feedbackDataSharingPreference' where singleton_key = 'default'"
 ```
 
-The count of uploaded votes stays: it is the core's own record of what left.
+The count of uploaded votes stays, and it is a floor. It counts the traces the core stamped with an
+upload time (`exported_at`), which the core writes only when an upload succeeds and never clears, so
+a later vote on the same message leaves the count as it was; deleting a task deletes its traces.
+This lists them by task and upload time:
+
+```sh
+docker compose exec -T db psql -U kyoubeai -d kyoubeai -c \
+  "SELECT issue_id, exported_at FROM feedback_exports WHERE exported_at IS NOT NULL ORDER BY exported_at"
+```
 
 ## Licence commands
 

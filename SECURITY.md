@@ -2157,7 +2157,7 @@ stored by an earlier version stays in the database and no longer does anything; 
 refuses to change it (`settings_operator_managed`). Voting itself works as before. Going back to
 1.18 (`./update.sh --rollback`) brings that version's upload back. `kyoube doctor`'s
 `feedback sharing` line fails when a marker is missing from the running server. It warns when this
-instance had stored "allowed", or when the core records votes as uploaded.
+instance had stored "allowed", or when the core's records show votes uploaded by an earlier version.
 
 **Before 1.19.0, one click by a member could send agent run logs and transcripts out of the
 instance.** In every release from 1.0.0 to 1.18.3 the preference started at "prompt". The first vote
@@ -2176,9 +2176,18 @@ What to do after updating: run `kyoube doctor`.
 - If its `feedback sharing` line warns that the stored preference is "allowed", someone answered
   "Always allow". Every vote cast on that instance since then was uploaded with the material listed
   above.
-- If it counts votes recorded as uploaded, that many left the instance. The core's own list of
-  traces (`GET /api/companies/:companyId/feedback-traces?status=sent`, as an owner or admin) names
-  their tasks.
+- If it says at least a number of votes were uploaded, at least that many left the instance. The
+  core stamps a trace with its upload time (`exported_at`) only when an upload succeeds and never
+  clears it, so the count holds after a later vote on the same message. Deleting a task deletes its
+  traces, so the count is a floor. This lists them by task and upload time:
+
+  ```sh
+  docker compose exec -T db psql -U kyoubeai -d kyoubeai -c \
+    "SELECT issue_id, exported_at FROM feedback_exports WHERE exported_at IS NOT NULL ORDER BY exported_at"
+  ```
+
+  The core's own list of traces with status `sent` can miss some: a vote changed since the update
+  turns its trace's status to local-only.
 
 Treat what those runs held as disclosed to the upstream vendor, and rotate any secret, token or
 password that appeared in them. The redaction catches only text that looks like one.

@@ -311,7 +311,7 @@ to a `json` field is stored.
   1.19.0 blocks the upload with three standing core patches: votes are saved locally only, the
   dialog no longer opens, and the setting is hidden. A vote an earlier version queued is never sent.
   After the update, run `kyoube doctor`. If its `feedback sharing` line warns that the stored
-  preference is "allowed", or counts votes recorded as uploaded, treat those runs as disclosed and
+  preference is "allowed", or says votes were uploaded, treat those runs as disclosed and
   rotate any secret that appeared in them
   ([Feedback votes stay on the instance](../SECURITY.md#feedback-votes-stay-on-the-instance)).
 - **The update.** From 1.18.3, `./update.sh` stops the app while it backs up and waits up to 600
