@@ -5,6 +5,7 @@ import { quoteIdent } from "../data/identifiers.js";
 import { JudgeRefusal, SUPPORTED_POSTGRES_MAJORS, unsupportedVersionMessage } from "../data/sql-judge.js";
 import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.js";
 import { ANALYSIS_TIMEOUT_MS, probeStatement } from "./sql-probe.js";
+import { ProbeBudget, type ProbeBudgetOptions } from "./sql-probe-budget.js";
 
 /**
  * Who is waiting for a call's answer, which decides how long the call may take. `tool`: an agent's
@@ -56,9 +57,12 @@ export type CallerKind = "tool" | "host";
  * tables' names and the statement), so what comes before a session is inside it. Postgres's own
  * analysis of the statement has a limit of its own besides, far below the statement's
  * (sql-probe.ts ANALYSIS_TIMEOUT_MS), and the tree it stores is read only within a size the
- * plugin walks in about 20 ms (MAX_TREE_BYTES). Before any of that, the statement's text is
- * bounded and parsed in a thread of its own under a time and a memory limit
- * (src/data/sql-structure.ts, sql-parse-pool.ts). So nothing a statement makes this process do
+ * plugin walks in about 20 ms (MAX_TREE_BYTES). What a company's probes make Postgres write is
+ * bounded too, whatever the validator admits: 16 MB a minute (sql-probe-budget.ts, checked when a
+ * call begins and again before its probe). Before any of that, the statement's text is bounded,
+ * and the validator reads it whole (parse, rules, shape count) in a thread of its own under a time
+ * and a memory limit, the event loop making single passes over the text only
+ * (src/data/sql-structure.ts, sql-parse-pool.ts, sql-thread.ts). So nothing a statement makes this process do
  * holds its event loop for longer than the tests measure (under 50 ms for layer one, and for the
  * check), and a call has
  * answered, and its session is closed, before the core stops waiting for it: nine seconds for an
@@ -124,6 +128,8 @@ export interface SqlReaderOptions {
   maxWaitingPerCompany?: number;
   /** How long a whole call may take, whoever calls (tests shorten it). */
   callBudgetMs?: number;
+  /** What one company's probes may make Postgres write in a minute (sql-probe-budget.ts); tests make it smaller. */
+  probeBudget?: ProbeBudgetOptions;
   /** Where the lines about refused statements go (the plugin's logger); the default is the process's stderr. */
   log?: (message: string, meta?: Record<string, unknown>) => void;
   /**
@@ -460,6 +466,8 @@ export interface ReaderCounters {
   refusedBy: Record<string, number>;
   /** The largest stored tree read from Postgres, in bytes: never over sql-probe.ts MAX_TREE_BYTES. */
   largestTree: number;
+  /** Calls answered busy because their company's probes had been charged its budget for the minute (sql-probe-budget.ts). */
+  overBudget: number;
 }
 
 export class SqlReader {
@@ -468,12 +476,15 @@ export class SqlReader {
   private readonly ready = new Map<string, Promise<void>>();
   private readonly secret: string;
   /** What the judge refused, for the operator's log and for tests. */
-  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {}, largestTree: 0 };
+  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {}, largestTree: 0, overBudget: 0 };
+  /** What each company's probes made Postgres write in the last minute, and the bound on it. */
+  readonly probeBudget: ProbeBudget;
   /** Kinds of refusal already logged: one line per kind and subject per process. */
   private readonly logged = new Set<string>();
 
   constructor(private readonly pool: Pool, private readonly options: SqlReaderOptions) {
     this.slots = new ReaderSlots(options.maxConcurrent ?? MAX_CONCURRENT, { maxWaitingPerCompany: options.maxWaitingPerCompany ?? MAX_WAITING_PER_COMPANY });
+    this.probeBudget = new ProbeBudget(options.probeBudget);
     // The reader's password is derived from the login role's, so every process of the plugin
     // derives the same one and none of them has to store it. A process sets it when it first
     // provisions a reader, and again when a login fails: `kyoube harden-apps-db` removes every
@@ -513,6 +524,8 @@ export class SqlReader {
       throw new DataError("invalid", `company scope for "${scope.companyId}" does not match its derived schema/role`);
     }
     if (!this.options.connectionString) throw new Error("sql_select needs the database's connection string (KYOUBE_DATABASE_URL) to open its own session");
+    // A statement to be checked costs Postgres writes: none while the company has spent its minute's budget (sql-probe-budget.ts).
+    if (typeof statement !== "string") this.withinBudget(scope.companyId);
     const timeout = Math.max(100, Math.floor(opts.timeoutMs));
     // Every way into sql_select says who is waiting (the tool runtime, the REST route, the MCP route, the
     // action); a call that does not is the host's.
@@ -689,8 +702,13 @@ export class SqlReader {
         // Layer three: Postgres analyses the statement here, inside the plugin's wrapper as it
         // will run, in the transaction that holds the locks, and the judge decides from what it
         // says. Nothing of the statement has run yet.
+        // Again now: calls that waited for a session while the budget ran out do not probe either.
+        this.withinBudget(scope.companyId);
         try {
-          const probe = await probeStatement(client, built, { major, lockedRelations: locked, analysisTimeoutIsWhole: wholeAnalysis });
+          const probe = await probeStatement(client, built, {
+            major, lockedRelations: locked, analysisTimeoutIsWhole: wholeAnalysis,
+            charge: (bytes) => this.probeBudget.charge(scope.companyId, bytes),
+          });
           text = probe.text;
           types = probe.parameterTypes;
           this.counters.judged += 1;
@@ -732,6 +750,23 @@ export class SqlReader {
       }
       if (/\blanguage sql\b/i.test(denied)) {
         throw new DataError("disabled", "sql_select is switched off on this database: its roles may not use the language sql, which the check of every statement needs (USAGE on the language sql, which PUBLIC holds by default); run kyoube doctor", { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  /** Throws a retryable `provider_unavailable` when the company's probes have been charged its budget for the minute; counted, and logged once per company. */
+  private withinBudget(companyId: string): void {
+    try {
+      this.probeBudget.check(companyId);
+    } catch (error) {
+      this.counters.overBudget += 1;
+      const key = `budget ${companyId}`;
+      if (!this.logged.has(key) && this.logged.size < 500) {
+        this.logged.add(key);
+        this.log("sql_select answers a company's calls busy for now: checking its statements made the database store more than one company may in a minute", {
+          company: companyId, spentBytes: this.probeBudget.spentBy(companyId), budgetBytes: this.probeBudget.bytes, windowMs: this.probeBudget.windowMs,
+        });
       }
       throw error;
     }

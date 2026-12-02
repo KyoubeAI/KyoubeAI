@@ -2,6 +2,7 @@ import type { ClientBase, QueryConfig } from "pg";
 import { DataError, mapPgError } from "../data/errors.js";
 import { catalogQuery, collectReferences, judgeReferences, JudgeRefusal, NOT_THIS_COMPANYS, type CatalogRow, type TreeReferences } from "../data/sql-judge.js";
 import { wrapStatement } from "../data/sql-wrapper.js";
+import { PROBE_BASE_CHARGE, probeCharge, unknownProbeCharge } from "./sql-probe-budget.js";
 
 /**
  * Layer three of sql_select's isolation (1.19.0), the part that asks Postgres: before a statement
@@ -38,12 +39,16 @@ import { wrapStatement } from "../data/sql-wrapper.js";
  * column of everything a JOIN joins, so a chain of joins stores a tree that grows with the square
  * of its length (650 tables, 16 kB of text: 513 MB). Three bounds, each on its own:
  *   - the validator refuses a statement whose shape would make a large tree, before any session is
- *     opened (src/data/sql-shape.ts): of everything it admits in a generated sweep of forms and
- *     table widths, the largest tree Postgres stores is 0.92 MB, and a test holds 1.5 MB;
+ *     opened (src/data/sql-shape.ts): of everything it admits in the generated sweeps of forms,
+ *     scoping and table widths, the largest tree Postgres stores is 1.07 MB and the most WAL it
+ *     writes 0.34 MB, and a test holds 1.5 MB and 0.4 MB;
  *   - the tree is read only when it is within MAX_TREE_BYTES: Postgres is asked for its size in
  *     the statement that would fetch it, and a larger one is refused without being sent;
  *   - Postgres's own analysis (steps 1 and 2) is given ANALYSIS_TIMEOUT_MS by the reader, not the
  *     statement's five seconds, and a statement that outlasts it is refused as too large.
+ * And whatever those say, each probe is charged to its company what it made Postgres write
+ * (src/db/sql-probe-budget.ts: from the stored size and the dependencies, which step 3 reads with
+ * the tree's size), and a company charged 16 MB in a minute is answered busy until it frees.
  * The judge reads a tree in one go, without yielding: MAX_TREE_BYTES is what keeps that short
  * (about 19 ms per megabyte measured; tests/integration/sql-judge-size.spec.ts holds it under 50),
  * and the trees of calls that arrive together are read one at a time with a turn of the event
@@ -71,7 +76,10 @@ export const MAX_TREE_BYTES = 1_048_576;
  * the function), in ms. Storing a tree of one megabyte takes it about 12 ms, and the largest tree
  * the validator lets through about 30, so this is thirty times what an accepted statement needs;
  * a statement that outlasts it is one whose tree is tens of megabytes. It also bounds what such a
- * statement can make Postgres write before it is refused: about 10 MB of WAL in one second.
+ * statement can make Postgres write before it is refused: 13.5 MB of WAL at most measured, an
+ * analysis cancelled at the limit while it stored its tree, which ran on for 10 ms past it (Postgres
+ * writes a tree's WAL at up to 12.8 MB a second; sql-probe-budget.ts charges what such a probe
+ * may have written by the time it ran).
  */
 export const ANALYSIS_TIMEOUT_MS = 1_000;
 
@@ -140,6 +148,23 @@ export interface AnalysisOptions {
    * analysing one that is too large; otherwise the call ran out of time, and the reader says so.
    */
   analysisTimeoutIsWhole?: boolean;
+  /**
+   * Told, once, what the probe made Postgres write, as sql-probe-budget.ts estimates it: from the
+   * size of the stored tree and its dependencies when Postgres says them, and from how long the
+   * analysis ran when it does not (it ran into its limit, or failed after storing the tree). The
+   * reader charges it to the company (sql-probe-budget.ts ProbeBudget).
+   */
+  charge?: (bytes: number) => void;
+}
+
+/**
+ * Whether `error` is one Postgres raised about the statement itself while it analysed it (a syntax
+ * error, an unknown column): raised before the tree is stored. Not its time limit, the server's
+ * resources, a lost connection or anything without a SQLSTATE.
+ */
+function isStatementsOwn(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && !NOT_THE_STATEMENTS.has(code.slice(0, 2));
 }
 
 /** Postgres stopped at its time limit while it analysed the statement: with the whole limit, the statement is too large to check. */
@@ -155,6 +180,17 @@ function analysisTimeout(error: unknown, opts: AnalysisOptions): unknown {
  * this returns; when it throws, the caller must roll the transaction back.
  */
 export async function analyseStatement(client: ClientBase, statement: string, opts: AnalysisOptions = {}): Promise<Analysis> {
+  /** What this probe is charged: the base until Postgres is asked to store anything. */
+  let charge = PROBE_BASE_CHARGE;
+  try {
+    return await analyse(client, statement, opts, (bytes) => { charge = bytes; });
+  } finally {
+    opts.charge?.(charge);
+  }
+}
+
+/** analyseStatement's steps; `charged` is told what the probe is charged as soon as it is known. */
+async function analyse(client: ClientBase, statement: string, opts: AnalysisOptions, charged: (bytes: number) => void): Promise<Analysis> {
   const text = wrapStatement(statement);
   await client.query(extended(`PREPARE ${PROBE_NAME} AS ${statement}`)).catch((error: unknown) => { throw analysisError(analysisTimeout(error, opts)); });
   const prepared = (await client.query(
@@ -167,19 +203,35 @@ export async function analyseStatement(client: ClientBase, statement: string, op
   if (parameterTypes.length !== row.names.length) throw new Error("sql_select's probe read parameter types it cannot pair");
   // The type names are Postgres's own spelling of the types it inferred (regtype output), never the
   // caller's text. No argument has a name, so the body can refer to one only as $n.
-  await client.query(extended(`CREATE FUNCTION pg_temp.${PROBE_NAME}(${row.names.join(", ")}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${text}\n; END`)).catch((error: unknown) => { throw analysisError(analysisTimeout(error, opts)); });
+  // From here until Postgres says what it stored, the probe is charged for the time it has run: an
+  // analysis cut off at its limit, a connection lost or a deadline passed may each have stored a
+  // tree first. An error of the statement's own is raised before anything is stored.
+  const creating = performance.now();
+  charged(unknownProbeCharge(ANALYSIS_TIMEOUT_MS));
+  await client.query(extended(`CREATE FUNCTION pg_temp.${PROBE_NAME}(${row.names.join(", ")}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${text}\n; END`)).catch((error: unknown) => {
+    charged(isStatementsOwn(error) ? PROBE_BASE_CHARGE : unknownProbeCharge(performance.now() - creating));
+    throw analysisError(analysisTimeout(error, opts));
+  });
+  charged(unknownProbeCharge(performance.now() - creating));
   // The tree's size first, and the tree only if it is within the bound: a larger one is never sent.
   // Its stored size is read without unpacking it (the catalog compresses it about tenfold), and one
-  // whose stored size is already over the bound is not unpacked at all; `OFFSET 0` has the text made once.
+  // whose stored size is already over the bound is not unpacked at all; `OFFSET 0` has the text made
+  // once. With it, what the probe is charged: the size as stored and the dependencies recorded.
   const within = `OPERATOR(pg_catalog.<=) ${MAX_TREE_BYTES}`;
   const stored = (await client.query(
-    `SELECT pg_catalog.octet_length(b.body) AS size, CASE WHEN pg_catalog.octet_length(b.body) ${within} THEN b.body END AS body ` +
-      `FROM (SELECT CASE WHEN pg_catalog.pg_column_size(p.prosqlbody) ${within} THEN p.prosqlbody::pg_catalog.text END AS body FROM pg_catalog.pg_proc p ` +
+    `SELECT pg_catalog.octet_length(b.body) AS size, CASE WHEN pg_catalog.octet_length(b.body) ${within} THEN b.body END AS body, b.packed, b.dependencies ` +
+      `FROM (SELECT CASE WHEN pg_catalog.pg_column_size(p.prosqlbody) ${within} THEN p.prosqlbody::pg_catalog.text END AS body, ` +
+      `pg_catalog.pg_column_size(p.prosqlbody)::pg_catalog.int8 AS packed, ` +
+      `(SELECT pg_catalog.count(*) FROM pg_catalog.pg_depend d WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid OPERATOR(pg_catalog.=) p.oid) AS dependencies ` +
+      `FROM pg_catalog.pg_proc p ` +
       `WHERE p.proname OPERATOR(pg_catalog.=) '${PROBE_NAME}' AND p.pronamespace OPERATOR(pg_catalog.=) pg_catalog.pg_my_temp_schema() OFFSET 0) b; ` +
       `ROLLBACK TO SAVEPOINT ${PROBE_NAME}; RELEASE SAVEPOINT ${PROBE_NAME}`,
-  )) as unknown as Array<{ rows: Array<{ size: number | null; body: string | null }> }>;
+  )) as unknown as Array<{ rows: Array<{ size: number | null; body: string | null; packed: string | number | null; dependencies: string | number | null }> }>;
   const bodies = stored[0]?.rows ?? [];
   if (bodies.length !== 1) throw new Error("sql_select's probe could not read the statement's analysed tree");
+  const packed = Number(bodies[0]!.packed);
+  const dependencies = Number(bodies[0]!.dependencies);
+  if (Number.isFinite(packed) && Number.isFinite(dependencies)) charged(probeCharge(packed, dependencies));
   if (typeof bodies[0]!.body !== "string") {
     throw new JudgeRefusal("size", "tree", `the statement is too large for sql_select to check: what Postgres makes of it is over 1 MB (${MAX_TREE_BYTES.toLocaleString("en-US")} bytes). ${TOO_LARGE_ADVICE}`);
   }

@@ -224,7 +224,7 @@ describe("statements the validator accepts", () => {
     const tool = new RecordsService(db.pool, schema, fresh);
     for (let call = 0; call < 3; call += 1) expect((await settle(tool.sqlSelect(a, "select xmin, title from deals where title = 'needle-in-the-log'", []))).error?.code).toBe("invalid");
     expect((await settle(tool.sqlSelect(a, "select tableoid, title from deals where title = 'needle-in-the-log'", []))).error?.code).toBe("invalid");
-    expect(fresh.counters).toEqual({ judged: 0, refused: 4, ran: 0, refusedBy: { type: 4 }, largestTree: 0 });
+    expect(fresh.counters).toEqual({ judged: 0, refused: 4, ran: 0, refusedBy: { type: 4 }, largestTree: 0, overBudget: 0 });
     expect(lines).toEqual([
       { message: expect.stringMatching(/validator accepted a statement that Postgres's own analysis shows to refer to something off its lists; the judge refused it and it did not run\. This is a gap in the validator/), meta: { kind: "type", reference: "type xid", refusedSoFar: 1 } },
       { message: expect.stringMatching(/validator accepted/), meta: { kind: "type", reference: "type oid", refusedSoFar: 4 } },
@@ -257,7 +257,9 @@ describe("the order of a call, and what is left behind", () => {
     expect(steps[at(/LOCK TABLE/)]).toMatch(/^SET LOCAL statement_timeout = 2000; LOCK TABLE .* IN ACCESS SHARE MODE; SET LOCAL statement_timeout = 1000$/);
     expect(steps[at(/^SET LOCAL transaction_read_only = on/)]).toBe("SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout = 5000");
     // The tree's size is asked for in the statement that fetches it, and the tree comes only if it is within the bound.
-    expect(steps[at(/prosqlbody/)]).toMatch(/^SELECT pg_catalog\.octet_length\(b\.body\) AS size, CASE WHEN pg_catalog\.octet_length\(b\.body\) OPERATOR\(pg_catalog\.<=\) 1048576 THEN b\.body END AS body FROM \(SELECT CASE WHEN pg_catalog\.pg_column_size\(p\.prosqlbody\) OPERATOR\(pg_catalog\.<=\) 1048576 THEN p\.prosqlbody::pg_catalog\.text END AS body /);
+    expect(steps[at(/prosqlbody/)]).toMatch(/^SELECT pg_catalog\.octet_length\(b\.body\) AS size, CASE WHEN pg_catalog\.octet_length\(b\.body\) OPERATOR\(pg_catalog\.<=\) 1048576 THEN b\.body END AS body, b\.packed, b\.dependencies FROM \(SELECT CASE WHEN pg_catalog\.pg_column_size\(p\.prosqlbody\) OPERATOR\(pg_catalog\.<=\) 1048576 THEN p\.prosqlbody::pg_catalog\.text END AS body, /);
+    // With the size, what the probe is charged for (src/db/sql-probe-budget.ts): the size as stored and the dependencies recorded, schema-qualified.
+    expect(steps[at(/prosqlbody/)]).toContain("pg_catalog.pg_column_size(p.prosqlbody)::pg_catalog.int8 AS packed, (SELECT pg_catalog.count(*) FROM pg_catalog.pg_depend d WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid OPERATOR(pg_catalog.=) p.oid) AS dependencies ");
     // The read-only switch is the last thing before the statement, and nothing of the statement ran before it.
     expect(sent.find((text) => text.includes("prosqlbody"))).toMatch(/ROLLBACK TO SAVEPOINT kyoube_probe; RELEASE SAVEPOINT kyoube_probe$/);
   });
