@@ -23,21 +23,30 @@ import { DataError } from "./errors.js";
  *   in its FROM; the plugin's wrapper returns the statement's columns once more). Twice, because a
  *   returned column costs Postgres about twice the bytes of a joined one.
  *
- * And, since a review found three forms this did not count (fix round 2): `alias.*` is the columns
- * of the FROM item of that name at its own level or a level around it (a LATERAL subquery or a
- * subquery in a condition can return an outer table whole); `alias.*` inside an expression counts
- * those columns as returned (Postgres writes ROW(a.*), a comparison of rows and a function's
- * arguments out column by column); a recursive WITH query is as wide as the first branch of its
- * body, whatever its list of names says; UNION without ALL and DISTINCT count their columns once
- * more (a sort operator each). Where the count cannot place a name, it is as wide as the widest
+ * And, since a review found three forms this did not count (fix round 2): `alias.*` inside an
+ * expression counts those columns as returned (Postgres writes ROW(a.*), a comparison of rows, a
+ * function's arguments and a row of VALUES out column by column: `values (a.*)` is the whole of
+ * `a`); a recursive WITH query is as wide as the first branch of its body, whatever its list of
+ * names says; UNION without ALL and DISTINCT count their columns once more (a sort operator each).
+ * And, since the next review found two more (fix round 3): which FROM item `alias.*` names depends
+ * on Postgres's scoping (a LATERAL subquery sees the items before it; a subquery in FROM that is
+ * not LATERAL does not, and its `a.*` is an outer level's `a`, however narrow the item beside it
+ * called `a`), so it counts the widest FROM item of that name at any level in sight, which is at
+ * least the one Postgres takes. Where the count cannot place a name, it is as wide as the widest
  * table or WITH query in sight: it counts high.
  *
  * Measured on Postgres 16.15 and 17.11: a joined column is about 160 bytes of tree and a returned
  * one about 300, so MAX_LISTED_COLUMNS is about one megabyte of tree. As a property
- * (tests/integration/sql-shape-stored.spec.ts: 30 forms over tables of 6, 15, 100 and 1,000
- * columns at every size up to the bound, and a review's 58 statements): of 1,498 statements 912
- * are admitted, and the largest tree Postgres stores for any of them is 0.92 MB, with 285 kB of
- * write-ahead log; the test holds 1.5 MB. Lists that hold no FROM item and no column list (IN
+ * (tests/integration/sql-shape-stored.spec.ts, on 16 and 17): of 1,514 statements (30 forms over
+ * tables of 6, 15, 100 and 1,000 columns at every size up to the bound, and the 74 statements of
+ * two reviews) 898 are admitted, and the largest tree Postgres stores for any of them is 0.92 MB;
+ * of 3,000 generated at random over the scoping rules (stars, aliases reused at every level,
+ * VALUES, ROW, LATERAL and plain subqueries in FROM, recursive and plain WITH queries, at random
+ * depth; tests/integration/sql-scoping-gen.ts) 1,672 are admitted, and the largest is 1.07 MB,
+ * which sql-probe.ts then refuses unread. None wrote more than 0.34 MB of write-ahead log. The test
+ * holds every admitted statement to 1.5 MB of tree and 0.4 MB of log (and the suite runs 300 of the
+ * generated ones). Should the count still be short somewhere, what one company can make Postgres
+ * write through the probe is bounded on its own (src/db/sql-probe-budget.ts). Lists that hold no FROM item and no column list (IN
  * lists, CASE arms, VALUES rows, subqueries without FROM) grow the tree in step with the text,
  * which sql-structure.ts bounds at 2,500 words and symbols: at most about 0.5 MB.
  *

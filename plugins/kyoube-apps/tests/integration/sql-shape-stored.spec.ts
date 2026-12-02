@@ -9,10 +9,12 @@ import { MAX_LISTED_COLUMNS, statementShape } from "../../src/data/sql-shape.js"
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { MAX_TREE_BYTES } from "../../src/db/sql-probe.js";
+import { probeCharge } from "../../src/db/sql-probe-budget.js";
 import { SqlReader } from "../../src/db/sql-reader.js";
 import { createTestDatabase } from "./setup.js";
 import { ORDINARY } from "./sql-corpus.js";
 import { CONSTRUCTS, JUDGE_TABLES, REALISTIC } from "./sql-judge-statements.js";
+import { scopingStatement, seeded } from "./sql-scoping-gen.js";
 
 /**
  * The shape bound of layer one (src/data/sql-shape.ts) as a property, on a live server: whatever
@@ -33,6 +35,10 @@ const A = "8a8a8a8a-8a8a-4a8a-8a8a-8a8a8a8a8a8a";
 const STORED_BOUND = 1.5 * MAX_TREE_BYTES;
 /** The most write-ahead log one admitted statement may make Postgres write, in bytes. */
 const WAL_BOUND = 400_000;
+/** The most the probe is charged for one statement layer one admits (sql-probe-budget.ts probeCharge), in bytes: 456 kB is the most measured. */
+const CHARGE_BOUND = 512 * 1024;
+/** Whether what Postgres stored for an admitted statement is outside the bounds: too large, too much WAL, charged less than it wrote, or charged more than an admitted statement may be. */
+const outside = (size: Stored): boolean => size.bytes > STORED_BOUND || size.wal > WAL_BOUND || size.wal > size.charge || size.charge > CHARGE_BOUND;
 
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let a: CompanyScope;
@@ -70,17 +76,40 @@ afterAll(async () => {
 });
 
 const WRAP = (sql: string): string => `SELECT * FROM (\n${sql}\n) AS kyoube_q LIMIT 1001`;
-interface Stored { bytes: number; packed: number; wal: number }
-/** What Postgres stores for a statement in the plugin's wrapper, asked as the superuser in company A's schema: the tree's text, its size as stored, and the WAL written; or why Postgres would not analyse it. */
+interface Stored { bytes: number; packed: number; dependencies: number; wal: number; charge: number }
+/**
+ * What Postgres stores for a statement in the plugin's wrapper, asked as the superuser in company A's
+ * schema: the tree's text, its size as stored, the dependencies recorded, the WAL written, and what
+ * the probe is charged for it (sql-probe-budget.ts); or why Postgres would not analyse it.
+ *
+ * The WAL is read from the server's log position, which everything on the server moves: the first
+ * write after a checkpoint also writes the full images of the catalog pages it changes (up to 150 kB,
+ * once per page per checkpoint), and autovacuum cleans the catalog rows the sweep leaves behind
+ * while it runs (a pass over `pg_depend` writes tens of kB for some milliseconds). Neither is the
+ * statement's, and both only add. So the statement is stored again in the same transaction, up to
+ * five times, after pauses that grow to 3.2 s for a pass to end, and the least WAL seen is taken,
+ * stopping as soon as it is within the bounds: the statement's own WAL is at most that. (Measured
+ * alone, the statements a 3,000-statement sweep first flagged this way wrote 5 to 11 kB.)
+ */
+const STORE_PAUSES_MS = [0, 0, 100, 400, 3200];
 async function stored(sql: string): Promise<Stored | string> {
-  await admin.query(`BEGIN; SET LOCAL search_path TO "${a.schema}", pg_temp; SET LOCAL statement_timeout = 20000`);
+  await admin.query(`BEGIN; SET LOCAL search_path TO "${a.schema}", pg_temp; SET LOCAL statement_timeout = 20000; SAVEPOINT kyoube_size`);
   try {
-    const lsn = (await admin.query<{ l: string }>("SELECT pg_current_wal_insert_lsn()::text AS l")).rows[0]!.l;
-    await admin.query({ text: `CREATE FUNCTION pg_temp.kyoube_size() RETURNS void LANGUAGE sql BEGIN ATOMIC ${WRAP(sql)}\n; END`, queryMode: "extended" } as pg.QueryConfig);
-    const row = (await admin.query<{ bytes: number; packed: number; wal: string }>(
-      `SELECT octet_length(prosqlbody::text) AS bytes, pg_column_size(prosqlbody) AS packed, pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '${lsn}')::text AS wal FROM pg_proc WHERE proname = 'kyoube_size' AND pronamespace = pg_my_temp_schema()`,
-    )).rows[0]!;
-    return { bytes: row.bytes, packed: row.packed, wal: Number(row.wal) };
+    let found: Stored | undefined;
+    for (let attempt = 0; attempt < STORE_PAUSES_MS.length && (!found || found.wal > Math.min(found.charge, WAL_BOUND)); attempt += 1) {
+      if (STORE_PAUSES_MS[attempt]! > 0) await new Promise((resolve) => setTimeout(resolve, STORE_PAUSES_MS[attempt]));
+      const lsn = (await admin.query<{ l: string }>("SELECT pg_current_wal_insert_lsn()::text AS l")).rows[0]!.l;
+      await admin.query({ text: `CREATE FUNCTION pg_temp.kyoube_size() RETURNS void LANGUAGE sql BEGIN ATOMIC ${WRAP(sql)}\n; END`, queryMode: "extended" } as pg.QueryConfig);
+      const row = (await admin.query<{ bytes: number; packed: number; dependencies: number; wal: string }>(
+        "SELECT octet_length(p.prosqlbody::text) AS bytes, pg_column_size(p.prosqlbody) AS packed, " +
+          "(SELECT count(*) FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid)::int AS dependencies, " +
+          `pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '${lsn}')::text AS wal FROM pg_proc p WHERE p.proname = 'kyoube_size' AND p.pronamespace = pg_my_temp_schema()`,
+      )).rows[0]!;
+      await admin.query("ROLLBACK TO SAVEPOINT kyoube_size");
+      const wal = Math.min(Number(row.wal), found?.wal ?? Number.POSITIVE_INFINITY);
+      found = { bytes: row.bytes, packed: row.packed, dependencies: row.dependencies, wal, charge: probeCharge(row.packed, row.dependencies) };
+    }
+    return found!;
   } catch (error) {
     return (error as Error).message.slice(0, 80);
   } finally {
@@ -144,6 +173,8 @@ describe("whatever the shape check admits, Postgres stores within STORED_BOUND",
     const over: string[] = [];
     let admittedCount = 0;
     let most = { bytes: 0, wal: 0, packed: 0, perListed: 0, form: "" };
+    let mostWal = 0;
+    let mostCharge = 0;
     const statements: Array<{ form: string; table: string; n: number; sql: string }> = [];
     for (const [form, make] of Object.entries(FORMS)) for (const table of TABLE_NAMES) for (const n of SIZES) statements.push({ form, table, n, sql: make(table, n) });
     // A review's own statements, given as a file of { name, sql }, are held to the same.
@@ -161,12 +192,14 @@ describe("whatever the shape check admits, Postgres stores within STORED_BOUND",
           Object.assign(record, size);
           const perListed = size.bytes / Math.max(1, shape!.listedColumns);
           if (size.bytes > most.bytes) most = { ...size, perListed, form: `${each.form} over ${each.table}, n = ${each.n}` };
-          if (size.bytes > STORED_BOUND || size.wal > WAL_BOUND) over.push(`${each.form} over ${each.table}, n = ${each.n}: counted ${shape!.listedColumns}, stored ${size.bytes} bytes, ${size.wal} of WAL`);
+          mostWal = Math.max(mostWal, size.wal);
+          mostCharge = Math.max(mostCharge, size.charge);
+          if (outside(size)) over.push(`${each.form} over ${each.table}, n = ${each.n}: counted ${shape!.listedColumns}, stored ${size.bytes} bytes, ${size.wal} of WAL, charged ${size.charge}`);
         }
       }
       out.push(record);
     }
-    if (process.env.KYOUBE_SQL_SHAPE_OUT) writeFileSync(process.env.KYOUBE_SQL_SHAPE_OUT, JSON.stringify({ major, statements: statements.length, admitted: admittedCount, most, out }, null, 1));
+    if (process.env.KYOUBE_SQL_SHAPE_OUT) writeFileSync(process.env.KYOUBE_SQL_SHAPE_OUT, JSON.stringify({ major, statements: statements.length, admitted: admittedCount, most, mostWal, mostCharge, over, out }, null, 1));
     expect(over).toEqual([]);
     // Not vacuous: hundreds are admitted and stored, some of them near the bound of the count; and every form is refused somewhere.
     expect(admittedCount).toBeGreaterThan(300);
@@ -174,6 +207,47 @@ describe("whatever the shape check admits, Postgres stores within STORED_BOUND",
     expect(out.some((each) => each.admitted && Number(each.listed) > 0.8 * MAX_LISTED_COLUMNS)).toBe(true);
     for (const form of Object.keys(FORMS)) expect(out.some((each) => each.form === form && !each.admitted), form).toBe(true);
     expect(most.bytes).toBeGreaterThan(0.5 * MAX_TREE_BYTES);
+  }, 900_000);
+
+  it("over statements generated at random over Postgres's scoping rules: stars, reused aliases, VALUES, ROW, LATERAL and plain subqueries in FROM, recursive and plain WITH queries, at random depth", async () => {
+    // KYOUBE_SQL_SCOPING_N and _SEED run a larger sweep, as the report's was; the suite runs this many.
+    const total = Number(process.env.KYOUBE_SQL_SCOPING_N ?? "300");
+    const random = seeded(Number(process.env.KYOUBE_SQL_SCOPING_SEED ?? "20261202"));
+    const over: string[] = [];
+    let admittedCount = 0;
+    let storedCount = 0;
+    let refusedByPostgres = 0;
+    let most = { bytes: 0, wal: 0, packed: 0, listed: 0, sql: "" };
+    let mostWal = 0;
+    let mostCharge = 0;
+    const out: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < total; i += 1) {
+      const sql = scopingStatement(random, { depth: 1 + Math.floor(random() * 4), repeat: [4, 8, 16, 32, 48][Math.floor(random() * 5)]! });
+      if (sql.length > 20_000) continue;
+      const { admitted: admits, shape } = await layerOne(sql);
+      const record: Record<string, unknown> = { chars: sql.length, admitted: admits, listed: shape?.listedColumns };
+      if (admits) {
+        admittedCount += 1;
+        const size = await stored(sql);
+        if (typeof size === "string") {
+          refusedByPostgres += 1;
+          record.postgres = size;
+        } else {
+          storedCount += 1;
+          Object.assign(record, size);
+          if (size.bytes > most.bytes) most = { ...size, listed: shape!.listedColumns, sql };
+          mostWal = Math.max(mostWal, size.wal);
+          mostCharge = Math.max(mostCharge, size.charge);
+          if (outside(size)) over.push(`counted ${shape!.listedColumns}, stored ${size.bytes} bytes, ${size.wal} of WAL, charged ${size.charge}: ${sql}`);
+        }
+      }
+      out.push(record);
+    }
+    if (process.env.KYOUBE_SQL_SCOPING_OUT) writeFileSync(process.env.KYOUBE_SQL_SCOPING_OUT, JSON.stringify({ major, total, admitted: admittedCount, stored: storedCount, refusedByPostgres, most, mostWal, mostCharge, over, out }));
+    expect(over).toEqual([]);
+    // Not vacuous: a good part is admitted and stored, and the count is met near its bound by some.
+    expect(storedCount).toBeGreaterThan(total / 5);
+    expect(out.some((each) => each.admitted && Number(each.listed) > 0.5 * MAX_LISTED_COLUMNS)).toBe(true);
   }, 900_000);
 
   it("and over the statements of the test suite: the realistic, the constructs and the ordinary ones", async () => {
