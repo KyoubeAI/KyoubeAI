@@ -129,7 +129,7 @@ describe("the review's statements, through the tool as shipped", () => {
     const quiet = await watched("select ref from orders where qty > 1");
     expect(quiet.answer).toBe("rows: 1");
     report.quiet = quiet;
-    const parsedBefore = (await import("../../src/data/sql-parse-pool.js")).sharedSqlParsePool().counters.parsed;
+    const parsedBefore = (await import("../../src/data/sql-parse-pool.js")).sharedSqlParsePool().counters.read;
     for (const [name, sql, answer] of REVIEWED) {
       expect(sql.length, name).toBeLessThanOrEqual(20_000);
       const got = await watched(sql);
@@ -145,7 +145,7 @@ describe("the review's statements, through the tool as shipped", () => {
     // None of them reached the parser: only company B's calls were parsed meanwhile.
     const pool = (await import("../../src/data/sql-parse-pool.js")).sharedSqlParsePool();
     expect(pool.counters.overTime + pool.counters.overMemory).toBe(0);
-    expect(pool.counters.parsed).toBeGreaterThan(parsedBefore);
+    expect(pool.counters.read).toBeGreaterThan(parsedBefore);
   }, 120_000);
 
   it("and a statement the bounds admit that the parser cannot read in its time is ended in its thread: retryable, inside the deadline, the loop free", async () => {
@@ -192,7 +192,7 @@ describe("statements at the bounds", () => {
       "65 nested": [`select ${"(select ".repeat(65)}1${")".repeat(65)} as c`, /^invalid: the statement nests brackets 65 deep, and 64 are allowed/],
     };
     for (const [name, [sql, answer]] of Object.entries(cases)) {
-      const parsedBefore = pool.counters.parsed;
+      const parsedBefore = pool.counters.read;
       const got = await watched(sql);
       report[name] = { chars: sql.length, ...got, answer: got.answer.slice(0, 120) };
       expect(got.answer, name).toMatch(answer);
@@ -201,19 +201,19 @@ describe("statements at the bounds", () => {
       expect(got.loopMs, name).toBeLessThan(LOOP_MS);
       expect(got.otherCompanyMs, name).toBeLessThan(OTHER_COMPANY_MS);
       // Parsed once for this call, if at all: every other parse counted meanwhile is one of company B's calls.
-      expect(pool.counters.parsed - parsedBefore - got.otherCompanyCalls, name).toBeLessThanOrEqual(1 + 2);
+      expect(pool.counters.read - parsedBefore - got.otherCompanyCalls, name).toBeLessThanOrEqual(1 + 2);
     }
   }, 120_000);
 
-  it("a call is parsed once, whatever it goes on to do", async () => {
+  it("a call is read once, whatever it goes on to do", async () => {
     const { SqlParsePool } = await import("../../src/data/sql-parse-pool.js");
     const own = new SqlParsePool();
     const tool = new RecordsService(db.pool, schema, reader, { sqlParsePool: own });
     try {
       for (const [sql, parses] of [["select ref from orders where qty > 1", 1], ["select ref from orders where qty > 1;  ", 1], ["select c.name, count(*) from orders o join customers c on c.id = o.customer group by c.name", 1], ["select ctid from orders", 1], ["select * from nowhere", 1], ["select from", 1]] as const) {
-        const before = own.counters.parsed;
+        const before = own.counters.read;
         await tool.sqlSelect(a, sql, []).catch(() => {});
-        expect(own.counters.parsed - before, sql).toBe(parses);
+        expect(own.counters.read - before, sql).toBe(parses);
       }
     } finally {
       await own.close();
@@ -226,7 +226,7 @@ describe("the deadline", () => {
     const { SqlParsePool } = await import("../../src/data/sql-parse-pool.js");
     const own = new SqlParsePool();
     // A parser's thread that is slow to answer, as on a busy machine: half a second, of a call that has 400 ms in all.
-    const slow = { parse: async (text: string, turn: string) => { await new Promise((resolve) => setTimeout(resolve, 500)); return own.parse(text, turn); }, counters: own.counters } as unknown as InstanceType<typeof SqlParsePool>;
+    const slow = { validate: async (...args: Parameters<InstanceType<typeof SqlParsePool>["validate"]>) => { await new Promise((resolve) => setTimeout(resolve, 500)); return own.validate(...args); }, counters: own.counters } as unknown as InstanceType<typeof SqlParsePool>;
     const short = new SqlReader(db.pool, { connectionString: db.url, callBudgetMs: 400 });
     const tool = new RecordsService(db.pool, schema, short, { sqlParsePool: slow });
     try {

@@ -21,5 +21,8 @@ export default defineConfig({
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // sql_select's validator runs in a thread started from a bundle: made once, and every test file pointed at it.
+    globalSetup: ["tests/sql-thread.global.ts"],
+    setupFiles: ["tests/sql-thread.setup.ts"],
   },
 });

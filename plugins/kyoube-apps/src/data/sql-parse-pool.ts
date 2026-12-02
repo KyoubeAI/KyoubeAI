@@ -1,23 +1,28 @@
 import { Worker } from "node:worker_threads";
-import type { PGComment, Statement } from "pgsql-ast-parser";
 import { DataError } from "./errors.js";
+import type { ReadOnlySelectOptions } from "./sql-select.js";
 
 /**
- * Where sql_select's statements are parsed (1.19.0): in a thread of its own, held to a time and a
- * memory limit, so that no statement can hold the plugin's event loop or exhaust its memory
- * through the parser.
+ * Where sql_select's statements are read (1.19.0): in threads of their own, held to a time and a
+ * memory limit, so that nothing the validator does with a statement beyond one pass over its text
+ * can hold the plugin's event loop or exhaust its memory.
  *
  * Why. The plugin serves every company from one event loop, and pgsql-ast-parser's parser is not
  * linear. A list inside a subquery costs the cube of its length; and some inputs it reads two
  * ways, each of which doubles its work, so that twenty copies of `exists (select 1, 1)`, half a
  * kilobyte, take it seconds and gigabytes before it refuses them as ambiguous. In every release up
  * to 1.19.0's last fix that ran on the event loop, five times a call: one 1.7 kB statement stopped
- * every company's calls for 13 to 17 seconds. sql-structure.ts bounds the shapes whose cost is
- * known before anything is parsed; this bounds the rest, whatever it is.
+ * every company's calls for 13 to 17 seconds. And the validator's own walks of the tree were found
+ * super-linear twice by reviews (a count that doubled with every nested recursive WITH query held
+ * the loop 11.9 s for 2.3 kB). sql-structure.ts bounds the shapes whose cost is known before
+ * anything is parsed; this bounds the rest, whatever it is: the event loop makes one pass over the
+ * text (sql-select.ts prepareSelect) and hands everything else to a thread.
  *
- * How. A thread (src/data/sql-parse-thread.mjs) parses one statement at a time; there are
- * PARSE_THREADS of them at most. The statement goes to it as text and the tree comes back as plain
- * data. A parse that is not back within PARSE_TIME_LIMIT_MS, or that outgrows PARSE_HEAP_MB, ends
+ * How. A thread (sql-thread.ts) takes a statement's prepared text and the company's tables, parses
+ * it, applies every rule over the tree, and answers with where the statement to run lies in the
+ * text and the tables to lock, or with the validator's refusal (sql-select.ts validateOffLoop
+ * checks the answer). Each reads one statement at a time; there are PARSE_THREADS of them at most.
+ * A statement that is not answered within PARSE_TIME_LIMIT_MS, or whose reading outgrows PARSE_HEAP_MB, ends
  * with its thread: the thread is terminated, the call is answered with the retryable
  * `provider_unavailable` (the limit is in time, and a busy machine can be why), saying what to
  * simplify if it happens again, and a new thread is started for the calls that wait. One company
@@ -25,10 +30,10 @@ import { DataError } from "./errors.js";
  * all run into the limit holds one thread and the others have the other; and a call that has
  * waited PARSE_WAIT_LIMIT_MS is answered busy instead of parsed late.
  *
- * What the event loop does itself for a statement is then linear in its length: the pre-lexer and
- * the structure count before the parse, and after it taking the tree over from the thread and
- * walking it for the validator's rules (tests/integration/sql-parse-limits.spec.ts measures all
- * of it against a stated figure).
+ * What the event loop does itself for a statement is then linear in its length: the pre-lexer, the
+ * structure count and the trims (tests/unit/sql-text-scans.spec.ts), and taking back two offsets
+ * and a list of table names (tests/unit/sql-parse-cost.spec.ts and
+ * tests/integration/sql-parse-limits.spec.ts measure all of it against a stated figure).
  */
 
 /**
@@ -48,12 +53,16 @@ export const PARSE_WAIT_LIMIT_MS = 2_000;
 /** How long a new thread may take to load the parser, in ms. */
 const START_LIMIT_MS = 10_000;
 
-export interface ParsedText { ast: Statement[]; comments: PGComment[] }
+/** A thread's answer for a statement it accepts, as it came (sql-select.ts validateOffLoop checks it): where the statement to run lies in the prepared text, and the tables it names. */
+export interface ThreadVerdict { start: unknown; end: unknown; tables: unknown }
 
 /** What the pool has done in this process, for the operator's log and for tests. */
-export interface ParseCounters { parsed: number; overTime: number; overMemory: number; waitedOut: number; threads: number }
+export interface ParseCounters { read: number; overTime: number; overMemory: number; waitedOut: number; threads: number }
 
-interface Job { id: number; sql: string; turn: string; queuedAt: number; resolve(value: ParsedText): void; reject(error: Error): void; waitTimer?: ReturnType<typeof setTimeout> }
+interface Job {
+  id: number; turn: string; request: { text: string; allowedTables: string[]; tableColumns: Array<[string, string[]]> };
+  resolve(value: ThreadVerdict): void; reject(error: Error): void; waitTimer?: ReturnType<typeof setTimeout>;
+}
 
 const TOO_SLOW = (ms: number): DataError => new DataError(
   "provider_unavailable",
@@ -66,12 +75,24 @@ const TOO_LARGE = (): DataError => new DataError(
 const BUSY = (): DataError => new DataError("provider_unavailable", "sql_select is busy reading other statements just now; try again in a moment");
 const UNAVAILABLE = (cause: unknown): DataError => new DataError("provider_unavailable", "sql_select could not start reading the statement just now; try again in a moment", { cause });
 
-export interface SqlParsePoolOptions { timeLimitMs?: number; heapMb?: number; waitLimitMs?: number; log?(message: string, meta?: Record<string, unknown>): void }
+export interface SqlParsePoolOptions {
+  timeLimitMs?: number; heapMb?: number; waitLimitMs?: number;
+  /** The thread's file, in place of the one the pool starts (a test's: one that cannot start, or answers wrongly). */
+  entry?: URL;
+  log?(message: string, meta?: Record<string, unknown>): void;
+}
+
+/** The file a thread is started from: `sql-parse-thread.mjs` beside the worker bundle, as build.mjs ships it (sql-thread-build.mjs). */
+let threadEntry: URL = new URL("./sql-parse-thread.mjs", import.meta.url);
+/** For the tests, which run from source and bundle the thread themselves (tests/sql-thread.global.ts). Product code does not call this. */
+export function setSqlThreadEntry(entry: URL): void {
+  threadEntry = entry;
+}
 
 interface Thread { worker: Worker; ready: boolean; active?: { job: Job; timer: ReturnType<typeof setTimeout> }; startTimer?: ReturnType<typeof setTimeout> }
 
 export class SqlParsePool {
-  readonly counters: ParseCounters = { parsed: 0, overTime: 0, overMemory: 0, waitedOut: 0, threads: 0 };
+  readonly counters: ParseCounters = { read: 0, overTime: 0, overMemory: 0, waitedOut: 0, threads: 0 };
   private readonly threads: Thread[] = [];
   /** Waiting calls by turn (a company's id), in the order the turns came. */
   private readonly waiting = new Map<string, Job[]>();
@@ -84,11 +105,17 @@ export class SqlParsePool {
 
   private get timeLimit(): number { return this.options.timeLimitMs ?? PARSE_TIME_LIMIT_MS; }
 
-  /** Parses `sql` off the event loop. `turn` says whose call it is: one statement of a turn is parsed at a time, and turns take turns. Rejects with a DataError. */
-  parse(sql: string, turn: string): Promise<ParsedText> {
+  /**
+   * Has a thread parse `text` (prepareSelect's) and apply the validator's rules for a company with
+   * these tables. `turn` says whose call it is: one statement of a turn is read at a time, and turns
+   * take turns. Rejects with a DataError: the validator's refusal, a limit, or that no thread is to
+   * be had; or with a plain Error when the thread itself failed.
+   */
+  validate(text: string, options: ReadOnlySelectOptions, turn: string): Promise<ThreadVerdict> {
     if (this.closed) return Promise.reject(UNAVAILABLE(new Error("the parse pool is closed")));
-    return new Promise<ParsedText>((resolve, reject) => {
-      const job: Job = { id: this.nextId++, sql, turn, queuedAt: performance.now(), resolve, reject };
+    return new Promise<ThreadVerdict>((resolve, reject) => {
+      const request = { text, allowedTables: [...options.allowedTables], tableColumns: [...(options.tableColumns ?? new Map<string, readonly string[]>())].map(([name, columns]) => [name, [...columns]] as [string, string[]]) };
+      const job: Job = { id: this.nextId++, turn, request, resolve, reject };
       job.waitTimer = setTimeout(() => {
         // Still waiting: withdrawn, so it is not parsed for nobody later.
         const queue = this.waiting.get(turn);
@@ -136,7 +163,7 @@ export class SqlParsePool {
     const heap = this.options.heapMb ?? PARSE_HEAP_MB;
     let worker: Worker;
     try {
-      worker = new Worker(new URL("./sql-parse-thread.mjs", import.meta.url), { resourceLimits: { maxOldGenerationSizeMb: heap, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 } });
+      worker = new Worker(this.options.entry ?? threadEntry, { resourceLimits: { maxOldGenerationSizeMb: heap, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 } });
     } catch (error) {
       this.fail(UNAVAILABLE(error));
       return;
@@ -148,7 +175,7 @@ export class SqlParsePool {
     worker.unref();
     thread.startTimer = setTimeout(() => { if (!thread.ready) this.lost(thread, UNAVAILABLE(new Error("the parse thread did not start in time"))); }, START_LIMIT_MS);
     thread.startTimer.unref();
-    worker.on("message", (message: { ready?: boolean; id?: number; ast?: Statement[]; comments?: PGComment[]; error?: string; tooDeep?: boolean }) => {
+    worker.on("message", (message: { ready?: boolean; id?: number; start?: unknown; end?: unknown; tables?: unknown; refused?: unknown; failed?: unknown }) => {
       if (!this.threads.includes(thread)) return;
       if (message.ready) {
         thread.ready = true;
@@ -161,14 +188,11 @@ export class SqlParsePool {
       if (!active || active.job.id !== message.id) return;
       clearTimeout(active.timer);
       thread.active = undefined;
-      this.counters.parsed += 1;
-      if (message.error !== undefined) {
-        active.job.reject(message.tooDeep
-          ? new DataError("invalid", "the statement nests or chains too deep for sql_select to read; write it with fewer operators in one chain and less nesting")
-          : new DataError("invalid", `sql could not be parsed: ${message.error}`));
-      } else {
-        active.job.resolve({ ast: message.ast ?? [], comments: message.comments ?? [] });
-      }
+      this.counters.read += 1;
+      // The validator's refusal is `invalid` with its message; a fault of the thread is no answer about the statement.
+      if (message.refused !== undefined) active.job.reject(new DataError("invalid", String(message.refused)));
+      else if (message.failed !== undefined) active.job.reject(new Error(`sql_select's validator failed: ${String(message.failed)}`));
+      else active.job.resolve({ start: message.start, end: message.end, tables: message.tables });
       this.next();
     });
     worker.on("error", (error: Error & { code?: string }) => {
@@ -243,7 +267,7 @@ export class SqlParsePool {
         this.lost(thread, TOO_SLOW(this.timeLimit));
       }, this.timeLimit);
       thread.active = { job, timer };
-      thread.worker.postMessage({ id: job.id, sql: job.sql });
+      thread.worker.postMessage({ id: job.id, ...job.request });
     }
   }
 }

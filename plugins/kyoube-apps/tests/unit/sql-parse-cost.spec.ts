@@ -1,14 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { SqlParsePool, PARSE_TIME_LIMIT_MS } from "../../src/data/sql-parse-pool.js";
-import { assertSelectAllowed, parseSelectOffLoop, referencedTablesIn } from "../../src/data/sql-select.js";
+import { validateOffLoop } from "../../src/data/sql-select.js";
 import { MAX_EXPRESSION_SUBQUERY_COMMAS, MAX_LIST_ITEMS, MAX_NESTING, MAX_SET_OPERATIONS, MAX_TOKENS, statementStructure } from "../../src/data/sql-structure.js";
+import { nestingSweep } from "./sql-nesting.js";
 
 /**
  * What layer one costs the plugin's event loop for a statement, whatever the statement (1.19.0,
- * fix round 2): the pre-lexer and the structure count, handing the text to the parser's thread,
- * taking the tree back, and the validator's rules over it, twice, as RecordsService.sqlSelect asks
- * them. The parse itself is in the thread and is timed apart.
+ * fix rounds 2 and 3): the pre-lexer, the structure count and the trims, handing the text to the
+ * validator's thread, and taking its answer back, as RecordsService.sqlSelect does. The parse and
+ * every rule over the tree (the shape count among them) are in the thread since round 3 and are
+ * timed apart, as the thread's time.
  *
  * Here: a short sweep, statements at each bound of sql-structure.ts and the ones the parser is
  * slowest on, held to LOOP_MS. With KYOUBE_SQL_SWEEP_IN=<file of { shape, n, sql }> it runs a
@@ -46,14 +48,9 @@ async function layerOne(sql: string): Promise<Measured> {
   let parseMs = 0;
   let answer = "accepted";
   try {
-    const parse = pool.parse.bind(pool);
-    const timed = { parse: async (text: string, turn: string) => { const at = performance.now(); try { return await parse(text, turn); } finally { parseMs += performance.now() - at; } } } as unknown as SqlParsePool;
-    const select = await parseSelectOffLoop(sql, timed, "sweep");
-    look();
-    // As RecordsService.sqlSelect: the rules before a session, the tables to lock, the rules again in the session.
-    assertSelectAllowed(select, OPTIONS);
-    referencedTablesIn(select.statement);
-    assertSelectAllowed(select, OPTIONS);
+    const validate = pool.validate.bind(pool);
+    const timed = { validate: async (...args: Parameters<SqlParsePool["validate"]>) => { const at = performance.now(); try { return await validate(...args); } finally { parseMs += performance.now() - at; } } } as unknown as SqlParsePool;
+    await validateOffLoop(sql, OPTIONS, timed, "sweep");
   } catch (error) {
     answer = (error as Error).message.replace(/\d[\d,]*/g, "N").slice(0, 90);
   }
@@ -128,4 +125,24 @@ describe("what layer one costs the event loop", () => {
     }
     expect((await layerOne("select ref from orders where qty > 1")).answer).toBe("accepted");
   }, 120_000);
+
+  it("holds it under LOOP_MS for every construct that can nest, alone and two by two, to past every bound; the thread reads each inside its limit", async () => {
+    await layerOne("select 1 as one");
+    const statements = nestingSweep([1, 2, 3, 5, 8, 13, 21, 32, 48, 64]);
+    let most = { loopMs: 0, parseMs: 0, shape: "", depth: 0 };
+    const answers = new Map<string, number>();
+    for (const each of statements) {
+      const got = await layerOne(each.sql);
+      // A collection of garbage in one run is not the statement's cost: the best of two when it is close.
+      const best = got.loopMs > LOOP_MS / 2 ? await layerOne(each.sql).then((again) => (again.loopMs < got.loopMs ? again : got)) : got;
+      const answer = best.answer.slice(0, 40);
+      answers.set(answer, (answers.get(answer) ?? 0) + 1);
+      if (best.loopMs > most.loopMs) most = { ...most, loopMs: best.loopMs, shape: each.shape, depth: each.depth };
+      most.parseMs = Math.max(most.parseMs, best.parseMs);
+      expect(best.loopMs, `${each.shape}, ${each.depth} deep`).toBeLessThan(LOOP_MS);
+      expect(best.answer, `${each.shape}, ${each.depth} deep`).not.toMatch(/could not read the statement within|ran out of memory|too involved/);
+    }
+    if (process.env.KYOUBE_SQL_NESTING_OUT) writeFileSync(process.env.KYOUBE_SQL_NESTING_OUT, JSON.stringify({ statements: statements.length, most, answers: Object.fromEntries(answers) }, null, 1));
+    expect(statements.length).toBeGreaterThan(1_000);
+  }, 600_000);
 });

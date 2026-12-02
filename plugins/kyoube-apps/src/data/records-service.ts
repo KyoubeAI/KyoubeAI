@@ -8,7 +8,7 @@ import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
 import { quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
 import { sharedSqlParsePool, type SqlParsePool } from "./sql-parse-pool.js";
-import { assertSelectAllowed, parseSelectOffLoop, referencedTablesIn, type ParsedSelect } from "./sql-select.js";
+import { validateOffLoop, type ValidatedSelect } from "./sql-select.js";
 import { SQL_SELECT_ROW_LIMIT } from "./sql-wrapper.js";
 
 export type Row = Record<string, unknown>;
@@ -30,6 +30,12 @@ const MAX_BIND_PARAMS = 5000;
  * parse. So the assembled parameter list is capped as well, and the caller is told to split the
  * call rather than being handed a driver-level failure.
  */
+/** Whether two lists of a table's columns are the same, in the same order; a table missing on either side is not. */
+function sameColumns(before: readonly string[] | undefined, now: readonly string[] | undefined): boolean {
+  if (!before || !now || before.length !== now.length) return false;
+  return before.every((column, at) => column === now[at]);
+}
+
 function assertBindLimit(params: readonly unknown[]): void {
   if (params.length > MAX_BIND_PARAMS) {
     throw new DataError("limit", `this call needs ${params.length} bound values; at most ${MAX_BIND_PARAMS} bound values are allowed per call — send fewer rows (or narrower ones) at a time`);
@@ -267,18 +273,25 @@ export class RecordsService {
     const startedAt = performance.now();
     const tableColumns = await this.schema.listTableColumns(scope);
     const allowedTables = [...tableColumns.keys()];
-    // Layer one. The statement is parsed once, in the parser's own thread and under its limits
-    // (sql-parse-pool.ts), never on this event loop; the rules are then asked of that one tree
-    // twice: here, before a session is opened (most refusals need none), and again inside it.
-    let select: ParsedSelect | undefined;
-    if (!this.testSeams.withoutValidator) {
-      select = await parseSelectOffLoop(sql, this.testSeams.sqlParsePool ?? sharedSqlParsePool(), scope.companyId);
-      assertSelectAllowed(select, { allowedTables, tableColumns });
-    }
-    const validate = (columns: ReadonlyMap<string, readonly string[]>): string => (select ? assertSelectAllowed(select, { allowedTables, tableColumns: columns }) : sql);
+    // Layer one. This event loop makes one pass over the statement's text; the parse and every rule
+    // over its tree run in the validator's own thread, under its limits (sql-parse-pool.ts), here
+    // before a session is opened (most refusals need none). What comes back is where the statement
+    // to run lies in the text and the tables it names (sql-select.ts validateOffLoop).
+    const pool = this.testSeams.sqlParsePool ?? sharedSqlParsePool();
+    let verdict: ValidatedSelect | undefined;
+    if (!this.testSeams.withoutValidator) verdict = await validateOffLoop(sql, { allowedTables, tableColumns }, pool, scope.companyId);
     if (!Array.isArray(params) || params.length > 50) throw new DataError("invalid", "params must be an array of at most 50 values");
-    const allowed = new Set(allowedTables);
-    const named = select ? referencedTablesIn(select.statement).filter((name) => allowed.has(name)) : allowedTables;
+    const named = verdict ? verdict.tables : allowedTables;
+    /**
+     * The validator's verdict for the columns read under the locks: the one above when those are the
+     * columns it was given for every table the statement names (the rules are a function of the
+     * text, the table names and those columns), else the thread is asked again with these.
+     */
+    const validate = async (columns: ReadonlyMap<string, readonly string[]>): Promise<string> => {
+      if (!verdict) return sql;
+      if (named.every((name) => sameColumns(tableColumns.get(name), columns.get(name)))) return verdict.text;
+      return (await validateOffLoop(sql, { allowedTables, tableColumns: columns }, pool, scope.companyId)).text;
+    };
     // Layer two: not the shared pool, but a read-only session of the company's own reader role,
     // which can take no role but the company's (src/db/sql-reader.ts). It pins
     // standard_conforming_strings on, which the validator's reading of a backslash relies on.
@@ -295,7 +308,7 @@ export class RecordsService {
         // The caller's statement as the validator accepted it. The reader puts it into the plugin's
         // wrapper (sql-wrapper.ts: the row cap), has Postgres analyse that for the judge (layer
         // three, src/db/sql-probe.ts), and runs it.
-        return validate(columns);
+        return await validate(columns);
       }, params, { timeoutMs: 5000, caller: opts.caller, startedAt });
     } catch (error) {
       throw mapPgError(error, { authoredSql: true }) ?? error;

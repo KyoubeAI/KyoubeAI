@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RecordsService } from "../../src/data/records-service.js";
 import { SchemaService } from "../../src/data/schema-service.js";
 import { sharedSqlParsePool } from "../../src/data/sql-parse-pool.js";
-import { assertSelectAllowed, parseSelectOffLoop } from "../../src/data/sql-select.js";
+import { parseSelectHere, validateOffLoop } from "../../src/data/sql-select.js";
 import { MAX_LISTED_COLUMNS, statementShape } from "../../src/data/sql-shape.js";
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
@@ -91,9 +91,9 @@ async function stored(sql: string): Promise<Stored | string> {
 async function layerOne(sql: string): Promise<{ admitted: boolean; shape?: ReturnType<typeof statementShape> }> {
   let shape: ReturnType<typeof statementShape> | undefined;
   try {
-    const select = await parseSelectOffLoop(sql, sharedSqlParsePool(), a.companyId);
-    shape = statementShape(select.statement, columns);
-    assertSelectAllowed(select, { allowedTables: [...columns.keys()], tableColumns: columns });
+    await validateOffLoop(sql, { allowedTables: [...columns.keys()], tableColumns: columns }, sharedSqlParsePool(), a.companyId);
+    // What the count made of it, read here (a statement the validator admitted parses in milliseconds).
+    shape = statementShape(parseSelectHere(sql).statement, columns);
     return { admitted: true, shape };
   } catch {
     return { admitted: false, shape };

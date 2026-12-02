@@ -311,7 +311,7 @@ function assertWithinLength(sql: string): void {
  * which is what decides how large a tree Postgres builds of it.
  */
 export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
-  return assertSelectAllowed(parseSelectHere(sql), options);
+  return validatePrepared(prepareSelect(sql), options).text;
 }
 
 /** One statement as the parser read it: its own source text, which is what runs, and its tree. */
@@ -357,13 +357,14 @@ function isWhiteSpace(code: number): boolean {
 /**
  * What the parser made of `text`: it must be exactly one read-only statement. `text` is
  * prepareSelect's the first time. When the statement the parser found is not the whole of it (it
- * skipped something before or after), this returns that statement's own text as `again`: the caller
- * has it parsed and comes back with `whole` set, and that parse must then be one read-only
- * statement as it stands. So the tree that is checked is always the parse of exactly the text that
- * is returned to run (the parser's location tracking has been wrong before), and a statement is
- * parsed once unless the parser trims it, which no plainly written statement makes it do.
+ * skipped something before or after), this returns that statement's own text as `again`, with where
+ * it lies in `text`: the caller has it parsed and comes back with `whole` set, and that parse must
+ * then be one read-only statement as it stands. So the tree that is checked is always the parse of
+ * exactly the text that is returned to run (the parser's location tracking has been wrong before),
+ * and a statement is parsed once unless the parser trims it, which no plainly written statement
+ * makes it do.
  */
-export function selectFromParse(text: string, parsed: { ast: Statement[]; comments: PGComment[] }, whole = false): ParsedSelect | { again: string } {
+export function selectFromParse(text: string, parsed: { ast: Statement[]; comments: PGComment[] }, whole = false): ParsedSelect | { again: string; start: number; end: number } {
   const { ast, comments } = parsed;
   if (whole) {
     if (ast.length !== 1 || !shallow(() => isReadOnly(ast[0]!))) throw new DataError("invalid", "sql round-trip did not reproduce a single read-only statement");
@@ -373,11 +374,15 @@ export function selectFromParse(text: string, parsed: { ast: Statement[]; commen
   const statement = ast[0]!;
   // One scan of the whole tree, here, rather than one inside every `isReadOnly` call (see parseReadOnlySelect).
   if (shallow(() => hasLockingClause(statement) || !isReadOnly(statement))) throw new DataError("invalid", "only read-only SELECT statements are allowed");
-  const result = text.slice(statement._location!.start, peelTrailingTrivia(text, comments));
-  return result === text ? { text, statement } : { again: result };
+  const start = statement._location?.start ?? -1;
+  const end = peelTrailingTrivia(text, comments);
+  // Where the statement lies is told as offsets into the text (sql-parse-pool.ts): they must be ones a slice takes as they are.
+  if (!Number.isInteger(start) || start < 0 || start >= end) throw new DataError("invalid", "sql could not be parsed: the parser did not place the statement in its text");
+  const result = text.slice(start, end);
+  return result === text ? { text, statement } : { again: result, start, end };
 }
 
-/** The parser, here and now, on this thread: for tests and tools. The product parses off the event loop (parseSelectOffLoop). */
+/** The parser, here and now, on this thread: for tests and tools, and in the validator's own thread (sql-thread.ts). */
 function parseHere(text: string, failed: string): { ast: Statement[]; comments: PGComment[] } {
   try {
     return parseWithComments(text, { locationTracking: true });
@@ -389,26 +394,54 @@ function parseHere(text: string, failed: string): { ast: Statement[]; comments: 
 
 /** prepareSelect, the parse and selectFromParse, on this thread. */
 export function parseSelectHere(sql: string): ParsedSelect {
-  const text = prepareSelect(sql);
+  return parsePrepared(prepareSelect(sql)).select;
+}
+
+/** The parse and selectFromParse of a text prepareSelect returned, on this thread; and where the statement to run lies in that text. */
+function parsePrepared(text: string): { select: ParsedSelect; start: number; end: number } {
   const first = selectFromParse(text, parseHere(text, "sql could not be parsed"));
-  if (!("again" in first)) return first;
-  return selectFromParse(first.again, parseHere(first.again, "sql round-trip failed to reparse"), true) as ParsedSelect;
+  if (!("again" in first)) return { select: first, start: 0, end: text.length };
+  const select = selectFromParse(first.again, parseHere(first.again, "sql round-trip failed to reparse"), true) as ParsedSelect;
+  return { select, start: first.start, end: first.end };
+}
+
+/** What the validator says of a statement it accepts: the text to run, and the tables to lock for it. */
+export interface ValidatedSelect { text: string; tables: string[] }
+
+/**
+ * Everything after prepareSelect, on the calling thread: the parse, and every rule over the tree.
+ * `text` is prepareSelect's; `start` and `end` say where the statement to run lies in it. This is
+ * what the validator's own thread runs for the product (sql-thread.ts, under sql-parse-pool.ts's
+ * limits: the parse is not linear in the text, and no walk of the tree is the event loop's to pay
+ * for), and what assertReadOnlySelect runs here.
+ */
+export function validatePrepared(text: string, options: ReadOnlySelectOptions): ValidatedSelect & { start: number; end: number } {
+  const { select, start, end } = parsePrepared(text);
+  return { text: assertSelectAllowed(select, options), start, end, tables: referencedTablesIn(select.statement) };
 }
 
 /**
- * The same with the parse in `pool`'s thread, under its limits (sql-parse-pool.ts): what
- * RecordsService.sqlSelect calls, so that no statement is parsed on the plugin's event loop.
- * `turn` is the company whose call it is.
+ * The validator as RecordsService.sqlSelect calls it: prepareSelect here, on the event loop, which
+ * is one pass over the text (tests/unit/sql-text-scans.spec.ts), and everything else in `pool`'s
+ * threads (sql-parse-pool.ts). `turn` is the company whose call it is.
+ *
+ * What comes back from the thread is its verdict, and two things this checks before it uses them,
+ * so that a thread that answered wrongly could not widen what runs: where the statement lies, as
+ * offsets into the prepared text (the text to run is that slice of the caller's own text, never
+ * text the thread made), and the tables to lock, which must be among the company's own (others are
+ * dropped). Nothing else of the statement comes back: no tree, and no walk of one here.
  */
-export async function parseSelectOffLoop(sql: string, pool: SqlParsePool, turn: string): Promise<ParsedSelect> {
+export async function validateOffLoop(sql: string, options: ReadOnlySelectOptions, pool: SqlParsePool, turn: string): Promise<ValidatedSelect> {
   const text = prepareSelect(sql);
-  const first = selectFromParse(text, await pool.parse(text, turn));
-  if (!("again" in first)) return first;
-  const second = await pool.parse(first.again, turn).catch((error: unknown) => {
-    if (error instanceof DataError && error.code === "invalid") throw new DataError("invalid", error.message.replace(/^invalid: sql could not be parsed/, "sql round-trip failed to reparse"));
-    throw error;
-  });
-  return selectFromParse(first.again, second, true) as ParsedSelect;
+  const answer = await pool.validate(text, options, turn);
+  const { start, end, tables } = answer;
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > text.length || start >= end || !Array.isArray(tables)) {
+    throw new Error("sql_select's validator answered with something other than a place in the statement and a list of tables");
+  }
+  const allowed = new Set(options.allowedTables);
+  const named = new Set<string>();
+  for (const name of tables as unknown[]) if (typeof name === "string" && allowed.has(name)) named.add(name);
+  return { text: text.slice(start, end), tables: [...named] };
 }
 
 /**

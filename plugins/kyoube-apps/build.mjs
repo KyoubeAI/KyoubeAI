@@ -1,8 +1,8 @@
 import esbuild from "esbuild";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { Worker } from "node:worker_threads";
 import { WORKER_EXTERNAL, writeGuardedBundle } from "./manifest-guard.mjs";
+import { buildSqlThread, checkSqlThread } from "./sql-thread-build.mjs";
 
 await rm("dist", { recursive: true, force: true });
 
@@ -58,26 +58,15 @@ await esbuild.build({
   logLevel: "info",
 });
 
-// The thread sql_select's parser runs in (src/data/sql-parse-pool.ts). The worker bundle starts it
-// from the file beside itself, `new URL("./sql-parse-thread.mjs", import.meta.url)`, so the file is
-// shipped as it is: plain JavaScript whose one import, pgsql-ast-parser, the worker loads from
-// node_modules too. The build then starts it for real from dist and has it parse a statement: an
-// image without the file, or one where it cannot load, would refuse every sql_select call.
-await copyFile("src/data/sql-parse-thread.mjs", "dist/sql-parse-thread.mjs");
-if (!(await readFile("dist/worker.js", "utf8")).includes('"./sql-parse-thread.mjs"')) throw new Error("dist/worker.js does not start the parser's thread from ./sql-parse-thread.mjs: build.mjs ships it under that name");
-await new Promise((resolve, reject) => {
-  const thread = new Worker(new URL("./dist/sql-parse-thread.mjs", import.meta.url));
-  const failed = (error) => { void thread.terminate(); reject(new Error(`dist/sql-parse-thread.mjs did not parse a statement: ${error instanceof Error ? error.message : String(error)}`)); };
-  const timer = setTimeout(() => failed("no answer in 30 s"), 30_000);
-  thread.on("error", failed);
-  thread.on("message", (message) => {
-    if (message.ready) return thread.postMessage({ id: 1, sql: "select 1 as one" });
-    clearTimeout(timer);
-    void thread.terminate();
-    if (message.id === 1 && Array.isArray(message.ast) && message.ast.length === 1) resolve(undefined);
-    else reject(new Error(`dist/sql-parse-thread.mjs answered ${JSON.stringify(message).slice(0, 200)}`));
-  });
-});
+// The thread sql_select's validator runs in (src/data/sql-parse-pool.ts, sql-thread-build.mjs). The
+// worker bundle starts it from the file beside itself, `new URL("./sql-parse-thread.mjs",
+// import.meta.url)`; it is bundled from src/data/sql-thread.ts with the same packages external as the
+// worker, and may reach nothing but the validator and the parser. The build then starts it for real
+// from dist and has it validate a statement: an image without the file, or one where it cannot load,
+// would refuse every sql_select call.
+await buildSqlThread("dist/sql-parse-thread.mjs");
+if (!(await readFile("dist/worker.js", "utf8")).includes('"./sql-parse-thread.mjs"')) throw new Error("dist/worker.js does not start the validator's thread from ./sql-parse-thread.mjs: build.mjs ships it under that name");
+await checkSqlThread(new URL("./dist/sql-parse-thread.mjs", import.meta.url));
 
 // Browser bundle: everything bundled except what the Paperclip host provides.
 await esbuild.build({

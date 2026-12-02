@@ -45,5 +45,8 @@ export default defineConfig({
     // Without this, `pnpm -r test` fails the whole workspace on "No test files
     // found" until Task 2 adds the first unit spec.
     passWithNoTests: true,
+    // sql_select's validator runs in a thread started from a bundle: made once, and every test file pointed at it.
+    globalSetup: ["tests/sql-thread.global.ts"],
+    setupFiles: ["tests/sql-thread.setup.ts"],
   },
 });
