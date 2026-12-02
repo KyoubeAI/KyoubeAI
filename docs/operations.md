@@ -1140,8 +1140,9 @@ affected, and the window is kept per plugin process.
   company is answered busy at once (`tests/integration/sql-probe-budget.spec.ts`).
 - **What it costs others**: the realistic statements of the test suite are charged 11 to 17 kB a
   call, so a company can send about 960 of the largest of them a minute, sixteen a second without a
-  pause. The most any admitted statement is charged is 456 kB (the tests hold 512 kB): 35 of those
-  a minute.
+  pause. The join of 27 tables, the largest tree admitted, is charged 143 kB: about 117 a minute,
+  so one company sending it back to back, as a test does, is answered busy within the minute. The
+  most any admitted statement is charged is 456 kB (the tests hold 512 kB): 35 of those a minute.
 
 ### What reaches the database's log
 
