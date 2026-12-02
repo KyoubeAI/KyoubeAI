@@ -205,6 +205,19 @@ RUN test "$(grep -c 'kyoube-visibility' /app/server/dist/services/authorization.
 RUN test "$(grep -c 'kyoube-company-delete' /app/server/dist/routes/companies.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/companies.js
 
+# Feedback votes stay on the instance (three standing core patches above): a vote is never queued
+# for upload, the upload client is never built and the vote buttons never ask to share. Check the
+# marker is once in each server file and three times in the UI (one per vote button component),
+# that both server files still parse, and that the served client factory builds no client even
+# with an export URL set. Without them a vote can send the agent's run log and session transcript
+# to the core vendor.
+RUN test "$(grep -c 'kyoube-feedback-share' /app/server/dist/services/feedback.js)" -eq 1 \
+ && test "$(grep -c 'kyoube-feedback-share' /app/server/dist/services/feedback-share-client.js)" -eq 1 \
+ && test "$(grep -o 'kyoube-feedback-share' /app/ui/dist/assets/*.js | wc -l)" -eq 3 \
+ && cd /app/server && node --check dist/services/feedback.js \
+ && node --check dist/services/feedback-share-client.js \
+ && gosu node node --input-type=module -e 'const m = await import("/app/server/dist/services/feedback-share-client.js"); if (m.createFeedbackTraceShareClientFromConfig({ feedbackExportBackendUrl: "http://127.0.0.1:9" }) !== null) process.exit(1); console.log("feedback share off ok")'
+
 # ---------------------------------------------------------------------------
 # KyoubeAI theme ("Studio"): brand tokens, a skin aimed only at stable hooks
 # (route links, ARIA labels, and the data-kyoube-* markers the Studio plugin

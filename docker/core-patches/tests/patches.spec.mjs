@@ -803,6 +803,17 @@ async function writeFullCore(root) {
   // The New task dialog's upload helper (new-task-files-message), a byte-exact slice of the 2026.1117.0
   // main bundle (provenance in tests/task-files.spec.mjs), under that bundle's name.
   await writeFile(path.join(root, "ui/dist/assets/index-Pg4ABd_i.js"), await readFile(path.join(HERE, "fixtures", "new-task-dialog-2026.1117.0.js"), "utf8"));
+  // The feedback service and upload client the feedback-share-off-* patches change, verbatim, and the
+  // three vote button components, byte-exact slices of the issue page's chunk, under that chunk's
+  // name (tests/feedback-share.spec.mjs).
+  for (const [name, target] of [
+    ["feedback-2026.1117.0.js", "server/dist/services/feedback.js"],
+    ["feedback-share-client-2026.1117.0.js", "server/dist/services/feedback-share-client.js"],
+  ]) {
+    await writeFile(path.join(root, target), await readFile(path.join(HERE, "fixtures", name), "utf8"));
+  }
+  const buttons = await Promise.all(["bubble", "thread", "document"].map((part) => readFile(path.join(HERE, "fixtures", `feedback-buttons-${part}-2026.1117.0.js`), "utf8")));
+  await writeFile(path.join(root, "ui/dist/assets/issue-detail-CUoL7H--.js"), buttons.join("\n"));
 }
 
 const licenseImportPatch = patch("license-seat-limit-import");

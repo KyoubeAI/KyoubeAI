@@ -821,6 +821,62 @@ export const PATCHES = [
       "$4",
     expect: 1,
   },
+  // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
+  // SECURITY.md, "Feedback votes stay on the instance". People can vote Helpful / Needs work on
+  // what an agent wrote. In the core, once the instance's sharing preference is "allowed" (the first
+  // person to answer the vote dialog sets it for everyone, with no admin check), each vote is queued
+  // (services/feedback.js:1583, saveIssueVote) and the delivery worker uploads it
+  // (flushPendingFeedbackTraces, :1521) to https://telemetry.paperclip.ing/feedback-traces
+  // (services/feedback-share-client.js:3): the task title, the agent's name and role, the voted text,
+  // and the source run's record, log and harness session transcript. DO_NOT_TRACK does not stop it.
+  // On a KyoubeAI instance a vote is saved locally and nothing is uploaded. Three entries, one marker:
+  //   - `feedback-share-off-vote`: the vote's one sharing decision is no, whatever the request or
+  //     the stored preference say, so nothing is queued, no consent is recorded and the worker is
+  //     not woken (a first answer stores "not_allowed");
+  //   - `feedback-share-off-upload`: the upload client's factory, called once by index.js, builds
+  //     none, whatever PAPERCLIP_FEEDBACK_EXPORT_BACKEND_URL says. Without a client the core's own
+  //     path marks a trace still pending from an earlier version failed ("Feedback export backend is
+  //     not configured") without sending it, keeps the row and never retries it;
+  //   - `feedback-share-off-ui`: the three vote button components treat the preference as
+  //     "not_allowed", so the dialog asking to share with "KyoubeAI Labs" never opens (Board chat
+  //     passes them "prompt" whatever the setting) and no vote asks to share.
+  // The image also sets PAPERCLIP_SETTING_DEFAULTS and PAPERCLIP_HIDDEN_SETTINGS (docker/Dockerfile)
+  // so the settings page neither offers the choice nor says votes are shared. When an anchor stops
+  // matching, redo the entry.
+  {
+    id: "feedback-share-off-vote",
+    title: "feedback votes: a vote is never shared, whatever the request or the stored preference say",
+    standing: "KyoubeAI privacy: feedback votes stay on the instance",
+    files: ["server/dist/services/feedback.js"],
+    // saveIssueVote's two statements occur once in feedback.js (2026.1117.0). Once patched, the
+    // request's answer is no longer read, so a second apply matches nothing.
+    pattern: /(\n *const normalizedReason = normalizeReason\(input\.vote, input\.reason\);\n)( *)const sharedWithLabs = input\.allowSharing === true;/g,
+    replacement: "$1$2/* kyoube-feedback-share (SECURITY.md) */ const sharedWithLabs = false;",
+    expect: 1,
+  },
+  {
+    id: "feedback-share-off-upload",
+    title: "feedback votes: the upload client is never built, whatever the export URL",
+    standing: "KyoubeAI privacy: feedback votes stay on the instance",
+    files: ["server/dist/services/feedback-share-client.js"],
+    // The factory's head occurs once (2026.1117.0); the marker follows it once patched.
+    pattern: /(\nexport function createFeedbackTraceShareClientFromConfig\(config\) \{\n)(?!\s*\/\* kyoube-feedback-share)(( *)const baseUrl = config\.feedbackExportBackendUrl\?\.trim\(\) \|\| DEFAULT_FEEDBACK_EXPORT_BACKEND_URL;)/g,
+    replacement: "$1$3/* kyoube-feedback-share (SECURITY.md) */ return null;\n$2",
+    expect: 1,
+  },
+  {
+    id: "feedback-share-off-ui",
+    title: "feedback votes: the vote buttons never ask to share and never send allowSharing",
+    standing: "KyoubeAI privacy: feedback votes stay on the instance",
+    files: ["ui/dist/assets/*.js"],
+    // The three components' signatures (IssueChatFeedbackButtons$1, IssueChatFeedbackButtons,
+    // OutputFeedbackButtons), each in the issue page's chunk once (2026.1117.0): activeVote, an
+    // optional disabled flag, then sharingPreference defaulting to "prompt". Every minified name is a
+    // capture; the marker opens each body once patched, so a second apply matches nothing.
+    pattern: /(function [\w$]+\(\{activeVote:[\w$]+,(?:disabled:[\w$]+=!1,)?sharingPreference:([\w$]+)="prompt"(?:,[\w$]+:[\w$]+(?:=(?:null|!1))?)*\}\)\{)(?!\/\* kyoube-feedback-share)/g,
+    replacement: '$1/* kyoube-feedback-share (SECURITY.md) */$2="not_allowed";',
+    expect: 3,
+  },
   // ── Work-object visibility: need-to-know companies (standing: never deleted) ──
   // docs/groups.md, "Visibility". The core shows every task and project in a
   // company to every member. Ten entries. Five call KyoubeAI code
