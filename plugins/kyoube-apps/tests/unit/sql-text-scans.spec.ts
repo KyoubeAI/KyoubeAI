@@ -67,9 +67,14 @@ function timeMs(work: () => unknown): number {
   return performance.now() - started;
 }
 
-/** The fastest of three runs: what the scan costs, not what the machine did meanwhile. */
+/**
+ * The fastest of nine runs: what the scan costs, not what the machine did meanwhile (with the whole
+ * suite running beside it, three were not enough: a pause in all three made a ratio of 5 to 14).
+ */
 function cost(work: () => unknown): number {
-  return Math.min(timeMs(work), timeMs(work), timeMs(work));
+  let fastest = Number.POSITIVE_INFINITY;
+  for (let run = 0; run < 9; run += 1) fastest = Math.min(fastest, timeMs(work));
+  return fastest;
 }
 
 const SCANS: Record<string, (sql: string) => unknown> = {
@@ -86,16 +91,24 @@ describe("layer one's passes over the caller's text", () => {
       for (const [name, make] of Object.entries(INPUTS)) {
         const whole = make(LIMIT);
         expect(whole.length).toBe(LIMIT);
-        const half = make(LIMIT / 2);
+        const quarter = make(LIMIT / 4);
         // Warmed, so that the first input is not timed against the compiler.
-        timeMs(() => run(half));
+        timeMs(() => run(quarter));
         timeMs(() => run(whole));
-        const atWhole = cost(() => run(whole));
-        const atHalf = cost(() => run(half));
-        lines.push(`${name}: ${atWhole.toFixed(2)} ms (${atHalf.toFixed(2)} ms at half)`);
+        // Four times the text: four times the time if linear, sixteen if a square. Measured up to three
+        // times, as the whole suite runs beside it and can pause any one measurement.
+        let atWhole = Number.POSITIVE_INFINITY;
+        let ratio = Number.POSITIVE_INFINITY;
+        for (let round = 0; round < 3 && (atWhole >= SCAN_MS || (atWhole > 2 && ratio >= 8)); round += 1) {
+          const whole1 = cost(() => run(whole));
+          const quarter1 = cost(() => run(quarter));
+          atWhole = Math.min(atWhole, whole1);
+          ratio = Math.min(ratio, whole1 / Math.max(quarter1, 0.05));
+        }
+        lines.push(`${name}: ${atWhole.toFixed(2)} ms (${ratio.toFixed(1)} times a quarter of it)`);
         expect(atWhole, `${scan} on ${name}`).toBeLessThan(SCAN_MS);
-        // A square would be four times; under a millisecond the timer's own noise decides.
-        if (atWhole > 2) expect(atWhole / Math.max(atHalf, 0.05), `${scan} on ${name}: 20,000 against 10,000 characters`).toBeLessThan(3);
+        // Under two milliseconds the timer's own noise decides.
+        if (atWhole > 2) expect(ratio, `${scan} on ${name}: 20,000 against 5,000 characters`).toBeLessThan(8);
       }
       if (process.env.KYOUBE_SQL_SCANS_OUT) process.stderr.write(`${scan}\n  ${lines.join("\n  ")}\n`);
     });
