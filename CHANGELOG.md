@@ -113,19 +113,30 @@ tool could reach, who may delete a company, and what need-to-know hides.
     it joins): Postgres's analysed form of a chain of joins grows with the square of its length,
     and 650 tables joined were half a gigabyte of it. Ten tables of a hundred columns joined pass.
     `a.*` counts the whole of the widest item called `a` in sight, wherever it stands (in a row of
-    VALUES, `ROW()`, a function's arguments, a subquery in FROM). Of everything the validator admits
-    in the tests' generated sweeps (4,514 statements on Postgres 16 and 17, 3,000 of them at random
-    over Postgres's scoping rules), Postgres stores 1.07 MB of tree at most and writes 0.34 MB of
-    log; the tests hold 1.5 MB and 0.4 MB. The plugin also reads that form only within 1 MB and
-    gives Postgres one second to make it
-    ([docs/operations.md](docs/operations.md#how-large-a-statement-may-be)).
+    VALUES, `ROW()`, a function's arguments, a subquery in FROM). And Postgres copies the left of
+    `BETWEEN`, and of `IN` once for each item, before it analyses it, where nothing stops it (its
+    statement timeout is checked only once the tree is built): `BETWEEN` nested 22 deep, 593
+    characters, held a database backend for 10.5 seconds and 8.9 GB. So the validator also counts
+    the statement's *expanded size*, an upper bound on what Postgres builds, with each operand of
+    each form it admits at the number of times Postgres builds it, as measured on 16 and 17, and
+    refuses a statement over 1.5 MB, naming `BETWEEN` or `IN` when their copies put it over; the
+    realistic statements of the test suite count 24 kB at most. Of everything the validator admits
+    in the tests' sweeps (4,920 statements on each of Postgres 16 and 17, 3,000 of them at random
+    over Postgres's scoping rules with expressions of every admitted form composed at random depth),
+    Postgres stores 0.97 MB of tree at most and never more than 86 per cent of the expanded size,
+    writes 0.30 MB of log, analyses in 27 ms and grows its backend by 6.2 MB at most. The plugin
+    also reads that form only within 1 MB, and gives Postgres one second for each step once it has
+    built it ([docs/operations.md](docs/operations.md#how-large-a-statement-may-be)).
   - **A budget for what checking a company's statements may write.** Postgres writes the form it
     stores for a statement to its write-ahead log before the check rolls it back. Each check is now
-    charged to its company what it made Postgres write, from the size Postgres stored, and a
-    company charged 16 MB in a minute has its further calls answered `provider_unavailable` until
-    the minute frees: a statement the size bound counted short (a review's wrote 235 MB in 10
-    seconds sent three at a time) is held to about 57 MB a minute, and the statements the bound
-    admits to 17.2 MB. A realistic statement is charged 11 to 17 kB
+    reserved, before it runs, what its expanded size allows, and charged after to its company what
+    it made Postgres write, from the size Postgres stored; a company has one check at a time, and
+    one whose charges and reservations come to 16 MB in a minute has its further calls answered
+    `provider_unavailable` until the minute frees. With the statements the validator admits that
+    holds a company to 16 MB of log in any minute (N companies to N times that), as tested with one
+    company and with three; a statement it counted short adds at most one check's worth, about
+    13.5 MB. A review's flood wrote 235 MB in 10 seconds before; it writes 14.7 MB. A realistic
+    statement is charged 11 to 17 kB
     ([docs/operations.md](docs/operations.md#what-one-companys-checks-may-write)).
   - **A bound on a statement's text, and the parser off the event loop.** The validator's parser
     is not linear: in every earlier release one statement of 1.7 kB that it accepted (a list of
@@ -148,8 +159,8 @@ tool could reach, who may delete a company, and what need-to-know hides.
     The time counts from when the plugin takes the call up, before it reads the statement. What
     the plugin's own process does for one statement keeps it from other calls for 3.8 ms at most
     reading the statement (over a sweep that nests every construct that can nest to past the
-    bounds) and about 20 ms checking Postgres's analysis of it, as measured; tests hold each to
-    50 ms.
+    bounds) and up to 41 to 46 ms checking Postgres's analysis of a tree of about 1 MB (a review's
+    runs; 17 to 19 ms in the fourth round's); tests hold each to 50 ms.
     Before, each step had a limit of its own, and a call the core had given up on could still take a
     session and run. A call that runs out of time, or cannot reach the database, answers
     `provider_unavailable`, to retry.

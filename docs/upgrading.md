@@ -222,6 +222,17 @@ to a `json` field is stored.
       joined pass, and twenty-seven of fifteen. Join subqueries that select only the columns
       needed, and name columns instead of `*`
       ([docs/operations.md](operations.md#how-large-a-statement-may-be)).
+    - **Statements that make the database copy much of themselves.** Postgres analyses the left of
+      `BETWEEN` twice and the left of `IN (…)` once for each item, so a statement that nests them in
+      their own left sides, or puts a long expression before a long `IN` list, makes it build far
+      more than its text. A statement whose *expanded size*, what Postgres would build counted that
+      way, is over 1.5 MB is refused before it reaches the database (`the statement is too large for
+      sql_select: the database would build about … to analyse it, and 1.5 MB is allowed. BETWEEN
+      analyses the expression on its left twice …`). Earlier releases ran them: 593 characters of
+      `BETWEEN` nested 22 deep held a database backend for 10.5 seconds and 8.9 GB. Write the left
+      side as a column, a constant or a parameter, do not nest `BETWEEN` or `IN` inside it, and
+      compare with `= any($1::int[])` instead of a long `IN` list. The realistic statements of the
+      test suite use under 2 per cent of the bound.
     - **Very long statements.** Besides the 20,000 characters there was before, a statement may
       hold 2,500 words and symbols (names, numbers, strings, brackets, commas, operators), 1,000
       items in the comma lists of one level, brackets 64 deep, 64 `UNION`s, and 100 commas in all
@@ -242,8 +253,11 @@ to a `json` field is stored.
     - **A company whose statements made the database store more than 16 MB in a minute** while
       they were checked answers `provider_unavailable: sql_select has checked as many statements for
       this company in the last minute as it allows …; try again in a moment` until the minute frees.
-      A realistic statement is charged 11 to 17 kB, so only a flood of the largest statements meets
-      it ([docs/operations.md](operations.md#what-one-companys-checks-may-write)).
+      Each check is reserved what its expanded size allows before it runs (6.1 MB at most) and one
+      check of a company runs at a time, so a company that has spent ten megabytes in the minute may
+      wait before its largest statements are checked. A realistic statement is charged 11 to 17 kB,
+      so only a flood of the largest statements meets it
+      ([docs/operations.md](operations.md#what-one-companys-checks-may-write)).
     - **Names that are SQL value words.** Postgres reads 15 words as a value of its own where they
       are written without quotes in place of a value: `current_date`, `current_time`, `current_timestamp`, `localtime`,
       `localtimestamp`, `current_role`, `current_user`, `session_user`, `system_user`, `user`,

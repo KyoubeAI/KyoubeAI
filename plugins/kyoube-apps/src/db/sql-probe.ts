@@ -37,22 +37,31 @@ import { PROBE_BASE_CHARGE, probeCharge, unknownProbeCharge } from "./sql-probe-
  *
  * What bounds that cost. The tree is not as long as the statement: Postgres writes out every
  * column of everything a JOIN joins, so a chain of joins stores a tree that grows with the square
- * of its length (650 tables, 16 kB of text: 513 MB). Three bounds, each on its own:
- *   - the validator refuses a statement whose shape would make a large tree, before any session is
- *     opened (src/data/sql-shape.ts): of everything it admits in the generated sweeps of forms,
- *     scoping and table widths, the largest tree Postgres stores is 1.07 MB and the most WAL it
- *     writes 0.34 MB, and a test holds 1.5 MB and 0.4 MB;
+ * of its length (650 tables, 16 kB of text: 513 MB), and it copies the left of BETWEEN and of IN
+ * before it analyses it, so nesting them doubles what it builds at every level (BETWEEN 22 deep,
+ * 593 bytes of text, held a backend 10.5 s and 8.9 GB). Postgres's analysis cannot be stopped while
+ * it builds: statement_timeout is checked only after. So the bound that matters comes first:
+ *   - the validator refuses a statement whose shape or expanded size would make a large tree, before
+ *     any session is opened (src/data/sql-shape.ts: at most MAX_EXPANDED_BYTES, 1.5 MB, which is an
+ *     upper bound on what Postgres builds). Of everything it admits in the generated sweeps, on 16
+ *     and 17, the largest tree Postgres stores is 0.97 MB, the most WAL it writes
+ *     0.30 MB, both steps of the analysis take 27 ms at most and the backend grows
+ *     6.2 MB at most;
  *   - the tree is read only when it is within MAX_TREE_BYTES: Postgres is asked for its size in
  *     the statement that would fetch it, and a larger one is refused without being sent;
  *   - Postgres's own analysis (steps 1 and 2) is given ANALYSIS_TIMEOUT_MS by the reader, not the
- *     statement's five seconds, and a statement that outlasts it is refused as too large.
- * And whatever those say, each probe is charged to its company what it made Postgres write
- * (src/db/sql-probe-budget.ts: from the stored size and the dependencies, which step 3 reads with
- * the tree's size), and a company charged 16 MB in a minute is answered busy until it frees.
+ *     statement's five seconds, and a statement that outlasts it is refused as too large. This
+ *     limits what Postgres does once it has built the tree (storing it, and so its WAL), not the
+ *     building, which the first bound is for.
+ * And whatever those say, each probe is reserved before it runs and charged after to its company
+ * what it made Postgres write (src/db/sql-probe-budget.ts: from the stored size and the
+ * dependencies, which step 3 reads with the tree's size), a company has one probe at a time, and a
+ * company charged 16 MB in a minute is answered busy until it frees.
  * The judge reads a tree in one go, without yielding: MAX_TREE_BYTES is what keeps that short
- * (about 19 ms per megabyte measured; tests/integration/sql-judge-size.spec.ts holds it under 50),
- * and the trees of calls that arrive together are read one at a time with a turn of the event
- * loop between two (`inTurn`), so that several large ones do not add up to one long halt.
+ * (trees of about 1 MB were read and judged in 41 to 46 ms in a review, in 17 to 19 ms in fix
+ * round 4's runs; tests/integration/sql-judge-size.spec.ts holds it under 50), and the trees of
+ * calls that arrive together are read one at a time with a turn of the event loop between two
+ * (`inTurn`), so that several large ones do not add up to one long halt.
  *
  * It must run after the validator (layer one), not instead of it: analysing a statement is not
  * inert. A constant's text goes through its type's input function while Postgres analyses it, and
@@ -64,8 +73,9 @@ const PROBE_NAME = "kyoube_probe";
 
 /**
  * The largest stored tree the probe reads, in bytes of its text. Sized for the plugin's own time:
- * reading and judging a tree takes about 19 ms per megabyte, in one go, during which no other
- * company's call moves; one megabyte keeps that under 50 ms with room for a slower machine. It is
+ * reading and judging a tree of about a megabyte took 41 to 46 ms in a review and 17 to 19 ms in fix
+ * round 4's runs, in one go, during which no other company's call moves; the test holds it under
+ * 50 ms. It is
  * generous for a statement: the fifteen realistic ones of the test suite store 5 to 14 kB each, a
  * join of ten tables of fifteen columns 0.14 MB, of ten tables of a hundred columns 0.86 MB.
  */
@@ -73,9 +83,11 @@ export const MAX_TREE_BYTES = 1_048_576;
 
 /**
  * How long Postgres may take over each of its own steps of the analysis (PREPARE, and creating
- * the function), in ms. Storing a tree of one megabyte takes it about 12 ms, and the largest tree
- * the validator lets through about 30, so this is thirty times what an accepted statement needs;
- * a statement that outlasts it is one whose tree is tens of megabytes. It also bounds what such a
+ * the function), in ms. Storing a tree of one megabyte takes it about 12 ms, and both steps for the
+ * statements the validator admits 27 ms at most, so this is far more than an accepted
+ * statement needs. It is a statement_timeout, which Postgres checks only between the steps of its
+ * work: it does not stop the analysis while it expands a statement (BETWEEN nested 22 deep ran 10.5 s
+ * past it), which layer one's expanded size bounds before Postgres is asked. It also bounds what such a
  * statement can make Postgres write before it is refused: 13.5 MB of WAL at most measured, an
  * analysis cancelled at the limit while it stored its tree, which ran on for 10 ms past it (Postgres
  * writes a tree's WAL at up to 12.8 MB a second; sql-probe-budget.ts charges what such a probe

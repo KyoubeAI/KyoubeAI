@@ -503,26 +503,40 @@ the plugin's own SQL.
   statement can. A function someone made by hand in a company's schema is refused, under an
   allowed name too.
 
-  How large a statement may be is bounded three times, since Postgres's analysed form of a chain of
+  How large a statement may be is bounded four times, since Postgres's analysed form of a chain of
   joins grows with the square of its length (650 tables joined, 16 kB of text, were half a
-  gigabyte, which the plugin read whole until a review of 1.19.0 before its release). The validator
-  refuses a statement with more than 50 FROM items, or whose joins and select lists spread over
-  more than 6,000 columns; the plugin reads Postgres's tree only within 1 MB, having asked for its
-  size first; and Postgres has one second for each step of the analysis. A statement over any of
-  them is answered `invalid`, saying what to reduce
+  gigabyte, which the plugin read whole until a review of 1.19.0 before its release), and Postgres
+  copies the left of `BETWEEN` and of `IN` before it analyses it, so nesting them doubles what it
+  builds at every level, where nothing can stop it: its statement timeout is checked only once the
+  tree is built (`BETWEEN` nested 22 deep, 593 characters that every release and the third round of
+  fixes admitted, held a backend for 10.5 seconds and 8.9 to 9.7 GB, past the call's deadline). The
+  validator refuses a statement with more than 50 FROM items, or whose joins and select lists spread
+  over more than 6,000 columns, or whose *expanded size*, an upper bound on what Postgres builds to
+  analyse it counted with every operand at the number of times Postgres builds it, is over 1.5 MB;
+  the plugin reads Postgres's tree only within 1 MB, having asked for its size first; and Postgres
+  has one second for each step of the analysis, which limits what it does once the tree is built
+  (storing it, writing its log), not the building. A statement over any of them is answered
+  `invalid`, saying what to reduce
   ([`docs/operations.md`](docs/operations.md#how-large-a-statement-may-be)). The count of columns
   missed three forms at first (a recursive WITH query, `a.*` of an outer level, `a.*` inside an
-  expression), which a second review got 16 to 88 MB of stored tree through, and then two more
-  (`a.*` in a subquery in FROM that is not LATERAL, which is an outer level's `a`, and
-  `values (a.*)`), 73 to 93 MB; it now counts them, counts high where it cannot place a name, and is
-  tested as properties on 16 and 17: of 1,514 statements generated to make Postgres write columns
-  out, 898 are admitted and the largest tree Postgres stores for any of them is 0.92 MB, and of
-  3,000 generated at random over Postgres's scoping rules 1,672 are admitted and the largest is
-  1.07 MB (refused unread by the 1 MB bound); none wrote more than 0.34 MB of write-ahead log.
-  Because a count was wrong three times, what it costs when it is wrong is bounded on its own:
-  every check is charged to its company what it made Postgres write, and a company charged 16 MB
-  in a minute is answered busy until the minute frees, which holds a flood with a statement the
-  count got wrong to about 57 MB of log a minute (a review's wrote 235 MB in 10 seconds)
+  expression), which a second review got 16 to 88 MB of stored tree through, then two more (`a.*` in
+  a subquery in FROM that is not LATERAL, and `values (a.*)`), 73 to 93 MB, and the expanded size was
+  missing until a fourth review. The copies were measured for every operand of every form of
+  expression the validator admits, on 16 and 17 (the left of `BETWEEN` twice, of `IN` once per item,
+  every other once), and a test holds the validator's list of forms to that measurement, so a form
+  added without one fails it. As properties on 16 and 17: of 1,920 statements of 40 forms that make
+  Postgres write columns out or copy operands, 1,135 are admitted, and of 3,000 generated at random
+  over Postgres's scoping rules with expressions of every admitted form composed at random depth,
+  1,809; for none did Postgres store more than 86 per cent of the expanded size, and the largest tree
+  is 0.97 MB, the most write-ahead log 0.30 MB, the longest analysis 27 ms and the most a backend grew
+  6.2 MB.
+  Because a count was wrong four times, what it costs when it is wrong is bounded on its own: every
+  check is reserved before it runs what its expanded size allows and charged after to its company
+  what it made Postgres write, a company has one check at a time, and a company whose charges and
+  reservations come to 16 MB in a minute is answered busy until the minute frees. With what the
+  validator admits, that holds a company to 16 MB of log in any minute, and N companies to N times
+  that; a statement it counted short adds one check's worth, about 13.5 MB, at most. A review's
+  flood wrote 235 MB in 10 seconds before the budget; it writes 14.7 MB now
   ([`docs/operations.md`](docs/operations.md#what-one-companys-checks-may-write)).
 
   And the statement's text is bounded before the validator parses it (2,500 words and symbols, 1,000
@@ -660,11 +674,14 @@ the plugin's own SQL.
     random numbers. And one built-in operator, `text @@ text`, a text search match under the
     server's default text search configuration, so its answers depend on that setting.
   - **Time.** A statement may use CPU, memory and temporary disk within its 5 seconds, and can
-    tell how long its own work took. Before it runs, Postgres may spend up to a second on each of
-    the two steps of analysing it (milliseconds for a statement the validator accepts). The
+    tell how long its own work took. Before it runs, Postgres analyses it in two steps, each with a
+    statement timeout of a second, which Postgres checks only once it has built the tree; the
+    building is bounded by the validator's expanded size (27 ms and 6.2 MB at most for a statement
+    it accepts, as measured). The
     plugin's own process, which serves every company from one event loop, is kept from other
     calls by one statement for 3.8 ms at most while it reads the statement (single passes over
-    its text, at most 2.1 ms on 20,000 characters) and about 20 ms while it checks Postgres's tree,
+    its text, at most 2.1 ms on 20,000 characters) and up to 41 to 46 ms while it checks Postgres's
+    tree (trees of about 1 MB in a review's runs; 17 to 19 ms in the fourth round's),
     as measured over a sweep that nests every construct that can nest to past the bounds; tests
     hold each to 50 ms. That rests on two things besides the bounds on a statement's text and
     shape: the validator, whose parser is not linear and reads some inputs two ways, runs whole in

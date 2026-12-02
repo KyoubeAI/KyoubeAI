@@ -853,7 +853,8 @@ trim took 0.46 s on 20,000 spaces). Over a generated sweep that nests every cons
 level to two past the bounds, 3,914 statements, the loop was kept at most 3.8 ms by any of them and
 the thread 63 ms (before this round the shape count ran on the loop, and a recursive WITH query
 nested 48 deep in other subqueries kept it for 121 seconds); the tests hold the loop to 50 ms, and
-the check of the largest tree to 50 ms (about 20). A statement that is refused for its length is
+the check of the largest tree to 50 ms (a review measured 41 to 46 ms on trees of about 1 MB; the
+fourth round's runs 17 to 19 ms). A statement that is refused for its length is
 answered in 1 to 7 ms. One the parser cannot read within its limits is answered `invalid` in 0.5 to
 1.0 seconds, with the loop free throughout ([below](#how-large-a-statement-may-be)). The largest
 statement that is admitted answers in about 0.1 seconds (75 to 105 ms, most of it Postgres
@@ -982,10 +983,10 @@ Postgres 16 in that run, 4.7 MB a minute later; 1.3 to 5.0 MB on 17 in a review'
 a second). With the largest statement that is admitted, sent 1,000 times in a row at 11 to 13 a
 second, its TOAST table grew by 55 to 63 MB (about 60 kB a call) and was back to 1.2 MB, with no
 dead row, 30 to 40 seconds after the last call, when autovacuum had passed. So what a stream of
-large statements can hold on disk is what it writes in about a minute, and one statement writes
-at most 0.4 MB of write-ahead log, as `tests/integration/sql-shape-stored.spec.ts` holds every
-statement the validator admits to (0.34 MB the most measured, over 4,500 generated ones; 0.1 MB for
-the join of 27 tables). And one company's checks write at most 16 MB a minute, whatever the
+large statements can hold on disk is what it writes in about a minute: one statement the validator
+admits wrote 0.30 MB of write-ahead log at most, over the 4,920 statements of
+`tests/integration/sql-shape-stored.spec.ts` on each of Postgres 16 and 17 (0.1 MB for the join of
+27 tables), and the test holds each to 1.2 MB and to what it is charged. And one company's checks write at most 16 MB a minute, whatever the
 validator admits ([below](#what-one-companys-checks-may-write)). If autovacuum is switched off for the database,
 or tuned not to visit the catalog, vacuum these four yourself; this shows where they stand:
 
@@ -996,7 +997,8 @@ docker compose exec db psql -U kyoubeai -d kyoube -c \
 
 ### How large a statement may be
 
-A statement is bounded twice before Postgres sees it, and Postgres's work on it twice more.
+A statement is bounded three times before Postgres sees it (its text, its shape and what Postgres
+would build to analyse it), and Postgres's work on it twice more.
 
 **Its text, before it is parsed.** The validator's parser is slow on some shapes of text (the cube
 of a list's length inside a subquery in a condition), so the text's structure is counted first,
@@ -1045,9 +1047,14 @@ a pause that doubles from 1 to 30 seconds; it is logged again when it starts.
 **What Postgres makes of it.** Postgres's analysed form of a statement is not as long as its text.
 For every JOIN it writes out every column of everything that join brings together, and for every
 SELECT level every column that level returns, so a chain of joins makes a tree that grows with the
-square of its length. Three bounds keep that small, each on its own, and
-`tests/integration/sql-judge-size.spec.ts` and `sql-shape-stored.spec.ts` hold them to Postgres 16
-and 17:
+square of its length. And it copies some operands before it analyses them: the expression on the
+left of `BETWEEN` twice, the one on the left of `IN (…)` once for each item, so nesting them doubles
+what it builds at every level. Postgres cannot be stopped while it does: its `statement_timeout` is
+checked only once the analysis has built the tree, so `BETWEEN` nested 22 deep (593 characters) held
+a backend for 10.5 seconds and 8.9 GB (9.7 GB on 17) in a review, past the call's own deadline. The
+bound that keeps that small is the second below, before Postgres is asked; the others each bound
+what follows, and `tests/integration/sql-judge-size.spec.ts`, `sql-shape-stored.spec.ts` and
+`sql-copies.spec.ts` hold them to Postgres 16 and 17:
 
 1. **The statement's shape, before a session is opened.** The validator refuses a statement with
    more than **50 FROM items** (tables, subqueries, functions and VALUES lists, at every level
@@ -1060,15 +1067,7 @@ and 17:
    see the items beside it, and its `a.*` is an outer level's `a`), so it counts the widest item
    called `a` in sight; a recursive WITH query counts what its body returns; and what the count
    cannot place it counts as the widest table in sight. Measured, a joined column is about 160
-   bytes of tree and a returned one about 300, so 6,000 is about one megabyte. As properties, on
-   Postgres 16 and 17: of 1,514 statements generated to make Postgres write columns out in every
-   way found (30 forms, tables of 6 to 1,000 columns, and the 74 statements of two reviews that got
-   16 to 93 MB past earlier counts), the validator admits 898, and the largest tree Postgres
-   stores for any of them is 0.92 MB; of 3,000 generated at random over the scoping rules (stars,
-   aliases reused at every level, VALUES, ROW, LATERAL and plain subqueries in FROM, recursive and
-   plain WITH queries, at random depth over tables of 6 to 1,000 columns), it admits 1,672, and the
-   largest is 1.07 MB, which the next bound refuses unread. None of them wrote more than 0.34 MB
-   of write-ahead log; the tests hold every admitted statement to 1.5 MB and 0.4 MB. The
+   bytes of tree and a returned one about 300, so 6,000 is about one megabyte. The
    fifteen report statements of the test suite count 66 at most; a join of eight tables of thirty
    columns returning twenty named columns counts 1,160; ten tables of a hundred columns pass, and
    twenty-seven of fifteen. The answer says what to do:
@@ -1077,19 +1076,53 @@ and 17:
    the columns needed, and name columns instead of *`. A subquery counts what it returns, not what
    its tables hold, so twenty tables of a hundred columns, refused joined whole, pass when each is
    joined as `(select id, total from …)`.
-2. **The tree's size, before the plugin reads it.** Postgres is asked how large the stored tree is
+2. **What Postgres would build, before a session is opened.** The validator counts an upper bound
+   on the size of the tree Postgres builds to analyse the statement, its *expanded size*: every
+   node of the statement at a measured cost in bytes, multiplied by how many times Postgres builds
+   it, and every column the count above lists. Each operand of each form of expression the
+   validator admits was measured on its own on 16 and 17, grown from 16 to 512 terms
+   (`tests/integration/sql-expansion-measured.spec.ts`): Postgres builds the left of `BETWEEN` and
+   `NOT BETWEEN` twice, the left of `IN (…)` and `NOT IN (…)` once for each item that names a column
+   and once for the rest together, and the left of a row `IN` once for each row, and everything else
+   once (casts, `CASE`, `COALESCE`, `NULLIF`, `GREATEST`, `LEAST`, `ANY` and `ALL`, row comparisons,
+   `LIKE`, array and row constructors, function calls, subqueries, set operations, WITH queries and
+   stars). The validator counts the left of an IN list once for every item, which is never less. A
+   statement whose expanded size is over **1.5 MB** is refused before a session is opened, and when
+   the copies are what puts it over the answer says so: `invalid: the statement is too large for
+   sql_select: the database would build about 4.1 GB to analyse it, and 1.5 MB is allowed. BETWEEN
+   analyses the expression on its left twice, so nesting multiplies the statement (here up to
+   4,194,304 times). Write the left side of BETWEEN as a column, a constant or a parameter, nest it
+   less`. Otherwise it says to shorten constants and lists or split the statement. As properties, on
+   Postgres 16 and 17 (`tests/integration/sql-shape-stored.spec.ts`): of 1,920 statements of 40
+   forms that make Postgres write columns out or copy operands, over tables of 6 to 1,000 columns at
+   every size, the validator admits 1,135; of 3,000 generated at random over the scoping rules
+   (stars, aliases reused at every level, VALUES, ROW, LATERAL and plain subqueries in FROM,
+   recursive and plain WITH queries, at random depth over tables of 6 to 1,000 columns), half of them
+   with expressions of every admitted form composed at random depth and nested in their own copied
+   operands, it admits 1,809. For none did Postgres store more than 86 per cent of the expanded size;
+   the largest tree it stored was 0.97 MB, the most write-ahead log 0.30 MB, both steps of its
+   analysis took 27 ms at most, and its backend grew by 6.2 MB at most. Grown term by term, the
+   backend grew 8.2 bytes at most for each byte of expanded size (5.1 on 16), so an analysis the
+   bound admits takes about 13 MB at most; the tests hold each admitted statement to 0.5 seconds and
+   100 MB. The realistic statements of the test suite count 24 kB at most; the join of twenty-seven
+   tables 1.12 MB, of ten tables of a hundred columns 1.07 MB; `BETWEEN` and `IN` as people write
+   them, with a column or a short expression on the left, a few kilobytes.
+3. **The tree's size, before the plugin reads it.** Postgres is asked how large the stored tree is
    in the statement that fetches it, and sends it only if it is within **1 MB** (1,048,576 bytes).
    A larger one is refused unread (`invalid: the statement is too large for sql_select to check:
    what Postgres makes of it is over 1 MB …`). The bound is what the plugin can read without
-   holding up other calls: it reads and checks a tree in one go, at about 19 ms per megabyte, and
+   holding up other calls: it reads and checks a tree in one go (41 to 46 ms for trees of about
+   1 MB in a review's runs, 17 to 19 ms in the fourth round's; the test holds it to 50 ms), and
    reads one at a time with a turn of its event loop between two. With three of the largest
    admitted statements running at once, the longest the plugin stood still was 23 to 39 ms, and
    another company's ordinary call took 62 to 91 ms at the median and 182 ms at most (17 to 34 ms
    with nothing else going on).
-3. **Postgres's time, before it has stored a large tree.** Each of Postgres's two steps of the
+4. **Postgres's time, before it has stored a large tree.** Each of Postgres's two steps of the
    analysis has **1 second**, not the statement's five. Storing a one-megabyte tree takes it about
    12 ms, so that is far more than an admitted statement needs; a statement that outlasts it is
-   refused (`… Postgres had not finished analysing it after 1 s`).
+   refused (`… Postgres had not finished analysing it after 1 s`). This second covers what Postgres
+   does once it has built the tree, storing it and writing its log; it does not cover the building,
+   which Postgres does not interrupt, and which the second bound is for.
 
 What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 100 columns:
 
@@ -1100,10 +1133,13 @@ What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 
 | 40 tables joined | (2.0 MB) | `invalid`, by the shape | 4 to 7 ms, no session | under 1 ms | none |
 | 300 tables joined (7.4 kB of text) | (108 MB) | `invalid`, by the shape | 21 to 28 ms, no session (the parser's thread reads it first) | under 1 ms | none |
 | 650 tables joined (16 kB) | (513 MB) | `invalid`, by the text's length | 2 to 3 ms, no session | under 1 ms | none |
+| `BETWEEN` nested 22 deep (593 characters) | (4.1 GB counted) | `invalid`, by the expanded size | 78 ms, no session | 3 ms | none |
 
-Before these bounds the last row held the plugin for about ten seconds, answered after 17 to 18
-seconds, took 2.8 GB of memory and wrote 46 MB of write-ahead log, and the row above it held the
-plugin for 1.9 seconds.
+Before these bounds the 650 tables held the plugin for about ten seconds, answered after 17 to 18
+seconds, took 2.8 GB of memory and wrote 46 MB of write-ahead log, and the 300 held the plugin for
+1.9 seconds. Before the expanded size, `BETWEEN` nested 22 deep was admitted, and its probe held a
+Postgres backend for 10.5 seconds and 8.9 GB (9.7 GB on 17), charged 8 kB; 21 deep took 6.1
+seconds, 20 deep 3.2. Now no backend sees it.
 
 Process memory: 1,000 calls of the largest admitted statement in a row moved the plugin's memory
 between 95 and 196 MB (148 to 180 MB before the first).
@@ -1119,31 +1155,51 @@ Postgres writes the tree it stores for a statement to its write-ahead log before
 back, so a statement the shape count gets wrong costs the server's disk, replicas and backups even
 though it is refused. A review found such a statement (0.9 kB, storing 73 to 93 MB and writing 7.5
 to 9.5 MB of log a call), and one company sending it three at a time wrote 235 MB in 10 seconds.
-So, whatever the count says, every check is charged to its company what it made Postgres write,
-estimated from what Postgres says it stored, and a company charged **16 MB in the last minute** has
-its further `sql_select` calls answered `provider_unavailable: sql_select has checked as many
-statements for this company in the last minute as it allows …; try again in a moment` until the
-oldest charge falls out of the minute. The plugin logs it once per company. Other companies are not
-affected, and the window is kept per plugin process.
+So, whatever the count says, every check is reserved before it runs what the largest tree its
+expanded size allows would be charged, and charged after it ran what it made Postgres write,
+estimated from what Postgres says it stored; a company has one check at a time, and one whose
+charges and reservations come to **16 MB in the last minute** has its further `sql_select` calls
+answered `provider_unavailable: sql_select has checked as many statements for this company in the
+last minute as it allows …; try again in a moment` until the oldest charge falls out of the minute
+(a charge stays in it 60 to 61 seconds, never less). The plugin logs it once per company. Other
+companies are not affected, and the window is kept per plugin process.
 
 - **The charge**: 8 kB, 1.5 times the tree's size as stored and 256 bytes for each dependency
   Postgres records for it. Measured on 16 and 17 over 106 statements (5 forms, tables of 15 to
   1,000 columns, 2 kB to 2.8 MB as stored), a check writes at most 21 kB + 1.1 times the size as
   stored + 200 bytes a dependency, so the charge is at or above what each wrote; the tests check
-  that for every statement the validator admits in their sweeps. A check whose analysis ran into
-  its 1 second, or that failed after the tree may have been stored, is charged 32 MB for each
-  second it ran: Postgres was measured to write a tree's log at 12.8 MB a second at most, 13.5 MB
-  in one check cancelled at its limit.
-- **What it bounds**: 16 MB a minute, and the calls already under way when the minute's budget ran
-  out (three at most, each checked again just before its probe). With statements the validator
-  admits (0.4 MB each at most) that is 17.2 MB a minute; with one whose size it counted short,
-  16 + 3 × 13.5, about 57 MB. The review's flood now writes 21.4 MB, and then each call of that
-  company is answered busy at once (`tests/integration/sql-probe-budget.spec.ts`).
+  that for every statement the validator admits in their sweeps, and that the charge is at or below
+  the reservation. A check whose analysis ran into its 1 second, or that failed after the tree may
+  have been stored (a lost connection, the call's deadline), is charged 32 MB for each second it
+  ran, counted until its Postgres backend has ended, not until the call was answered: Postgres was
+  measured to write a tree's log at 12.8 MB a second at most, 13.5 MB in one check cancelled at its
+  limit. The company's next check waits for that backend to end.
+- **The reservation**: the charge of a tree as large as the statement's expanded size, with one
+  dependency for every 100 bytes of it: 8 kB + 4.1 times the expanded size, 6.1 MB at most. It is
+  higher than the charge, about four times for the statements of the tests' sweeps, so a company
+  that has spent ten megabytes in the minute waits before the largest statements are checked.
+- **What it bounds**: with statements the validator admits, 16 MB of write-ahead log in any 60
+  seconds for one company: every charge in a window was reserved while the window's charges and
+  reservations fitted the budget, and none was charged more than it was reserved. Tested with the
+  window made 10 seconds and the budget four reservations of the statement charged the most of
+  those admitted (17.2 MB), with one company and with three sending it back to back three calls at
+  a time: the write-ahead log of any window was 9.6 MB for one company against its 17.2 MB, and 28.7 MB for three
+  against their 51.5 MB (`tests/integration/sql-probe-budget.spec.ts`). Each company has its own
+  budget, so N companies can make Postgres write N × 16 MB a minute. Should a statement's expanded
+  size be counted short somewhere, its check could write more than it was reserved, but a company
+  has one check at a time and is answered busy once over: 16 MB and one such check, about 13.5 MB
+  more, in a minute. The review's flood (a statement the count got short in the third round, three
+  at a time) wrote 235 MB in 10 seconds before the budget and 14.7 MB in all now, after which each
+  call of that company is answered busy at once.
 - **What it costs others**: the realistic statements of the test suite are charged 11 to 17 kB a
   call, so a company can send about 960 of the largest of them a minute, sixteen a second without a
-  pause. The join of 27 tables, the largest tree admitted, is charged 143 kB: about 117 a minute,
-  so one company sending it back to back, as a test does, is answered busy within the minute. The
-  most any admitted statement is charged is 456 kB (the tests hold 512 kB): 35 of those a minute.
+  pause. The join of 27 tables is charged 143 kB: about 117 a minute, so one company sending it back
+  to back, as a test does, is answered busy within the minute. The most any admitted statement was
+  charged in the sweeps is 418 kB: 39 of those a minute.
+- **What Postgres holds at once**: one check of a company at a time, so one backend analysing one
+  statement of at most 1.5 MB of expanded size, which took 6.2 MB and 27 ms at most in the sweeps
+  (13 MB at most by the per-byte measurement). The plugin runs at most four `sql_select` sessions at
+  once in all, so any number of companies hold at most four such analyses at once: about 52 MB.
 
 ### What reaches the database's log
 

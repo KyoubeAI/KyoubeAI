@@ -100,6 +100,11 @@ Example `POST /tables` body:
   over whole wide tables (the limit is counted in columns: every JOIN counts all the columns of what it joins).
   When a statement is refused as too large, join subqueries that select only the columns needed
   (`join (select id, total from orders) o on …`) and name columns instead of `*`.
+  When it is refused because the database "would build about N MB to analyse it", shorten what the database
+  copies: it analyses the left side of `BETWEEN` twice and the left side of `IN (…)` once for each item of the
+  list, so write that left side as a column, a constant or a parameter, do not nest `BETWEEN` or `IN` inside
+  the left side of another, compare with `= any($1::int[])` instead of a long `IN` list, and pass long
+  constants as parameters.
   Keep the text in proportion too: at most 2,500 words and symbols, 1,000 items in one list, brackets 64 deep.
   Never write a long list of values into the statement: pass it as one array parameter
   (`where id = any($1::uuid[])`, `where stage = any($1::text[])`). Inside a condition (`exists (…)`,
