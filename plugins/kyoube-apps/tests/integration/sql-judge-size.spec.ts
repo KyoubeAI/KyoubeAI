@@ -221,6 +221,17 @@ describe("the size of the tree the probe reads", () => {
     expect(result.ok?.rows).toEqual([{ one: 1 }]);
     expect(reader.counters.largestTree).toBe(tree.bytes);
     expect(result.ms).toBeLessThan(1000);
+    // How long such a call takes, and an ordinary one beside it.
+    const timed = async (statement: string): Promise<number> => {
+      const times: number[] = [];
+      for (let i = 0; i < 21; i += 1) times.push((await settle(records.sqlSelect(a, statement, [], { caller: "tool" }))).ms);
+      return times.sort((x, y) => x - y)[10]!;
+    };
+    const largest = await timed(sql);
+    const ordinary = await timed("select c.name, count(*) as n from orders o join customers c on c.id = o.customer group by c.name");
+    if (process.env.KYOUBE_SQL_SIZE_OUT) writeFileSync(`${process.env.KYOUBE_SQL_SIZE_OUT}.largest`, JSON.stringify({ major, treeBytes: tree.bytes, medianMs: { largest, ordinary } }));
+    // Well inside a tool call's nine seconds.
+    expect(largest).toBeLessThan(500);
   });
 
   it("holds the plugin's event loop under EVENT_LOOP_STALL_MS for the largest tree it reads", async () => {
@@ -269,6 +280,8 @@ describe("one company's largest statements and another company's calls", () => {
     quiet.sort((x, y) => x - y);
     let flooding = true;
     let floods = 0;
+    const memoryBefore = process.memoryUsage().rss;
+    let memoryPeak = memoryBefore;
     // Company A: three of its largest admitted statements at a time, one after another.
     const flood = Promise.all(Array.from({ length: 3 }, async () => {
       while (flooding) {
@@ -283,6 +296,7 @@ describe("one company's largest statements and another company's calls", () => {
       const now = performance.now();
       stall = Math.max(stall, now - last - 5);
       last = now;
+      memoryPeak = Math.max(memoryPeak, process.memoryUsage().rss);
     }, 5);
     // Company B meanwhile: an ordinary call, a hundred times.
     const times: number[] = [];
@@ -295,12 +309,14 @@ describe("one company's largest statements and another company's calls", () => {
     await flood;
     clearInterval(tick);
     times.sort((x, y) => x - y);
-    if (process.env.KYOUBE_SQL_SIZE_OUT) writeFileSync(`${process.env.KYOUBE_SQL_SIZE_OUT}.flood`, JSON.stringify({ major, floods, quietMs: { median: quiet[25], max: quiet[49] }, otherCompanyMs: { median: times[50], p95: times[95], max: times[99] }, longestStallMs: stall }));
+    if (process.env.KYOUBE_SQL_SIZE_OUT) writeFileSync(`${process.env.KYOUBE_SQL_SIZE_OUT}.flood`, JSON.stringify({ major, floods, quietMs: { median: quiet[25], max: quiet[49] }, otherCompanyMs: { median: times[50], p95: times[95], max: times[99] }, longestStallMs: stall, memoryGrowthMB: (memoryPeak - memoryBefore) / 1e6 }));
     expect(floods).toBeGreaterThan(20);
     // The loop was never held for longer than the stall bound: one tree is read at a time, with a turn of the loop between two.
     expect(stall).toBeLessThan(EVENT_LOOP_STALL_MS);
     // An ordinary call makes some ten round trips, each of which may wait behind one check: 250 ms is the bound stated for it, and the median is far under that.
     expect(times[99]!).toBeLessThan(250);
     expect(times[50]!).toBeLessThan(100);
+    // Three megabyte trees at a time, read and dropped: the process grows by tens of megabytes, not by more with every call. 250 MB is the bound stated.
+    expect(memoryPeak - memoryBefore).toBeLessThan(250e6);
   }, 120_000);
 });
