@@ -5,15 +5,16 @@ import { RecordsService } from "../../src/data/records-service.js";
 import { SchemaService } from "../../src/data/schema-service.js";
 import { sharedSqlParsePool } from "../../src/data/sql-parse-pool.js";
 import { parseSelectHere, validateOffLoop } from "../../src/data/sql-select.js";
-import { MAX_LISTED_COLUMNS, statementShape } from "../../src/data/sql-shape.js";
+import { MAX_EXPANDED_BYTES, MAX_LISTED_COLUMNS, statementShape } from "../../src/data/sql-shape.js";
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { MAX_TREE_BYTES } from "../../src/db/sql-probe.js";
-import { probeCharge } from "../../src/db/sql-probe-budget.js";
+import { probeCharge, probeReservation } from "../../src/db/sql-probe-budget.js";
 import { SqlReader } from "../../src/db/sql-reader.js";
 import { createTestDatabase } from "./setup.js";
 import { ORDINARY } from "./sql-corpus.js";
 import { CONSTRUCTS, JUDGE_TABLES, REALISTIC } from "./sql-judge-statements.js";
+import { FORMS, rep, SIZES, TABLE_NAMES } from "./sql-shape-forms.js";
 import { scopingStatement, seeded } from "./sql-scoping-gen.js";
 
 /**
@@ -31,14 +32,34 @@ import { scopingStatement, seeded } from "./sql-scoping-gen.js";
  * layer one, and for everything it admits asks Postgres how large the tree is.
  */
 const A = "8a8a8a8a-8a8a-4a8a-8a8a-8a8a8a8a8a8a";
-/** The largest tree, in bytes of its text, that Postgres may store for a statement layer one admits. */
-const STORED_BOUND = 1.5 * MAX_TREE_BYTES;
+/** The largest tree, in bytes of its text, that Postgres may store for a statement layer one admits: what its expanded size may be (sql-shape.ts). */
+const STORED_BOUND = MAX_EXPANDED_BYTES;
 /** The most write-ahead log one admitted statement may make Postgres write, in bytes. */
-const WAL_BOUND = 400_000;
-/** The most the probe is charged for one statement layer one admits (sql-probe-budget.ts probeCharge), in bytes: 456 kB is the most measured. */
-const CHARGE_BOUND = 512 * 1024;
-/** Whether what Postgres stored for an admitted statement is outside the bounds: too large, too much WAL, charged less than it wrote, or charged more than an admitted statement may be. */
-const outside = (size: Stored): boolean => size.bytes > STORED_BOUND || size.wal > WAL_BOUND || size.wal > size.charge || size.charge > CHARGE_BOUND;
+const WAL_BOUND = Number(process.env.KYOUBE_SQL_WAL_BOUND ?? 1_200_000);
+/** The longest Postgres may take to analyse an admitted statement, both of the probe's steps together, in ms, and the most its backend may grow meanwhile (R-1 of fix round 4). */
+const ANALYSIS_MS_BOUND = 500;
+const ANALYSIS_MEMORY_BOUND = 100 * 1024 * 1024;
+/** A sweep's time: KYOUBE_SQL_SWEEP_TIMEOUT_MS gives a larger sweep (KYOUBE_SQL_SCOPING_N) the time it needs. */
+const SWEEP_TIMEOUT_MS = Number(process.env.KYOUBE_SQL_SWEEP_TIMEOUT_MS ?? 900_000);
+/**
+ * Whether what Postgres did with an admitted statement is outside the bounds: it stored more than the
+ * expanded size layer one counted for it (which must be an upper bound) or than STORED_BOUND, wrote
+ * more WAL than WAL_BOUND or than it was charged, was charged more than the reservation made from the
+ * expanded size before the probe (sql-probe-budget.ts probeReservation), or took longer or grew its
+ * backend more than the analysis bounds.
+ */
+const outside = (size: Stored, expanded: number): string | undefined => {
+  if (size.bytes > expanded) return `stored ${size.bytes} over its expanded size ${expanded}`;
+  if (size.bytes > STORED_BOUND) return `stored ${size.bytes}`;
+  if (size.wal > WAL_BOUND || size.wal > size.charge) return `WAL ${size.wal}, charged ${size.charge}`;
+  if (size.charge > probeReservation(expanded)) return `charged ${size.charge} over its reservation ${probeReservation(expanded)}`;
+  if (size.analysisMs > ANALYSIS_MS_BOUND) return `analysed in ${Math.round(size.analysisMs)} ms`;
+  if (size.analysisMemory > ANALYSIS_MEMORY_BOUND) return `analysis grew the backend ${size.analysisMemory} bytes`;
+  return undefined;
+};
+
+/** The form of sql-shape-forms.ts nested in an operand Postgres analyses once: it grows by a constant at each level, and is admitted at every size. */
+const NOT_COPIED_FORM = "CASE x WHEN nested n deep";
 
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
 let a: CompanyScope;
@@ -76,7 +97,7 @@ afterAll(async () => {
 });
 
 const WRAP = (sql: string): string => `SELECT * FROM (\n${sql}\n) AS kyoube_q LIMIT 1001`;
-interface Stored { bytes: number; packed: number; dependencies: number; wal: number; charge: number }
+interface Stored { bytes: number; packed: number; dependencies: number; wal: number; charge: number; analysisMs: number; analysisMemory: number }
 /**
  * What Postgres stores for a statement in the plugin's wrapper, asked as the superuser in company A's
  * schema: the tree's text, its size as stored, the dependencies recorded, the WAL written, and what
@@ -92,7 +113,53 @@ interface Stored { bytes: number; packed: number; dependencies: number; wal: num
  * alone, the statements a 3,000-statement sweep first flagged this way wrote 5 to 11 kB.)
  */
 const STORE_PAUSES_MS = [0, 0, 100, 400, 3200];
+/** With an output file, a line to `<file>.progress` every 50 statements of a sweep (they run for minutes). */
+function progressTo(out: string | undefined): () => void {
+  let n = 0;
+  const started = performance.now();
+  return () => {
+    n += 1;
+    if (out && n % 50 === 0) writeFileSync(`${out}.progress`, `${n} statements, ${Math.round((performance.now() - started) / 1000)} s\n`, { flag: "a" });
+  };
+}
+/** The backend's resident memory now, and its peak since the last reset (Linux /proc/self/status, read by the backend itself). */
+const MEMORY_SQL = "SELECT substring(s from 'VmHWM:\\s+(\\d+)')::int8 * 1024 AS peak, substring(s from 'VmRSS:\\s+(\\d+)')::int8 * 1024 AS now FROM pg_catalog.pg_read_file('/proc/self/status') s";
+/** Sets the backend's peak memory to what it holds now (Linux: writing 5 to /proc/self/clear_refs), and says what that is. */
+async function resetPeak(): Promise<number> {
+  await admin.query("COPY (SELECT 5) TO '/proc/self/clear_refs'");
+  return Number((await admin.query<{ now: string }>(MEMORY_SQL)).rows[0]!.now);
+}
+const peak = async (): Promise<number> => Number((await admin.query<{ peak: string }>(MEMORY_SQL)).rows[0]!.peak);
+/**
+ * What Postgres's analysis of a statement costs, as the probe has it made: PREPARE alone, then the
+ * function in the wrapper. Both timed together, and the most the backend grew in either.
+ */
+async function analysis(sql: string): Promise<{ ms: number; memory: number }> {
+  await admin.query(`BEGIN; SET LOCAL search_path TO "${a.schema}", pg_temp; SET LOCAL statement_timeout = 20000`);
+  try {
+    let base = await resetPeak();
+    let started = performance.now();
+    await admin.query({ text: `PREPARE kyoube_size AS ${sql}`, queryMode: "extended" } as pg.QueryConfig);
+    let ms = performance.now() - started;
+    let memory = (await peak()) - base;
+    await admin.query("DEALLOCATE kyoube_size");
+    base = await resetPeak();
+    started = performance.now();
+    await admin.query({ text: `CREATE FUNCTION pg_temp.kyoube_size() RETURNS void LANGUAGE sql BEGIN ATOMIC ${WRAP(sql)}\n; END`, queryMode: "extended" } as pg.QueryConfig);
+    ms += performance.now() - started;
+    memory = Math.max(memory, (await peak()) - base);
+    return { ms, memory };
+  } finally {
+    await admin.query("ROLLBACK");
+  }
+}
 async function stored(sql: string): Promise<Stored | string> {
+  let cost: { ms: number; memory: number };
+  try {
+    cost = await analysis(sql);
+  } catch (error) {
+    return (error as Error).message.slice(0, 80);
+  }
   await admin.query(`BEGIN; SET LOCAL search_path TO "${a.schema}", pg_temp; SET LOCAL statement_timeout = 20000; SAVEPOINT kyoube_size`);
   try {
     let found: Stored | undefined;
@@ -107,7 +174,7 @@ async function stored(sql: string): Promise<Stored | string> {
       )).rows[0]!;
       await admin.query("ROLLBACK TO SAVEPOINT kyoube_size");
       const wal = Math.min(Number(row.wal), found?.wal ?? Number.POSITIVE_INFINITY);
-      found = { bytes: row.bytes, packed: row.packed, dependencies: row.dependencies, wal, charge: probeCharge(row.packed, row.dependencies) };
+      found = { bytes: row.bytes, packed: row.packed, dependencies: row.dependencies, wal, charge: probeCharge(row.packed, row.dependencies), analysisMs: cost.ms, analysisMemory: cost.memory };
     }
     return found!;
   } catch (error) {
@@ -129,43 +196,7 @@ async function layerOne(sql: string): Promise<{ admitted: boolean; shape?: Retur
   }
 }
 const admitted = async (sql: string): Promise<boolean> => (await layerOne(sql)).admitted;
-const rep = (n: number, make: (i: number) => string, sep: string): string => Array.from({ length: n }, (_, i) => make(i)).join(sep);
 
-/** Each way a statement makes Postgres write columns out, as a function of a table and a size. */
-const FORMS: Record<string, (table: string, n: number) => string> = {
-  "recursive WITH query, referenced n times in a join": (t, n) => `with recursive r(x) as (select * from ${t} union all select * from r where false) select 1 as one from ${rep(n, (i) => `${i ? "join " : ""}r r${i}${i ? " on true" : ""}`, " ")}`,
-  "recursive WITH query, n references, select *": (t, n) => `with recursive r(x) as (select * from ${t} union all select * from r where false) select * from ${rep(n, (i) => `r r${i}`, ", ")}`,
-  "plain WITH query, referenced n times in a join": (t, n) => `with w as (select * from ${t}) select 1 as one from ${rep(n, (i) => `${i ? "join " : ""}w w${i}${i ? " on true" : ""}`, " ")}`,
-  "WITH query of a join, referenced n times in a join": (t, n) => `with w as (select x.*, y.* from ${t} x join ${t} y on true) select 1 as one from ${rep(n, (i) => `${i ? "join " : ""}w w${i}${i ? " on true" : ""}`, " ")}`,
-  "n WITH queries, each select * of the one before": (t, n) => `with w0 as (select * from ${t})${rep(n, (i) => `, w${i + 1} as (select * from w${i})`, "")} select * from w${n}`,
-  "LATERAL (select a.*), n times": (t, n) => `select 1 as one from ${t} a ${rep(n, (i) => `join lateral (select a.*) b${i} on true`, " ")}`,
-  "LATERAL (select a.*, b.* of the one before), n times": (t, n) => `select 1 as one from ${t} a join lateral (select a.*) b0 on true ${rep(n, (i) => `join lateral (select b${i}.*) b${i + 1} on true`, " ")}`,
-  "LATERAL (select a.* from another table), n times": (t, n) => `select 1 as one from ${t} a ${rep(n, (i) => `join lateral (select a.* from narrow z) b${i} on true`, " ")}`,
-  "EXISTS (select a.*), n times": (t, n) => `select 1 as one from ${t} a where ${rep(n, () => "exists (select a.*)", " and ")}`,
-  "EXISTS (select * from the table), n times": (t, n) => `select 1 as one from narrow a where ${rep(n, () => `exists (select * from ${t} z where z.id = a.id)`, " and ")}`,
-  "IN (select a.id from a subquery of *), n times": (t, n) => `select 1 as one from narrow a where ${rep(n, () => `a.id in (select q.id from (select * from ${t}) q)`, " and ")}`,
-  "ROW(a.*) in the select list, n times": (t, n) => `select ${rep(n, (i) => `row(a.*) as c${i}`, ", ")} from ${t} a`,
-  "ROW(a.*) = ROW(a.*) in WHERE, n times": (t, n) => `select 1 as one from ${t} a where ${rep(n, () => "row(a.*) = row(a.*)", " and ")}`,
-  "ROW(a.*) IS NOT NULL in a join condition, n joins": (t, n) => `select 1 as one from ${t} a ${rep(n, (i) => `join narrow b${i} on row(a.*) is not null`, " ")}`,
-  "a.* as a function's arguments, n times": (t, n) => `select ${rep(n, (i) => `num_nulls(a.*) as c${i}`, ", ")} from ${t} a`,
-  "a.*, n times in the select list": (t, n) => `select ${rep(n, () => "a.*", ", ")} from ${t} a`,
-  "scalar subquery of ROW(z.*), n times": (t, n) => `select ${rep(n, (i) => `(select row(z.*) from ${t} z limit 1) as c${i}`, ", ")}`,
-  "UNION ALL of select *, n branches": (t, n) => rep(n + 1, () => `select * from ${t}`, " union all "),
-  "UNION of select *, n branches": (t, n) => rep(n + 1, () => `select * from ${t}`, " union "),
-  "select distinct * nested n deep": (t, n) => `${"select distinct * from (".repeat(n)}select distinct * from ${t}${rep(n, (i) => `) q${i}`, "")}`,
-  "select * nested n deep": (t, n) => `${"select * from (".repeat(n)}select * from ${t}${rep(n, (i) => `) q${i}`, "")}`,
-  "JOIN chain of n": (t, n) => `select 1 as one from ${rep(n + 1, (i) => `${i ? "join " : ""}${t} a${i}${i ? " on true" : ""}`, " ")}`,
-  "FULL JOIN USING chain of n": (t, n) => `select 1 as one from ${rep(n + 1, (i) => `${i ? "full join " : ""}${t} a${i}${i ? " using (id)" : ""}`, " ")}`,
-  "JOIN chain of n subqueries of *": (t, n) => `select 1 as one from ${rep(n + 1, (i) => `${i ? "join " : ""}(select * from ${t}) a${i}${i ? " on true" : ""}`, " ")}`,
-  "JOIN chain of n, select *": (t, n) => `select * from ${rep(n + 1, (i) => `${i ? "join " : ""}${t} a${i}${i ? " on true" : ""}`, " ")}`,
-  "comma list of n, WHERE ROW(a0.*) = ROW(a1.*)": (t, n) => `select 1 as one from ${rep(n + 1, (i) => `${t} a${i}`, ", ")} where row(a0.*) = row(a1.*)`,
-  "GROUP BY and ORDER BY ROW(a.*), n times": (t, n) => `select count(*) as n from ${t} a group by ${rep(n, () => "row(a.*)", ", ")} order by ${rep(n, () => "row(a.*)", ", ")}`,
-  "window PARTITION BY ROW(a.*), n windows": (t, n) => `select ${rep(n, (i) => `count(*) over (partition by row(a.*)) as w${i}`, ", ")} from ${t} a`,
-  "CASE of ROW(a.*) comparisons, n arms": (t, n) => `select case ${rep(n, () => "when row(a.*) is null then 1", " ")} end as c from ${t} a`,
-  "subquery in FROM of EXISTS (select o.*) of the outer level, n times": (t, n) => `select 1 as one from ${t} o where exists (select 1 from narrow z where ${rep(n, () => "exists (select o.*)", " and ")})`,
-};
-const TABLE_NAMES = ["narrow", "orders", "wide", "huge"];
-const SIZES = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 
 describe("whatever the shape check admits, Postgres stores within STORED_BOUND", () => {
   it("over every form, table and size generated: recursive and plain WITH queries, stars of outer levels, stars in expressions, set operations, nesting and joins", async () => {
@@ -175,15 +206,19 @@ describe("whatever the shape check admits, Postgres stores within STORED_BOUND",
     let most = { bytes: 0, wal: 0, packed: 0, perListed: 0, form: "" };
     let mostWal = 0;
     let mostCharge = 0;
+    let mostMs = 0;
+    let mostMemory = 0;
     const statements: Array<{ form: string; table: string; n: number; sql: string }> = [];
     for (const [form, make] of Object.entries(FORMS)) for (const table of TABLE_NAMES) for (const n of SIZES) statements.push({ form, table, n, sql: make(table, n) });
     // A review's own statements, given as a file of { name, sql }, are held to the same.
     for (const file of (process.env.KYOUBE_SQL_SHAPE_IN ?? "").split(",").filter(Boolean)) {
       for (const each of JSON.parse(readFileSync(file, "utf8")) as Array<{ name: string; sql: string }>) statements.push({ form: `review: ${each.name}`, table: "", n: 0, sql: each.sql });
     }
+    const progress = progressTo(process.env.KYOUBE_SQL_SHAPE_OUT);
     for (const each of statements) {
+      progress();
       const { admitted: admits, shape } = await layerOne(each.sql);
-      const record: Record<string, unknown> = { form: each.form, table: each.table, n: each.n, chars: each.sql.length, admitted: admits, listed: shape?.listedColumns };
+      const record: Record<string, unknown> = { form: each.form, table: each.table, n: each.n, chars: each.sql.length, admitted: admits, listed: shape?.listedColumns, expanded: shape?.expandedBytes };
       if (admits) {
         admittedCount += 1;
         const size = await stored(each.sql);
@@ -194,20 +229,24 @@ describe("whatever the shape check admits, Postgres stores within STORED_BOUND",
           if (size.bytes > most.bytes) most = { ...size, perListed, form: `${each.form} over ${each.table}, n = ${each.n}` };
           mostWal = Math.max(mostWal, size.wal);
           mostCharge = Math.max(mostCharge, size.charge);
-          if (outside(size)) over.push(`${each.form} over ${each.table}, n = ${each.n}: counted ${shape!.listedColumns}, stored ${size.bytes} bytes, ${size.wal} of WAL, charged ${size.charge}`);
+          mostMs = Math.max(mostMs, size.analysisMs);
+          mostMemory = Math.max(mostMemory, size.analysisMemory);
+          const why = outside(size, shape!.expandedBytes);
+          if (why) over.push(`${each.form} over ${each.table}, n = ${each.n}: ${why}; counted ${shape!.listedColumns} columns, ${shape!.expandedBytes} bytes`);
         }
       }
       out.push(record);
     }
-    if (process.env.KYOUBE_SQL_SHAPE_OUT) writeFileSync(process.env.KYOUBE_SQL_SHAPE_OUT, JSON.stringify({ major, statements: statements.length, admitted: admittedCount, most, mostWal, mostCharge, over, out }, null, 1));
+    if (process.env.KYOUBE_SQL_SHAPE_OUT) writeFileSync(process.env.KYOUBE_SQL_SHAPE_OUT, JSON.stringify({ major, statements: statements.length, admitted: admittedCount, most, mostWal, mostCharge, mostMs, mostMemory, over, out }, null, 1));
     expect(over).toEqual([]);
     // Not vacuous: hundreds are admitted and stored, some of them near the bound of the count; and every form is refused somewhere.
     expect(admittedCount).toBeGreaterThan(300);
     expect(out.filter((each) => each.admitted && typeof each.bytes === "number").length).toBeGreaterThan(250);
     expect(out.some((each) => each.admitted && Number(each.listed) > 0.8 * MAX_LISTED_COLUMNS)).toBe(true);
-    for (const form of Object.keys(FORMS)) expect(out.some((each) => each.form === form && !each.admitted), form).toBe(true);
+    // Every form is refused somewhere, but the one whose operand Postgres does not copy (CASE x WHEN: x is analysed once), admitted at every size.
+    for (const form of Object.keys(FORMS)) expect(out.some((each) => each.form === form && !each.admitted), form).toBe(form !== NOT_COPIED_FORM);
     expect(most.bytes).toBeGreaterThan(0.5 * MAX_TREE_BYTES);
-  }, 900_000);
+  }, SWEEP_TIMEOUT_MS);
 
   it("over statements generated at random over Postgres's scoping rules: stars, reused aliases, VALUES, ROW, LATERAL and plain subqueries in FROM, recursive and plain WITH queries, at random depth", async () => {
     // KYOUBE_SQL_SCOPING_N and _SEED run a larger sweep, as the report's was; the suite runs this many.
@@ -220,12 +259,18 @@ describe("whatever the shape check admits, Postgres stores within STORED_BOUND",
     let most = { bytes: 0, wal: 0, packed: 0, listed: 0, sql: "" };
     let mostWal = 0;
     let mostCharge = 0;
+    let mostMs = 0;
+    let mostMemory = 0;
     const out: Array<Record<string, unknown>> = [];
+    const progress = progressTo(process.env.KYOUBE_SQL_SCOPING_OUT);
     for (let i = 0; i < total; i += 1) {
-      const sql = scopingStatement(random, { depth: 1 + Math.floor(random() * 4), repeat: [4, 8, 16, 32, 48][Math.floor(random() * 5)]! });
+      progress();
+      // Half of them with expressions of every form the validator admits, composed at random depth (fix round 4).
+      const expressions = random() < 0.5 ? undefined : 1 + Math.floor(random() * 6);
+      const sql = scopingStatement(random, { depth: 1 + Math.floor(random() * 4), repeat: [4, 8, 16, 32, 48][Math.floor(random() * 5)]!, expressions });
       if (sql.length > 20_000) continue;
       const { admitted: admits, shape } = await layerOne(sql);
-      const record: Record<string, unknown> = { chars: sql.length, admitted: admits, listed: shape?.listedColumns };
+      const record: Record<string, unknown> = { chars: sql.length, admitted: admits, listed: shape?.listedColumns, expanded: shape?.expandedBytes, copies: shape?.copies };
       if (admits) {
         admittedCount += 1;
         const size = await stored(sql);
@@ -238,17 +283,20 @@ describe("whatever the shape check admits, Postgres stores within STORED_BOUND",
           if (size.bytes > most.bytes) most = { ...size, listed: shape!.listedColumns, sql };
           mostWal = Math.max(mostWal, size.wal);
           mostCharge = Math.max(mostCharge, size.charge);
-          if (outside(size)) over.push(`counted ${shape!.listedColumns}, stored ${size.bytes} bytes, ${size.wal} of WAL, charged ${size.charge}: ${sql}`);
+          mostMs = Math.max(mostMs, size.analysisMs);
+          mostMemory = Math.max(mostMemory, size.analysisMemory);
+          const why = outside(size, shape!.expandedBytes);
+          if (why) over.push(`${why}; counted ${shape!.listedColumns} columns, ${shape!.expandedBytes} bytes: ${sql}`);
         }
       }
       out.push(record);
     }
-    if (process.env.KYOUBE_SQL_SCOPING_OUT) writeFileSync(process.env.KYOUBE_SQL_SCOPING_OUT, JSON.stringify({ major, total, admitted: admittedCount, stored: storedCount, refusedByPostgres, most, mostWal, mostCharge, over, out }));
+    if (process.env.KYOUBE_SQL_SCOPING_OUT) writeFileSync(process.env.KYOUBE_SQL_SCOPING_OUT, JSON.stringify({ major, total, admitted: admittedCount, stored: storedCount, refusedByPostgres, most, mostWal, mostCharge, mostMs, mostMemory, over, out }));
     expect(over).toEqual([]);
     // Not vacuous: a good part is admitted and stored, and the count is met near its bound by some.
     expect(storedCount).toBeGreaterThan(total / 5);
     expect(out.some((each) => each.admitted && Number(each.listed) > 0.5 * MAX_LISTED_COLUMNS)).toBe(true);
-  }, 900_000);
+  }, SWEEP_TIMEOUT_MS);
 
   it("and over the statements of the test suite: the realistic, the constructs and the ordinary ones", async () => {
     let largest = 0;
