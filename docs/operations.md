@@ -847,10 +847,10 @@ Measured now, over a sweep of 132 statement shapes at every size up to and past 
 statements), and through the tool on Postgres 16 and 17 with another company calling meanwhile:
 for any statement, accepted, refused or given up on, the loop is kept at most 15 ms by reading it
 and its rules, and about 20 ms more by the check of the largest tree; the tests hold each to 50
-ms. A statement that is refused for its length is answered in 1 to 6 ms. One the parser cannot
-read in its second is answered `provider_unavailable` after that second, with the loop free
-throughout, and another company's calls took 40 to 101 ms meanwhile (17 to 34 ms when nothing else
-is going on). The largest statement that is admitted answers in about 0.1 seconds (75 to 105 ms,
+ms. A statement that is refused for its length is answered in 1 to 7 ms. One the parser cannot
+read within its limits is answered `provider_unavailable` in 0.5 to 1.0 seconds (its 96 MB are
+usually used up before its second), with the loop free throughout, and another company's calls took
+40 to 101 ms meanwhile (17 to 34 ms when nothing else is going on). The largest statement that is admitted answers in about 0.1 seconds (75 to 105 ms,
 most of it Postgres planning a join of 27 tables).
 
 What this guarantees, and the tests hold it to (`tests/unit/sql-reader-slots.spec.ts`, and on
