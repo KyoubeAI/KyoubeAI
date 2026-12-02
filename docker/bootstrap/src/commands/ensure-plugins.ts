@@ -10,6 +10,7 @@ import {
 } from "../core-api.js";
 import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle, type PluginPlan } from "../plugins.js";
 import { ensureKyoubeSkills } from "../skills.js";
+import { watch } from "../watch.js";
 
 export interface EnsurePluginsDeps {
   client: CoreClient;
@@ -174,6 +175,15 @@ const defaultRunEnsurePluginsDeps: RunEnsurePluginsDeps = {
   log: (line: string) => console.log(line),
 };
 
+/** What an unclaimed instance says: `--watch` says it once while nothing else happens, not every minute. */
+const NO_KEY_LINE =
+  "kyoube: no board API key yet. Sign up as the first admin in the browser, then run:\n" +
+  "  docker compose exec app kyoube setup\n" +
+  "(or set KYOUBE_BOARD_API_KEY in .env). Kyoube plugins are not installed until then.";
+
+/** How long `--watch` waits after a pass that found no key or failed. */
+const WATCH_RETRY_MS = 60_000;
+
 export async function runEnsurePlugins(
   flags: Record<string, string | true>,
   env: NodeJS.ProcessEnv,
@@ -182,26 +192,18 @@ export async function runEnsurePlugins(
   const { readConfig: loadConfig, createClient, sleep, log } = { ...defaultRunEnsurePluginsDeps, ...deps };
   const config = await loadConfig(resolveConfigPath(env));
   const apiBase = typeof flags["api-base"] === "string" ? flags["api-base"] : config.paperclipApiUrl;
-  const watch = flags.watch === true;
+  const watching = flags.watch === true;
   const explicitKey = typeof flags["api-key"] === "string" ? flags["api-key"] : undefined;
   const keyPath = resolveBoardKeyPath(config);
   const deferredTries = new Map<string, number>();
 
-  while (true) {
-    try {
+  /** One pass: the one-shot run's exit code, or "no-key". It throws when something on the way fails. */
+  const pass = async (): Promise<number | "no-key"> => {
+    while (true) {
       const probe = createClient({ apiBase });
       await probe.waitForHealth({ timeoutMs: 15 * 60_000, intervalMs: 2000 });
       const apiKey = await resolveBoardApiKey(env, keyPath, explicitKey);
-      if (!apiKey) {
-        log(
-          "kyoube: no board API key yet. Sign up as the first admin in the browser, then run:\n" +
-            "  docker compose exec app kyoube setup\n" +
-            "(or set KYOUBE_BOARD_API_KEY in .env). Kyoube plugins are not installed until then.",
-        );
-        if (!watch) return NO_KEY_EXIT_CODE;
-        await sleep(60_000);
-        continue;
-      }
+      if (!apiKey) return "no-key";
       const client = createClient({ apiBase, apiKey });
       const result = await ensurePlugins({
         client,
@@ -218,14 +220,14 @@ export async function runEnsurePlugins(
         deferredTries.set(entry.pluginKey, tries);
         return tries < DEFERRED_MAX_TRIES;
       });
-      if (watch && waiting.length > 0) {
+      if (watching && waiting.length > 0) {
         log(`kyoube: ${waiting.map((entry) => entry.pluginKey).join(", ")} not ready yet at the old version; looking again in ${DEFERRED_RETRY_MS / 1000} s`);
         await sleep(DEFERRED_RETRY_MS);
         continue;
       }
       for (const entry of result.deferred) {
         const message = `${entry.pluginKey} is not ready (status installed): installed ${entry.installedVersion}, bundle ${entry.bundleVersion}`;
-        log(watch ? `kyoube: giving up on ${message}; run kyoube ensure-plugins again once it settles` : `kyoube: ${message}; upgrade not done, run kyoube ensure-plugins again once it settles`);
+        log(watching ? `kyoube: giving up on ${message}; run kyoube ensure-plugins again once it settles` : `kyoube: ${message}; upgrade not done, run kyoube ensure-plugins again once it settles`);
       }
       log(
         `kyoube: plugins ok (installed ${result.installed.length}, upgraded ${result.upgraded.length}, skipped ${result.skipped.length})`,
@@ -250,11 +252,39 @@ export async function runEnsurePlugins(
       // company's skill library from its own start-up code, so this is how a
       // company that already existed gets the Kyoube skills after an upgrade.
       await ensureKyoubeSkills(client, { sleep, log });
-      return !watch && result.deferred.length > 0 ? 1 : 0;
+      return !watching && result.deferred.length > 0 ? 1 : 0;
+    }
+  };
+  const failedLine = (error: unknown) => `kyoube: ensure-plugins failed: ${error instanceof Error ? error.message : String(error)}`;
+
+  if (!watching) {
+    try {
+      const outcome = await pass();
+      if (outcome !== "no-key") return outcome;
+      log(NO_KEY_LINE);
+      return NO_KEY_EXIT_CODE;
     } catch (error) {
-      log(`kyoube: ensure-plugins failed: ${error instanceof Error ? error.message : String(error)}`);
-      if (!watch) return 1;
-      await sleep(60_000);
+      log(failedLine(error));
+      return 1;
     }
   }
+  // Until a pass gets through, then the watcher ends. A failure is said every time it happens; the
+  // missing key goes to the loop as a thrown line, which it says once while nothing else happens.
+  await watch({
+    intervalMs: WATCH_RETRY_MS,
+    sleep,
+    log,
+    pass: async () => {
+      let outcome: number | "no-key";
+      try {
+        outcome = await pass();
+      } catch (error) {
+        log(failedLine(error));
+        return "retry";
+      }
+      if (outcome === "no-key") throw new Error(NO_KEY_LINE);
+      return "done";
+    },
+  });
+  return 0;
 }

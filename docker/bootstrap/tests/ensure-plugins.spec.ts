@@ -421,6 +421,69 @@ describe("runEnsurePlugins", () => {
     expect(code).toBe(NO_KEY_EXIT_CODE);
     expect(sleeps).toEqual([]);
   });
+
+  it("--watch on an unclaimed instance says once that there is no board API key, not every minute, and installs once there is one", async () => {
+    const client = fakeRunClient(async () => ({ status: "ok" }));
+    const env: NodeJS.ProcessEnv = {};
+    const sleeps: number[] = [];
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ watch: true }, env, {
+      readConfig: async () => fakeConfig(),
+      createClient: () => client,
+      // Someone claims the instance and runs kyoube setup three minutes in.
+      sleep: async (ms) => { sleeps.push(ms); if (sleeps.length === 3) env.KYOUBE_BOARD_API_KEY = "k"; },
+      log: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(sleeps).toEqual([60_000, 60_000, 60_000]);
+    expect(lines.filter((line) => line.startsWith("kyoube: no board API key yet."))).toEqual([
+      "kyoube: no board API key yet. Sign up as the first admin in the browser, then run:\n" +
+        "  docker compose exec app kyoube setup\n" +
+        "(or set KYOUBE_BOARD_API_KEY in .env). Kyoube plugins are not installed until then.",
+    ]);
+    expect(lines.some((line) => line.includes("plugins ok"))).toBe(true);
+  });
+
+  it("--watch says that there is no board API key again after a pass that failed for another reason", async () => {
+    let healthCalls = 0;
+    // Pass 2 cannot reach the core; passes 1 and 3 find no key; pass 4 has one.
+    const client = fakeRunClient(async () => {
+      healthCalls += 1;
+      if (healthCalls === 2) throw new Error("connect ECONNREFUSED");
+      return { status: "ok" };
+    });
+    const env: NodeJS.ProcessEnv = {};
+    const sleeps: number[] = [];
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ watch: true }, env, {
+      readConfig: async () => fakeConfig(),
+      createClient: () => client,
+      sleep: async (ms) => { sleeps.push(ms); if (sleeps.length === 3) env.KYOUBE_BOARD_API_KEY = "k"; },
+      log: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(sleeps).toEqual([60_000, 60_000, 60_000]);
+    expect(lines.filter((line) => line.startsWith("kyoube: no board API key yet.") || line.startsWith("kyoube: ensure-plugins failed")).map((line) => line.slice(0, 40))).toEqual([
+      "kyoube: no board API key yet. Sign up as",
+      "kyoube: ensure-plugins failed: connect E",
+      "kyoube: no board API key yet. Sign up as",
+    ]);
+  });
+
+  it("--watch still logs a failure that repeats every time it happens", async () => {
+    let healthCalls = 0;
+    const client = fakeRunClient(async () => {
+      healthCalls += 1;
+      if (healthCalls <= 3) throw new Error("connect ECONNREFUSED");
+      return { status: "ok" };
+    });
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ watch: true, "api-key": "k" }, {}, {
+      readConfig: async () => fakeConfig(), createClient: () => client, sleep: async () => {}, log: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(lines.filter((line) => line === "kyoube: ensure-plugins failed: connect ECONNREFUSED")).toHaveLength(3);
+  });
 });
 
 describe("runEnsurePlugins with a row still in status installed at another version", () => {
