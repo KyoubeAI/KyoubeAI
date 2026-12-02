@@ -123,3 +123,44 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   [[ "$line" != *--exclude* && "$line" != *--wildcards* ]]
   [[ "$line" == *"tar xzf - -C /kyoubeai'"* ]]
 }
+
+@test "an interrupted backup kills its archive container by its name and removes the partial archive (TERM, as update.sh sends it, and HUP)" {
+  # A docker in front of the stub: the archive run writes part of an archive, then runs (10 s at most) until a
+  # `docker kill` comes; everything else goes to the stub.
+  front="$BATS_TEST_TMPDIR/front"; mkdir -p "$front"
+  cat > "$front/docker" <<EOF2
+#!/bin/sh
+case "\$1" in
+  run) echo "\$*" >> "\$STUB_LOG"; printf partial; i=0
+       while [ ! -f "\$STUB_LOG.killed" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done; exit 137 ;;
+  kill) echo "\$*" >> "\$STUB_LOG"; touch "\$STUB_LOG.killed"; exit 0 ;;
+esac
+exec "$STUB_BIN/docker" "\$@"
+EOF2
+  chmod +x "$front/docker"
+  for case in TERM:143 HUP:129; do
+    signal="${case%:*}"; want="${case#*:}"
+    export STUB_LOG="$BATS_TEST_TMPDIR/calls-$signal" BACKUP_DIR="$BATS_TEST_TMPDIR/backups-$signal"
+    env PATH="$front:$STUB_BIN:$PATH" bash "$REPO/scripts/backup.sh" > "$BATS_TEST_TMPDIR/out-$signal" 2>&1 3>&- &
+    pid=$!
+    for _ in $(seq 100); do grep -q '^run ' "$STUB_LOG" 2>/dev/null && break; sleep 0.1; done
+    kill -s "$signal" "$pid"
+    got=0; wait "$pid" || got=$?
+    [ "$got" = "$want" ] || { echo "$signal: exit $got"; cat "$BATS_TEST_TMPDIR/out-$signal"; return 1; }
+    name="$(sed -n 's/^run .* --name \([^ ]*\) .*/\1/p' "$STUB_LOG")"
+    [[ "$name" == stubproj-backup-[0-9]*T[0-9]*Z ]] || { echo "$signal: no named run in $(cat "$STUB_LOG")"; return 1; }
+    grep -qx "kill $name" "$STUB_LOG"
+    out="$(ls -d "$BACKUP_DIR"/*)"
+    [ ! -e "$out/kyoubeai-home.tgz" ]
+    [ ! -e "$out/SHA256SUMS" ]
+    grep -qF "backup: removed the partial $out/kyoubeai-home.tgz; $out is not a usable backup" "$BATS_TEST_TMPDIR/out-$signal"
+    ! grep -q '^backup written to' "$BATS_TEST_TMPDIR/out-$signal" || false
+  done
+}
+
+@test "a backup that is not interrupted names its archive container after the project and its time, and kills nothing" {
+  run_backup
+  [ "$status" -eq 0 ]
+  grep -E '^run --rm --volumes-from app123:ro --name stubproj-backup-[0-9]{8}T[0-9]{6}Z ' "$STUB_LOG"
+  ! grep -q '^kill ' "$STUB_LOG" || false
+}

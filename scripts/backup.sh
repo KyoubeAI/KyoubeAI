@@ -90,9 +90,37 @@ grep -qE '^CREATE ROLE "?kyoube"?;' "$OUT/roles.sql" || {
 # conversion on Git Bash. stdout works the same everywhere. The tar command goes
 # through `sh -c` for the same reason: a bare `-C /kyoubeai` argument is a
 # lone POSIX path, which MSYS rewrites to a Windows path before docker sees it.
+#
+# The archiving container has a name of its own, so an interrupt can stop it: tar runs as the container's PID 1, which
+# ignores the INT or TERM the docker CLI passes on, and a killed CLI leaves the container running. On INT, TERM or HUP
+# (update.sh sends TERM to stop a backup) stop_archive kills the container by name, removes the partial archive and
+# exits 130, 143 or 129. The run is in the background and waited for, so the trap runs as soon as the signal arrives.
+TAR_NAME="${PROJECT:-kyoubeai}-backup-$STAMP"
+stop_archive() { # exit status
+  local tries=0
+  trap - INT TERM HUP
+  echo "backup: interrupted; stopping the archive container $TAR_NAME" >&2
+  # The container may not exist yet when the signal arrives just after the start: try again while the CLI is alive.
+  until docker kill "$TAR_NAME" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    { [ "$tries" -lt 10 ] && kill -0 "$TAR_PID" 2>/dev/null; } || break
+    sleep 1
+  done
+  [ -z "$TAR_PID" ] || wait "$TAR_PID" 2>/dev/null || true
+  rm -f "$OUT/kyoubeai-home.tgz"
+  echo "backup: removed the partial $OUT/kyoubeai-home.tgz; $OUT is not a usable backup" >&2
+  exit "$1"
+}
 echo "backup: archiving the kyoubeai-home volume"
-docker run --rm --volumes-from "$APP_CID:ro" "$TAR_IMAGE" \
-  sh -c 'exec tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm .' > "$OUT/kyoubeai-home.tgz"
+TAR_PID=""
+trap 'stop_archive 130' INT
+trap 'stop_archive 143' TERM
+trap 'stop_archive 129' HUP
+docker run --rm --volumes-from "$APP_CID:ro" --name "$TAR_NAME" "$TAR_IMAGE" \
+  sh -c 'exec tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm .' > "$OUT/kyoubeai-home.tgz" &
+TAR_PID=$!
+wait "$TAR_PID"
+trap - INT TERM HUP
 
 for file in kyoubeai.dump kyoube.dump roles.sql kyoubeai-home.tgz; do
   if [[ ! -s "$OUT/$file" ]]; then
