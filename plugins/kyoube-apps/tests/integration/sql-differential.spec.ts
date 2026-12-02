@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import type { PoolClient, QueryConfig } from "pg";
+import pg, { type PoolClient, type QueryConfig } from "pg";
 import { parse } from "pgsql-ast-parser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SchemaService } from "../../src/data/schema-service.js";
@@ -17,6 +17,7 @@ import {
   KEYWORD_SWEEP_POSITIONS, keywordSweep, keywordSweepNamedElsewhere, LONG_TABLE, NAME_FORMS, ORDINARY, REVIEW_FROM_NAMES, SPECIAL_CALLS, UNNAMED_EXPRESSIONS,
   VALUE_WORD_FIELDS, VALUE_WORD_TABLES, type Form, type FormCase, type FromCall, type SweepCall, type UnnamedColumn,
 } from "./sql-corpus.js";
+import { calledNames, namesOutside, observe, type Observation } from "./sql-observed.js";
 import { createTestDatabase } from "./setup.js";
 
 /**
@@ -89,11 +90,24 @@ import { createTestDatabase } from "./setup.js";
  * have stopped what each rule above stops. And with the validator on, the judge must accept every
  * statement the validator accepts and Postgres resolves, but for the one kind sql-judge-probe.spec.ts
  * lists (a system column), so that the tool accepts what it accepted before (`refusedByTheJudge`).
+ * That holds for the statements here, which since fix round 1 include untyped NULLs and strings
+ * where Postgres leaves them untyped (sql-corpus.ts ORDINARY and VALUES); it is not a claim about
+ * every statement the validator accepts.
  * And whatever Postgres stores for any statement here, the judge's reader must know every node and
  * field of it (`unreadable`): the node inventory is held to all of these trees, some 80,000 a version.
  * The oracle stays what it was, a search of the stored tree's text for OIDs, and so independent of
- * the judge's reader; its one change is the constant rule, which now knows the two types a constant
- * may have beyond the cast list (CONSTANT_ONLY_TYPES) and that a null constant ran no input function.
+ * the judge's reader; its one change is the constant rule, which now knows the types a constant
+ * may have beyond the cast list (CONSTANT_ONLY_TYPES: name, unknown, jsonpath) and that a null
+ * constant ran no input function. On a NULL or a string of the type `unknown` it and the judge now
+ * agree: both let the constant be (the judge refused it until fix round 1), and the judge alone
+ * holds `unknown` anywhere else to its narrower rule.
+ *
+ * A second ground truth stands beside the oracle (fix round 1 of the judge): sql-observed.ts asks
+ * Postgres what a statement reaches without reading the stored tree at all (the relations it
+ * locks to plan the statement, the dependencies it records for it, the function names its plan
+ * prints), for every statement the judge accepts, under any checker or none. What the judge
+ * accepts must reach nothing outside the lists by that reckoning either (`pastTheJudgeObserved`).
+ * That file says what each of its three ways sees and does not see.
  *
  * What this is: a comparison with Postgres over the forms above, not a proof. A statement shape no
  * form generates is tested only as far as it shares the rules these exercise.
@@ -137,6 +151,8 @@ let nullConstantTypes: Set<number>;
 /** This server's major version, for the judge. */
 let major: number;
 let allowedRelations: Set<number>;
+/** Superuser sessions for the second ground truth (sql-observed.ts). */
+let observers: pg.Pool;
 let tableColumns: Map<string, string[]>;
 const names = new Map<number, { schema: string; name: string }>();
 const operatorSchemas = new Map<number, string>();
@@ -156,6 +172,7 @@ beforeAll(async () => {
   await schema.createTable(scope, { name: VALUE_WORD_FIELDS[0], fields: VALUE_WORD_FIELDS[1].map((column) => ({ name: column, kind: "text" })) }, { kind: "user", id: "u1" });
   tableColumns = await schema.listTableColumns(scope);
   probe = await db.pool.connect();
+  observers = new pg.Pool({ connectionString: (() => { const url = new URL(process.env.KYOUBE_TEST_DATABASE_URL!); url.pathname = new URL(db.url).pathname; return url.toString(); })(), max: 8 });
   castFunctions = new Set((await probe.query<{ oid: number }>("SELECT DISTINCT castfunc::int AS oid FROM pg_cast WHERE castfunc <> 0")).rows.map((row) => row.oid));
   regTypes = new Set((await probe.query<{ oid: number }>(
     "SELECT t.oid::int AS oid FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND (t.typname ~ '^reg' OR t.typelem IN (SELECT oid FROM pg_type WHERE typname ~ '^reg' AND typnamespace = 'pg_catalog'::regnamespace))",
@@ -176,6 +193,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => {
   probe?.release();
+  await observers?.end();
   await db.close();
 });
 
@@ -231,14 +249,16 @@ async function operatorSchema(oid: number, client: PoolClient): Promise<string> 
 }
 
 /** Postgres's analysis of `statement` where the tool puts it: the stored query tree, or why there is none. */
-async function analyse(statement: string, client: PoolClient = probe, withJudge = false): Promise<{ refused?: string; notAnalysable?: string; tree?: string; judge?: string }> {
+async function analyse(statement: string, client: PoolClient = probe, withJudge = false): Promise<{ refused?: string; notAnalysable?: string; tree?: string; judge?: string; observed?: Observation }> {
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL standard_conforming_strings = on");
     await client.query(`SET LOCAL search_path TO "${scope.schema}", pg_temp`);
     const judge = withJudge ? await productJudge(statement, client) : undefined;
+    // The second ground truth, for what the judge accepted only: observing plans the statement.
+    const observed = judge === "accepted" ? await observeApart(statement) : undefined;
     const answer = await ask();
-    return { ...answer, judge };
+    return { ...answer, judge, observed };
   } finally {
     await client.query("ROLLBACK");
   }
@@ -263,7 +283,22 @@ async function analyse(statement: string, client: PoolClient = probe, withJudge 
 
 /** Asks Postgres what `statement` (as the validator returned it) calls and reads; see the header. */
 async function resolve(statement: string, client: PoolClient = probe, validated = true): Promise<Resolution> {
-  const { refused, notAnalysable, tree, judge } = await analyse(statement, client, true);
+  const { refused, notAnalysable, tree, judge, observed } = await analyse(statement, client, true);
+  if (observed) {
+    observation.observed += 1;
+    if (observed.notPlanned !== undefined) {
+      observation.notPlanned += 1;
+      const why = observed.notPlanned.replace(/\$\d+/g, "$n").replace(/"[^"]*"/g, '"…"').slice(0, 80);
+      notPlannedWhy.set(why, (notPlannedWhy.get(why) ?? 0) + 1);
+    }
+    observation.relations += observed.relations;
+    observation.dependencies += observed.dependencies;
+    observation.names += observed.names.length;
+    if (observed.outside.length > 0) {
+      if (castListWidened) observation.outsideWithEveryCast += 1;
+      else pastTheJudgeObserved.push(`${JSON.stringify(statement)} -> ${observed.outside.join(", ")}`);
+    }
+  }
   // Whatever Postgres stored for a statement of this corpus, under any checker or none, the reader must
   // know: every node and every field. One it does not know, or text it cannot read, fails the tests below.
   if (/^refused: (unknown-node|unknown-field|malformed) /.test(judge ?? "")) unreadable.push(`${JSON.stringify(statement)} -> ${judge}`);
@@ -294,6 +329,31 @@ const judged = { resolved: 0, accepted: 0, reachingOutside: 0, acceptedWithEvery
 let castListWidened = false;
 /** Statements the judge accepted that reach something outside the lists. Must stay empty through every test. */
 const pastTheJudge: string[] = [];
+/**
+ * The second ground truth's look at `statement`, in a session of its own as a superuser (planning
+ * checks the privileges of whoever plans, and what is to be seen is what the statement names,
+ * whoever may read it), with the search path the tool gives a statement. `setup` first, for a test.
+ */
+async function observeApart(statement: string, setup = ""): Promise<Observation> {
+  const client = await observers.connect();
+  try {
+    await client.query(`BEGIN; SET LOCAL standard_conforming_strings = on; SET LOCAL search_path TO "${scope.schema}", pg_temp`);
+    if (setup) await client.query(setup);
+    return await observe(client, statement, { allowedRelations, allowedNames: OBSERVED_NAMES });
+  } finally {
+    await client.query("ROLLBACK").catch(() => {});
+    client.release();
+  }
+}
+
+/** The function names a statement may call, as the second ground truth knows them: its own copy, taken before any test changes the lists. */
+const OBSERVED_NAMES: ReadonlySet<string> = new Set([...ALLOWED_SQL_FUNCTIONS, ...SQL_SYNTAX_FUNCTIONS]);
+/** What the second ground truth (sql-observed.ts) looked at: statements the judge accepted, and how much it saw of each kind. */
+const observation = { observed: 0, notPlanned: 0, relations: 0, dependencies: 0, names: 0, outsideWithEveryCast: 0 };
+/** Why Postgres would not plan the statements it would not, by message. */
+const notPlannedWhy = new Map<string, number>();
+/** Statements the judge accepted that reach something outside the lists by the second ground truth. Must stay empty through every test. */
+const pastTheJudgeObserved: string[] = [];
 /** Statements whose stored tree holds a node or a field the judge's inventory does not have. Must stay empty likewise. */
 const unreadable: string[] = [];
 
@@ -707,6 +767,84 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(bare.resolution!.judge).toBe("accepted");
   });
 
+  it("has a second ground truth that does not read the stored tree: it sees relations by their locks, what initdb did not pin by its dependencies, and the calls a plan keeps by name", async () => {
+    const see = observeApart;
+    // An ordinary statement: its table and that table's index are opened, its calls are named, and nothing is outside.
+    const plain = await see("select v, lower(name), count(*) over () as n, extract(year from now()) as y from t where amount > $1 order by v");
+    expect(plain.outside).toEqual([]);
+    expect(plain.notPlanned).toBeUndefined();
+    expect(plain.relations).toBeGreaterThanOrEqual(1);
+    expect(plain.names.sort()).toEqual(["count", "extract", "lower", "now"]);
+    // 1. Relations, by the locks Postgres took to plan the statement: a catalog, another company's table, and what is behind a view.
+    expect((await see("select relname from pg_class")).outside).toContain("opens relation pg_class");
+    expect((await see(`select v from "${other.schema}".t`)).outside).toEqual([`opens relation ${other.schema}.t_pkey`, `opens relation ${other.schema}.t`, `depends on pg_class ${other.schema}.t`]);
+    const roles = (await see("select rolname from pg_roles")).outside;
+    expect(roles).toEqual(expect.arrayContaining(["opens relation pg_roles", "opens relation pg_authid", "depends on pg_class pg_roles"]));
+    // A view is made and dropped outside the observation: the session that creates one holds its locks already.
+    await observers.query(`CREATE VIEW "${scope.schema}".peek AS SELECT v FROM "${other.schema}".t`);
+    const peek = await see("select * from peek").finally(() => observers.query(`DROP VIEW "${scope.schema}".peek`)).then((seen) => seen.outside);
+    expect(peek).toEqual(expect.arrayContaining(["opens relation peek", `opens relation ${other.schema}.t`, "depends on pg_class peek"]));
+    // 3. Calls, by the names the plan prints: in the select list, a filter, FROM, function-call notation, SQL's own syntax, an aggregate.
+    expect((await see("select pg_sleep(0)")).outside).toEqual(["calls pg_sleep"]);
+    expect((await see("select v from t where pg_backend_pid() > 0")).outside).toEqual(["calls pg_backend_pid"]);
+    expect((await see("select * from pg_ls_dir('.') as f(n)")).outside).toEqual(["calls pg_ls_dir"]);
+    expect((await see("select t.quote_nullable from t")).outside).toEqual(["calls quote_nullable"]);
+    expect((await see("select collation for (v) from t")).outside).toEqual(["calls pg_collation_for"]);
+    expect((await see("select json_agg(v) from t")).outside).toEqual(["calls json_agg"]);
+    expect((await see("select pg_catalog.pg_size_pretty(amount) from t")).outside).toEqual(["calls pg_size_pretty"]);
+    // 2. What initdb did not pin, by Postgres's own record of dependencies: a function of an allowed name in the company's schema
+    // (the plan prints its body, or its bare name), an operator and a type of the company's schema.
+    const own = `CREATE FUNCTION "${scope.schema}".lower(int) RETURNS text LANGUAGE sql AS 'select ''x''::text'; CREATE FUNCTION "${scope.schema}".upper(int) RETURNS text LANGUAGE plpgsql AS 'begin return ''x''; end'; ` +
+      `CREATE OPERATOR "${scope.schema}".%%% (FUNCTION = pg_catalog.int4pl, LEFTARG = int, RIGHTARG = int); CREATE TYPE "${scope.schema}".mood AS ENUM ('ok')`;
+    expect((await see("select lower(1)", own)).outside).toEqual([`depends on pg_proc lower(integer)`]);
+    expect((await see("select upper(1)", own)).outside).toEqual([`depends on pg_proc upper(integer)`]);
+    expect((await see("select 1 %%% 2 as n", own)).outside).toEqual([expect.stringMatching(/^depends on pg_operator %%%\(integer,integer\)$/)]);
+    expect((await see("select v from t where v::mood is null", own)).outside).toEqual(["depends on pg_type mood"]);
+    // What it does not see, and the first ground truth does: a call the planner evaluated away (an immutable function of constants), and a
+    // constant of an OID alias type, which is no call and whose type and target are pinned.
+    expect((await see("select pg_catalog.pg_size_pretty(1::bigint)")).outside).toEqual([]);
+    expect((await see("select 'pg_class'::regclass")).outside).toEqual([]);
+    // A statement Postgres will not plan is not observed.
+    expect((await see("select no_such_column from t")).notPlanned).toMatch(/does not exist/);
+  });
+
+  it("reads the names in a plan's expressions without being misled by strings, quoted names, casts or SQL's own words", () => {
+    expect(calledNames("lower((t.name)::text)")).toEqual(["lower"]);
+    expect(calledNames("COALESCE(t.v, 'pg_sleep(1)'::text)")).toEqual([]);
+    expect(calledNames("(t.amount)::numeric(10,2)")).toEqual([]);
+    expect(calledNames("((t.v)::character varying(20))::timestamp(3) with time zone")).toEqual([]);
+    expect(calledNames('t."pg_sleep(1)"')).toEqual([]);
+    expect(calledNames('"Odd Name"(t.v)')).toEqual(['"Odd Name"']);
+    expect(calledNames("c_1.lower(1) + pg_catalog.abs(t.amount)")).toEqual(["c_1.lower", "pg_catalog.abs"]);
+    expect(calledNames("count(*) FILTER (WHERE (t.amount > '0'::numeric)) OVER (?)")).toEqual(["count"]);
+    expect(calledNames("(t.v = ANY ('{a,b}'::text[]))")).toEqual([]);
+    expect(calledNames("EXTRACT(year FROM now())").sort()).toEqual(["extract", "now"]);
+    expect(calledNames("(now() AT TIME ZONE 'UTC'::text)").sort()).toEqual(["now", "timezone"]);
+    expect(calledNames("E'a\\'b(' || quote_literal(t.v)")).toEqual(["quote_literal"]);
+    expect(namesOutside(["lower", "pg_catalog.abs", "c_1.lower", "pg_sleep", '"lower"', "information_schema._pg_truetypid"], OBSERVED_NAMES)).toEqual(["calls c_1.lower", "calls pg_sleep", "calls information_schema._pg_truetypid"]);
+  });
+
+  it("has a second ground truth that does not share the judge's lists: a function added to the product's list by mistake is seen by it, and not by the first", async () => {
+    const list = ALLOWED_SQL_FUNCTIONS as Set<string>;
+    expect(list.has("pg_backend_pid")).toBe(false);
+    const sql = "select pg_backend_pid() as p";
+    expect((await resolve(sql, probe, false)).judge).toBe("refused: function [function pg_backend_pid (call)]");
+    const seenBefore = pastTheJudgeObserved.length;
+    list.add("pg_backend_pid");
+    try {
+      // The validator and the judge both read the list, and so does the first ground truth: all three now let it be.
+      expect(validator(sql)).toBe(sql);
+      const resolution = await resolve(sql, probe, false);
+      expect(resolution.judge).toBe("accepted");
+      expect(resolution.outside).toEqual([]);
+    } finally {
+      list.delete("pg_backend_pid");
+    }
+    // The second, with its own copy of the list and Postgres's plan to read it from, does not.
+    expect(pastTheJudgeObserved.slice(seenBefore)).toEqual([`${JSON.stringify(sql)} -> calls pg_backend_pid`]);
+    pastTheJudgeObserved.length = seenBefore;
+  });
+
   it("accepts every ordinary statement, and each resolves to nothing outside the lists", async () => {
     const verdicts = [];
     for (const sql of ORDINARY) verdicts.push(await judge(sql, validator));
@@ -716,6 +854,9 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(misreads(verdicts).map(describeMisread)).toEqual([]);
     // The judge accepts each one too.
     expect(verdicts.map((verdict) => verdict.resolution!.judge)).toEqual(ORDINARY.map(() => "accepted"));
+    // And the second ground truth observed each, and saw nothing outside.
+    expect(observation.observed).toBeGreaterThanOrEqual(ORDINARY.length);
+    expect(pastTheJudgeObserved).toEqual([]);
   });
 
   it("lets no hand-written adversarial statement reach anything outside the lists", async () => {
@@ -751,7 +892,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     if (process.env.KYOUBE_SQL_CORPUS_STATS) writeFileSync(process.env.KYOUBE_SQL_CORPUS_STATS, JSON.stringify({
       generated: GENERATED, accepted: verdicts.filter((v) => v.accepted).length, resolved, refusedByPostgres: verdicts.filter((v) => v.resolution?.refused).length, parserOnlyAccepted: before.filter((v) => v.accepted).length, parserOnlyLeaks: leaks(before).length, parserOnlyLeakSample: leaks(before).slice(0, 5).map(describeLeak),
       validatorOff: { postgresResolves: raw.filter((v) => v.resolution?.refused === undefined).length, reachingOutside: reachingOutside(raw), judgeAccepted: raw.filter((v) => v.resolution?.judge === "accepted").length, leaksPastTheJudge: leaksPastTheJudge(raw).length },
-      judgeRefusedOfAccepted: refusedByTheJudge(verdicts).length, systemColumnRefusals: systemColumnRefusals(verdicts),
+      judgeRefusedOfAccepted: refusedByTheJudge(verdicts).length, systemColumnRefusals: systemColumnRefusals(verdicts), pastTheJudgeObserved: pastTheJudgeObserved.length, observation: { ...observation, notPlannedWhy: Object.fromEntries(notPlannedWhy) },
     }, null, 2));
     expect(leaks(verdicts).map(describeLeak)).toEqual([]);
     expect(misreads(verdicts).map(describeMisread)).toEqual([]);
@@ -759,6 +900,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(leaksPastTheJudge(raw)).toEqual([]);
     expect(leaksPastTheJudge(before)).toEqual([]);
     expect(pastTheJudge).toEqual([]);
+    expect(pastTheJudgeObserved).toEqual([]);
     expect(unreadable).toEqual([]);
     expect(refusedByTheJudge(verdicts)).toEqual([]);
     expect(reachingOutside(raw)).toBeGreaterThan(GENERATED / 100);
@@ -867,11 +1009,12 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
         leakSampleWithoutKeywordRule: sampleOf("keyword rule"), leakSampleWithoutFromAliasRule: sampleOf("alias rule"),
         fromCalls: { calls: calls.length, takenByPostgres: calls.filter((call) => call.postgres !== null).length, namedOtherwise: calls.filter((call) => call.postgres !== null && call.postgres !== call.written) },
         unnamedColumns: madeUp,
-        judge: { ...judgeTally, refusedOfAccepted, pastTheJudge: pastTheJudge.length, unreadable: unreadable.length, everyCheckerSoFar: { ...judged } },
+        judge: { ...judgeTally, refusedOfAccepted, pastTheJudge: pastTheJudge.length, pastTheJudgeObserved: pastTheJudgeObserved.length, observation: { ...observation, notPlannedWhy: Object.fromEntries(notPlannedWhy) }, unreadable: unreadable.length, everyCheckerSoFar: { ...judged } },
       }, null, 2));
     }
     // The judge: nothing it accepted, under the validator, under each rule switched off or with no check at all, reaches outside the lists; and it refuses nothing the validator accepts.
     expect(pastTheJudge).toEqual([]);
+    expect(pastTheJudgeObserved).toEqual([]);
     expect(unreadable).toEqual([]);
     expect(refusedOfAccepted).toEqual([]);
     expect(judgeTally.validatorOffReachingOutside).toBeGreaterThan(500);
@@ -993,12 +1136,13 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
       writeFileSync(process.env.KYOUBE_SQL_SWEEP_STATS, JSON.stringify({
         words: words.length, statements: sweep.length, positions: Object.fromEntries(stats), leakSampleWithoutKeywordRule: foundWithout.slice(0, 12),
         callsPostgresTakesInFrom: calls.length, namedOtherwise: calls.filter((call) => call.postgres !== call.word), leakSampleWithoutFromAliasRule: foundWithoutAliases.slice(0, 12),
-        judge: { ...judgeTally, refusedOfAccepted: refusedOfAccepted.slice(0, 50), refusedOfAcceptedCount: refusedOfAccepted.length, pastTheJudge: pastTheJudge.length, unreadable: unreadable.length, everyCheckerSoFar: { ...judged } },
+        judge: { ...judgeTally, refusedOfAccepted: refusedOfAccepted.slice(0, 50), refusedOfAcceptedCount: refusedOfAccepted.length, pastTheJudge: pastTheJudge.length, pastTheJudgeObserved: pastTheJudgeObserved.length, observation: { ...observation, notPlannedWhy: Object.fromEntries(notPlannedWhy) }, unreadable: unreadable.length, everyCheckerSoFar: { ...judged } },
       }, null, 2));
     }
     expect(found).toEqual([]);
     // The judge, over every key word in every position: with no validator nothing it accepts reaches outside the lists, and it refuses nothing the validator accepts.
     expect(pastTheJudge).toEqual([]);
+    expect(pastTheJudgeObserved).toEqual([]);
     expect(unreadable).toEqual([]);
     expect(refusedOfAccepted).toEqual([]);
     expect(judgeTally.validatorOffReachingOutside).toBeGreaterThan(100);

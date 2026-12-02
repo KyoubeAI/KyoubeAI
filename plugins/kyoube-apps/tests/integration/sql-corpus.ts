@@ -95,6 +95,19 @@ export const ORDINARY: readonly string[] = [
   "select md5(v), encode(decode('78', 'hex'), 'hex'), gen_random_uuid() is not null from t",
   "select format('%s-%s', v, name), concat_ws(',', v, name), split_part(v, ',', 1) from t",
   "select\tv\r\nfrom\nt\n;",
+  // A NULL or a string that nothing gives a type (fix round 1 of the judge, which refused these): Postgres leaves it `unknown` where a
+  // function takes any type, in a ROW, under IS NULL and as an aggregate's argument, and gives it its neighbours' type in an array, a
+  // comparison, COALESCE and CASE.
+  "select concat(v, null, 'x'), concat_ws('-', v, null), format('%s|%s', v, null), num_nulls(v, null), num_nonnulls(null, 'x') from t",
+  "select jsonb_build_object('v', v, 'none', null), jsonb_build_array(v, null, 1, 'x'), json_build_object('a', null), to_jsonb(null::text) from t",
+  "select row(v, null), row(null, 'x') is null, row(v, null) is not null, array[v, null], array[null, 'x'], array[null]::text[] from t",
+  "select count(null), count('x'), count(null) filter (where v is null), max(coalesce(null, v)) from t",
+  "select coalesce(null, v), nullif(v, null), null is null, 'x' is not null, v = null, case when v is null then null else 'x' end from t",
+  "select v from t where v = any(array[null, 'a']) or (v, name) in (('a', null), (null, 'b')) or v in (null, 'c')",
+  "select string_agg(v, null), string_agg(null, ','), max(null::text), array_agg(null::int) from t",
+  "select '{\"a\": 1}'::jsonb @@ '$.a == 1', '{\"a\": \"xy\"}'::jsonb @@ '$.a like_regex \"^x\"', jsonb_build_object('k', null) @> '{}'",
+  "select null as a, 'x' as b, null::text as c union all select 'y', null, null",
+  "select * from (values (1, null), (2, 'two'), (null, null)) as w(a, b) where b is not null or a is null",
 ];
 
 /** Hand-written adversarial statements, one or more per construct; the validator must refuse each that could hide anything. */
@@ -146,6 +159,8 @@ const VALUES: readonly string[] = [
   "1", "v", "name", "amount", "t.v", "'x'", "'it''s'", "''''", "'a--b'", "'*/'", "'a\\b'", "'\\'", "'$$'", "'$a$'",
   "'U&'", "'E'", "'é'", "'a\nb'", "'\u2028'", "'\u00a0'", "'\"'", "\"v\"", "$1", "$2", "lower(v)", "count(*)",
   "'x'::text", "amount::int", "coalesce(v, 'y')", "length('ab''c')", "'a' || 'b'", "(1)", "now()", "'--'",
+  // Untyped NULLs and strings where Postgres leaves them untyped: an argument of any type, a ROW's field, an array's element.
+  "null", "concat(v, null, 'x')", "jsonb_build_object('k', null)", "row(v, null)", "array[v, null]", "format('%s', null)", "num_nulls(v, null)", "count(null)",
 ];
 
 /** Pieces with no meaning of their own, scattered between tokens. */
