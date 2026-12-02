@@ -299,8 +299,15 @@ files supply `POSTGRES_PASSWORD`, `KYOUBE_DB_PASSWORD` and the rest that `docker
 requires. Getting them wrong is how you restore a backup over the wrong instance, so read the
 `project '<name>'` line the scripts print.
 
-Both scripts also honour `KYOUBE_BACKUP_IMAGE` (default `alpine:3.20`), the throwaway image used to
-`tar` the home volume. Set it if your host cannot reach Docker Hub.
+Both scripts `tar` the home volume in a throwaway container of the app container's own image (the
+image it was created from, running or stopped), so they need no download and work on a host with no
+registry access. They run it as root through its `sh`, not its entrypoint, and first check that it can
+run `tar` and `gzip`: if it cannot, they stop before changing anything and say so. Set
+`KYOUBE_BACKUP_IMAGE` to use another image with both (it is downloaded if it is not on the machine).
+On a fresh host the image is the one `docker compose up -d` created the app from, which is the one the
+restore starts. `./update.sh --rollback` recreates the app on the image it returns to before it runs
+that release's own `restore.sh`, which in older releases uses `alpine:3.20` unless
+`KYOUBE_BACKUP_IMAGE` says otherwise.
 
 ## Logs
 

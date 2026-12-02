@@ -124,3 +124,81 @@ run_restore() { run env PATH="$STUB_BIN:$PATH" bash "$REPO/scripts/restore.sh" "
   [[ "$output" == *"warning"* ]]
   [[ "$output" == *"skill packages"* ]]
 }
+
+# front_docker SCRIPT: a docker in front of the stub. It logs every call, answers the app container's image
+# (sha256:appimage), then runs SCRIPT (sh, with the call's arguments: it may answer and exit) before the stub answers.
+front_docker() {
+  FRONT="$BATS_TEST_TMPDIR/front"; mkdir -p "$FRONT"
+  cat > "$FRONT/docker" <<EOF2
+#!/bin/sh
+echo "\$*" >> "\$STUB_LOG"
+[ "\$*" = "inspect -f {{.Image}} app123" ] && { echo sha256:appimage; exit 0; }
+$1
+STUB_LOG=/dev/null exec "$STUB_BIN/docker" "\$@"
+EOF2
+  chmod +x "$FRONT/docker"
+}
+run_restore_front() { run env PATH="$FRONT:$STUB_BIN:$PATH" bash "$REPO/scripts/restore.sh" "$@"; }
+# first_line PATTERN: the number of the first line of the docker log that matches the extended regex, or nothing.
+first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
+
+@test "by default restore.sh extracts in the app container's own image (the one it will start), by id, as root through its sh, checked before the app stops, and downloads nothing" {
+  seal "$(manifest 1.18.2)"
+  # An air-gapped host: every download fails.
+  front_docker 'case "$1" in pull) exit 1 ;; esac'
+  run_restore_front "$BK"
+  [ "$status" -eq 0 ]
+  check="$(first_line '^run --rm --entrypoint sh --user 0:0 sha256:appimage -c command -v tar && command -v gzip$')"
+  stop="$(first_line '^compose stop app$')"
+  extract="$(first_line '^run --rm -i --volumes-from app123 --entrypoint sh --user 0:0 sha256:appimage -c rm -rf ')"
+  [ -n "$check" ] && [ -n "$stop" ] && [ -n "$extract" ]
+  [ "$check" -lt "$stop" ] && [ "$stop" -lt "$extract" ]
+  ! grep -E '^(pull|image inspect)' "$STUB_LOG" || false
+}
+
+@test "restore.sh puts the 0.1.x migration marker in with the same image, as root through its sh" {
+  mv "$BK/kyoubeai.dump" "$BK/paperclip.dump"; mv "$BK/kyoubeai-home.tgz" "$BK/paperclip-home.tgz"
+  seal
+  front_docker ''
+  run_restore_front "$BK"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"0.1.x backup"* ]]
+  grep -E '^run --rm -i --volumes-from app123 --entrypoint sh --user 0:0 sha256:appimage -c rm -rf .*exec tar xzf - -C /kyoubeai$' "$STUB_LOG"
+  grep -E '^run --rm --volumes-from app123 --entrypoint sh --user 0:0 sha256:appimage -c touch /kyoubeai/\.migrated-from-paperclip-home ' "$STUB_LOG"
+}
+
+@test "restore.sh extracts in KYOUBE_BACKUP_IMAGE when it is set, and downloads it only when it is not on this machine" {
+  seal "$(manifest 1.18.2)"
+  front_docker 'case "$*" in "image inspect mirror.example/alpine:3.20") [ -z "${STUB_IMAGE_MISSING:-}" ] || exit 1 ;; esac'
+  KYOUBE_BACKUP_IMAGE=mirror.example/alpine:3.20 run_restore_front "$BK"
+  [ "$status" -eq 0 ]
+  grep -Fx "image inspect mirror.example/alpine:3.20" "$STUB_LOG"
+  ! grep -E '^pull|^inspect -f \{\{\.Image\}\}' "$STUB_LOG" || false
+  grep -E '^run --rm -i --volumes-from app123 --entrypoint sh --user 0:0 mirror.example/alpine:3.20 -c ' "$STUB_LOG"
+  : > "$STUB_LOG"
+  STUB_IMAGE_MISSING=1 KYOUBE_BACKUP_IMAGE=mirror.example/alpine:3.20 run_restore_front "$BK"
+  [ "$status" -eq 0 ]
+  [ "$(first_line '^pull mirror.example/alpine:3.20$')" -lt "$(first_line '^compose stop app$')" ]
+}
+
+@test "an image that cannot run tar and gzip stops restore.sh before the app stops or anything is restored, saying which image" {
+  seal "$(manifest 1.18.2)"
+  front_docker 'case "$*" in "run --rm --entrypoint sh --user 0:0 "*) exit 127 ;; esac'
+  run_restore_front "$BK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"restore: cannot run tar and gzip in the app container's image (sha256:appimage); nothing was changed. Set KYOUBE_BACKUP_IMAGE"* ]]
+  ! grep -E '^compose (stop|exec)|^run --rm (-i )?--volumes-from' "$STUB_LOG" || false
+  KYOUBE_BACKUP_IMAGE=busybox:musl run_restore_front "$BK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"restore: cannot run tar and gzip in KYOUBE_BACKUP_IMAGE (busybox:musl); nothing was changed."* ]]
+  ! grep -E '^compose (stop|exec)' "$STUB_LOG" || false
+}
+
+@test "restore.sh with no app container says to bring the stack up, as before, and looks at no image" {
+  seal "$(manifest 1.18.2)"
+  front_docker '[ "$*" = "compose ps -aq app" ] && exit 0'
+  run_restore_front "$BK"
+  [ "$status" -eq 1 ]
+  [ "$output" = "restore: no 'app' container in this compose project — bring the stack up first" ]
+  ! grep -E '^(run|pull|image inspect|inspect -f \{\{\.Image\}\})|^compose stop' "$STUB_LOG" || false
+}

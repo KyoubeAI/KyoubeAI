@@ -1502,3 +1502,15 @@ FLOOR_WARNING="backups taken while this instance ran 1.19.0 or later must not be
   [[ "$output" == *"skill packages"* ]]
   nothing_happened
 }
+
+@test "a rollback recreates the app container on the image it returns to before restore.sh runs, so restore.sh's tar runs in that image" {
+  run_update --yes
+  [ "$status" -eq 0 ]
+  : > "$STUB_LOG"
+  # The restore fails, so update.sh stops right after it: the log ends with what was done before restore.sh ran.
+  STUB_FAIL_RESTORE=1 run_update --rollback --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the restore failed"* ]]
+  [ "$(grep -E '^compose up ' "$STUB_LOG" | tail -1)" = "compose up -d --no-build --no-deps --no-start app" ]
+  grep -Fx "KYOUBE_VERSION=1.1.0" "$INST/.env"
+}

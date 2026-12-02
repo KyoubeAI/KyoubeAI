@@ -390,6 +390,31 @@ container_id() {
   printf '%s\n' "$id"
 }
 
+# backup_tar_image CONTAINER: the image backup.sh and restore.sh run tar in: KYOUBE_BACKUP_IMAGE when it is set,
+# otherwise the image CONTAINER (the stack's app container, running or stopped) was created from, by id. That one is
+# on this machine whatever the network, and under update.sh --rollback it is the image the rollback returns to (the
+# app container is recreated on it before restore.sh runs).
+backup_tar_image() {
+  if [ -n "${KYOUBE_BACKUP_IMAGE:-}" ]; then
+    printf '%s\n' "$KYOUBE_BACKUP_IMAGE"
+  else
+    docker inspect -f '{{.Image}}' "$1" | tr -d '\r'
+  fi
+}
+
+# require_tar_image WHO IMAGE: exits 1, saying why on stderr as WHO (backup, restore), unless IMAGE runs `sh` with tar
+# and gzip on its PATH, as root: uid 0, which needs no passwd entry, whatever the image's USER, and its own ENTRYPOINT
+# is not run (the app image's would start KyoubeAI). Nothing is mounted. WHO has changed nothing yet.
+require_tar_image() {
+  docker run --rm --entrypoint sh --user 0:0 "$2" -c 'command -v tar && command -v gzip' >/dev/null && return 0
+  if [ -n "${KYOUBE_BACKUP_IMAGE:-}" ]; then
+    printf '%s: cannot run tar and gzip in KYOUBE_BACKUP_IMAGE (%s); nothing was changed. Name an image that has both, or unset KYOUBE_BACKUP_IMAGE to use the app container'"'"'s own image\n' "$1" "$2" >&2
+  else
+    printf '%s: cannot run tar and gzip in the app container'"'"'s image (%s); nothing was changed. Set KYOUBE_BACKUP_IMAGE to an image that has both, such as alpine:3.20, and run this again\n' "$1" "$2" >&2
+  fi
+  exit 1
+}
+
 # require_db MESSAGE: exits 1, saying MESSAGE on stderr, unless the stack's db container is running.
 require_db() {
   if [ -z "$(docker compose ps -q db | tr -d '\r')" ]; then

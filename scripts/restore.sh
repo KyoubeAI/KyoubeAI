@@ -37,10 +37,9 @@ done
 [[ -n "$SRC" ]] || { echo "usage: restore.sh [--force-version] <backup-dir>" >&2; exit 2; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$(cd "$SRC" && pwd)"
-TAR_IMAGE="${KYOUBE_BACKUP_IMAGE:-alpine:3.20}"
 cd "$ROOT"
 # sha256_check: sha256sum -c, or shasum -a 256 -c on a Mac, which has no sha256sum. require_db and container_id (the
-# app container is stopped below).
+# app container is stopped below). backup_tar_image and require_tar_image.
 # shellcheck source=scripts/lib/host.sh
 . "$ROOT/scripts/lib/host.sh"
 
@@ -80,7 +79,12 @@ restore_db() { # database dump-file [extra pg_restore flags...]
 require_db "restore: the 'db' service is not running; start it before restoring"
 APP_CID="$(container_id app)" || { echo "restore: no 'app' container in this compose project — bring the stack up first" >&2; exit 1; }
 PROJECT="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$APP_CID" | tr -d '\r')"
-docker image inspect "$TAR_IMAGE" >/dev/null 2>&1 || docker pull "$TAR_IMAGE" >&2
+# The image tar runs in: the app container's own (the image this restore will start; on a fresh host, the one
+# `docker compose up` created it from), or KYOUBE_BACKUP_IMAGE, downloaded when it is not on this machine. Either way it
+# must run tar and gzip before the app is stopped.
+TAR_IMAGE="$(backup_tar_image "$APP_CID")"
+[[ -z "${KYOUBE_BACKUP_IMAGE:-}" ]] || docker image inspect "$TAR_IMAGE" >/dev/null 2>&1 || docker pull "$TAR_IMAGE" >&2
+require_tar_image restore "$TAR_IMAGE"
 
 # 1. Verify, then stop the app so nothing writes while the state is replaced.
 echo "restore: verifying $SRC"
@@ -186,15 +190,16 @@ psql_admin "REVOKE CONNECT ON DATABASE kyoube FROM PUBLIC"
 
 # 6. The home volume: board key, harness credentials, workspaces. Streamed on
 #    stdin rather than bind-mounted so the host path needs no sharing with the
-#    daemon and MSYS path conversion cannot mangle it on Git Bash.
+#    daemon and MSYS path conversion cannot mangle it on Git Bash. As root, through the image's sh (not its
+#    ENTRYPOINT), so tar puts every owner and mode back.
 echo "restore: replacing the kyoubeai-home volume"
-docker run --rm -i --volumes-from "$APP_CID" "$TAR_IMAGE" \
-  sh -c 'rm -rf /kyoubeai/..?* /kyoubeai/.[!.]* /kyoubeai/* 2>/dev/null; exec tar xzf - -C /kyoubeai' \
+docker run --rm -i --volumes-from "$APP_CID" --entrypoint sh --user 0:0 "$TAR_IMAGE" \
+  -c 'rm -rf /kyoubeai/..?* /kyoubeai/.[!.]* /kyoubeai/* 2>/dev/null; exec tar xzf - -C /kyoubeai' \
   < "$SRC/$HOME_TGZ"
 if [[ "$LEGACY_BACKUP" == "1" ]]; then
   echo "restore: 0.1.x backup — leaving the migration marker so /paperclip stays resolvable"
-  docker run --rm --volumes-from "$APP_CID" "$TAR_IMAGE" \
-    sh -c 'touch /kyoubeai/.migrated-from-paperclip-home && chown "$(stat -c %u:%g /kyoubeai)" /kyoubeai/.migrated-from-paperclip-home'
+  docker run --rm --volumes-from "$APP_CID" --entrypoint sh --user 0:0 "$TAR_IMAGE" \
+    -c 'touch /kyoubeai/.migrated-from-paperclip-home && chown "$(stat -c %u:%g /kyoubeai)" /kyoubeai/.migrated-from-paperclip-home'
 fi
 
 docker compose start app

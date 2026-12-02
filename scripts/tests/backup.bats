@@ -130,10 +130,10 @@ mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   front="$BATS_TEST_TMPDIR/front"; mkdir -p "$front"
   cat > "$front/docker" <<EOF2
 #!/bin/sh
-case "\$1" in
-  run) echo "\$*" >> "\$STUB_LOG"; printf partial; i=0
+case "\$*" in
+  "run --rm --volumes-from "*) echo "\$*" >> "\$STUB_LOG"; printf partial; i=0
        while [ ! -f "\$STUB_LOG.killed" ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done; exit 137 ;;
-  kill) echo "\$*" >> "\$STUB_LOG"; touch "\$STUB_LOG.killed"; exit 0 ;;
+  "kill "*) echo "\$*" >> "\$STUB_LOG"; touch "\$STUB_LOG.killed"; exit 0 ;;
 esac
 exec "$STUB_BIN/docker" "\$@"
 EOF2
@@ -143,7 +143,7 @@ EOF2
     export STUB_LOG="$BATS_TEST_TMPDIR/calls-$signal" BACKUP_DIR="$BATS_TEST_TMPDIR/backups-$signal"
     env PATH="$front:$STUB_BIN:$PATH" bash "$REPO/scripts/backup.sh" > "$BATS_TEST_TMPDIR/out-$signal" 2>&1 3>&- &
     pid=$!
-    for _ in $(seq 100); do grep -q '^run ' "$STUB_LOG" 2>/dev/null && break; sleep 0.1; done
+    for _ in $(seq 100); do grep -q '^run --rm --volumes-from ' "$STUB_LOG" 2>/dev/null && break; sleep 0.1; done
     kill -s "$signal" "$pid"
     got=0; wait "$pid" || got=$?
     [ "$got" = "$want" ] || { echo "$signal: exit $got"; cat "$BATS_TEST_TMPDIR/out-$signal"; return 1; }
@@ -163,4 +163,94 @@ EOF2
   [ "$status" -eq 0 ]
   grep -E '^run --rm --volumes-from app123:ro --name stubproj-backup-[0-9]{8}T[0-9]{6}Z ' "$STUB_LOG"
   ! grep -q '^kill ' "$STUB_LOG" || false
+}
+
+# front_docker SCRIPT: a docker in front of the stub. It logs every call, answers the app container's image
+# (sha256:appimage), then runs SCRIPT (sh, with the call's arguments: it may answer and exit) before the stub answers.
+front_docker() {
+  FRONT="$BATS_TEST_TMPDIR/front"; mkdir -p "$FRONT"
+  cat > "$FRONT/docker" <<EOF2
+#!/bin/sh
+echo "\$*" >> "\$STUB_LOG"
+[ "\$*" = "inspect -f {{.Image}} app123" ] && { echo sha256:appimage; exit 0; }
+$1
+STUB_LOG=/dev/null exec "$STUB_BIN/docker" "\$@"
+EOF2
+  chmod +x "$FRONT/docker"
+}
+run_backup_front() { run env PATH="$FRONT:$STUB_BIN:$PATH" bash "$REPO/scripts/backup.sh" "$@"; }
+# first_line PATTERN: the number of the first line of the docker log that matches the extended regex, or nothing.
+first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
+
+@test "by default backup.sh archives in the app container's own image, by id, as root through its sh, checked first, and downloads nothing" {
+  # An air-gapped host: every download fails. The app container may be stopped (update.sh stops it): only ps -aq is asked.
+  front_docker 'case "$1" in pull) exit 1 ;; esac'
+  run_backup_front
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup written to "* ]]
+  check="$(first_line '^run --rm --entrypoint sh --user 0:0 sha256:appimage -c command -v tar && command -v gzip$')"
+  archive="$(first_line '^run --rm --volumes-from app123:ro --name stubproj-backup-[0-9]{8}T[0-9]{6}Z --entrypoint sh --user 0:0 sha256:appimage -c ')"
+  dump="$(first_line '^compose exec -T db pg_dump ')"
+  [ -n "$check" ] && [ -n "$archive" ] && [ -n "$dump" ]
+  [ "$check" -lt "$dump" ] && [ "$dump" -lt "$archive" ]
+  ! grep -E '^(pull|image inspect)|^compose ps -q app$' "$STUB_LOG" || false
+}
+
+@test "backup.sh archives in KYOUBE_BACKUP_IMAGE when it is set, and downloads it only when it is not on this machine" {
+  front_docker 'case "$*" in "image inspect mirror.example/alpine:3.20") [ -z "${STUB_IMAGE_MISSING:-}" ] || exit 1 ;; esac'
+  KYOUBE_BACKUP_IMAGE=mirror.example/alpine:3.20 run_backup_front
+  [ "$status" -eq 0 ]
+  grep -Fx "image inspect mirror.example/alpine:3.20" "$STUB_LOG"
+  ! grep -E '^pull|^inspect -f \{\{\.Image\}\}' "$STUB_LOG" || false
+  grep -Fx "run --rm --entrypoint sh --user 0:0 mirror.example/alpine:3.20 -c command -v tar && command -v gzip" "$STUB_LOG"
+  grep -E '^run --rm --volumes-from app123:ro --name [^ ]+ --entrypoint sh --user 0:0 mirror.example/alpine:3.20 -c ' "$STUB_LOG"
+  : > "$STUB_LOG"
+  STUB_IMAGE_MISSING=1 KYOUBE_BACKUP_IMAGE=mirror.example/alpine:3.20 run_backup_front
+  [ "$status" -eq 0 ]
+  [ "$(first_line '^pull mirror.example/alpine:3.20$')" -lt "$(first_line '^run --rm --entrypoint sh ')" ]
+}
+
+@test "an image that cannot run tar and gzip stops backup.sh before anything is dumped or written, saying which image" {
+  front_docker 'case "$*" in "run --rm --entrypoint sh --user 0:0 "*) exit 127 ;; esac'
+  run_backup_front
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"backup: cannot run tar and gzip in the app container's image (sha256:appimage); nothing was changed. Set KYOUBE_BACKUP_IMAGE to an image that has both"* ]]
+  ! grep -E '^compose exec|^run --rm --volumes-from' "$STUB_LOG" || false
+  [ ! -e "$BACKUP_DIR" ]
+  KYOUBE_BACKUP_IMAGE=busybox:musl run_backup_front
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"backup: cannot run tar and gzip in KYOUBE_BACKUP_IMAGE (busybox:musl); nothing was changed. Name an image that has both, or unset KYOUBE_BACKUP_IMAGE"* ]]
+  [ ! -e "$BACKUP_DIR" ]
+}
+
+@test "backup.sh with no app container says so as before, and looks at no image" {
+  front_docker '[ "$*" = "compose ps -aq app" ] && exit 0'
+  run_backup_front
+  [ "$status" -eq 1 ]
+  [ "$output" = "backup: no 'app' container in this compose project — is the stack created?" ]
+  ! grep -E '^(run|pull|image inspect|inspect -f \{\{\.Image\}\})' "$STUB_LOG" || false
+}
+
+@test "the archive does not fail on GNU tar's 'file changed as we read it' (exit 1, the app is running), and fails on any other tar failure" {
+  # The archive run's script runs here, with its exit status, on a folder standing in for /kyoubeai.
+  home="$BATS_TEST_TMPDIR/home"; mkdir -p "$home"; echo x > "$home/f"
+  front_docker 'case "$*" in "run --rm --volumes-from "*) for last in "$@"; do :; done; exec sh -c "$(printf "%s" "$last" | sed "s#/kyoubeai#'"$home"'#g")" ;; esac'
+  faketar="$BATS_TEST_TMPDIR/faketar"; mkdir -p "$faketar"
+  # tar_as VERSION-LINE STATUS: a tar that writes an archive, then exits STATUS; --version prints VERSION-LINE (BusyBox
+  # tar has no --version: it fails, saying nothing on stdout).
+  tar_as() {
+    printf '#!/bin/sh\nif [ "$1" = --version ]; then [ -n "%s" ] || exit 1; echo "%s"; exit 0; fi\nprintf tgz\nexit %s\n' "$1" "$1" "$2" > "$faketar/tar"
+    chmod +x "$faketar/tar"
+  }
+  for case in "tar (GNU tar) 1.35:1:0" "tar (GNU tar) 1.35:2:1" ":1:1" "tar (GNU tar) 1.35:0:0"; do
+    version="${case%%:*}"; rest="${case#*:}"; tar_status="${rest%%:*}"; want="${rest#*:}"
+    tar_as "$version" "$tar_status"
+    rm -rf "$BACKUP_DIR"
+    run env PATH="$FRONT:$faketar:$STUB_BIN:$PATH" bash "$REPO/scripts/backup.sh"
+    if [ "$want" = 0 ]; then
+      [ "$status" -eq 0 ] && [[ "$output" == *"backup written to "* ]] || { echo "'$version' exit $tar_status: $output"; return 1; }
+    else
+      [ "$status" -ne 0 ] && [[ "$output" != *"backup written to "* ]] || { echo "'$version' exit $tar_status: $output"; return 1; }
+    fi
+  done
 }

@@ -23,18 +23,20 @@ umask 077
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="${BACKUP_DIR:-$ROOT/backups}/$STAMP"
-# Any image with a POSIX tar and gzip works; it only ever sees /kyoubeai.
-TAR_IMAGE="${KYOUBE_BACKUP_IMAGE:-alpine:3.20}"
 cd "$ROOT"
 # sha256_sums: sha256sum, or shasum -a 256 on a Mac, which has no sha256sum. require_db and container_id (the app
-# container may be stopped: update.sh stops it for the backup).
+# container may be stopped: update.sh stops it for the backup). backup_tar_image and require_tar_image.
 # shellcheck source=scripts/lib/host.sh
 . "$ROOT/scripts/lib/host.sh"
 
 require_db "backup: the 'db' service is not running; start it before backing up"
 APP_CID="$(container_id app)" || { echo "backup: no 'app' container in this compose project — is the stack created?" >&2; exit 1; }
 PROJECT="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$APP_CID" | tr -d '\r')"
-docker image inspect "$TAR_IMAGE" >/dev/null 2>&1 || docker pull "$TAR_IMAGE" >&2
+# The image tar runs in: the app container's own (it has tar and gzip, and needs no download), or KYOUBE_BACKUP_IMAGE,
+# downloaded when it is not on this machine. Either way it must run tar and gzip before anything is written.
+TAR_IMAGE="$(backup_tar_image "$APP_CID")"
+[[ -z "${KYOUBE_BACKUP_IMAGE:-}" ]] || docker image inspect "$TAR_IMAGE" >/dev/null 2>&1 || docker pull "$TAR_IMAGE" >&2
+require_tar_image backup "$TAR_IMAGE"
 
 mkdir -p "$OUT"
 echo "backup: project '$PROJECT' -> $OUT"
@@ -89,10 +91,13 @@ grep -qE '^CREATE ROLE "?kyoube"?;' "$OUT/roles.sql" || {
 # the host path to be shareable with the daemon and gets mangled by MSYS path
 # conversion on Git Bash. stdout works the same everywhere. The tar command goes
 # through `sh -c` for the same reason: a bare `-C /kyoubeai` argument is a
-# lone POSIX path, which MSYS rewrites to a Windows path before docker sees it.
+# lone POSIX path, which MSYS rewrites to a Windows path before docker sees it. It runs as root through the image's
+# sh (not its ENTRYPOINT, which in the app image would start KyoubeAI). The app keeps running, so a file can change
+# while tar reads it: GNU tar (the app image's) then exits 1 with "file changed as we read it", which is not a failure
+# here, as BusyBox tar (alpine's) does not report it at all; any other failure is.
 #
-# The archiving container has a name of its own, so an interrupt can stop it: tar runs as the container's PID 1, which
-# ignores the INT or TERM the docker CLI passes on, and a killed CLI leaves the container running. On INT, TERM or HUP
+# The archiving container has a name of its own, so an interrupt can stop it: its PID 1 (sh, or tar) ignores the INT
+# or TERM the docker CLI passes on, and a killed CLI leaves the container running. On INT, TERM or HUP
 # (update.sh sends TERM to stop a backup) stop_archive kills the container by name, removes the partial archive and
 # exits 130, 143 or 129. The run is in the background and waited for, so the trap runs as soon as the signal arrives.
 TAR_NAME="${PROJECT:-kyoubeai}-backup-$STAMP"
@@ -116,8 +121,9 @@ TAR_PID=""
 trap 'stop_archive 130' INT
 trap 'stop_archive 143' TERM
 trap 'stop_archive 129' HUP
-docker run --rm --volumes-from "$APP_CID:ro" --name "$TAR_NAME" "$TAR_IMAGE" \
-  sh -c 'exec tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm .' > "$OUT/kyoubeai-home.tgz" &
+docker run --rm --volumes-from "$APP_CID:ro" --name "$TAR_NAME" --entrypoint sh --user 0:0 "$TAR_IMAGE" \
+  -c 'tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm .; s=$?
+      case "$s:$(tar --version 2>/dev/null)" in "1:"*"GNU tar"*) s=0 ;; esac; exit "$s"' > "$OUT/kyoubeai-home.tgz" &
 TAR_PID=$!
 wait "$TAR_PID"
 trap - INT TERM HUP
