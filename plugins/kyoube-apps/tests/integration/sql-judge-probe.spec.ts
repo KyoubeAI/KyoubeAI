@@ -526,7 +526,7 @@ describe("what analysing a statement runs", () => {
     const exists = await settle(alone.sqlSelect(a, "select 'pg_class'::regclass", []));
     const missing = await settle(alone.sqlSelect(a, "select 'no_such_relation_here'::regclass", []));
     expect(exists.error?.message).toBe('invalid: a constant of type "regclass" is not allowed in sql_select');
-    expect(missing.error?.message).toBe('invalid: relation "no_such_relation_here" does not exist');
+    expect(missing.error?.message).toBe("invalid: SQL may reference only this company's tables by bare name; the statement names a relation or a schema that is not this company's, or that does not exist");
   });
 });
 
@@ -548,6 +548,29 @@ describe("a database where roles may not create temporary objects", () => {
       await admin.query(`GRANT TEMPORARY ON DATABASE "${database}" TO PUBLIC`);
     }
     expect((await records.sqlSelect(a, "select title from deals", [])).rows).toEqual([{ title: "Big one" }]);
+  });
+});
+
+describe("a relation that is not the company's, with the validator switched off", () => {
+  it("gets one answer whether it exists or not: another company's table, a catalog, a schema or a table that is not there", async () => {
+    // The validator refuses each of these before a session is opened. Without it Postgres resolves the name, and once said which exist:
+    // "permission denied for schema" for another company's, "does not exist" for none, the judge's refusal for a catalog.
+    const one = "invalid: SQL may reference only this company's tables by bare name; the statement names a relation or a schema that is not this company's, or that does not exist";
+    const names = [`${b.schema}.secrets`, `${b.schema}.no_such_table`, "c_00000000000000000000000000000000.secrets", "no_such_schema.t", "pg_catalog.pg_class", "pg_catalog.no_such_catalog", "kyoube_meta.tables", "public.no_such_table", "no_such_table_here", "pg_roles"];
+    for (const name of names) {
+      const ranBefore = reader.counters.ran;
+      for (const sql of [`select * from ${name}`, `select 1 as one from deals where exists (select 1 from ${name})`]) {
+        const result = await settle(alone.sqlSelect(a, sql, []));
+        expect(result.error?.message, sql).toBe(one);
+        expect(result.error?.code, sql).toBe("invalid");
+      }
+      expect(reader.counters.ran, name).toBe(ranBefore);
+    }
+    // With the validator, none reaches a session at all.
+    const sent = vi.spyOn(reader, "select");
+    for (const name of names) expect((await settle(records.sqlSelect(a, `select * from ${name}`, []))).error?.message, name).toMatch(/^invalid: SQL may reference only this company's tables by bare name; /);
+    expect(sent).not.toHaveBeenCalled();
+    sent.mockRestore();
   });
 });
 

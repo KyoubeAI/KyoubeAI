@@ -1,6 +1,6 @@
 import type { ClientBase, QueryConfig } from "pg";
 import { DataError, mapPgError } from "../data/errors.js";
-import { catalogQuery, collectReferences, judgeReferences, type CatalogRow, type TreeReferences } from "../data/sql-judge.js";
+import { catalogQuery, collectReferences, judgeReferences, JudgeRefusal, NOT_THIS_COMPANYS, type CatalogRow, type TreeReferences } from "../data/sql-judge.js";
 import { wrapStatement } from "../data/sql-wrapper.js";
 
 /**
@@ -75,10 +75,19 @@ const NOT_THE_STATEMENTS = new Set(["57", "55", "40", "53", "08", "58", "XX"]);
  * no row has been read at that point, so the message speaks of the statement's own text and of
  * names in it. Those mapPgError knows go through it as they always did (the caller maps them);
  * any other that is the statement's own is the tool's `invalid`, with Postgres's message.
+ *
+ * But for a relation or a schema: Postgres says "does not exist" of one that is not there and
+ * "permission denied for schema" of another company's, and the judge refuses one that exists and
+ * can be named. All three get the judge's one answer, so that none says which names exist. (With
+ * the validator on, none of them comes this far.)
  */
 function analysisError(error: unknown): unknown {
   const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code !== "string" || !/^[0-9A-Z]{5}$/.test(code) || NOT_THE_STATEMENTS.has(code.slice(0, 2)) || code === "42501") return error;
+  if (typeof code !== "string" || !/^[0-9A-Z]{5}$/.test(code) || NOT_THE_STATEMENTS.has(code.slice(0, 2))) return error;
+  const text = String((error as { message?: unknown }).message ?? "");
+  // 42501 for the probe's own function (TEMP on the database, USAGE on the language) is the reader's to answer.
+  if (code === "42501" && !/^permission denied for schema /.test(text)) return error;
+  if (code === "42P01" || code === "3F000" || code === "42501") return new JudgeRefusal("relation", "a name Postgres did not resolve", NOT_THIS_COMPANYS);
   if (mapPgError(error, { authoredSql: true })) return error;
   const message = (error as { message?: unknown }).message;
   return new DataError("invalid", typeof message === "string" && message.length > 0 ? message : "Postgres would not analyse the statement", { cause: error });

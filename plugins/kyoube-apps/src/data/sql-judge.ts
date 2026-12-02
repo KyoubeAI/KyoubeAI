@@ -92,6 +92,15 @@ export class JudgeRefusal extends Error {
   }
 }
 
+/**
+ * The one answer for a relation that is not the company's, whether it exists or not: the judge's
+ * for a relation Postgres resolved that is not one of the locked tables, and the probe's for
+ * Postgres's own "does not exist" and "permission denied for schema" while it analyses
+ * (src/db/sql-probe.ts). The validator refuses all of these before a session is opened; this is
+ * what they get without it, so that the answer does not say which names exist.
+ */
+export const NOT_THIS_COMPANYS = "SQL may reference only this company's tables by bare name; the statement names a relation or a schema that is not this company's, or that does not exist";
+
 /** How a function is used: called by the caller's statement, called by the wrapper's own text, inserted by Postgres as a coercion, or the offset function of a RANGE frame. */
 export type FunctionUse = "call" | "wrapper-call" | "cast" | "frame";
 /** How a type is used: a value's, a cast's target, a constant's that is not NULL, a NULL constant's, or one of an aggregate's argument types. */
@@ -266,7 +275,7 @@ class Collector {
   }
 
   private relation(oid: PgValue, where: string): void {
-    if (typeof oid !== "number" || oid === 0) throw new JudgeRefusal("relation", where, "the statement reads a relation sql_select cannot identify");
+    if (typeof oid !== "number" || oid === 0) throw new JudgeRefusal("relation", where, NOT_THIS_COMPANYS);
     this.refs.relations.add(oid);
   }
 
@@ -446,10 +455,10 @@ class Collector {
         if (kind === kinds.RTE_RELATION) {
           // A table of the company's own: its OID is judged against the locked tables, and it must be a plain table.
           this.relation(fields.relid ?? null, "RANGETBLENTRY.relid");
-          if (fields.relkind !== "r") throw new JudgeRefusal("relation", "RANGETBLENTRY.relkind", "sql_select may read only this company's tables");
+          if (fields.relkind !== "r") throw new JudgeRefusal("relation", "RANGETBLENTRY.relkind", NOT_THIS_COMPANYS);
         } else if (kind === kinds.RTE_SUBQUERY) {
           // A subquery the statement wrote. A view would carry its relation here once rewritten; an analysed tree has none.
-          if (!isZero(fields.relid ?? null) || !isZero(fields.relkind ?? null)) throw new JudgeRefusal("relation", "RANGETBLENTRY.relid", "sql_select may read only this company's tables");
+          if (!isZero(fields.relid ?? null) || !isZero(fields.relkind ?? null)) throw new JudgeRefusal("relation", "RANGETBLENTRY.relid", NOT_THIS_COMPANYS);
         } else if (kind === kinds.RTE_CTE) {
           // A WITH query of the statement's own, not one of a level above it.
           this.within(fields.ctelevelsup ?? null, "RANGETBLENTRY.ctelevelsup");
@@ -637,7 +646,7 @@ export function judgeReferences(refs: TreeReferences, rows: readonly CatalogRow[
   for (const row of rows) found.set(`${row.class} ${Number(row.oid)}`, { ...row, oid: Number(row.oid), ref: Number(row.ref), rel: Number(row.rel) });
 
   for (const oid of refs.relations) {
-    if (!lockedRelations.has(oid)) throw new JudgeRefusal("relation", `relation ${oid}`, "SQL may reference only this company's tables by bare name; the statement reads a relation that is not one of them");
+    if (!lockedRelations.has(oid)) throw new JudgeRefusal("relation", `relation ${oid}`, NOT_THIS_COMPANYS);
   }
   for (const oid of refs.constraints) {
     const row = found.get(`constraint ${oid}`);
