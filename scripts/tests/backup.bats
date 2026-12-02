@@ -236,27 +236,76 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
   ! grep -E '^(run|pull|image inspect|inspect -f \{\{\.Image\}\})' "$STUB_LOG" || false
 }
 
-@test "the archive does not fail on GNU tar's 'file changed as we read it' (exit 1, the app is running), and fails on any other tar failure" {
-  # The archive run's script runs here, with its exit status, on a folder standing in for /kyoubeai.
-  home="$BATS_TEST_TMPDIR/home"; mkdir -p "$home"; echo x > "$home/f"
+# live_tar STATUS [LINE...]: runs backup.sh with the archive run's script run here, on a folder standing in for
+# /kyoubeai, and a GNU tar that writes an archive, prints each LINE on stderr (GNU tar's own wording) and exits STATUS.
+live_tar() {
+  local home="$BATS_TEST_TMPDIR/home" faketar="$BATS_TEST_TMPDIR/faketar" line
+  mkdir -p "$home" "$faketar"; echo x > "$home/f"
   front_docker 'case "$*" in "run --rm --volumes-from "*) for last in "$@"; do :; done; exec sh -c "$(printf "%s" "$last" | sed "s#/kyoubeai#'"$home"'#g")" ;; esac'
-  faketar="$BATS_TEST_TMPDIR/faketar"; mkdir -p "$faketar"
-  # tar_as VERSION-LINE STATUS: a tar that writes an archive, then exits STATUS; --version prints VERSION-LINE (BusyBox
-  # tar has no --version: it fails, saying nothing on stdout).
-  tar_as() {
-    printf '#!/bin/sh\nif [ "$1" = --version ]; then [ -n "%s" ] || exit 1; echo "%s"; exit 0; fi\nprintf tgz\nexit %s\n' "$1" "$1" "$2" > "$faketar/tar"
-    chmod +x "$faketar/tar"
-  }
-  for case in "tar (GNU tar) 1.35:1:0" "tar (GNU tar) 1.35:2:1" ":1:1" "tar (GNU tar) 1.35:0:0"; do
-    version="${case%%:*}"; rest="${case#*:}"; tar_status="${rest%%:*}"; want="${rest#*:}"
-    tar_as "$version" "$tar_status"
-    rm -rf "$BACKUP_DIR"
-    run env PATH="$FRONT:$faketar:$STUB_BIN:$PATH" bash "$REPO/scripts/backup.sh"
-    if [ "$want" = 0 ]; then
-      [ "$status" -eq 0 ] && [[ "$output" == *"backup written to "* ]] || { echo "'$version' exit $tar_status: $output"; return 1; }
-    else
-      [ "$status" -ne 0 ] && [[ "$output" != *"backup written to "* ]] || { echo "'$version' exit $tar_status: $output"; return 1; }
-    fi
+  : > "$faketar/lines"
+  for line in "${@:2}"; do printf '%s\n' "$line" >> "$faketar/lines"; done
+  printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "tar (GNU tar) 1.35"; exit 0; fi\nprintf tgz\ncat "%s" >&2\nexit %s\n' \
+    "$faketar/lines" "$1" > "$faketar/tar"
+  chmod +x "$faketar/tar"
+  rm -rf "$BACKUP_DIR"
+  run env PATH="$FRONT:$faketar:$STUB_BIN:$PATH" bash "$REPO/scripts/backup.sh"
+}
+CHANGED="tar: ./instances/default/logs/server.log: file changed as we read it"
+REMOVED="tar: ./instances/default/run/a1.tmp: File removed before we read it"
+SHRANK="tar: ./instances/default/data/big.bin: File shrank by 49000000 bytes; padding with zeros"
+SOCKET="tar: ./.ssh/agent.sock: socket ignored"
+LIVE_LINE="backup: the home volume was archived while the app was running; files or folders that changed or were removed while tar read them:"
+POINT_IN_TIME="Stop the app first (docker compose stop app) for a point-in-time copy."
+
+@test "a live backup keeps a file that changed while tar read it, shows tar's line, and ends saying it was archived live and how many" {
+  live_tar 1 "$CHANGED"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$CHANGED"* ]]
+  [[ "$output" == *"backup written to "* ]]
+  [ "${lines[${#lines[@]}-1]}" = "$LIVE_LINE 1. $POINT_IN_TIME" ]
+}
+
+@test "a live backup keeps going past files removed while tar read them, and counts them with the changed ones" {
+  live_tar 1 "$REMOVED" "${REMOVED/a1/a2}" "tar: .: file changed as we read it"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$REMOVED"* ]]
+  [ "${lines[${#lines[@]}-1]}" = "$LIVE_LINE 3. $POINT_IN_TIME" ]
+}
+
+@test "a file that shrank while tar read it (tar pads it with zeros) fails the backup, with tar's line shown and no backup written" {
+  live_tar 1 "$SHRANK"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$SHRANK"* ]]
+  [[ "$output" == *"backup: archiving the kyoubeai-home volume failed (tar's lines are above);"*"is not a usable backup"* ]]
+  [[ "$output" != *"backup written to "* ]]
+  [[ "$output" != *"$LIVE_LINE"* ]]
+}
+
+@test "a shrunk file among changed and removed ones still fails the backup" {
+  live_tar 1 "$CHANGED" "$SHRANK" "$REMOVED"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$SHRANK"* ]]
+  [[ "$output" != *"backup written to "* ]]
+}
+
+@test "a socket tar leaves out does not stop a live backup, and is not counted" {
+  live_tar 1 "$SOCKET" "$CHANGED"
+  [ "$status" -eq 0 ]
+  [ "${lines[${#lines[@]}-1]}" = "$LIVE_LINE 1. $POINT_IN_TIME" ]
+}
+
+@test "every other tar result is what it was: 0 is a backup with no live line; 1 with no such line, BusyBox's short read, and 2 fail" {
+  live_tar 0
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup written to "* ]]
+  [[ "$output" != *"$LIVE_LINE"* ]]
+  live_tar 0 "$SOCKET"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$LIVE_LINE"* ]]
+  for case in "1" "1|tar: short read" "2|tar: ./x: Cannot open: Permission denied"; do
+    if [[ "$case" == *"|"* ]]; then live_tar "${case%%|*}" "${case#*|}"; else live_tar "$case"; fi
+    [ "$status" -ne 0 ] || { echo "'$case' passed: $output"; return 1; }
+    [[ "$output" != *"backup written to "* ]] || { echo "'$case' wrote a backup"; return 1; }
   done
 }
 

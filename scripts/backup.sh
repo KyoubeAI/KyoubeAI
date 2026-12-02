@@ -93,15 +93,40 @@ grep -qE '^CREATE ROLE "?kyoube"?;' "$OUT/roles.sql" || {
 # through `sh -c` for the same reason: a bare `-C /kyoubeai` argument is a
 # lone POSIX path, which MSYS rewrites to a Windows path before docker sees it. It runs as root through the image's
 # /bin/sh (not its ENTRYPOINT, which in the app image would start KyoubeAI), with TAR_SYSTEM_PATH (scripts/lib/host.sh):
-# nothing in the volume's .local/bin runs. The app keeps running, so a file can change
-# while tar reads it: GNU tar (the app image's) then exits 1 with "file changed as we read it", which is not a failure
-# here, as BusyBox tar (alpine's) does not report it at all; any other failure is.
+# nothing in the volume's .local/bin runs.
+#
+# The app keeps running, so a file can change, or be removed, while tar reads it. GNU tar (the app image's) then
+# exits 1, saying "file changed as we read it" or "File removed before we read it": the file is archived as tar read
+# it, or left out, and the backup goes on (ARCHIVE_SCRIPT turns that exit 1 into 0), ending with a line that says it
+# was archived live and how many files did that. Exit 1 with any other line fails it, as it did under BusyBox tar
+# (alpine's, which says "short read"): above all "File shrank by N bytes; padding with zeros", a file tar filled out
+# with zeros. "socket ignored" is not a problem (tar never archives a socket, and it does not change the exit status).
+# tar's own lines are shown either way, after the archive is written.
 #
 # The archiving container has a name of its own, so an interrupt can stop it: its PID 1 (sh, or tar) ignores the INT
 # or TERM the docker CLI passes on, and a killed CLI leaves the container running. On INT, TERM or HUP
 # (update.sh sends TERM to stop a backup) stop_archive kills the container by name, removes the partial archive and
 # exits 130, 143 or 129. The run is in the background and waited for, so the trap runs as soon as the signal arrives.
 TAR_NAME="${PROJECT:-kyoubeai}-backup-$STAMP"
+TAR_ERR="$(mktemp)"
+# What the archive container runs: tar's archive goes to stdout, its own lines are held back and printed after it, and
+# its exit 1 counts as 0 only when every line is one of a file that changed or was removed while it was read (at least
+# one) or a socket left out.
+ARCHIVE_SCRIPT="$(cat <<'SH'
+exec 3>&1
+out=$(tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm . 2>&1 >&3 3>&-; echo "$?")
+exec 3>&-
+s=$(printf '%s\n' "$out" | tail -n 1)
+said=$(printf '%s\n' "$out" | sed '$d')
+[ -z "$said" ] || printf '%s\n' "$said" >&2
+if [ "$s" = 1 ]; then
+  printf '%s\n' "$said" | grep -Eq ': (file changed as we read it|File removed before we read it)$' || exit 1
+  if printf '%s\n' "$said" | grep -Evq ': (file changed as we read it|File removed before we read it|socket ignored)$'; then exit 1; fi
+  exit 0
+fi
+exit "$s"
+SH
+)"
 stop_archive() { # exit status
   local tries=0
   trap - INT TERM HUP
@@ -113,7 +138,7 @@ stop_archive() { # exit status
     sleep 1
   done
   [ -z "$TAR_PID" ] || wait "$TAR_PID" 2>/dev/null || true
-  rm -f "$OUT/kyoubeai-home.tgz"
+  rm -f "$OUT/kyoubeai-home.tgz" "$TAR_ERR"
   echo "backup: removed the partial $OUT/kyoubeai-home.tgz; $OUT is not a usable backup" >&2
   exit "$1"
 }
@@ -124,11 +149,18 @@ trap 'stop_archive 143' TERM
 trap 'stop_archive 129' HUP
 MSYS_NO_PATHCONV=1 docker run --rm --volumes-from "$APP_CID:ro" --name "$TAR_NAME" \
   -e "PATH=$TAR_SYSTEM_PATH" --entrypoint /bin/sh --user 0:0 "$TAR_IMAGE" \
-  -c 'tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm .; s=$?
-      case "$s:$(tar --version 2>/dev/null)" in "1:"*"GNU tar"*) s=0 ;; esac; exit "$s"' > "$OUT/kyoubeai-home.tgz" &
+  -c "$ARCHIVE_SCRIPT" > "$OUT/kyoubeai-home.tgz" 2> "$TAR_ERR" &
 TAR_PID=$!
-wait "$TAR_PID"
+TAR_STATUS=0
+wait "$TAR_PID" || TAR_STATUS=$?
 trap - INT TERM HUP
+cat "$TAR_ERR" >&2
+LIVE_CHANGES="$(grep -cE ': (file changed as we read it|File removed before we read it)$' "$TAR_ERR" || true)"
+rm -f "$TAR_ERR"
+if [[ "$TAR_STATUS" != 0 ]]; then
+  echo "backup: archiving the kyoubeai-home volume failed (tar's lines are above); $OUT is not a usable backup" >&2
+  exit "$TAR_STATUS"
+fi
 
 for file in kyoubeai.dump kyoube.dump roles.sql kyoubeai-home.tgz; do
   if [[ ! -s "$OUT/$file" ]]; then
@@ -155,3 +187,6 @@ CORE_VER="$(container_env "$APP_CID" PAPERCLIP_BUILD_VERSION)"; CORE_VER="${CORE
 (cd "$OUT" && sha256_sums kyoubeai.dump kyoube.dump roles.sql kyoubeai-home.tgz MANIFEST > SHA256SUMS)
 
 echo "backup written to $OUT"
+if [[ "$LIVE_CHANGES" != 0 ]]; then
+  echo "backup: the home volume was archived while the app was running; files or folders that changed or were removed while tar read them: $LIVE_CHANGES. Stop the app first (docker compose stop app) for a point-in-time copy."
+fi

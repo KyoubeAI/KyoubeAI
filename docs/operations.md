@@ -149,6 +149,16 @@ worth it before an upgrade, unnecessary for a nightly — stop the app first:
 docker compose stop app && bash scripts/backup.sh && docker compose start app
 ```
 
+What a live archive of `/kyoubeai` guarantees: every file that stayed put while `tar` read it is
+archived whole, with its owner and mode. A file that changed while it was read is archived as `tar`
+read it, which can mix old and new content, and one removed before it was read is left out. `tar`
+names each one (`file changed as we read it`, `File removed before we read it`), and `backup.sh` then
+ends with `backup: the home volume was archived while the app was running; files or folders that
+changed or were removed while tar read them: N.` That line is a notice, not a failure: the backup is
+usable, but those N entries are not from one moment. Anything else `tar` reports fails the backup, with
+`tar`'s own lines shown and no `backup written to` line; above all `File shrank by … bytes; padding
+with zeros`, a file `tar` would have filled out with zeros. Run the backup again, or stop the app first.
+
 `backups/` is git-ignored. The dumps contain everything: user records, agent credentials and the
 board API key. Treat a backup directory as being as sensitive as `.env`: the script creates it mode 700 and
 every file in it mode 600, so only the user who ran it can read it (run it, and `restore.sh`, as the same user).
