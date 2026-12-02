@@ -46,6 +46,7 @@ RUN pnpm -r build \
  && test -f /out/adapters/antigravity/dist/ui-parser.js \
  && test -f /out/plugins/terminal/dist/manifest.js \
  && test -f /out/plugins/apps/dist/manifest.js \
+ && test -f /out/plugins/apps/dist/sql-parse-thread.mjs \
  && test -f /out/plugins/files/dist/manifest.js \
  && test -f /out/plugins/studio/dist/manifest.js \
  && test -f /out/plugins/agent-rules/dist/manifest.js \

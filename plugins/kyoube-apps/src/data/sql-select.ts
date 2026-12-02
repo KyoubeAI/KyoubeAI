@@ -12,6 +12,8 @@ import {
   type WithRecursiveStatement,
   type WithStatement,
 } from "pgsql-ast-parser";
+import type { SqlParsePool } from "./sql-parse-pool.js";
+import { assertWithinStructure } from "./sql-structure.js";
 import { assertWithinShape } from "./sql-shape.js";
 import { DataError } from "./errors.js";
 import { assertFromItemsAreNamed, assertNoValueKeywordNames, assertReferencesAreColumns } from "./sql-columns.js";
@@ -309,20 +311,125 @@ function assertWithinLength(sql: string): void {
  * which is what decides how large a tree Postgres builds of it.
  */
 export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
-  assertWithinLength(sql);
-  assertLexicallySafe(sql);
-  const { text, statement } = parseReadOnlySelect(sql, options);
-  assertNoValueKeywordNames(statement, text);
-  assertFromItemsAreNamed(statement);
-  assertWithinShape(statement, options.tableColumns ?? new Map());
-  assertReferencesAreColumns(statement, options.tableColumns ?? new Map(), text);
-  return text;
+  return assertSelectAllowed(parseSelectHere(sql), options);
+}
+
+/** One statement as the parser read it: its own source text, which is what runs, and its tree. */
+export interface ParsedSelect { text: string; statement: Statement }
+
+const TOO_DEEP = "the statement nests or chains too deep for sql_select to read; write it with fewer operators in one chain and less nesting";
+
+/** `work`, with the engine's own "too much recursion" answered as the tool's `invalid`: a tree that deep is a statement to refuse, not a fault. */
+function shallow<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof RangeError) throw new DataError("invalid", TOO_DEEP);
+    throw error;
+  }
 }
 
 /**
- * The names of the tables `statement` (text `assertReadOnlySelect` returned) reads, its CTEs' names
- * among them: what sql_select locks before it reads their columns and validates the statement again
- * in the session that runs it (RecordsService.sqlSelect).
+ * Everything before the parse: the length, the lexical subset (sql-lexical.ts) and the bound on the
+ * text's structure (sql-structure.ts), each of which costs time in step with the text's length
+ * and nothing more. Returns the text to parse: `sql` without white space before it and white space
+ * and semicolons after it, which is the statement's own text unless the parser says otherwise.
+ */
+export function prepareSelect(sql: string): string {
+  assertWithinLength(sql);
+  assertLexicallySafe(sql);
+  if (sql.trim().length === 0) throw new DataError("invalid", "sql must contain one SELECT statement");
+  assertWithinStructure(sql);
+  return sql.replace(/^[ \t\r\n]+/, "").replace(/[ \t\r\n;]+$/, "");
+}
+
+/**
+ * What the parser made of `text`: it must be exactly one read-only statement. `text` is
+ * prepareSelect's the first time. When the statement the parser found is not the whole of it (it
+ * skipped something before or after), this returns that statement's own text as `again`: the caller
+ * has it parsed and comes back with `whole` set, and that parse must then be one read-only
+ * statement as it stands. So the tree that is checked is always the parse of exactly the text that
+ * is returned to run (the parser's location tracking has been wrong before), and a statement is
+ * parsed once unless the parser trims it, which no plainly written statement makes it do.
+ */
+export function selectFromParse(text: string, parsed: { ast: Statement[]; comments: PGComment[] }, whole = false): ParsedSelect | { again: string } {
+  const { ast, comments } = parsed;
+  if (whole) {
+    if (ast.length !== 1 || !shallow(() => isReadOnly(ast[0]!))) throw new DataError("invalid", "sql round-trip did not reproduce a single read-only statement");
+    return { text, statement: ast[0]! };
+  }
+  if (ast.length !== 1) throw new DataError("invalid", "sql must contain exactly one statement");
+  const statement = ast[0]!;
+  // One scan of the whole tree, here, rather than one inside every `isReadOnly` call (see parseReadOnlySelect).
+  if (shallow(() => hasLockingClause(statement) || !isReadOnly(statement))) throw new DataError("invalid", "only read-only SELECT statements are allowed");
+  const result = text.slice(statement._location!.start, peelTrailingTrivia(text, comments));
+  return result === text ? { text, statement } : { again: result };
+}
+
+/** The parser, here and now, on this thread: for tests and tools. The product parses off the event loop (parseSelectOffLoop). */
+function parseHere(text: string, failed: string): { ast: Statement[]; comments: PGComment[] } {
+  try {
+    return parseWithComments(text, { locationTracking: true });
+  } catch (error) {
+    if (error instanceof RangeError) throw new DataError("invalid", TOO_DEEP);
+    throw new DataError("invalid", `${failed}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** prepareSelect, the parse and selectFromParse, on this thread. */
+export function parseSelectHere(sql: string): ParsedSelect {
+  const text = prepareSelect(sql);
+  const first = selectFromParse(text, parseHere(text, "sql could not be parsed"));
+  if (!("again" in first)) return first;
+  return selectFromParse(first.again, parseHere(first.again, "sql round-trip failed to reparse"), true) as ParsedSelect;
+}
+
+/**
+ * The same with the parse in `pool`'s thread, under its limits (sql-parse-pool.ts): what
+ * RecordsService.sqlSelect calls, so that no statement is parsed on the plugin's event loop.
+ * `turn` is the company whose call it is.
+ */
+export async function parseSelectOffLoop(sql: string, pool: SqlParsePool, turn: string): Promise<ParsedSelect> {
+  const text = prepareSelect(sql);
+  const first = selectFromParse(text, await pool.parse(text, turn));
+  if (!("again" in first)) return first;
+  const second = await pool.parse(first.again, turn).catch((error: unknown) => {
+    if (error instanceof DataError && error.code === "invalid") throw new DataError("invalid", error.message.replace(/^invalid: sql could not be parsed/, "sql round-trip failed to reparse"));
+    throw error;
+  });
+  return selectFromParse(first.again, second, true) as ParsedSelect;
+}
+
+/**
+ * The validator's rules over a parsed statement, given the company's tables and their columns: what
+ * it may reference, how its names may be spelled, how large its shape may be, and that every
+ * qualified name is a column. Returns the statement's text. It parses nothing, so it can be asked
+ * twice of one parse: before a session is opened, and again inside it with the columns read under
+ * the tables' locks.
+ */
+export function assertSelectAllowed(select: ParsedSelect, options: ReadOnlySelectOptions): string {
+  const { text, statement } = select;
+  return shallow(() => {
+    assertAllowedReferences(statement, new Set(options.allowedTables));
+    assertNoValueKeywordNames(statement, text);
+    assertFromItemsAreNamed(statement);
+    assertWithinShape(statement, options.tableColumns ?? new Map());
+    assertReferencesAreColumns(statement, options.tableColumns ?? new Map(), text);
+    return text;
+  });
+}
+
+/** The names of the tables a parsed statement reads, its CTEs' names among them: what sql_select locks before it reads their columns (RecordsService.sqlSelect). */
+export function referencedTablesIn(statement: Statement): string[] {
+  return shallow(() => {
+    const every: CollectedNodes = { tables: [], calls: [], casts: [] };
+    collectNodes(statement, every);
+    return [...new Set(every.tables.filter((name) => name.schema === undefined).map((name) => name.name))];
+  });
+}
+
+/**
+ * The same from a statement's text (as `assertReadOnlySelect` returned it), parsed here: for tests.
  */
 export function referencedTables(statement: string): string[] {
   const every: CollectedNodes = { tables: [], calls: [], casts: [] };

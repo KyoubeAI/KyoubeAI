@@ -1,3 +1,4 @@
+import { sharedSqlParsePool } from "./sql-parse-pool.js";
 import type { Pool, PoolClient } from "pg";
 import { SqlReader, type CallerKind } from "../db/sql-reader.js";
 import type { AiCellsView, AiColumnHooks, AiRowWrite, CellCounts, ReviewEntry } from "./ai-hooks.js";
@@ -113,6 +114,8 @@ export class DataService {
     this.onMutation = deps.onMutation;
     this.onMutationError = deps.onMutationError;
     this.schema = new SchemaService(deps.pool);
+    // The thread sql_select's statements are parsed in is the process's one; it logs through the first service that has a log.
+    sharedSqlParsePool(deps.log);
     this.records = new RecordsService(deps.pool, this.schema, new SqlReader(deps.pool, { connectionString: (deps.pool as { options?: { connectionString?: string } }).options?.connectionString, log: deps.log }));
   }
 

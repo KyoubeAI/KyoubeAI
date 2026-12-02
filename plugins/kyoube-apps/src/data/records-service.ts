@@ -7,7 +7,8 @@ import { coerceValue, columnType, type FieldSpec } from "./field-kinds.js";
 import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
 import { quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
-import { assertReadOnlySelect, referencedTables } from "./sql-select.js";
+import { sharedSqlParsePool, type SqlParsePool } from "./sql-parse-pool.js";
+import { assertSelectAllowed, parseSelectOffLoop, referencedTablesIn, type ParsedSelect } from "./sql-select.js";
 import { SQL_SELECT_ROW_LIMIT } from "./sql-wrapper.js";
 
 export type Row = Record<string, unknown>;
@@ -85,7 +86,11 @@ const BEFORE = "_kyoube_before_";
  * to the reader as it was sent, with every one of the company's tables locked), to show what
  * layers two and three do on their own.
  */
-export interface RecordsServiceTestSeams { withoutValidator?: boolean }
+export interface RecordsServiceTestSeams {
+  withoutValidator?: boolean;
+  /** The parser's thread to use in place of the process's own (sql-parse-pool.ts): a test's, with its own limits. */
+  sqlParsePool?: SqlParsePool;
+}
 
 export class RecordsService {
   private readonly reader: SqlReader;
@@ -258,14 +263,22 @@ export class RecordsService {
     // Ruling P2-R28: the statement may reference nothing but this company's active tables, so
     // the allowlist is loaded first, with the pool — the company role cannot read kyoube_meta.
     // Their columns come with them: `t.name` is accepted only when `name` is one (sql-columns.ts).
+    // The call's time is counted from here: what comes before a session (the tables' names, reading the statement) is part of it.
+    const startedAt = performance.now();
     const tableColumns = await this.schema.listTableColumns(scope);
     const allowedTables = [...tableColumns.keys()];
-    const validate = this.testSeams.withoutValidator ? (text: string): string => text : (text: string, columns: ReadonlyMap<string, readonly string[]>): string => assertReadOnlySelect(text, { allowedTables, tableColumns: columns });
-    // A first check, before a session is opened: most refusals need none.
-    const checked = validate(sql, tableColumns);
+    // Layer one. The statement is parsed once, in the parser's own thread and under its limits
+    // (sql-parse-pool.ts), never on this event loop; the rules are then asked of that one tree
+    // twice: here, before a session is opened (most refusals need none), and again inside it.
+    let select: ParsedSelect | undefined;
+    if (!this.testSeams.withoutValidator) {
+      select = await parseSelectOffLoop(sql, this.testSeams.sqlParsePool ?? sharedSqlParsePool(), scope.companyId);
+      assertSelectAllowed(select, { allowedTables, tableColumns });
+    }
+    const validate = (columns: ReadonlyMap<string, readonly string[]>): string => (select ? assertSelectAllowed(select, { allowedTables, tableColumns: columns }) : sql);
     if (!Array.isArray(params) || params.length > 50) throw new DataError("invalid", "params must be an array of at most 50 values");
     const allowed = new Set(allowedTables);
-    const named = this.testSeams.withoutValidator ? allowedTables : referencedTables(checked).filter((name) => allowed.has(name));
+    const named = select ? referencedTablesIn(select.statement).filter((name) => allowed.has(name)) : allowedTables;
     // Layer two: not the shared pool, but a read-only session of the company's own reader role,
     // which can take no role but the company's (src/db/sql-reader.ts). It pins
     // standard_conforming_strings on, which the validator's reading of a backslash relies on.
@@ -282,8 +295,8 @@ export class RecordsService {
         // The caller's statement as the validator accepted it. The reader puts it into the plugin's
         // wrapper (sql-wrapper.ts: the row cap), has Postgres analyse that for the judge (layer
         // three, src/db/sql-probe.ts), and runs it.
-        return validate(sql, columns);
-      }, params, { timeoutMs: 5000, caller: opts.caller });
+        return validate(columns);
+      }, params, { timeoutMs: 5000, caller: opts.caller, startedAt });
     } catch (error) {
       throw mapPgError(error, { authoredSql: true }) ?? error;
     }

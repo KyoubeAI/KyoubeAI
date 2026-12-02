@@ -1,7 +1,7 @@
 import { parse } from "pgsql-ast-parser";
 import { describe, expect, it } from "vitest";
 import { assertReadOnlySelect } from "../../src/data/sql-select.js";
-import { MAX_FROM_ITEMS, MAX_LISTED_COLUMNS, statementShape } from "../../src/data/sql-shape.js";
+import { assertWithinShape, MAX_FROM_ITEMS, MAX_LISTED_COLUMNS, statementShape } from "../../src/data/sql-shape.js";
 
 /**
  * The bound on a statement's shape (src/data/sql-shape.ts): what layer one refuses before Postgres
@@ -87,8 +87,10 @@ describe("the shape of a statement, as layer one counts it", () => {
 
   it("refuses a statement whose joins and select lists spread over more columns than MAX_LISTED_COLUMNS, and says what to reduce", () => {
     expect(MAX_LISTED_COLUMNS).toBe(6000);
-    // The reviewer's statements: 300 and 650 tables joined.
-    for (const n of [300, 650]) expect(refused(chain(n))).toMatch(/^the statement reads from \d+ tables/);
+    // The first review's statements, 300 and 650 tables joined: by their shape (since fix round 2 the longer one's length refuses it first, sql-structure.ts).
+    for (const n of [300, 650]) expect(() => assertWithinShape(parse(chain(n))[0]!, TABLES)).toThrow(/the statement reads from \d+ tables/);
+    expect(refused(chain(650))).toMatch(/^the statement is too long for sql_select: it has [\d,]+ words and symbols/);
+    expect(refused(chain(300))).toMatch(/^the statement reads from 300 tables/);
     // Under the FROM bound, the columns decide: 27 tables of 15 columns pass, 28 do not; 10 of 100 pass, 12 do not; 2 of 1600 pass, 3 do not.
     expect(refused(chain(27))).toBe("accepted");
     expect(refused(chain(28))).toBe(
@@ -110,9 +112,9 @@ describe("the shape of a statement, as layer one counts it", () => {
     expect(refused("select a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.* from wide a")).toMatch(/spread over about 12,400 columns/);
   });
 
-  it("is not what makes these large: long lists that hold no FROM item and no column list pass", () => {
-    expect(refused(`select 1 as one from orders where f0 in (${Array.from({ length: 2000 }, (_, i) => `'${i}'`).join(", ")})`)).toBe("accepted");
-    expect(refused(`select ${Array.from({ length: 400 }, (_, i) => `sum(1) over (partition by f${i % 10}) as w${i}`).join(", ")} from orders`)).toBe("accepted");
-    expect(refused(`select * from (values ${Array.from({ length: 1000 }, (_, i) => `(${i}, 'x')`).join(", ")}) as v(a, b)`)).toBe("accepted");
+  it("is not what makes these large: long lists that hold no FROM item and no column list pass, as far as the bound on the text's structure lets them", () => {
+    expect(refused(`select 1 as one from orders where f0 in (${Array.from({ length: 1000 }, (_, i) => `'${i}'`).join(", ")})`)).toBe("accepted");
+    expect(refused(`select ${Array.from({ length: 150 }, (_, i) => `sum(1) over (partition by f${i % 10}) as w${i}`).join(", ")} from orders`)).toBe("accepted");
+    expect(refused(`select * from (values ${Array.from({ length: 400 }, (_, i) => `(${i}, 'x')`).join(", ")}) as v(a, b)`)).toBe("accepted");
   });
 });

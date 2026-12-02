@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { parseWithComments } from "pgsql-ast-parser";
 import { afterEach, describe, expect, it } from "vitest";
-import { SqlParsePool } from "../../src/data/sql-parse-pool.js";
+import { PARSE_THREADS, SqlParsePool } from "../../src/data/sql-parse-pool.js";
 
 /**
  * The thread sql_select's parser runs in, and its limits (src/data/sql-parse-pool.ts). The
@@ -63,18 +63,22 @@ describe("the thread sql_select's parser runs in", () => {
   });
 
   it("ends a parse at its time limit, answers it as retryable saying what to simplify, and reads the next statement in a new thread", async () => {
-    const parser = pool({ timeLimitMs: 150 });
+    // A heap the statements cannot fill in the time, so that the time limit is what ends them.
+    const parser = pool({ timeLimitMs: 150, heapMb: 512 });
     expect(await settle(parser.parse("select 1 as one", "a"))).toBe("parsed");
     for (const sql of [AMBIGUOUS, CUBIC]) {
       const { value, stall, ms } = await stoodStill(() => settle(parser.parse(sql, "a")));
       expect(value).toBe("provider_unavailable: sql_select could not read the statement within 150 ms and gave up; try again in a moment. If it happens again the statement is too involved for it: write fewer subqueries inside conditions, shorter lists inside them, and less nesting");
       // The limit and the end of the thread, not the parser's seconds; and this thread never stood still for it.
       expect(ms).toBeGreaterThanOrEqual(140);
+      expect(parser.counters.overMemory).toBe(0);
       expect(ms).toBeLessThan(600);
       expect(stall).toBeLessThan(50);
     }
     expect(await settle(parser.parse("select 2 as two", "a"))).toBe("parsed");
-    expect(parser.counters).toMatchObject({ parsed: 2, overTime: 2, threads: 3 });
+    expect(parser.counters).toMatchObject({ parsed: 2, threads: 3 });
+    expect(parser.counters.overTime + parser.counters.overMemory).toBe(2);
+    expect(PARSE_THREADS).toBe(2);
   }, 30_000);
 
   it("ends a parse that outgrows its memory, without the process growing by it", async () => {
@@ -90,32 +94,42 @@ describe("the thread sql_select's parser runs in", () => {
     expect(await settle(parser.parse("select 2 as two", "a"))).toBe("parsed");
   }, 60_000);
 
-  it("takes callers in turn, so that one caller's slow statements stand in front of another's for one parse at most", async () => {
-    const parser = pool({ timeLimitMs: 150 });
+  it("reads one caller's statements one at a time and has a second thread for the others, so that a caller whose statements all run into the limit holds up nobody else", async () => {
+    const parser = pool({ timeLimitMs: 500 });
     await parser.parse("select 1 as one", "warm");
     const order: string[] = [];
     const note = (name: string) => (): void => { order.push(name); };
-    // Company a sends four statements that each run into the limit; company b one ordinary statement after them.
+    // Company a sends four statements that each run into the limit; companies b and c one ordinary statement each after them.
     const flood = Array.from({ length: 4 }, (_, i) => settle(parser.parse(AMBIGUOUS, "a")).then(note(`a${i}`)));
     const started = performance.now();
-    const other = settle(parser.parse("select 3 as three", "b")).then((answer) => { order.push("b"); return { answer, ms: performance.now() - started }; });
-    const { answer, ms } = await other;
-    expect(answer).toBe("parsed");
-    // Behind one of a's statements, not four: one limit and one new thread.
-    expect(order).toEqual(["a0", "b"]);
-    expect(ms).toBeLessThan(600);
+    const others = await Promise.all(["b", "c"].map((turn) => settle(parser.parse("select 3 as three", turn)).then((answer) => { order.push(turn); return { answer, ms: performance.now() - started }; })));
+    expect(others.map((each) => each.answer)).toEqual(["parsed", "parsed"]);
+    // Neither waited for any of a's statements, which take half a second each: the second thread had only to start.
+    expect(order).toEqual(["b", "c"]);
+    for (const each of others) expect(each.ms).toBeLessThan(450);
     await Promise.all(flood);
-    expect(order).toEqual(["a0", "b", "a1", "a2", "a3"]);
+    // a's own went one at a time, in order, each to its limit.
+    expect(order).toEqual(["b", "c", "a0", "a1", "a2", "a3"]);
+    expect(parser.counters.overTime + parser.counters.overMemory).toBe(4);
+    // And two callers that both flood share the threads in turn: the third still waits for one parse at most.
+    const two = ["a", "b"].flatMap((turn) => Array.from({ length: 3 }, () => settle(parser.parse(AMBIGUOUS, turn))));
+    const again = performance.now();
+    expect(await settle(parser.parse("select 4 as four", "c"))).toBe("parsed");
+    // Behind one statement's limit and one new thread at most, not behind the six.
+    expect(performance.now() - again).toBeLessThan(1200);
+    await Promise.all(two);
   }, 30_000);
 
   it("answers a call busy that has waited its limit, and does not parse it afterwards", async () => {
     const parser = pool({ timeLimitMs: 300, waitLimitMs: 100 });
-    await parser.parse("select 1 as one", "warm");
+    // Until a thread is up: on a busy machine its start alone can outlast this test's short wait.
+    while ((await settle(parser.parse("select 1 as one", "warm"))) !== "parsed") await new Promise((resolve) => setTimeout(resolve, 20));
+    const waitedOutBefore = parser.counters.waitedOut;
     const slow = settle(parser.parse(AMBIGUOUS, "a"));
     const waited = await settle(parser.parse("select 4 as four", "a"));
     expect(waited).toBe("provider_unavailable: sql_select is busy reading other statements just now; try again in a moment");
-    expect(await slow).toMatch(/could not read the statement within 300 ms/);
-    expect(parser.counters).toMatchObject({ parsed: 1, waitedOut: 1, overTime: 1 });
+    expect(await slow).toMatch(/could not read the statement within 300 ms|ran out of memory reading the statement/);
+    expect(parser.counters).toMatchObject({ parsed: 1, waitedOut: waitedOutBefore + 1 });
   }, 30_000);
 
   it("answers a statement nested or chained past the parser's stack as invalid, never a raw error", async () => {

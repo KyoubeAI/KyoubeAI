@@ -387,8 +387,8 @@ function outOfTime(doing: string): DataError {
 /** The time one call has left; every step of the call draws on it. */
 class Deadline {
   private readonly end: number;
-  constructor(budgetMs: number) {
-    this.end = performance.now() + budgetMs;
+  constructor(budgetMs: number, startedAt: number = performance.now()) {
+    this.end = startedAt + budgetMs;
   }
   left(): number {
     return this.end - performance.now();
@@ -503,7 +503,7 @@ export class SqlReader {
    * (ReaderSlots), no connection, a lock waited for in vain (55P03) or a deadlock lost (40P01), or
    * the call's deadline passing in any step but the statement's own full allowance.
    */
-  async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number; caller?: CallerKind }): Promise<QueryResult> {
+  async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number; caller?: CallerKind; startedAt?: number }): Promise<QueryResult> {
     if (scope.schema !== schemaNameFor(scope.companyId) || scope.role !== roleNameFor(scope.companyId)) {
       throw new DataError("invalid", `company scope for "${scope.companyId}" does not match its derived schema/role`);
     }
@@ -512,7 +512,8 @@ export class SqlReader {
     // Every way into sql_select says who is waiting (the tool runtime, the REST route, the MCP route, the
     // action); a call that does not is the host's.
     const budget = this.options.callBudgetMs ?? CALL_BUDGET_MS[opts.caller ?? "host"];
-    const deadline = new Deadline(budget);
+    // From when the call began, where the caller says (RecordsService: before it read the statement), so that what came before the session is inside the deadline too.
+    const deadline = new Deadline(budget, opts.startedAt);
     // Rejects with a retryable error when no session came free in time: the call then opens none.
     const queue = Math.min(this.options.queueDeadlineMs ?? QUEUE_DEADLINE_MS, Math.max(budget - RESERVED_AFTER_QUEUE_MS, budget / 3));
     const release = await this.slots.take(scope.companyId, { deadlineMs: deadline.cap(queue, "waiting for a database session") });

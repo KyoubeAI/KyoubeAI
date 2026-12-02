@@ -15,13 +15,14 @@ import { DataError } from "./errors.js";
  * every company's calls for 13 to 17 seconds. sql-structure.ts bounds the shapes whose cost is
  * known before anything is parsed; this bounds the rest, whatever it is.
  *
- * How. One thread (src/data/sql-parse-thread.mjs) parses one statement at a time. The statement
- * goes to it as text and the tree comes back as plain data. A parse that is not back within
- * PARSE_TIME_LIMIT_MS, or that outgrows PARSE_HEAP_MB, ends with the thread: the thread is
- * terminated, the call is answered with the retryable `provider_unavailable` (the limit is in
- * time, and a busy machine can be why), saying what to simplify if it happens again, and a new
- * thread is started for the calls that wait. Calls wait by company in turn, so one company's
- * statements do not stand in front of another's for more than one parse; and a call that has
+ * How. A thread (src/data/sql-parse-thread.mjs) parses one statement at a time; there are
+ * PARSE_THREADS of them at most. The statement goes to it as text and the tree comes back as plain
+ * data. A parse that is not back within PARSE_TIME_LIMIT_MS, or that outgrows PARSE_HEAP_MB, ends
+ * with its thread: the thread is terminated, the call is answered with the retryable
+ * `provider_unavailable` (the limit is in time, and a busy machine can be why), saying what to
+ * simplify if it happens again, and a new thread is started for the calls that wait. One company
+ * has one statement in a thread at a time and companies take turns, so a company whose statements
+ * all run into the limit holds one thread and the others have the other; and a call that has
  * waited PARSE_WAIT_LIMIT_MS is answered busy instead of parsed late.
  *
  * What the event loop does itself for a statement is then linear in its length: the pre-lexer and
@@ -31,15 +32,18 @@ import { DataError } from "./errors.js";
  */
 
 /**
- * How long one parse may take, in ms. The slowest statement the structure bounds admit that was
- * found (tests/unit/sql-parse-cost.spec.ts) takes the parser about 90 ms on the machine this was
- * measured on, an ordinary statement 1 to 5 ms; this leaves room for a machine several times
- * slower or busy.
+ * How long one parse may take, in ms. The slowest statement the structure bounds admit that a
+ * sweep of 132 shapes found (tests/unit/sql-parse-cost.spec.ts) takes the parser 65 ms on the
+ * machine this was measured on, and 230 ms with twenty other test processes running beside it; an
+ * ordinary statement takes 1 to 5 ms. One second leaves room for a machine several times slower
+ * or busy, and is what a statement the parser cannot read costs: one thread, off the event loop.
  */
-export const PARSE_TIME_LIMIT_MS = 400;
+export const PARSE_TIME_LIMIT_MS = 1_000;
 /** The thread's heap, in MB (old generation; the young one is 16 MB more). The parser at rest uses about 10 MB, and about 40 MB more for the largest admitted statement. */
 export const PARSE_HEAP_MB = 96;
-/** How long a call waits for the thread before it is answered busy, in ms. */
+/** How many threads there are at most. One caller's statements are parsed one at a time, so with two a caller whose statements run into the limits leaves a thread free for the others. */
+export const PARSE_THREADS = 2;
+/** How long a call waits for a thread before it is answered busy, in ms. */
 export const PARSE_WAIT_LIMIT_MS = 2_000;
 /** How long a new thread may take to load the parser, in ms. */
 const START_LIMIT_MS = 10_000;
@@ -64,14 +68,13 @@ const UNAVAILABLE = (cause: unknown): DataError => new DataError("provider_unava
 
 export interface SqlParsePoolOptions { timeLimitMs?: number; heapMb?: number; waitLimitMs?: number; log?(message: string, meta?: Record<string, unknown>): void }
 
+interface Thread { worker: Worker; ready: boolean; active?: { job: Job; timer: ReturnType<typeof setTimeout> }; startTimer?: ReturnType<typeof setTimeout> }
+
 export class SqlParsePool {
   readonly counters: ParseCounters = { parsed: 0, overTime: 0, overMemory: 0, waitedOut: 0, threads: 0 };
-  private worker: Worker | undefined;
-  private ready = false;
+  private readonly threads: Thread[] = [];
   /** Waiting calls by turn (a company's id), in the order the turns came. */
   private readonly waiting = new Map<string, Job[]>();
-  private active: { job: Job; timer: ReturnType<typeof setTimeout> } | undefined;
-  private startTimer: ReturnType<typeof setTimeout> | undefined;
   private nextId = 1;
   private lastTurn: string | undefined;
   private closed = false;
@@ -81,7 +84,7 @@ export class SqlParsePool {
 
   private get timeLimit(): number { return this.options.timeLimitMs ?? PARSE_TIME_LIMIT_MS; }
 
-  /** Parses `sql` off the event loop. `turn` says whose call it is: calls of different turns take turns. Rejects with a DataError. */
+  /** Parses `sql` off the event loop. `turn` says whose call it is: one statement of a turn is parsed at a time, and turns take turns. Rejects with a DataError. */
   parse(sql: string, turn: string): Promise<ParsedText> {
     if (this.closed) return Promise.reject(UNAVAILABLE(new Error("the parse pool is closed")));
     return new Promise<ParsedText>((resolve, reject) => {
@@ -104,30 +107,29 @@ export class SqlParsePool {
     });
   }
 
-  /** Ends the thread. Calls that wait or run are answered unavailable. */
+  /** Ends the threads. Calls that wait or run are answered unavailable. */
   async close(): Promise<void> {
     this.closed = true;
     const failed = UNAVAILABLE(new Error("the parse pool was closed"));
-    if (this.active) {
-      clearTimeout(this.active.timer);
-      this.active.job.reject(failed);
-      this.active = undefined;
-    }
     for (const queue of this.waiting.values()) for (const job of queue) { clearTimeout(job.waitTimer); job.reject(failed); }
     this.waiting.clear();
-    await this.stop();
+    await Promise.all(this.threads.splice(0).map((thread) => {
+      if (thread.active) {
+        clearTimeout(thread.active.timer);
+        thread.active.job.reject(failed);
+      }
+      return this.stop(thread);
+    }));
   }
 
-  private async stop(): Promise<void> {
-    const worker = this.worker;
-    this.worker = undefined;
-    this.ready = false;
-    if (this.startTimer) clearTimeout(this.startTimer);
-    this.startTimer = undefined;
-    if (worker) {
-      worker.removeAllListeners();
-      await worker.terminate().catch(() => {});
-    }
+  private async stop(thread: Thread): Promise<void> {
+    const at = this.threads.indexOf(thread);
+    if (at >= 0) this.threads.splice(at, 1);
+    if (thread.startTimer) clearTimeout(thread.startTimer);
+    thread.worker.removeAllListeners();
+    // It may still report running out of memory on its way out: heard, so that it is no uncaught error of the process's.
+    thread.worker.on("error", () => {});
+    await thread.worker.terminate().catch(() => {});
   }
 
   private start(): void {
@@ -139,26 +141,26 @@ export class SqlParsePool {
       this.fail(UNAVAILABLE(error));
       return;
     }
-    this.worker = worker;
-    this.ready = false;
+    const thread: Thread = { worker, ready: false };
+    this.threads.push(thread);
     this.counters.threads += 1;
     // The thread is the plugin's own and must not keep its process alive.
     worker.unref();
-    this.startTimer = setTimeout(() => { if (this.worker === worker && !this.ready) void this.lost(worker, UNAVAILABLE(new Error("the parse thread did not start in time"))); }, START_LIMIT_MS);
-    this.startTimer.unref();
+    thread.startTimer = setTimeout(() => { if (!thread.ready) this.lost(thread, UNAVAILABLE(new Error("the parse thread did not start in time"))); }, START_LIMIT_MS);
+    thread.startTimer.unref();
     worker.on("message", (message: { ready?: boolean; id?: number; ast?: Statement[]; comments?: PGComment[]; error?: string; tooDeep?: boolean }) => {
-      if (this.worker !== worker) return;
+      if (!this.threads.includes(thread)) return;
       if (message.ready) {
-        this.ready = true;
-        if (this.startTimer) clearTimeout(this.startTimer);
-        this.startTimer = undefined;
+        thread.ready = true;
+        if (thread.startTimer) clearTimeout(thread.startTimer);
+        thread.startTimer = undefined;
         this.next();
         return;
       }
-      const active = this.active;
+      const active = thread.active;
       if (!active || active.job.id !== message.id) return;
       clearTimeout(active.timer);
-      this.active = undefined;
+      thread.active = undefined;
       this.counters.parsed += 1;
       if (message.error !== undefined) {
         active.job.reject(message.tooDeep
@@ -170,23 +172,26 @@ export class SqlParsePool {
       this.next();
     });
     worker.on("error", (error: Error & { code?: string }) => {
-      if (this.worker !== worker) return;
       const memory = error.code === "ERR_WORKER_OUT_OF_MEMORY";
-      if (memory) this.counters.overMemory += 1;
-      void this.lost(worker, memory ? TOO_LARGE() : UNAVAILABLE(error));
+      if (memory && this.threads.includes(thread)) this.counters.overMemory += 1;
+      this.lost(thread, memory ? TOO_LARGE() : UNAVAILABLE(error));
     });
     worker.on("exit", () => {
-      if (this.worker === worker) void this.lost(worker, UNAVAILABLE(new Error("the parse thread ended")));
+      this.lost(thread, UNAVAILABLE(new Error("the parse thread ended")));
     });
   }
 
-  /** The thread is gone or must go: the call it was parsing for gets `answer`, and the others a new thread. */
-  private async lost(worker: Worker, answer: DataError): Promise<void> {
-    if (this.worker !== worker) return;
-    const active = this.active;
-    this.active = undefined;
+  /**
+   * A thread is gone or must go: the call it was parsing for gets `answer` at once, and the others a
+   * new thread. Nothing here waits for the old thread to end: it is told to, and is no longer the
+   * pool's; if it is slow to die (deep in a collection of garbage), its heap limit still holds it.
+   */
+  private lost(thread: Thread, answer: DataError): void {
+    if (!this.threads.includes(thread)) return;
+    const active = thread.active;
+    thread.active = undefined;
     if (active) clearTimeout(active.timer);
-    await this.stop();
+    void this.stop(thread);
     if (active) {
       if (!this.logged && this.options.log) {
         this.logged = true;
@@ -204,36 +209,42 @@ export class SqlParsePool {
   }
 
   private next(): void {
-    if (this.closed || this.active || this.waiting.size === 0) return;
-    if (!this.worker) {
-      this.start();
-      return;
-    }
-    if (!this.ready) return;
-    // The first call of the turn that has waited longest, but not the turn served last while another waits:
-    // so a caller whose statements keep coming stands in front of another caller for one parse at most.
-    let chosen: [string, Job[]] | undefined;
-    for (const entry of this.waiting) {
-      chosen ??= entry;
-      if (entry[0] !== this.lastTurn) {
-        chosen = entry;
-        break;
+    for (;;) {
+      if (this.closed || this.waiting.size === 0) return;
+      // The first call of the turn that has waited longest, among the turns that have no statement in a thread
+      // now; and not the turn served last while another waits. So one caller holds one thread at most, and its
+      // statements stand in front of another caller's for one parse at most.
+      const busy = new Set(this.threads.map((thread) => thread.active?.job.turn));
+      let chosen: [string, Job[]] | undefined;
+      for (const entry of this.waiting) {
+        if (busy.has(entry[0])) continue;
+        chosen ??= entry;
+        if (entry[0] !== this.lastTurn) {
+          chosen = entry;
+          break;
+        }
       }
+      if (!chosen) return;
+      const thread = this.threads.find((each) => each.ready && !each.active);
+      if (!thread) {
+        // A new thread while there is room; else the call waits for one to come free.
+        if (this.threads.length < PARSE_THREADS) this.start();
+        return;
+      }
+      const [turn, queue] = chosen;
+      this.lastTurn = turn;
+      const job = queue.shift()!;
+      this.waiting.delete(turn);
+      if (queue.length > 0) this.waiting.set(turn, queue);
+      clearTimeout(job.waitTimer);
+      const timer = setTimeout(() => {
+        if (thread.active?.job !== job) return;
+        this.counters.overTime += 1;
+        this.lost(thread, TOO_SLOW(this.timeLimit));
+      }, this.timeLimit);
+      thread.active = { job, timer };
+      thread.worker.postMessage({ id: job.id, sql: job.sql });
     }
-    const [turn, queue] = chosen!;
-    this.lastTurn = turn;
-    const job = queue.shift()!;
-    this.waiting.delete(turn);
-    if (queue.length > 0) this.waiting.set(turn, queue);
-    clearTimeout(job.waitTimer);
-    const worker = this.worker;
-    const timer = setTimeout(() => {
-      if (this.active?.job !== job) return;
-      this.counters.overTime += 1;
-      void this.lost(worker, TOO_SLOW(this.timeLimit));
-    }, this.timeLimit);
-    this.active = { job, timer };
-    worker.postMessage({ id: job.id, sql: job.sql });
   }
 }
 
