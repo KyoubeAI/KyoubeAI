@@ -556,6 +556,63 @@ describe("a database where roles may not create temporary objects", () => {
   });
 });
 
+describe("what cannot reach the run", () => {
+  it("is a statement whose check failed in any way that is not a refusal: an error of the plugin's own in the probe or the judge ends the call", async () => {
+    const query = pg.Client.prototype.query;
+    /** Each breaks one of the check's own steps as no Postgres error would: the answer is missing, misshapen, or the step throws. */
+    const breaks: Array<[string, RegExp, () => unknown]> = [
+      ["the parameter types do not come back", /pg_prepared_statements/, () => Promise.resolve([{ rows: [] }, {}, {}])],
+      ["the parameter types come back unpaired", /pg_prepared_statements/, () => Promise.resolve([{ rows: [{ oids: "{25,23}", names: ["text"] }] }, {}, {}])],
+      ["the stored tree comes back as two rows", /prosqlbody/, () => Promise.resolve([{ rows: [{ size: 3, body: "(x)" }, { size: 3, body: "(y)" }] }, {}, {}])],
+      ["the stored tree does not come back", /prosqlbody/, () => Promise.resolve([{ rows: [] }, {}, {}])],
+      ["the catalog lookup throws an error that is not Postgres's", /^SELECT 'function'::pg_catalog\.text AS class/, () => Promise.reject(new Error("the driver lost its footing"))],
+      ["the catalog lookup throws a TypeError", /^SELECT 'function'::pg_catalog\.text AS class/, () => Promise.reject(new TypeError("undefined is not a function"))],
+      ["the catalog lookup answers with no result at all", /^SELECT 'function'::pg_catalog\.text AS class/, () => Promise.resolve(null)],
+    ];
+    for (const [what, at, instead] of breaks) {
+      const sent: string[] = [];
+      const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const first = args[0] as string | { text: string };
+        const text = typeof first === "string" ? first : first.text;
+        if ((this as unknown as { connectionParameters?: { application_name?: string } }).connectionParameters?.application_name === "kyoube-apps-sql") {
+          sent.push(text);
+          if (at.test(text)) return instead();
+        }
+        return (query as (...rest: unknown[]) => unknown).apply(this, args);
+      } as never);
+      const ranBefore = reader.counters.ran;
+      const judgedBefore = reader.counters.judged;
+      let result: Settled;
+      try {
+        result = await settle(records.sqlSelect(a, "select title from deals where title = $1", ["Big one"]));
+      } finally {
+        spy.mockRestore();
+      }
+      // The step was reached, the call failed, and the statement was neither counted as judged nor sent to run.
+      expect(sent.some((text) => at.test(text)), what).toBe(true);
+      expect(result.ok, what).toBeUndefined();
+      expect(result.error, what).toBeDefined();
+      expect(reader.counters.ran, what).toBe(ranBefore);
+      expect(reader.counters.judged, what).toBe(judgedBefore);
+      expect(sent.filter((text) => /^SELECT \* FROM \(/.test(text) || /transaction_read_only/.test(text)), what).toEqual([]);
+    }
+    // The tool works afterwards.
+    expect((await records.sqlSelect(a, "select title from deals where title = $1", ["Big one"])).rows).toEqual([{ title: "Big one" }]);
+  });
+
+  it("is a statement run with parameter types the judge did not hold to the type rule", async () => {
+    await asCompany(async (client, locked) => {
+      const analysis = await analyseStatement(client, "select title from deals where title = $1");
+      expect(analysis.parameterTypes).toEqual([25]);
+      expect((await judgeAnalysis(client, analysis, { major, lockedRelations: locked })).relations.size).toBe(1);
+      // The same tree, were Postgres to be handed another type for $1 when the statement runs: an OID alias type, a type nobody knows.
+      const regclass = (await admin.query<{ oid: number }>("SELECT 'regclass'::regtype::oid::int AS oid")).rows[0]!.oid;
+      await expect(judgeAnalysis(client, { ...analysis, parameterTypes: [regclass] }, { major, lockedRelations: locked })).rejects.toMatchObject({ name: "JudgeRefusal", kind: "type", subject: "type regclass" });
+      await expect(judgeAnalysis(client, { ...analysis, parameterTypes: [25, 987654] }, { major, lockedRelations: locked })).rejects.toMatchObject({ name: "JudgeRefusal", kind: "type", subject: "type 987654" });
+    });
+  });
+});
+
 describe("a relation that is not the company's, with the validator switched off", () => {
   it("gets one answer whether it exists or not: another company's table, a catalog, a schema or a table that is not there", async () => {
     // The validator refuses each of these before a session is opened. Without it Postgres resolves the name, and once said which exist:

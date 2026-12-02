@@ -160,6 +160,44 @@ describe.each(SUPPORTED_POSTGRES_MAJORS)("the judge over trees recorded from Pos
     expect(verdict(path.tree.replace(/:vartype \d+/, `:vartype ${jsonpath}`), major, path.facts, path.locked)).toEqual({ kind: "type", subject: "type jsonpath" });
   });
 
+  it("holds a RANGE frame's offset function to in_range, whatever else that function is", () => {
+    const framed = byName("a RANGE frame with an offset");
+    const inRange = framed.facts.find((row) => row.class === "function" && row.name === "in_range")!;
+    expect(framed.tree).toContain(`:startInRangeFunc ${inRange.oid}`);
+    // The catalog says the tree's frame function is another: a listed function, a cast function, a built-in off the list. None is in_range.
+    for (const other of [{ name: "sum", flag: false }, { name: "lower", flag: false }, { name: "int8", flag: true }, { name: "pg_sleep", flag: false }]) {
+      const facts = framed.facts.map((row) => (row === inRange ? { ...row, ...other } : row));
+      expect(verdict(framed.tree, major, facts, framed.locked), other.name).toEqual({ kind: "function", subject: `function ${other.name} (frame)` });
+    }
+    // And in_range is a frame's function only: called, it is off the list.
+    const called = framed.tree.replace(/:winfnoid \d+/, `:winfnoid ${inRange.oid}`);
+    expect(verdict(called, major, framed.facts, framed.locked)).toEqual({ kind: "function", subject: "function in_range (call)" });
+  });
+
+  it("refuses a subquery entry that carries a relation: what a view leaves once Postgres has rewritten it", () => {
+    // An analysed tree has none (`:relid 0 … :relkind <>`); a rewritten view keeps its OID and kind here, on an entry no other rule would look at.
+    expect(plain.tree).toMatch(/:rtekind 1 :subquery /);
+    const entry = /(:security_barrier false :relid )0((?: :inh false)? :relkind )<>/;
+    expect(plain.tree).toMatch(entry);
+    for (const [relid, relkind] of [["1259", "v"], [String(plain.locked[0]), "r"], ["1259", "<>"], ["0", "v"]] as const) {
+      const carried = plain.tree.replace(entry, `$1${relid}$2${relkind}`);
+      expect(carried).not.toBe(plain.tree);
+      expect(verdict(carried, major, plain.facts, plain.locked), `${relid} ${relkind}`).toEqual({ kind: "relation", subject: "RANGETBLENTRY.relid" });
+    }
+  });
+
+  it("refuses a row comparison whose operator family is not one initdb made, or is none", () => {
+    const compared = byName("comparisons");
+    expect(compared.tree).toMatch(/\{ROWCOMPAREEXPR .*:opfamilies \(o \d+ \d+\)/);
+    for (const families of ["(o 16384 1976)", "(o 1994 987654)", "(o 0 1976)", "(i 1994 1976)", "(1994 1976)"]) {
+      const got = verdict(compared.tree.replace(/:opfamilies \(o \d+ \d+\)/, `:opfamilies ${families}`), major, compared.facts, compared.locked);
+      expect(got, families).toMatchObject({ kind: families.startsWith("(o") ? "operator" : expect.stringMatching(/^(unknown-field|malformed)$/) });
+      if (families.startsWith("(o")) expect(got, families).toEqual({ kind: "operator", subject: "ROWCOMPAREEXPR.opfamilies" });
+    }
+    // The highest OID initdb can have assigned is accepted: built in is below 16384.
+    expect(verdict(compared.tree.replace(/:opfamilies \(o \d+ \d+\)/, ":opfamilies (o 16383 1976)"), major, compared.facts, compared.locked)).toBe("accepted");
+  });
+
   it("refuses a node it does not know, and logs only its tag", () => {
     const tree = plain.tree.replace("{OPEXPR ", "{SHINYNEWEXPR ");
     expect(tree).not.toBe(plain.tree);
