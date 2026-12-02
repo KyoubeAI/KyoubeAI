@@ -16,6 +16,7 @@ import { AUTH_MODULE_PATH, ENFORCE_MODULE_PATH, HOOK_MARKER, licensePaths, licen
 import { pathToFileURL } from "node:url";
 import { coreDatabaseUrl, openCoreUsersDb } from "../license/core-db.js";
 import { visibilityDoctorChecks } from "../visibility/doctor.js";
+import { feedbackSharingDoctorCheck } from "../feedback-share.js";
 import { runnerDoctorCheck } from "./runner-default.js";
 import { appsSqlIsolationDoctorCheck } from "../apps-db.js";
 
@@ -840,6 +841,8 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
   checks.push(await agentQuestionsDoctorCheck(env));
   checks.push(...await visibilityDoctorChecks(env, config, deploymentMode, apiKey));
   checks.push(...await licenceDoctorChecks(env, config.home));
+  // Feedback votes stay on the instance (1.19.0): the patches are in, and what was stored before them.
+  checks.push(await feedbackSharingDoctorCheck(env));
   checks.push(await serverEntryCheck());
 
   const claudeFile = path.posix.join(config.home, ".claude", ".credentials.json");
