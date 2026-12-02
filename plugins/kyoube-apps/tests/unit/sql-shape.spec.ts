@@ -34,7 +34,7 @@ describe("the shape of a statement, as layer one counts it", () => {
 
   it("counts for each JOIN the columns of everything it joins, and for each SELECT level the columns it returns", () => {
     // Two tables: one join over 15 + 11 columns; the statement returns 26, and so does the plugin's wrapper around it.
-    expect(shape("select * from orders o join customers c on c.id = o.id")).toEqual({ fromItems: 2, joinColumns: 26, outputColumns: 52, fromColumns: 26, listedColumns: 26 + 2 * 52 + 4 });
+    expect(shape("select * from orders o join customers c on c.id = o.id")).toMatchObject({ fromItems: 2, joinColumns: 26, outputColumns: 52, fromColumns: 26, listedColumns: 26 + 2 * 52 + 4 });
     // A chain: each join carries everything joined before it.
     expect(shape(chain(4)).joinColumns).toBe(30 + 45 + 60);
     // A comma starts a new chain: nothing is joined, so nothing is listed twice.
@@ -45,8 +45,8 @@ describe("the shape of a statement, as layer one counts it", () => {
     expect(shape("select a.*, 1 as n from orders a join customers c on true").outputColumns).toBe(2 * 16);
     expect(shape("with w as (select id, f0, f1 from wide) select 1 as one from w a join w b on true").joinColumns).toBe(6);
     expect(shape("with recursive r(n, m) as (select 1, 2 union all select n + 1, m from r where n < 3) select 1 as one from r a join r b on true").joinColumns).toBe(4);
-    // A function in FROM: the columns its alias names, or its arguments (unnest), two at least; VALUES: its first row's.
-    expect(shape("select 1 as one from generate_series(1, 2) as g(n) join jsonb_each('{}') as e(k, v) on true join (values (1, 2, 3)) as v(a, b, c) on true").joinColumns).toBe(1 + 2 + 3 + 3);
+    // A function in FROM: the columns its alias names or its arguments (unnest), whichever is more, two at least (an alias may name fewer than there are); VALUES: its widest row's.
+    expect(shape("select 1 as one from generate_series(1, 2) as g(n) join jsonb_each('{}') as e(k, v) on true join (values (1, 2, 3)) as v(a, b, c) on true").joinColumns).toBe(2 + 2 + 4 + 3);
     // Every level of select * returns the columns again.
     expect(shape("select * from (select * from (select * from wide) a) b").outputColumns).toBe(400);
     expect(shape("select * from wide union all select * from wide union all select * from wide").outputColumns).toBe(400);
