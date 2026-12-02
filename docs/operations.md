@@ -999,7 +999,7 @@ to Postgres 16 and 17:
    holding up other calls: it reads and checks a tree in one go, at about 19 ms per megabyte, and
    reads one at a time with a turn of its event loop between two. With three of the largest
    admitted statements running at once, the longest the plugin stood still was 23 to 39 ms, and
-   another company's ordinary call took 62 to 86 ms at the median and 182 ms at most (17 to 27 ms
+   another company's ordinary call took 62 to 91 ms at the median and 182 ms at most (17 to 34 ms
    with nothing else going on).
 3. **Postgres's time, before it has stored a large tree.** Each of Postgres's two steps of the
    analysis has **1 second**, not the statement's five. Storing a one-megabyte tree takes it about

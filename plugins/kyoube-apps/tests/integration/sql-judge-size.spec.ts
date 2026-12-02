@@ -266,6 +266,12 @@ describe("Postgres's own time to analyse a statement", () => {
     expect(reader.counters.ran).toBe(before);
     expect(reader.counters.largestTree).toBeLessThanOrEqual(MAX_TREE_BYTES);
     expect((await admin.query("SELECT 1 FROM pg_proc WHERE proname = 'kyoube_probe'")).rowCount).toBe(0);
+    // 300 tables (7.4 kB): Postgres stores its hundred megabytes in about a second, so it is refused by one bound or the other, as too large either way.
+    const three = await settle(alone.sqlSelect(a, chain(300), [], { caller: "tool" }));
+    expect(three.error?.message).toMatch(/^invalid: the statement is too large for sql_select to check: (what Postgres makes of it is over 1 MB|Postgres had not finished analysing it after 1 s)/);
+    expect(three.ms).toBeLessThan(3500);
+    expect(reader.counters.ran).toBe(before);
+    expect(reader.counters.largestTree).toBeLessThanOrEqual(MAX_TREE_BYTES);
     // The session is given back and works.
     expect((await settle(records.sqlSelect(a, "select count(*)::int as n from orders", []))).ok?.rows).toEqual([{ n: 1 }]);
   }, 60_000);

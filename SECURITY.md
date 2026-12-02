@@ -538,8 +538,9 @@ the plugin's own SQL.
     and fields the reader knows.
   - **A second reckoning that does not read that tree.** The differential test's reading and the
     judge both start from the text Postgres stores, so a fault in understanding it could be shared.
-    For every statement the judge accepts, under any checker or none (75,419 statements on 16 and 78,491 on 17), Postgres is
-    therefore asked three other ways (`tests/integration/sql-observed.ts`): which relations it
+    For every statement the judge accepts, under any checker or none (75,419 statements on 16 and
+    78,491 on 17), Postgres is therefore asked three other ways
+    (`tests/integration/sql-observed.ts`): which relations it
     locked to plan the statement, which gives every table, view and catalog the statement reads
     by name or through a view; which objects its own dependency record lists for the statement,
     which gives every function, operator, type and collation that initdb did not pin, by OID; and
@@ -550,9 +551,10 @@ the plugin's own SQL.
     the first reckoning, which reads the same list, lets it be, and the second sees it.
   - **The same, with the validator on.** Over the statements the validator accepts in that corpus,
     in those forms and in the keyword sweep, the 15 report statements and the 102 statements it
-    accepts of those that exercise each construct, the judge refuses one kind, below, and no other. That is a statement
-    about those sets, not about every statement the validator accepts: where the two disagree on
-    one outside them, the statement is refused and the plugin logs it, and it does not run.
+    accepts of those that exercise each construct, the judge refuses one kind, below, and no
+    other. That is a statement about those sets, not about every statement the validator accepts:
+    where the two disagree on one outside them, the statement is refused and the plugin logs it,
+    and it does not run.
   - **Planted faults.** A review planted 35 faults in the judge, the probe and the reader (a rule
     dropped, a field unjudged, a failure of the check that lets the statement run). Each makes a
     test fail.
