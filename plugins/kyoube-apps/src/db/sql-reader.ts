@@ -41,7 +41,9 @@ export type CallerKind = "tool" | "host";
  * caller builds in the session (RecordsService.sqlSelect) is analysed by Postgres in this same
  * transaction, after its tables are locked, and what Postgres says it refers to is judged before
  * the transaction is made read-only and the statement runs. The transaction therefore begins
- * read-write (Postgres will not create the probe's temporary function in a read-only one) and is
+ * read-write (Postgres will not create the probe's temporary function in a read-only one), and
+ * says so (`BEGIN READ WRITE`), so that a database or a role whose transactions are read-only by
+ * default (`default_transaction_read_only`) changes nothing; it is
  * switched with `SET LOCAL transaction_read_only = on` before the statement runs; Postgres lets no
  * statement switch it back once the transaction has run a query. Until the switch the session runs
  * only this file's own commands and Postgres's analysis of the statement, never the statement.
@@ -628,9 +630,9 @@ export class SqlReader {
     try {
       // standard_conforming_strings on: the validator reads a backslash in a plain string as an
       // ordinary character, and Postgres does too only while this is on. pg_temp last, so a temp
-      // table can never shadow one of the company's. Not READ ONLY yet: see the header.
+      // table can never shadow one of the company's. Not READ ONLY yet, whatever the default: see the header.
       await client.query(
-        `BEGIN; SET LOCAL statement_timeout = ${deadline.cap(CHECK_TIMEOUT_MS, "starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
+        `BEGIN READ WRITE; SET LOCAL statement_timeout = ${deadline.cap(CHECK_TIMEOUT_MS, "starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
           `SET LOCAL standard_conforming_strings = on; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
       );
       /** The OIDs of the company tables this transaction holds a lock on: the only relations the statement may read. */
@@ -703,9 +705,14 @@ export class SqlReader {
       // 57014 anywhere but in a statement that had its whole allowance: the call's time ran out, not the statement's.
       if (code === "57014" && at.step === "check") throw outOfTime("checking the statement");
       if (code === "57014" && at.step === "run" && !fullAllowance) throw outOfTime("running the statement");
-      // The probe could not make its temporary function: TEMP on the database is missing for this company's role.
-      if (code === "42501" && at.step === "check" && /temporary/i.test(String((error as { message?: unknown }).message ?? ""))) {
+      // The probe could not make its temporary function: TEMP on the database is missing for this company's role,
+      // or USAGE on the language its body is written in. Either is the operator's to give back, not the caller's.
+      const denied = code === "42501" && at.step === "check" ? String((error as { message?: unknown }).message ?? "") : "";
+      if (/temporary/i.test(denied)) {
         throw new DataError("disabled", "sql_select is switched off on this database: its roles may not create temporary objects, which the check of every statement needs (TEMP on the database, which PUBLIC holds by default); run kyoube doctor", { cause: error });
+      }
+      if (/\blanguage sql\b/i.test(denied)) {
+        throw new DataError("disabled", "sql_select is switched off on this database: its roles may not use the language sql, which the check of every statement needs (USAGE on the language sql, which PUBLIC holds by default); run kyoube doctor", { cause: error });
       }
       throw error;
     }

@@ -249,7 +249,7 @@ describe("the order of a call, and what is left behind", () => {
     }
     const steps = sent.map((text) => text.replace(/\s+/g, " "));
     const at = (pattern: RegExp): number => steps.findIndex((step) => pattern.test(step));
-    const order = [/^SELECT session_user/, /^BEGIN; SET LOCAL statement_timeout/, /LOCK TABLE/, /^SELECT c\.oid::int8 AS oid, c\.relname/, /^PREPARE kyoube_probe AS select title from deals where title = \$1$/, /DEALLOCATE kyoube_probe; SAVEPOINT kyoube_probe/, /^CREATE FUNCTION pg_temp\.kyoube_probe\(text\) RETURNS void/, /prosqlbody/, /^SELECT 'function'::pg_catalog\.text AS class/, /^SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout/, /^SELECT \* FROM \( select title from deals/, /^ROLLBACK$/].map(at);
+    const order = [/^SELECT session_user/, /^BEGIN READ WRITE; SET LOCAL statement_timeout/, /LOCK TABLE/, /^SELECT c\.oid::int8 AS oid, c\.relname/, /^PREPARE kyoube_probe AS select title from deals where title = \$1$/, /DEALLOCATE kyoube_probe; SAVEPOINT kyoube_probe/, /^CREATE FUNCTION pg_temp\.kyoube_probe\(text\) RETURNS void/, /prosqlbody/, /^SELECT 'function'::pg_catalog\.text AS class/, /^SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout/, /^SELECT \* FROM \( select title from deals/, /^ROLLBACK$/].map(at);
     expect(order.every((index) => index >= 0), `${JSON.stringify(order)} ${JSON.stringify(steps.map((step) => step.slice(0, 60)))}`).toBe(true);
     expect(order).toEqual([...order].sort((x, y) => x - y));
     expect(steps).toHaveLength(order.length);
@@ -548,6 +548,43 @@ describe("a database where roles may not create temporary objects", () => {
       await admin.query(`GRANT TEMPORARY ON DATABASE "${database}" TO PUBLIC`);
     }
     expect((await records.sqlSelect(a, "select title from deals", [])).rows).toEqual([{ title: "Big one" }]);
+  });
+});
+
+describe("a database where roles may not use the language sql", () => {
+  it("refuses every call as switched off, naming what is missing, and works again once it is back", async () => {
+    // The probe's function is written in the language sql; PUBLIC holds USAGE on it by default, and here it is taken away.
+    await admin.query("REVOKE USAGE ON LANGUAGE sql FROM PUBLIC");
+    try {
+      const ranBefore = reader.counters.ran;
+      const result = await settle(records.sqlSelect(a, "select title from deals", []));
+      expect(result.error?.message).toBe("disabled: sql_select is switched off on this database: its roles may not use the language sql, which the check of every statement needs (USAGE on the language sql, which PUBLIC holds by default); run kyoube doctor");
+      expect(result.error?.code).toBe("disabled");
+      expect(reader.counters.ran).toBe(ranBefore);
+      expect((await records.query(a, "deals", {})).rows).toHaveLength(1);
+    } finally {
+      await admin.query("GRANT USAGE ON LANGUAGE sql TO PUBLIC");
+    }
+    expect((await records.sqlSelect(a, "select title from deals", [])).rows).toEqual([{ title: "Big one" }]);
+  });
+});
+
+describe("a reader whose transactions are read-only by default", () => {
+  it("is checked and answered all the same: the statement's transaction says it starts read-write, and is read-only when the statement runs", async () => {
+    // An operator's hardening of the reader role (or of the whole database): Postgres would then refuse the probe's CREATE FUNCTION in a transaction begun with a bare BEGIN.
+    const role = readerRoleFor(a.companyId);
+    await admin.query(`ALTER ROLE "${role}" SET default_transaction_read_only = on`);
+    try {
+      const result = await settle(records.sqlSelect(a, "select title from deals", []));
+      expect(result.error).toBeUndefined();
+      expect(result.ok?.rows).toEqual([{ title: "Big one" }]);
+      // The default is what was set, and the statement's transaction is read-only when a statement runs in it (the reader's own form, which runs a text as it is).
+      const state = await reader.select(a, "SELECT current_setting('default_transaction_read_only') AS by_default, current_setting('transaction_read_only') AS ro", [], { timeoutMs: 5000 });
+      expect(state.rows).toEqual([{ by_default: "on", ro: "on" }]);
+      expect((await settle(reader.select(a, "DELETE FROM deals", [], { timeoutMs: 5000 }))).error?.message).toMatch(/read-only transaction/);
+    } finally {
+      await admin.query(`ALTER ROLE "${role}" RESET default_transaction_read_only`);
+    }
   });
 });
 
