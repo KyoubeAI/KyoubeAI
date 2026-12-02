@@ -92,7 +92,8 @@ grep -qE '^CREATE ROLE "?kyoube"?;' "$OUT/roles.sql" || {
 # conversion on Git Bash. stdout works the same everywhere. The tar command goes
 # through `sh -c` for the same reason: a bare `-C /kyoubeai` argument is a
 # lone POSIX path, which MSYS rewrites to a Windows path before docker sees it. It runs as root through the image's
-# sh (not its ENTRYPOINT, which in the app image would start KyoubeAI). The app keeps running, so a file can change
+# /bin/sh (not its ENTRYPOINT, which in the app image would start KyoubeAI), with TAR_SYSTEM_PATH (scripts/lib/host.sh):
+# nothing in the volume's .local/bin runs. The app keeps running, so a file can change
 # while tar reads it: GNU tar (the app image's) then exits 1 with "file changed as we read it", which is not a failure
 # here, as BusyBox tar (alpine's) does not report it at all; any other failure is.
 #
@@ -121,7 +122,8 @@ TAR_PID=""
 trap 'stop_archive 130' INT
 trap 'stop_archive 143' TERM
 trap 'stop_archive 129' HUP
-docker run --rm --volumes-from "$APP_CID:ro" --name "$TAR_NAME" --entrypoint sh --user 0:0 "$TAR_IMAGE" \
+MSYS_NO_PATHCONV=1 docker run --rm --volumes-from "$APP_CID:ro" --name "$TAR_NAME" \
+  -e "PATH=$TAR_SYSTEM_PATH" --entrypoint /bin/sh --user 0:0 "$TAR_IMAGE" \
   -c 'tar czf - -C /kyoubeai --exclude=./.cache --exclude=./.npm .; s=$?
       case "$s:$(tar --version 2>/dev/null)" in "1:"*"GNU tar"*) s=0 ;; esac; exit "$s"' > "$OUT/kyoubeai-home.tgz" &
 TAR_PID=$!

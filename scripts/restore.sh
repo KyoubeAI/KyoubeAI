@@ -190,15 +190,18 @@ psql_admin "REVOKE CONNECT ON DATABASE kyoube FROM PUBLIC"
 
 # 6. The home volume: board key, harness credentials, workspaces. Streamed on
 #    stdin rather than bind-mounted so the host path needs no sharing with the
-#    daemon and MSYS path conversion cannot mangle it on Git Bash. As root, through the image's sh (not its
-#    ENTRYPOINT), so tar puts every owner and mode back.
+#    daemon and MSYS path conversion cannot mangle it on Git Bash. As root, through the image's /bin/sh (not its
+#    ENTRYPOINT), so tar puts every owner and mode back, with TAR_SYSTEM_PATH (scripts/lib/host.sh): nothing in the
+#    volume's .local/bin runs, least of all on the volume about to be replaced.
 echo "restore: replacing the kyoubeai-home volume"
-docker run --rm -i --volumes-from "$APP_CID" --entrypoint sh --user 0:0 "$TAR_IMAGE" \
+MSYS_NO_PATHCONV=1 docker run --rm -i --volumes-from "$APP_CID" \
+  -e "PATH=$TAR_SYSTEM_PATH" --entrypoint /bin/sh --user 0:0 "$TAR_IMAGE" \
   -c 'rm -rf /kyoubeai/..?* /kyoubeai/.[!.]* /kyoubeai/* 2>/dev/null; exec tar xzf - -C /kyoubeai' \
   < "$SRC/$HOME_TGZ"
 if [[ "$LEGACY_BACKUP" == "1" ]]; then
   echo "restore: 0.1.x backup — leaving the migration marker so /paperclip stays resolvable"
-  docker run --rm --volumes-from "$APP_CID" --entrypoint sh --user 0:0 "$TAR_IMAGE" \
+  MSYS_NO_PATHCONV=1 docker run --rm --volumes-from "$APP_CID" \
+    -e "PATH=$TAR_SYSTEM_PATH" --entrypoint /bin/sh --user 0:0 "$TAR_IMAGE" \
     -c 'touch /kyoubeai/.migrated-from-paperclip-home && chown "$(stat -c %u:%g /kyoubeai)" /kyoubeai/.migrated-from-paperclip-home'
 fi
 

@@ -399,3 +399,12 @@ docker_log_stub() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+@test "require_tar_image checks the image with an absolute shell and a fixed PATH, without MSYS path rewriting, and names it when it cannot" {
+  fake_docker "echo \"MSYS_NO_PATHCONV=\${MSYS_NO_PATHCONV:-unset} \$*\" >> \"$BATS_TEST_TMPDIR/calls\"; exit \${STUB_STATUS:-0}"
+  require_tar_image backup sha256:appimage
+  [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "MSYS_NO_PATHCONV=1 run --rm -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c command -v tar && command -v gzip" ]
+  STUB_STATUS=127 run --separate-stderr require_tar_image restore sha256:appimage
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == "restore: cannot run tar and gzip in the app container's image (sha256:appimage); nothing was changed."* ]]
+}

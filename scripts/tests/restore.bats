@@ -126,12 +126,13 @@ run_restore() { run env PATH="$STUB_BIN:$PATH" bash "$REPO/scripts/restore.sh" "
 }
 
 # front_docker SCRIPT: a docker in front of the stub. It logs every call, answers the app container's image
-# (sha256:appimage), then runs SCRIPT (sh, with the call's arguments: it may answer and exit) before the stub answers.
+# (sha256:appimage), records each `docker run` with its MSYS_NO_PATHCONV in $STUB_LOG.runs, then runs SCRIPT (sh, with the call's arguments: it may answer and exit) before the stub answers.
 front_docker() {
   FRONT="$BATS_TEST_TMPDIR/front"; mkdir -p "$FRONT"
   cat > "$FRONT/docker" <<EOF2
 #!/bin/sh
 echo "\$*" >> "\$STUB_LOG"
+[ "\$1" != run ] || echo "MSYS_NO_PATHCONV=\${MSYS_NO_PATHCONV:-unset} \$*" >> "\$STUB_LOG.runs"
 [ "\$*" = "inspect -f {{.Image}} app123" ] && { echo sha256:appimage; exit 0; }
 $1
 STUB_LOG=/dev/null exec "$STUB_BIN/docker" "\$@"
@@ -148,11 +149,15 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
   front_docker 'case "$1" in pull) exit 1 ;; esac'
   run_restore_front "$BK"
   [ "$status" -eq 0 ]
-  check="$(first_line '^run --rm --entrypoint sh --user 0:0 sha256:appimage -c command -v tar && command -v gzip$')"
+  check="$(first_line '^run --rm -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c command -v tar && command -v gzip$')"
   stop="$(first_line '^compose stop app$')"
-  extract="$(first_line '^run --rm -i --volumes-from app123 --entrypoint sh --user 0:0 sha256:appimage -c rm -rf ')"
-  [ -n "$check" ] && [ -n "$stop" ] && [ -n "$extract" ]
-  [ "$check" -lt "$stop" ] && [ "$stop" -lt "$extract" ]
+  extract="$(first_line '^run --rm -i --volumes-from app123 -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c rm -rf ')"
+  # One test per line: bats stops on a failed command, but not on one that is not last in an && list.
+  [ -n "$check" ]
+  [ -n "$stop" ]
+  [ -n "$extract" ]
+  [ "$check" -lt "$stop" ]
+  [ "$stop" -lt "$extract" ]
   ! grep -E '^(pull|image inspect)' "$STUB_LOG" || false
 }
 
@@ -163,8 +168,8 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
   run_restore_front "$BK"
   [ "$status" -eq 0 ]
   [[ "$output" == *"0.1.x backup"* ]]
-  grep -E '^run --rm -i --volumes-from app123 --entrypoint sh --user 0:0 sha256:appimage -c rm -rf .*exec tar xzf - -C /kyoubeai$' "$STUB_LOG"
-  grep -E '^run --rm --volumes-from app123 --entrypoint sh --user 0:0 sha256:appimage -c touch /kyoubeai/\.migrated-from-paperclip-home ' "$STUB_LOG"
+  grep -E '^run --rm -i --volumes-from app123 -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c rm -rf .*exec tar xzf - -C /kyoubeai$' "$STUB_LOG"
+  grep -E '^run --rm --volumes-from app123 -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c touch /kyoubeai/\.migrated-from-paperclip-home ' "$STUB_LOG"
 }
 
 @test "restore.sh extracts in KYOUBE_BACKUP_IMAGE when it is set, and downloads it only when it is not on this machine" {
@@ -174,7 +179,7 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
   [ "$status" -eq 0 ]
   grep -Fx "image inspect mirror.example/alpine:3.20" "$STUB_LOG"
   ! grep -E '^pull|^inspect -f \{\{\.Image\}\}' "$STUB_LOG" || false
-  grep -E '^run --rm -i --volumes-from app123 --entrypoint sh --user 0:0 mirror.example/alpine:3.20 -c ' "$STUB_LOG"
+  grep -E '^run --rm -i --volumes-from app123 -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 mirror.example/alpine:3.20 -c ' "$STUB_LOG"
   : > "$STUB_LOG"
   STUB_IMAGE_MISSING=1 KYOUBE_BACKUP_IMAGE=mirror.example/alpine:3.20 run_restore_front "$BK"
   [ "$status" -eq 0 ]
@@ -183,7 +188,7 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
 
 @test "an image that cannot run tar and gzip stops restore.sh before the app stops or anything is restored, saying which image" {
   seal "$(manifest 1.18.2)"
-  front_docker 'case "$*" in "run --rm --entrypoint sh --user 0:0 "*) exit 127 ;; esac'
+  front_docker 'case "$*" in "run --rm -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 "*) exit 127 ;; esac'
   run_restore_front "$BK"
   [ "$status" -eq 1 ]
   [[ "$output" == *"restore: cannot run tar and gzip in the app container's image (sha256:appimage); nothing was changed. Set KYOUBE_BACKUP_IMAGE"* ]]
@@ -201,4 +206,21 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
   [ "$status" -eq 1 ]
   [ "$output" = "restore: no 'app' container in this compose project — bring the stack up first" ]
   ! grep -E '^(run|pull|image inspect|inspect -f \{\{\.Image\}\})|^compose stop' "$STUB_LOG" || false
+}
+
+@test "every docker run of restore.sh takes nothing from the home volume's PATH: absolute shell, fixed PATH, no MSYS path rewriting" {
+  # The app image's PATH starts with /kyoubeai/.local/bin, which agents can write: a sh, tar, rm, touch, stat or chown
+  # there must not run, least of all as root on the volume about to be replaced.
+  mv "$BK/kyoubeai.dump" "$BK/paperclip.dump"; mv "$BK/kyoubeai-home.tgz" "$BK/paperclip-home.tgz"
+  seal
+  front_docker ''
+  run_restore_front "$BK"
+  [ "$status" -eq 0 ]
+  # A run's -c script may span lines: each run starts a line with MSYS_NO_PATHCONV=.
+  [ "$(grep -c '^MSYS_NO_PATHCONV=' "$STUB_LOG.runs")" -eq 3 ]
+  grep '^MSYS_NO_PATHCONV=' "$STUB_LOG.runs" > "$BATS_TEST_TMPDIR/runs"
+  while IFS= read -r line; do
+    [[ "$line" == "MSYS_NO_PATHCONV=1 run --rm "*"-e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c "* ]] \
+      || { echo "unsafe: $line"; return 1; }
+  done < "$BATS_TEST_TMPDIR/runs"
 }

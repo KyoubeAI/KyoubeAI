@@ -402,11 +402,19 @@ backup_tar_image() {
   fi
 }
 
-# require_tar_image WHO IMAGE: exits 1, saying why on stderr as WHO (backup, restore), unless IMAGE runs `sh` with tar
-# and gzip on its PATH, as root: uid 0, which needs no passwd entry, whatever the image's USER, and its own ENTRYPOINT
-# is not run (the app image's would start KyoubeAI). Nothing is mounted. WHO has changed nothing yet.
+# TAR_SYSTEM_PATH: the PATH of every container backup.sh and restore.sh run tar in (and of require_tar_image's
+# check), with /bin/sh as its entrypoint by absolute path. The app image's own PATH starts with /kyoubeai/.local/bin,
+# which agents can write and which those containers mount: no sh, tar, gzip, rm, touch, stat or chown placed there may
+# run, as root, on the volume being backed up or restored (SECURITY.md). Each such `docker run` is prefixed with
+# MSYS_NO_PATHCONV=1, so Git Bash does not rewrite /bin/sh or this PATH into Windows paths.
+TAR_SYSTEM_PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+
+# require_tar_image WHO IMAGE: exits 1, saying why on stderr as WHO (backup, restore), unless IMAGE runs /bin/sh with
+# tar and gzip on TAR_SYSTEM_PATH, as root: uid 0, which needs no passwd entry, whatever the image's USER, and its own
+# ENTRYPOINT is not run (the app image's would start KyoubeAI). Nothing is mounted. WHO has changed nothing yet.
 require_tar_image() {
-  docker run --rm --entrypoint sh --user 0:0 "$2" -c 'command -v tar && command -v gzip' >/dev/null && return 0
+  MSYS_NO_PATHCONV=1 docker run --rm -e "PATH=$TAR_SYSTEM_PATH" --entrypoint /bin/sh --user 0:0 "$2" \
+    -c 'command -v tar && command -v gzip' >/dev/null && return 0
   if [ -n "${KYOUBE_BACKUP_IMAGE:-}" ]; then
     printf '%s: cannot run tar and gzip in KYOUBE_BACKUP_IMAGE (%s); nothing was changed. Name an image that has both, or unset KYOUBE_BACKUP_IMAGE to use the app container'"'"'s own image\n' "$1" "$2" >&2
   else

@@ -139,8 +139,11 @@ services:
 agents can write there, so anything placed in it shadows any command of the same name, not only
 harnesses. That is the same trust as a harness's own settings files such as `~/.claude/settings.json`.
 The container's start-up and the server's own Node are the exception: they run the image's programs by
-absolute path, so a `node` or `chown` installed there cannot stop the container starting. Codex's sandbox
-bypass stays on, because its own sandbox cannot run in a container.
+absolute path, so a `node` or `chown` installed there cannot stop the container starting. So are
+`scripts/backup.sh` and `scripts/restore.sh`: the containers they run `tar` in mount the home volume, as
+root, so they start `/bin/sh` by absolute path with the system directories as their only `PATH`, and
+no `sh`, `tar`, `gzip` or `rm` placed in `.local/bin` runs while the volume is backed up or restored.
+Codex's sandbox bypass stays on, because its own sandbox cannot run in a container.
 
 No process the Antigravity adapter starts (a run, the model list, the environment test) inherits the
 server's `DATABASE_URL`, `KYOUBE_DATABASE_URL`, `BETTER_AUTH_*`, `KYOUBE_BOARD_API_KEY` or

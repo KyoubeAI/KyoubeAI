@@ -166,12 +166,13 @@ EOF2
 }
 
 # front_docker SCRIPT: a docker in front of the stub. It logs every call, answers the app container's image
-# (sha256:appimage), then runs SCRIPT (sh, with the call's arguments: it may answer and exit) before the stub answers.
+# (sha256:appimage), records each `docker run` with its MSYS_NO_PATHCONV in $STUB_LOG.runs, then runs SCRIPT (sh, with the call's arguments: it may answer and exit) before the stub answers.
 front_docker() {
   FRONT="$BATS_TEST_TMPDIR/front"; mkdir -p "$FRONT"
   cat > "$FRONT/docker" <<EOF2
 #!/bin/sh
 echo "\$*" >> "\$STUB_LOG"
+[ "\$1" != run ] || echo "MSYS_NO_PATHCONV=\${MSYS_NO_PATHCONV:-unset} \$*" >> "\$STUB_LOG.runs"
 [ "\$*" = "inspect -f {{.Image}} app123" ] && { echo sha256:appimage; exit 0; }
 $1
 STUB_LOG=/dev/null exec "$STUB_BIN/docker" "\$@"
@@ -188,11 +189,15 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
   run_backup_front
   [ "$status" -eq 0 ]
   [[ "$output" == *"backup written to "* ]]
-  check="$(first_line '^run --rm --entrypoint sh --user 0:0 sha256:appimage -c command -v tar && command -v gzip$')"
-  archive="$(first_line '^run --rm --volumes-from app123:ro --name stubproj-backup-[0-9]{8}T[0-9]{6}Z --entrypoint sh --user 0:0 sha256:appimage -c ')"
+  check="$(first_line '^run --rm -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c command -v tar && command -v gzip$')"
+  archive="$(first_line '^run --rm --volumes-from app123:ro --name stubproj-backup-[0-9]{8}T[0-9]{6}Z -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c ')"
   dump="$(first_line '^compose exec -T db pg_dump ')"
-  [ -n "$check" ] && [ -n "$archive" ] && [ -n "$dump" ]
-  [ "$check" -lt "$dump" ] && [ "$dump" -lt "$archive" ]
+  # One test per line: bats stops on a failed command, but not on one that is not last in an && list.
+  [ -n "$check" ]
+  [ -n "$archive" ]
+  [ -n "$dump" ]
+  [ "$check" -lt "$dump" ]
+  [ "$dump" -lt "$archive" ]
   ! grep -E '^(pull|image inspect)|^compose ps -q app$' "$STUB_LOG" || false
 }
 
@@ -202,16 +207,16 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
   [ "$status" -eq 0 ]
   grep -Fx "image inspect mirror.example/alpine:3.20" "$STUB_LOG"
   ! grep -E '^pull|^inspect -f \{\{\.Image\}\}' "$STUB_LOG" || false
-  grep -Fx "run --rm --entrypoint sh --user 0:0 mirror.example/alpine:3.20 -c command -v tar && command -v gzip" "$STUB_LOG"
-  grep -E '^run --rm --volumes-from app123:ro --name [^ ]+ --entrypoint sh --user 0:0 mirror.example/alpine:3.20 -c ' "$STUB_LOG"
+  grep -Fx "run --rm -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 mirror.example/alpine:3.20 -c command -v tar && command -v gzip" "$STUB_LOG"
+  grep -E '^run --rm --volumes-from app123:ro --name [^ ]+ -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 mirror.example/alpine:3.20 -c ' "$STUB_LOG"
   : > "$STUB_LOG"
   STUB_IMAGE_MISSING=1 KYOUBE_BACKUP_IMAGE=mirror.example/alpine:3.20 run_backup_front
   [ "$status" -eq 0 ]
-  [ "$(first_line '^pull mirror.example/alpine:3.20$')" -lt "$(first_line '^run --rm --entrypoint sh ')" ]
+  [ "$(first_line '^pull mirror.example/alpine:3.20$')" -lt "$(first_line '^run --rm -e PATH=')" ]
 }
 
 @test "an image that cannot run tar and gzip stops backup.sh before anything is dumped or written, saying which image" {
-  front_docker 'case "$*" in "run --rm --entrypoint sh --user 0:0 "*) exit 127 ;; esac'
+  front_docker 'case "$*" in "run --rm -e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 "*) exit 127 ;; esac'
   run_backup_front
   [ "$status" -eq 1 ]
   [[ "$output" == *"backup: cannot run tar and gzip in the app container's image (sha256:appimage); nothing was changed. Set KYOUBE_BACKUP_IMAGE to an image that has both"* ]]
@@ -253,4 +258,18 @@ first_line() { grep -nE -- "$1" "$STUB_LOG" | head -1 | cut -d: -f1; }
       [ "$status" -ne 0 ] && [[ "$output" != *"backup written to "* ]] || { echo "'$version' exit $tar_status: $output"; return 1; }
     fi
   done
+}
+
+@test "every docker run of backup.sh takes nothing from the home volume's PATH: absolute shell, fixed PATH, no MSYS path rewriting" {
+  # The app image's PATH starts with /kyoubeai/.local/bin, which agents can write: a sh, tar or gzip there must not run.
+  front_docker ''
+  run_backup_front
+  [ "$status" -eq 0 ]
+  # A run's -c script may span lines: each run starts a line with MSYS_NO_PATHCONV=.
+  [ "$(grep -c '^MSYS_NO_PATHCONV=' "$STUB_LOG.runs")" -eq 2 ]
+  grep '^MSYS_NO_PATHCONV=' "$STUB_LOG.runs" > "$BATS_TEST_TMPDIR/runs"
+  while IFS= read -r line; do
+    [[ "$line" == "MSYS_NO_PATHCONV=1 run --rm "*"-e PATH=/usr/sbin:/usr/bin:/sbin:/bin --entrypoint /bin/sh --user 0:0 sha256:appimage -c "* ]] \
+      || { echo "unsafe: $line"; return 1; }
+  done < "$BATS_TEST_TMPDIR/runs"
 }

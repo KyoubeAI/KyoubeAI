@@ -301,8 +301,9 @@ requires. Getting them wrong is how you restore a backup over the wrong instance
 
 Both scripts `tar` the home volume in a throwaway container of the app container's own image (the
 image it was created from, running or stopped), so they need no download and work on a host with no
-registry access. They run it as root through its `sh`, not its entrypoint, and first check that it can
-run `tar` and `gzip`: if it cannot, they stop before changing anything and say so. Set
+registry access. They run it as root through its `/bin/sh`, not its entrypoint, with only the system
+directories on its `PATH` (nothing in the volume's `.local/bin` runs, see SECURITY.md), and first check
+that it can run `tar` and `gzip`: if it cannot, they stop before changing anything and say so. Set
 `KYOUBE_BACKUP_IMAGE` to use another image with both (it is downloaded if it is not on the machine).
 On a fresh host the image is the one `docker compose up -d` created the app from, which is the one the
 restore starts. `./update.sh --rollback` recreates the app on the image it returns to before it runs
