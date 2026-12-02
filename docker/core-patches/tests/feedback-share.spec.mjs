@@ -438,6 +438,35 @@ describe("feedback-share-off", () => {
   });
 });
 
+describe("feedback sharing in the image's environment", () => {
+  /** The value an ENV instruction gives `key`, as Docker reads it: one quoted or bare word. */
+  function envValue(dockerfile, key) {
+    const hits = [...dockerfile.matchAll(new RegExp(`^(?:ENV|    ) *${key}=('[^']*'|"(?:[^"\\\\]|\\\\.)*"|\\S+)`, "gm"))];
+    expect(hits, key).toHaveLength(1);
+    const word = hits[0][1];
+    return word.startsWith("'") ? word.slice(1, -1) : word.startsWith('"') ? JSON.parse(word) : word;
+  }
+
+  it("defaults the preference to not allowed and hides the setting, for every installation on update", async () => {
+    const dockerfile = await readFile(DOCKERFILE, "utf8");
+    // The core parses PAPERCLIP_SETTING_DEFAULTS as a JSON object at boot and refuses to start on a
+    // malformed one (packages/shared/dist/setting-defaults.js:40-71, server/dist/index.js:675-687);
+    // feedbackDataSharingPreference is its one defaultable field.
+    expect(JSON.parse(envValue(dockerfile, "PAPERCLIP_SETTING_DEFAULTS"))).toEqual({ feedbackDataSharingPreference: "not_allowed" });
+    // A key of the core's settings-visibility registry: the settings page leaves out the AI feedback
+    // sharing section and the API refuses to change it (settings_operator_managed).
+    expect(envValue(dockerfile, "PAPERCLIP_HIDDEN_SETTINGS")).toBe("instance.general.feedbackDataSharingPreference");
+    // In the image's own ENV, beside the telemetry switches, so every container started from it has
+    // them: nothing in docker-compose.yml, the entrypoint or kyoube write-config sets either.
+    const block = dockerfile.slice(dockerfile.indexOf("ENV DO_NOT_TRACK=1"));
+    expect(block).toMatch(/^ENV DO_NOT_TRACK=1 \\\n {4}DISABLE_TELEMETRY=1 \\\n {4}PAPERCLIP_SETTING_DEFAULTS='[^'\n]+' \\\n {4}PAPERCLIP_HIDDEN_SETTINGS=\S+\n/);
+    for (const file of ["docker-compose.yml", "docker/entrypoint.sh"]) {
+      const source = await readFile(path.join(HERE, "..", "..", "..", file), "utf8");
+      expect(source, file).not.toMatch(/PAPERCLIP_SETTING_DEFAULTS|PAPERCLIP_HIDDEN_SETTINGS/);
+    }
+  });
+});
+
 // ── The vote buttons, rendered with a stand-in React ────────────────────────────────────────────
 // Each component is the core's own function from the slice; React's hooks record what the component
 // asks to change, and a click calls its handler as React would. The dialog asking to share opens

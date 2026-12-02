@@ -335,8 +335,21 @@ RUN chmod +x /usr/local/bin/kyoube /usr/local/bin/kyoube-entrypoint.sh \
 # DISABLE_TELEMETRY and DO_NOT_TRACK the same way. Harnesses people install are
 # their own products; SECURITY.md's Telemetry section says what the core
 # image's copies send. Nothing here claims the image is telemetry-free.
+# DO_NOT_TRACK does not stop the core's feedback upload: the standing core
+# patches feedback-share-off-* do (SECURITY.md, "Feedback votes stay on the
+# instance"). The next two make the core's settings agree with them: the
+# preference defaults to "not_allowed" (the core's operator default, applied
+# at read time where nobody chose a value), and the AI feedback sharing
+# section is hidden from the settings page, so nobody is offered a choice
+# that does nothing. Here rather than in docker-compose.yml or the
+# entrypoint: nothing in KyoubeAI sets either variable, so there is nothing
+# to merge with, and the image's ENV reaches every installation on update
+# without editing its .env. The core refuses to start on a malformed
+# PAPERCLIP_SETTING_DEFAULTS.
 ENV DO_NOT_TRACK=1 \
-    DISABLE_TELEMETRY=1
+    DISABLE_TELEMETRY=1 \
+    PAPERCLIP_SETTING_DEFAULTS='{"feedbackDataSharingPreference":"not_allowed"}' \
+    PAPERCLIP_HIDDEN_SETTINGS=instance.general.feedbackDataSharingPreference
 
 ARG KYOUBE_VERSION=dev
 ENV KYOUBE_VERSION=${KYOUBE_VERSION} \
