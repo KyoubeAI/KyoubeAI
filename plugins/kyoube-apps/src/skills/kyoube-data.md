@@ -100,6 +100,11 @@ Example `POST /tables` body:
   over whole wide tables (the limit is counted in columns: every JOIN counts all the columns of what it joins).
   When a statement is refused as too large, join subqueries that select only the columns needed
   (`join (select id, total from orders) o on …`) and name columns instead of `*`.
+  Keep the text in proportion too: at most 2,500 words and symbols, 1,000 items in one list, brackets 64 deep.
+  Never write a long list of values into the statement: pass it as one array parameter
+  (`where id = any($1::uuid[])`, `where stage = any($1::text[])`). Inside a condition (`exists (…)`,
+  `x in (select …)`) keep a subquery's select list short and give it a FROM clause; if a statement is
+  refused as "too involved" or for the commas of its subqueries, move the subquery into a WITH query and join it.
   Write it plainly: no comments (`--`, `/* */`), no `$$…$$` dollar quoting, no `E'…'`, `U&'…'`, `B'…'`,
   `X'…'` or `N'…'` strings, a space between a type and its literal (`date '2024-01-01'`), and no
   characters outside ASCII except inside quoted strings. Names are plain (`deals`, `d.title`) or, quoted,

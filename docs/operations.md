@@ -817,7 +817,8 @@ take. An agent's tool call reaches the plugin through the core's tool gateway, w
 agent itself (`504 tool_timeout`) after 10 seconds while the plugin carries on; the REST route, the
 MCP route and an action are the core's own call into the plugin, which it gives 30 seconds. So a
 call has 9 seconds in all when an agent's tool call is waiting, and 25 otherwise, counted from the
-moment it asks for a session. Every step draws on what is left: the wait for a session, making the
+moment the plugin takes the call up, before it has read the company's table names or the
+statement. Every step draws on what is left: reading the statement (below), the wait for a session, making the
 company's reader role on its first call, logging in and checking the session, the lock on the
 tables it reads (2 seconds for all of them together), Postgres's analysis of the statement (1
 second at most for each of its two steps, and a few milliseconds for any statement the validator
@@ -829,16 +830,28 @@ the session is closed whatever the database is doing, so a call the core has sto
 holds no session and runs no statement. `tests/integration/sql-reader-deadline.spec.ts` holds each
 step and then several at once, on Postgres 16 and 17, and the call ends on time.
 
-Up to 1.19.0's last fix that was not true of one kind of statement: a long chain of joins, whose
-analysed form the plugin read whole however large it was. 650 tables joined (16 kB of text) held
-the plugin for about ten seconds, and the tool call answered after 17 to 18 seconds. Such a
-statement is now refused in about 0.1 seconds before a session is opened; the largest statement
-that is admitted answers in about 0.1 seconds too (75 to 105 ms measured, most of it Postgres
-planning a join of 27 tables). What the plugin's own work on a call can still add to a
-deadline is its own time between two looks at the clock: at most about 20 ms for the check of one
-statement, and the validator's reading of the text, which grows with its length (about 13 ms per
-1,000 characters: 4 ms for a 650-character join of 27 tables, 0.2 to 0.3 seconds for a statement
-near the limit of 20,000 characters, and it is read twice in a call).
+**What the plugin itself does for a statement, and for how long.** The plugin serves every company
+from one process with one event loop, so what matters is how long one statement can keep that loop
+from anything else. Two things could, and did in every release up to 1.19.0's last fixes:
+
+- *Reading the statement.* The validator's parser is not linear in the text. A statement of 1.7 kB
+  that it accepted (a list of 800 items inside a subquery in a comparison) kept the loop for 13
+  seconds, took its own call to 22.7 seconds against the deadline of 9, and took 2.4 GB of memory;
+  3.2 kB exhausted the memory. The parser also ran five times a call. Now the text is bounded
+  before it is parsed, it is parsed once, and it is parsed in a thread of its own with a limit of
+  1 second and 96 MB ([below](#how-large-a-statement-may-be)).
+- *Reading what Postgres makes of it.* 650 tables joined (16 kB) kept the loop for ten seconds.
+  That is bounded too ([below](#how-large-a-statement-may-be)).
+
+Measured now, over a sweep of 132 statement shapes at every size up to and past each bound (2,926
+statements), and through the tool on Postgres 16 and 17 with another company calling meanwhile:
+for any statement, accepted, refused or given up on, the loop is kept at most 15 ms by reading it
+and its rules, and about 20 ms more by the check of the largest tree; the tests hold each to 50
+ms. A statement that is refused for its length is answered in 1 to 6 ms. One the parser cannot
+read in its second is answered `provider_unavailable` after that second, with the loop free
+throughout, and another company's calls took 40 to 101 ms meanwhile (17 to 34 ms when nothing else
+is going on). The largest statement that is admitted answers in about 0.1 seconds (75 to 105 ms,
+most of it Postgres planning a join of 27 tables).
 
 What this guarantees, and the tests hold it to (`tests/unit/sql-reader-slots.spec.ts`, and on
 Postgres 16 and 17 `tests/integration/sql-reader.spec.ts`):
@@ -963,7 +976,10 @@ Postgres 16 in that run, 4.7 MB a minute later; 1.3 to 5.0 MB on 17 in a review'
 a second). With the largest statement that is admitted, sent 1,000 times in a row at 11 to 13 a
 second, its TOAST table grew by 55 to 63 MB (about 60 kB a call) and was back to 1.2 MB, with no
 dead row, 30 to 40 seconds after the last call, when autovacuum had passed. So what a stream of
-large statements can hold on disk is what it writes in about a minute. If autovacuum is switched off for the database,
+large statements can hold on disk is what it writes in about a minute, and one statement writes
+at most about 0.3 MB of write-ahead log (the largest of any statement the validator admits, over
+the generated statements of `tests/integration/sql-shape-stored.spec.ts`; 0.1 MB for the join of
+27 tables). If autovacuum is switched off for the database,
 or tuned not to visit the catalog, vacuum these four yourself; this shows where they stand:
 
 ```bash
@@ -973,22 +989,60 @@ docker compose exec db psql -U kyoubeai -d kyoube -c \
 
 ### How large a statement may be
 
-Postgres's analysed form of a statement is not as long as its text. For every JOIN it writes out
-every column of everything that join brings together, and for every SELECT level every column that
-level returns, so a chain of joins makes a tree that grows with the square of its length. Three
-bounds keep that small, each on its own, and `tests/integration/sql-judge-size.spec.ts` holds each
-to Postgres 16 and 17:
+A statement is bounded twice before Postgres sees it, and Postgres's work on it twice more.
+
+**Its text, before it is parsed.** The validator's parser is slow on some shapes of text (the cube
+of a list's length inside a subquery in a condition), so the text's structure is counted first,
+which costs microseconds, and a statement over any of these is refused, saying what to shorten:
+
+| Bound | Limit | The most a realistic statement of the test suite uses |
+|---|---|---|
+| Words and symbols (names, numbers, strings, brackets, commas, operators) | 2,500 | 76 |
+| Brackets nested | 64 deep | 2 |
+| Items in the comma lists of one level (a select list, an IN list, a function's arguments) | 1,000 | 6 |
+| Commas at the own level of subqueries inside conditions and expressions (`exists (select …)`, `x in (select …)`, a subquery in a select list), all together | 100 | 0 |
+| UNION, INTERSECT and EXCEPT | 64 | 1 |
+
+Before 1.19.0 the only bound was 20,000 characters, which stays. The answers name the bound and the
+way out: `invalid: a list in the statement has 1,001 items, and 1,000 are allowed in one list. Pass
+a list of values as one array parameter (x = any($1::text[]))`; `invalid: the subqueries inside
+the statement's conditions and expressions hold 799 commas between them …, and 100 are allowed.
+Shorten those lists, or move such a subquery into a WITH query and join it` (a subquery in FROM or
+in WITH is not counted there). The statement is then parsed once, in one of two threads the plugin
+keeps for it, with 1 second and 96 MB: the parser reads some inputs two ways and takes twice as
+long for each such part, which no count of the text can foresee, so a statement that passes the
+bounds and still outlasts its second is given up on (`provider_unavailable: sql_select could not
+read the statement within 1000 ms … If it happens again the statement is too involved for it: write
+fewer subqueries inside conditions, shorter lists inside them, and less nesting`). The slowest
+statement the bounds admit, of all that were tried, takes the parser 65 ms. One company has one
+statement in a thread at a time, so a company that sends such statements keeps one thread busy and
+the other companies have the other. What that costs the process is those two threads: up to 112 MB
+each while one reads a statement it will not finish, given back when the thread is ended.
+
+**What Postgres makes of it.** Postgres's analysed form of a statement is not as long as its text.
+For every JOIN it writes out every column of everything that join brings together, and for every
+SELECT level every column that level returns, so a chain of joins makes a tree that grows with the
+square of its length. Three bounds keep that small, each on its own, and
+`tests/integration/sql-judge-size.spec.ts` and `sql-shape-stored.spec.ts` hold them to Postgres 16
+and 17:
 
 1. **The statement's shape, before a session is opened.** The validator refuses a statement with
    more than **50 FROM items** (tables, subqueries, functions and VALUES lists, at every level
    together), or whose joins and select lists spread over more than **6,000 columns**: a joined
    column counted once for every JOIN it is under, a returned column twice for every SELECT level
-   that returns it. Measured, a joined column is about 160 bytes of tree and a returned one about
-   300, so 6,000 is about one megabyte. The fifteen report statements of the test suite count 62 at
-   most; a join of eight tables of thirty columns returning twenty named columns counts 1,130; ten
-   tables of a hundred columns pass, and twenty-seven of fifteen. The answer says what to do:
+   that returns it, and an eighth for every column of every FROM item. `a.*` counts the columns of
+   `a` wherever it stands: in a subquery that returns an outer table whole, in `ROW(a.*)`, in a
+   comparison; a recursive WITH query counts what its body returns; and what the count cannot
+   place it counts as the widest table in sight. Measured, a joined column is about 160 bytes of
+   tree and a returned one about 300, so 6,000 is about one megabyte: of 1,498 statements
+   generated to make Postgres write columns out in every way found (30 forms, tables of 6 to 1,000
+   columns, and the statements of a review that got 16 to 88 MB past an earlier count), the
+   validator admits 912, and the largest tree Postgres stores for any of them is 0.92 MB. The
+   fifteen report statements of the test suite count 66 at most; a join of eight tables of thirty
+   columns returning twenty named columns counts 1,160; ten tables of a hundred columns pass, and
+   twenty-seven of fifteen. The answer says what to do:
    `invalid: the statement is too large for sql_select: its joins and select lists spread over
-   about 6,079 columns, and 6,000 are allowed … Join fewer tables, join subqueries that select only
+   about 6,132 columns, and 6,000 are allowed … Join fewer tables, join subqueries that select only
    the columns needed, and name columns instead of *`. A subquery counts what it returns, not what
    its tables hold, so twenty tables of a hundred columns, refused joined whole, pass when each is
    joined as `(select id, total from …)`.
@@ -1012,9 +1066,9 @@ What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 
 |---|---|---|---|---|---|
 | a two-table report | 9 kB | rows | 23 to 32 ms | under 1 ms | 4 to 6 kB |
 | 27 tables of 15 columns joined, or 10 of 100: the largest admitted | 0.86 to 0.92 MB | rows | 75 to 105 ms | 18 ms | 100 kB |
-| 40 tables joined | (2.0 MB) | `invalid`, by the shape | 11 to 22 ms, no session | 6 ms, the validator reading the text | none |
-| 300 tables joined (7.4 kB of text) | (108 MB) | `invalid`, by the shape | 70 to 86 ms, no session | 38 ms, the same | none |
-| 650 tables joined (16 kB) | (513 MB) | `invalid`, by the shape | 96 to 143 ms, no session | 97 ms, the same | none |
+| 40 tables joined | (2.0 MB) | `invalid`, by the shape | 5 to 20 ms, no session | under 5 ms | none |
+| 300 tables joined (7.4 kB of text) | (108 MB) | `invalid`, by the shape | 20 to 40 ms, no session (the parser's thread reads it first) | under 5 ms | none |
+| 650 tables joined (16 kB) | (513 MB) | `invalid`, by the text's length | 1 to 5 ms, no session | under 5 ms | none |
 
 Before these bounds the last row held the plugin for about ten seconds, answered after 17 to 18
 seconds, took 2.8 GB of memory and wrote 46 MB of write-ahead log, and the row above it held the

@@ -510,7 +510,17 @@ the plugin's own SQL.
   more than 6,000 columns; the plugin reads Postgres's tree only within 1 MB, having asked for its
   size first; and Postgres has one second for each step of the analysis. A statement over any of
   them is answered `invalid`, saying what to reduce
-  ([`docs/operations.md`](docs/operations.md#how-large-a-statement-may-be)).
+  ([`docs/operations.md`](docs/operations.md#how-large-a-statement-may-be)). The count of columns
+  missed three forms at first (a recursive WITH query, `a.*` of an outer level, `a.*` inside an
+  expression), which a second review got 16 to 88 MB of stored tree through; it now counts them,
+  counts high where it cannot place a name, and is tested as a property: of 1,498 statements
+  generated to make Postgres write columns out, 912 are admitted, and the largest tree Postgres
+  stores for any of them is 0.92 MB.
+
+  And the statement's text is bounded before the validator parses it (2,500 words and symbols, 1,000
+  items in one list, and three more counts), and the parse runs in a thread of its own with a time
+  and a memory limit: the parser is not linear, and what it does with a statement must not be able
+  to stop the process that serves every company.
 
   What it rests on. Postgres's analysis is read in the form Postgres stores it in
   (`pg_proc.prosqlbody`, the output of its `nodeToString`). That form is internal to Postgres and
@@ -642,12 +652,17 @@ the plugin's own SQL.
     server's default text search configuration, so its answers depend on that setting.
   - **Time.** A statement may use CPU, memory and temporary disk within its 5 seconds, and can
     tell how long its own work took. Before it runs, Postgres may spend up to a second on each of
-    the two steps of analysing it (milliseconds for a statement the validator accepts), and the
-    plugin's own process works on it without doing anything else meanwhile: about 20 ms at most
-    to check Postgres's tree, and the validator's reading of the text, which grows with its
-    length, up to 0.3 seconds for a statement near the limit of 20,000 characters, twice a call.
-    A caller who sends such statements one after another slows other companies' calls by that
-    much each.
+    the two steps of analysing it (milliseconds for a statement the validator accepts). The
+    plugin's own process, which serves every company from one event loop, is kept from other
+    calls by one statement for 15 ms at most while it reads the statement and about 20 ms while
+    it checks Postgres's tree, as measured over a sweep of statement shapes; tests hold each to
+    50 ms. That rests on two things besides the bounds on a statement's text and shape: the
+    validator's parser, which is not linear and reads some inputs two ways, runs in a thread of
+    its own that is ended after one second or 96 MB; and Postgres's tree is read only within
+    1 MB. Until 1.19.0's last fixes neither held, in any release: one accepted statement of
+    1.7 kB kept every company's calls waiting for 13 seconds. A caller can still keep one of the
+    parser's two threads busy with statements it will not finish, a second each, and Postgres
+    busy for its limits; other companies' calls took 40 to 101 ms meanwhile, against 17 to 34.
   - **The form Postgres keeps a statement in.** Layer three reads it for 16 and 17. Postgres does
     not change it within a major version (stored views and rules are in it), and the reader refuses
     what it does not know; but it is no published interface, and a new major version needs a new

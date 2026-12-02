@@ -18,18 +18,31 @@ import { DataError } from "./errors.js";
  *   level: in WITH queries, set operation branches and subqueries in expressions.
  * - **Listed columns**: for each JOIN, the columns of its two sides (the left side is everything
  *   joined so far in that FROM item, so a chain counts its early tables again and again, as
- *   Postgres does); and, twice, for each SELECT level the columns it returns (`*` is every column
+ *   Postgres does); an eighth for each column of each FROM item (Postgres lists their names once
+ *   for every item); and, twice, for each SELECT level the columns it returns (`*` is every column
  *   in its FROM; the plugin's wrapper returns the statement's columns once more). Twice, because a
  *   returned column costs Postgres about twice the bytes of a joined one.
  *
- * Measured on Postgres 16.15 and 17.11 (tests/integration/sql-judge-size.spec.ts holds this to
- * live servers): a joined column is about 160 bytes of tree and a returned one about 300, so
- * MAX_LISTED_COLUMNS is about one megabyte of tree from these two causes. Long lists that hold no
- * FROM item and no column list (IN lists, CASE arms, window definitions, VALUES rows) grow the
- * tree in step with the text, which MAX_SQL_LENGTH bounds: at most about 0.8 MB more.
+ * And, since a review found three forms this did not count (fix round 2): `alias.*` is the columns
+ * of the FROM item of that name at its own level or a level around it (a LATERAL subquery or a
+ * subquery in a condition can return an outer table whole); `alias.*` inside an expression counts
+ * those columns as returned (Postgres writes ROW(a.*), a comparison of rows and a function's
+ * arguments out column by column); a recursive WITH query is as wide as the first branch of its
+ * body, whatever its list of names says; UNION without ALL and DISTINCT count their columns once
+ * more (a sort operator each). Where the count cannot place a name, it is as wide as the widest
+ * table or WITH query in sight: it counts high.
  *
- * How generous. The fifteen realistic statements of the test suite count 62 at most. A join of
- * eight tables of thirty columns each, returning twenty named columns, counts 1,130: under a
+ * Measured on Postgres 16.15 and 17.11: a joined column is about 160 bytes of tree and a returned
+ * one about 300, so MAX_LISTED_COLUMNS is about one megabyte of tree. As a property
+ * (tests/integration/sql-shape-stored.spec.ts: 30 forms over tables of 6, 15, 100 and 1,000
+ * columns at every size up to the bound, and a review's 58 statements): of 1,498 statements 912
+ * are admitted, and the largest tree Postgres stores for any of them is 0.92 MB, with 285 kB of
+ * write-ahead log; the test holds 1.5 MB. Lists that hold no FROM item and no column list (IN
+ * lists, CASE arms, VALUES rows, subqueries without FROM) grow the tree in step with the text,
+ * which sql-structure.ts bounds at 2,500 words and symbols: at most about 0.5 MB.
+ *
+ * How generous. The fifteen realistic statements of the test suite count 66 at most. A join of
+ * eight tables of thirty columns each, returning twenty named columns, counts 1,160: under a
  * fifth of the bound. Ten tables of a hundred columns pass, and
  * twenty-seven of fifteen. A statement over the bound can almost always be written under it by
  * joining subqueries that select only the columns needed: a subquery counts what it returns, not

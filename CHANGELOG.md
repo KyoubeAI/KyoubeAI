@@ -114,12 +114,23 @@ tool could reach, who may delete a company, and what need-to-know hides.
     and 650 tables joined were half a gigabyte of it. Ten tables of a hundred columns joined pass.
     The plugin also reads that form only within 1 MB and gives Postgres one second to make it
     ([docs/operations.md](docs/operations.md#how-large-a-statement-may-be)).
+  - **A bound on a statement's text, and the parser off the event loop.** The validator's parser
+    is not linear: in every earlier release one statement of 1.7 kB that it accepted (a list of
+    800 inside a subquery in a comparison) kept the plugin from every company's calls for 13
+    seconds and took 2.4 GB, and 3.2 kB exhausted its memory. A statement may now hold 2,500 words
+    and symbols, 1,000 items in the lists of one level, brackets 64 deep, 64 set operations, and
+    100 commas in all at the own level of subqueries inside conditions and expressions; over any
+    of these it is refused before it is parsed, saying what to shorten. It is parsed once (it was
+    parsed five times), in a thread of its own with one second and 96 MB; a statement the parser
+    cannot read in that is answered `provider_unavailable`. The realistic statements of the test
+    suite use 76 words and symbols at most.
   - **One deadline for a call.** A call now has 9 seconds in all when an agent's tool call is
     waiting (the core's tool gateway answers after 10) and 25 otherwise (the core waits 30),
     whatever it waits for: a session, a login, a table being changed, the check or the statement.
-    The plugin's own work on a statement comes on top of what its clock sees: about 20 ms at most
-    for the check, and the validator's reading of the text, up to 0.3 seconds for a statement near
-    20,000 characters.
+    The time counts from when the plugin takes the call up, before it reads the statement. What
+    the plugin's own process does for one statement keeps it from other calls for 15 ms at most
+    reading the statement and about 20 ms checking Postgres's analysis of it, as measured; tests
+    hold each to 50 ms.
     Before, each step had a limit of its own, and a call the core had given up on could still take a
     session and run. A call that runs out of time, or cannot reach the database, answers
     `provider_unavailable`, to retry.

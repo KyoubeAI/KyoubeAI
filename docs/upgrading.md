@@ -222,6 +222,21 @@ to a `json` field is stored.
       joined pass, and twenty-seven of fifteen. Join subqueries that select only the columns
       needed, and name columns instead of `*`
       ([docs/operations.md](operations.md#how-large-a-statement-may-be)).
+    - **Very long statements.** Besides the 20,000 characters there was before, a statement may
+      hold 2,500 words and symbols (names, numbers, strings, brackets, commas, operators), 1,000
+      items in the comma lists of one level, brackets 64 deep, 64 `UNION`s, and 100 commas in all
+      at the own level of subqueries inside conditions and expressions. An `IN` list of more than
+      1,000 values, which ran before, is refused (`a list in the statement has 1,001 items …`):
+      pass the values as one array parameter, `where id = any($1::uuid[])`. A long select list
+      inside `exists (…)` or `in (select …)` is refused (`the subqueries inside the statement's
+      conditions and expressions hold … commas …`): shorten it, or move the subquery into a WITH
+      query and join it. The realistic statements of the test suite use 76 words and symbols.
+    - **A statement the validator cannot read in a second** answers `provider_unavailable: sql_select
+      could not read the statement within 1000 ms …`. Its parser reads some subqueries in conditions
+      two ways (`exists (select a, b)` without FROM, a subquery with ORDER BY inside `exists`), and
+      refuses one such as ambiguous, as before; many in one statement used to stop the plugin for
+      seconds, and now end in that answer. Write such a subquery with a FROM clause and without
+      ORDER BY, or as a WITH query.
     - **Names that are SQL value words.** Postgres reads 15 words as a value of its own where they
       are written without quotes in place of a value: `current_date`, `current_time`, `current_timestamp`, `localtime`,
       `localtimestamp`, `current_role`, `current_user`, `session_user`, `system_user`, `user`,

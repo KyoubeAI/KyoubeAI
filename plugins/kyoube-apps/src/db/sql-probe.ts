@@ -38,7 +38,8 @@ import { wrapStatement } from "../data/sql-wrapper.js";
  * column of everything a JOIN joins, so a chain of joins stores a tree that grows with the square
  * of its length (650 tables, 16 kB of text: 513 MB). Three bounds, each on its own:
  *   - the validator refuses a statement whose shape would make a large tree, before any session is
- *     opened (src/data/sql-shape.ts): nothing it accepts stores more than about two megabytes;
+ *     opened (src/data/sql-shape.ts): of everything it admits in a generated sweep of forms and
+ *     table widths, the largest tree Postgres stores is 0.92 MB, and a test holds 1.5 MB;
  *   - the tree is read only when it is within MAX_TREE_BYTES: Postgres is asked for its size in
  *     the statement that would fetch it, and a larger one is refused without being sent;
  *   - Postgres's own analysis (steps 1 and 2) is given ANALYSIS_TIMEOUT_MS by the reader, not the

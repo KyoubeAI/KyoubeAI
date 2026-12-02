@@ -51,11 +51,16 @@ export type CallerKind = "tool" | "host";
  *
  * One deadline covers the whole call (CALL_BUDGET_MS, by who is calling): waiting for a session,
  * provisioning and logging in, the table locks, the probe and the statement each draw on what is
- * left of it, and a step that runs out answers a retryable `provider_unavailable`. Postgres's own
+ * left of it, and a step that runs out answers a retryable `provider_unavailable`. The deadline
+ * counts from where the caller says the call began (RecordsService.sqlSelect: before it read the
+ * tables' names and the statement), so what comes before a session is inside it. Postgres's own
  * analysis of the statement has a limit of its own besides, far below the statement's
  * (sql-probe.ts ANALYSIS_TIMEOUT_MS), and the tree it stores is read only within a size the
- * plugin walks in milliseconds (MAX_TREE_BYTES): the check of one statement cannot take a call
- * past its deadline, nor hold up another company's call. So a call has
+ * plugin walks in about 20 ms (MAX_TREE_BYTES). Before any of that, the statement's text is
+ * bounded and parsed in a thread of its own under a time and a memory limit
+ * (src/data/sql-structure.ts, sql-parse-pool.ts). So nothing a statement makes this process do
+ * holds its event loop for longer than the tests measure (under 50 ms for layer one, and for the
+ * check), and a call has
  * answered, and its session is closed, before the core stops waiting for it: nine seconds for an
  * agent's tool call (the core's tool gateway waits ten), twenty-five for the REST route, an action
  * and the MCP route (the core's RPC waits thirty).
