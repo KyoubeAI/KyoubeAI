@@ -84,13 +84,13 @@ parentPort.postMessage({ ready: true });`) });
     // A fault of the thread is no verdict.
     expect(await ask(answering(`{ failed: "TypeError: x" }`))).toBe("sql_select's validator failed: TypeError: x");
   });
-  it("ends a parse at its time limit, answers it as retryable saying what to simplify, and reads the next statement in a new thread", async () => {
+  it("ends a parse at its time limit, answers it as invalid saying what to simplify, and reads the next statement in a new thread", async () => {
     // A heap the statements cannot fill in the time, so that the time limit is what ends them.
     const parser = pool({ timeLimitMs: 150, heapMb: 512 });
     expect(await settle(read(parser, "select 1 as one", "a"))).toBe("parsed");
     for (const sql of [AMBIGUOUS, CUBIC]) {
       const { value, stall, ms } = await stoodStill(() => settle(read(parser, sql, "a")));
-      expect(value).toBe("provider_unavailable: sql_select could not read the statement within 150 ms and gave up; try again in a moment. If it happens again the statement is too involved for it: write fewer subqueries inside conditions, shorter lists inside them, and less nesting");
+      expect(value).toBe("invalid: sql_select could not read the statement within 150 ms and gave up. It is too involved for sql_select: write fewer subqueries inside conditions, shorter lists inside them, and less nesting, or split it into several statements");
       // The limit and the end of the thread, not the parser's seconds; and this thread never stood still for it.
       expect(ms).toBeGreaterThanOrEqual(140);
       expect(parser.counters.overMemory).toBe(0);
@@ -109,7 +109,7 @@ parentPort.postMessage({ ready: true });`) });
     expect(await settle(read(parser, "select 1 as one", "a"))).toBe("parsed");
     const before = process.memoryUsage().rss;
     const { value, stall } = await stoodStill(() => settle(read(parser, CUBIC, "a")));
-    expect(value).toMatch(/^provider_unavailable: sql_select ran out of memory reading the statement and gave up; try again in a moment\. If it happens again/);
+    expect(value).toMatch(/^invalid: sql_select could not read the statement within 48 MB of memory and gave up\. It is too involved/);
     expect(stall).toBeLessThan(50);
     expect(process.memoryUsage().rss - before).toBeLessThan(150e6);
     expect(parser.counters).toMatchObject({ overMemory: 1 });
@@ -158,7 +158,7 @@ parentPort.postMessage({ ready: true });`) });
     const parser = pool({ timeLimitMs: 5000 });
     const deep = `select ${"(".repeat(20_000)}1${")".repeat(20_000)} as c`;
     const answer = await settle(read(parser, deep, "a"));
-    expect(answer).toMatch(/^(invalid: the statement nests or chains too deep for sql_select to read|provider_unavailable: sql_select (could not read the statement within|ran out of memory))/);
+    expect(answer).toMatch(/^invalid: (the statement nests or chains too deep for sql_select to read|sql_select could not read the statement within)/);
     expect(await settle(read(parser, "select 5 as five", "a"))).toBe("parsed");
   }, 30_000);
 

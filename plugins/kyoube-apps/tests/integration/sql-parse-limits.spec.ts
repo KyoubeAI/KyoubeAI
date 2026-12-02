@@ -148,7 +148,7 @@ describe("the review's statements, through the tool as shipped", () => {
     expect(pool.counters.read).toBeGreaterThan(parsedBefore);
   }, 120_000);
 
-  it("and a statement the bounds admit that the parser cannot read in its time is ended in its thread: retryable, inside the deadline, the loop free", async () => {
+  it("and a statement the bounds admit that the parser cannot read within its limits is ended in its thread: invalid, inside the deadline, the loop free", async () => {
     // Both threads up first, so that company B's calls are not timed against a thread's start.
     await Promise.all([records.sqlSelect(a, "select 1 as one", []), records.sqlSelect(b, "select pin from secrets limit 1", [])]);
     const pool = (await import("../../src/data/sql-parse-pool.js")).sharedSqlParsePool();
@@ -160,7 +160,7 @@ describe("the review's statements, through the tool as shipped", () => {
       const before = pool.counters.overTime + pool.counters.overMemory;
       const got = await watched(sql);
       report[name] = { chars: sql.length, ...got, answer: got.answer.slice(0, 120) };
-      expect(got.answer, name).toMatch(/^provider_unavailable: sql_select (could not read the statement within 1000 ms and gave up; try again in a moment\. If it happens again the statement is too involved for it: write fewer subqueries inside conditions, shorter lists inside them, and less nesting|ran out of memory reading the statement and gave up)/);
+      expect(got.answer, name).toMatch(/^invalid: sql_select could not read the statement within (1000 ms|96 MB of memory) and gave up\. It is too involved for sql_select: write fewer subqueries inside conditions, shorter lists inside them, and less nesting, or split it into several statements$/);
       expect(pool.counters.overTime + pool.counters.overMemory, name).toBe(before + 1);
       // The parser's second and the end of its thread: against a tool call's nine.
       expect(got.ms, name).toBeLessThan(2000);

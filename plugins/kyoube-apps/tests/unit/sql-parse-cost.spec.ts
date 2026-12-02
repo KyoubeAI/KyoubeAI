@@ -118,7 +118,7 @@ describe("what layer one costs the event loop", () => {
     };
     for (const [name, sql] of Object.entries(hard)) {
       const got = await layerOne(sql);
-      expect(got.answer, name).toMatch(/^provider_unavailable: sql_select (could not read the statement within N ms|ran out of memory reading the statement)/);
+      expect(got.answer, name).toMatch(/^invalid: sql_select could not read the statement within N (ms|MB of memory) and gave up/);
       expect(got.loopMs, name).toBeLessThan(LOOP_MS);
       expect(got.callMs, name).toBeLessThan(PARSE_TIME_LIMIT_MS + 600);
       expect(got.heapMB, name).toBeLessThan(50);
