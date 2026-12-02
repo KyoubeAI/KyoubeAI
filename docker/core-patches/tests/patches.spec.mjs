@@ -1300,7 +1300,7 @@ describe("agent-questions-ask-level", () => {
 
   it("is shipped and checked by the Dockerfile", async () => {
     const dockerfile = await readFile(DOCKERFILE, "utf8");
-    expect(dockerfile).toMatch(/^COPY docker\/core-patches\/apply\.mjs docker\/core-patches\/lib\.mjs docker\/core-patches\/patches\.mjs docker\/core-patches\/ask-level\.mjs docker\/core-patches\/setup-token-screen\.mjs docker\/core-patches\/mcp-bridge\.mjs \/opt\/kyoube\/core-patches\/$/m);
+    expect(dockerfile).toMatch(/^COPY --chown=node:node docker\/core-patches\/apply\.mjs docker\/core-patches\/lib\.mjs docker\/core-patches\/patches\.mjs docker\/core-patches\/ask-level\.mjs docker\/core-patches\/setup-token-screen\.mjs docker\/core-patches\/mcp-bridge\.mjs \/opt\/kyoube\/core-patches\/$/m);
     expect(dockerfile).toContain("grep -q 'kyoube-ask-level' /app/server/dist/services/issue-thread-interactions.js");
     expect(dockerfile).toContain('import("/opt/kyoube/core-patches/ask-level.mjs")');
   });

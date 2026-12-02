@@ -104,9 +104,12 @@ COPY docker/system/90kyoube /etc/apt/apt.conf.d/90kyoube
 COPY docker/system/kyoube-profile.sh /etc/profile.d/kyoube.sh
 COPY docker/system/npmrc /usr/local/etc/npmrc
 COPY docker/system/apt-record docker/system/apt-restore /usr/local/lib/kyoube/
+# /opt/kyoube and everything in it belong to `node`: here the folder and the baseline, and every COPY into it below
+# says --chown=node:node (a recursive chown after them would copy every file into a layer of its own).
 RUN chmod 0440 /etc/sudoers.d/kyoube \
  && visudo -cf /etc/sudoers.d/kyoube \
  && chmod 0644 /etc/apt/apt.conf.d/90kyoube /etc/profile.d/kyoube.sh /usr/local/etc/npmrc /opt/kyoube/apt-baseline.txt \
+ && chown node:node /opt/kyoube /opt/kyoube/apt-baseline.txt \
  && chmod 0755 /usr/local/lib/kyoube/apt-record /usr/local/lib/kyoube/apt-restore \
  && gosu node sudo -n true \
  && mkdir -p /tmp/npm-check && chown node:node /tmp/npm-check \
@@ -140,7 +143,7 @@ RUN test -x /usr/bin/curl && test -x /usr/bin/tini && test -x /usr/sbin/gosu && 
 # earlier release), a failure says so before naming the patch.
 # ---------------------------------------------------------------------------
 ARG KYOUBE_CORE_VERSION
-COPY docker/core-patches/apply.mjs docker/core-patches/lib.mjs docker/core-patches/patches.mjs docker/core-patches/ask-level.mjs docker/core-patches/setup-token-screen.mjs docker/core-patches/mcp-bridge.mjs /opt/kyoube/core-patches/
+COPY --chown=node:node docker/core-patches/apply.mjs docker/core-patches/lib.mjs docker/core-patches/patches.mjs docker/core-patches/ask-level.mjs docker/core-patches/setup-token-screen.mjs docker/core-patches/mcp-bridge.mjs /opt/kyoube/core-patches/
 RUN gosu node node /opt/kyoube/core-patches/apply.mjs --root /app --report --core-version "${KYOUBE_CORE_VERSION}"
 # The licensing hook (a standing core patch above) imports Better Auth's APIError.
 # Check the hook marker is in the served auth module, that the module has exactly
@@ -232,8 +235,8 @@ RUN test "$(grep -c 'kyoube-feedback-share' /app/server/dist/services/feedback.j
 # the core" (CONTRIBUTING.md): presentation only, re-applied on every build.
 # Spec: docs/theme.md.
 # ---------------------------------------------------------------------------
-COPY docker/theme/theme.mjs docker/theme/rules.mjs docker/theme/anchors.mjs docker/theme/theme.css docker/theme/boot.js /opt/kyoube/theme/
-COPY docker/theme/fonts /opt/kyoube/theme/fonts
+COPY --chown=node:node docker/theme/theme.mjs docker/theme/rules.mjs docker/theme/anchors.mjs docker/theme/theme.css docker/theme/boot.js /opt/kyoube/theme/
+COPY --chown=node:node docker/theme/fonts /opt/kyoube/theme/fonts
 RUN gosu node node /opt/kyoube/theme/theme.mjs --root /app --theme /opt/kyoube/theme --report \
  && grep -q '/assets/kyoube-theme.css' /app/ui/dist/index.html \
  && grep -q 'data-kyoube-shell' /app/ui/dist/index.html \
@@ -248,9 +251,9 @@ RUN gosu node node /opt/kyoube/theme/theme.mjs --root /app --theme /opt/kyoube/t
 # reference. It runs as `node` because /app is node-owned and
 # nothing here should change ownership. --report leaves the counts in the log.
 # ---------------------------------------------------------------------------
-COPY docker/brand /opt/kyoube/brand
-COPY docker/rebrand/rebrand.mjs /opt/kyoube/rebrand/rebrand.mjs
-COPY docker/rebrand/lib /opt/kyoube/rebrand/lib
+COPY --chown=node:node docker/brand /opt/kyoube/brand
+COPY --chown=node:node docker/rebrand/rebrand.mjs /opt/kyoube/rebrand/rebrand.mjs
+COPY --chown=node:node docker/rebrand/lib /opt/kyoube/rebrand/lib
 RUN gosu node node /opt/kyoube/rebrand/rebrand.mjs --root /app --brand /opt/kyoube/brand --report \
  && grep -q '<title>KyoubeAI</title>' /app/ui/dist/index.html \
  && grep -qE '/assets/kyoube-theme-[0-9a-f]{8}\.css' /app/ui/dist/index.html \
@@ -266,7 +269,7 @@ RUN gosu node node /opt/kyoube/rebrand/rebrand.mjs --root /app --brand /opt/kyou
 # service worker. Every anchor is checked first; a core that changed sw.js,
 # the manifest or the iOS title tag fails this build with the reason.
 # ---------------------------------------------------------------------------
-COPY docker/pwa/pwa.mjs docker/pwa/kyoube-push-sw.js /opt/kyoube/pwa/
+COPY --chown=node:node docker/pwa/pwa.mjs docker/pwa/kyoube-push-sw.js /opt/kyoube/pwa/
 RUN gosu node node /opt/kyoube/pwa/pwa.mjs --root /app --pwa /opt/kyoube/pwa --report \
  && grep -q '"display": "standalone"' /app/ui/dist/site.webmanifest \
  && grep -q 'importScripts("/kyoube-push-sw.js")' /app/ui/dist/sw.js \
@@ -289,11 +292,11 @@ RUN gosu node node /opt/kyoube/pwa/pwa.mjs --root /app --pwa /opt/kyoube/pwa --r
 # in plain `-e` eval mode `require` is a global, and a manifest that inlined a CommonJS package,
 # such as the Apps manifest built at d6666b3 with pg, would pass there and still fail at
 # install with `Dynamic require of "events" is not supported`).
-COPY --from=kyoube-build /out/bootstrap /opt/kyoube/bootstrap
-COPY --from=kyoube-build /out/plugins /opt/kyoube/plugins
-COPY --from=kyoube-build /out/adapters /opt/kyoube/adapters
-COPY --from=kyoube-build /out/license /opt/kyoube/license
-COPY --from=kyoube-build /out/visibility /opt/kyoube/visibility
+COPY --chown=node:node --from=kyoube-build /out/bootstrap /opt/kyoube/bootstrap
+COPY --chown=node:node --from=kyoube-build /out/plugins /opt/kyoube/plugins
+COPY --chown=node:node --from=kyoube-build /out/adapters /opt/kyoube/adapters
+COPY --chown=node:node --from=kyoube-build /out/license /opt/kyoube/license
+COPY --chown=node:node --from=kyoube-build /out/visibility /opt/kyoube/visibility
 RUN gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/visibility/decide.mjs"); for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "routeGate", "coreLookups"]) if (typeof m[k] !== "function") process.exit(1); console.log("visibility ok")'
 # The need-to-know decision starts a read nobody waits for only on the core's pooled database, never
 # on a transaction (`outsideTransaction` in packages/visibility/src/core-entry.ts), and tells them
@@ -308,7 +311,6 @@ RUN --network=none \
 COPY docker/kyoube /usr/local/bin/kyoube
 COPY docker/entrypoint.sh /usr/local/bin/kyoube-entrypoint.sh
 RUN chmod +x /usr/local/bin/kyoube /usr/local/bin/kyoube-entrypoint.sh \
- && chown -R node:node /opt/kyoube \
  && test -f /opt/kyoube/plugins/terminal/dist/ui/index.js \
  && gosu node sh -c 'node -e "require(\"/opt/kyoube/plugins/terminal/node_modules/@lydell/node-pty\"); console.log(\"node-pty ok\")"' \
  && test -f /opt/kyoube/plugins/apps/dist/manifest.js \

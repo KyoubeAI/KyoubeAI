@@ -493,7 +493,7 @@ describe("the bridge wiring", () => {
 
   it("is shipped and checked by the Dockerfile", async () => {
     const dockerfile = await readFile(DOCKERFILE, "utf8");
-    const copy = dockerfile.split("\n").find((line) => line.startsWith("COPY docker/core-patches/apply.mjs "));
+    const copy = dockerfile.split("\n").find((line) => line.startsWith("COPY --chown=node:node docker/core-patches/apply.mjs "));
     expect(copy).toContain(" docker/core-patches/mcp-bridge.mjs ");
     expect(copy).toMatch(/ \/opt\/kyoube\/core-patches\/$/);
     expect(dockerfile).toContain("test \"$(grep -c 'kyoube-mcp' /app/server/dist/services/public-mcp/capabilities.js)\" -eq 3");
