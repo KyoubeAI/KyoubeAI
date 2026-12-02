@@ -216,6 +216,18 @@ export const EXPRESSION_FORMS: Readonly<Record<string, OperandRule>> = (() => {
 })();
 
 /**
+ * A call of a function on the validator's lists as they stand when the statement is counted, as the
+ * validator's own rules read them: the same rule as every call (EXPRESSION_FORMS holds the lists as
+ * they were at load; tests/unit/sql-expansion.spec.ts requires a measurement for every function on
+ * them, so one added to the code's list without one fails there).
+ */
+function callOnTheLists(form: string): OperandRule | undefined {
+  if (!form.startsWith("call ")) return undefined;
+  const name = form.slice("call ".length);
+  return ALLOWED_SQL_FUNCTIONS.has(name) || SQL_CALL_CONSTRUCTS.has(name) ? CALL : undefined;
+}
+
+/**
  * The fields of each part of a statement the count reads (anything else of these nodes is refused):
  * with EXPRESSION_FORMS, the validator's whole allowlist of what a statement may hold, which
  * tests/unit/sql-expansion.spec.ts holds to measurements.
@@ -479,7 +491,7 @@ class Counter {
       this.statement(value);
       return 0;
     }
-    const rule = EXPRESSION_FORMS[form];
+    const rule = EXPRESSION_FORMS[form] ?? callOnTheLists(form);
     if (!rule) throw new DataError("invalid", `${describe(form)} is not something sql_select accepts in a statement`);
     this.addBytes(EXPANSION_COSTS.node);
     if (rule === LITERAL) this.addBytes(EXPANSION_COSTS.literalChar * literalLength(value));
