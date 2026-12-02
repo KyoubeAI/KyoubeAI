@@ -21,9 +21,9 @@ import { wrapStatement } from "../data/sql-wrapper.js";
  *      (`pg_proc.prosqlbody`); nothing of the statement is planned or executed. The arguments have
  *      no names, so `$n` is the only way the body can refer to one, and a name in it resolves as it
  *      does at the top level.
- *   3. Read the stored tree, and roll back to the savepoint: the function, its catalog rows and the
- *      session's temporary schema, if this made it, are gone before the statement runs, whatever
- *      happens next.
+ *   3. Ask how large the stored tree is, read it only if it is within MAX_TREE_BYTES, and roll back
+ *      to the savepoint: the function, its catalog rows and the session's temporary schema, if this
+ *      made it, are gone before the statement runs, whatever happens next.
  *   4. Read the tree (sql-judge.ts collectReferences), look every OID it holds up in the catalog,
  *      in the same transaction, and hold each to the rules (judgeReferences).
  * The wrapped statement then runs with the same parameter types given to Postgres outright, so the
@@ -34,6 +34,20 @@ import { wrapStatement } from "../data/sql-wrapper.js";
  * and `kyoube harden-apps-db` leaves alone (`kyoube doctor` checks both). What it costs: five round
  * trips, and catalog rows written and rolled back (docs/operations.md has the measurements).
  *
+ * What bounds that cost. The tree is not as long as the statement: Postgres writes out every
+ * column of everything a JOIN joins, so a chain of joins stores a tree that grows with the square
+ * of its length (650 tables, 16 kB of text: 513 MB). Three bounds, each on its own:
+ *   - the validator refuses a statement whose shape would make a large tree, before any session is
+ *     opened (src/data/sql-shape.ts): nothing it accepts stores more than about two megabytes;
+ *   - the tree is read only when it is within MAX_TREE_BYTES: Postgres is asked for its size in
+ *     the statement that would fetch it, and a larger one is refused without being sent;
+ *   - Postgres's own analysis (steps 1 and 2) is given ANALYSIS_TIMEOUT_MS by the reader, not the
+ *     statement's five seconds, and a statement that outlasts it is refused as too large.
+ * The judge reads a tree in one go, without yielding: MAX_TREE_BYTES is what keeps that short
+ * (about 19 ms per megabyte measured; tests/integration/sql-judge-size.spec.ts holds it under 50),
+ * and the trees of calls that arrive together are read one at a time with a turn of the event
+ * loop between two (`inTurn`), so that several large ones do not add up to one long halt.
+ *
  * It must run after the validator (layer one), not instead of it: analysing a statement is not
  * inert. A constant's text goes through its type's input function while Postgres analyses it, and
  * the validator's cast list is what keeps that to types whose input function reads only the text
@@ -42,6 +56,26 @@ import { wrapStatement } from "../data/sql-wrapper.js";
 
 const PROBE_NAME = "kyoube_probe";
 
+/**
+ * The largest stored tree the probe reads, in bytes of its text. Sized for the plugin's own time:
+ * reading and judging a tree takes about 19 ms per megabyte, in one go, during which no other
+ * company's call moves; one megabyte keeps that under 50 ms with room for a slower machine. It is
+ * generous for a statement: the fifteen realistic ones of the test suite store 5 to 14 kB each, a
+ * join of ten tables of fifteen columns 0.14 MB, of ten tables of a hundred columns 0.86 MB.
+ */
+export const MAX_TREE_BYTES = 1_048_576;
+
+/**
+ * How long Postgres may take over each of its own steps of the analysis (PREPARE, and creating
+ * the function), in ms. Storing a tree of one megabyte takes it about 12 ms, and the largest tree
+ * the validator lets through about 30, so this is thirty times what an accepted statement needs;
+ * a statement that outlasts it is one whose tree is tens of megabytes. It also bounds what such a
+ * statement can make Postgres write before it is refused: about 10 MB of WAL in one second.
+ */
+export const ANALYSIS_TIMEOUT_MS = 1_000;
+
+const TOO_LARGE_ADVICE = "Join fewer tables, join subqueries that select only the columns needed, and name columns instead of *";
+
 /** What a probe found, for the caller that runs the statement and for tests. */
 export interface ProbeResult {
   /** The statement in the plugin's wrapper: the text Postgres analysed, and the text to run. */
@@ -49,6 +83,8 @@ export interface ProbeResult {
   /** The type of each `$n`, as Postgres inferred it: given back to Postgres when the statement runs. */
   parameterTypes: number[];
   references: TreeReferences;
+  /** How large the stored tree was, in bytes of its text. */
+  treeBytes: number;
 }
 
 /** One command per message. node-pg has the option; its type definitions do not. */
@@ -96,15 +132,30 @@ function analysisError(error: unknown): unknown {
 /** Postgres's analysis of a statement: the type it inferred for each `$n`, the tree it stored, and the text that tree is of (the statement in the wrapper: what runs). */
 export interface Analysis { parameterTypes: number[]; body: string; text: string }
 
+export interface AnalysisOptions {
+  /**
+   * Whether the session's statement_timeout is ANALYSIS_TIMEOUT_MS itself (the reader sets it), and
+   * not less because the call's own deadline is nearer. Only then is a statement Postgres stops
+   * analysing one that is too large; otherwise the call ran out of time, and the reader says so.
+   */
+  analysisTimeoutIsWhole?: boolean;
+}
+
+/** Postgres stopped at its time limit while it analysed the statement: with the whole limit, the statement is too large to check. */
+function analysisTimeout(error: unknown, opts: AnalysisOptions): unknown {
+  if ((error as { code?: unknown } | null)?.code !== "57014" || opts.analysisTimeoutIsWhole !== true) return error;
+  return new JudgeRefusal("size", "analysis time", `the statement is too large for sql_select to check: Postgres had not finished analysing it after ${ANALYSIS_TIMEOUT_MS / 1000} s. ${TOO_LARGE_ADVICE}`);
+}
+
 /**
  * Steps 1 to 3 above, in `client`'s open transaction: has Postgres take `statement` (the caller's,
  * as the validator returned it) as one statement on its own, then analyse it inside the plugin's
  * wrapper, and returns what it stored. Nothing of it is left in the session or the catalog when
  * this returns; when it throws, the caller must roll the transaction back.
  */
-export async function analyseStatement(client: ClientBase, statement: string): Promise<Analysis> {
+export async function analyseStatement(client: ClientBase, statement: string, opts: AnalysisOptions = {}): Promise<Analysis> {
   const text = wrapStatement(statement);
-  await client.query(extended(`PREPARE ${PROBE_NAME} AS ${statement}`)).catch((error: unknown) => { throw analysisError(error); });
+  await client.query(extended(`PREPARE ${PROBE_NAME} AS ${statement}`)).catch((error: unknown) => { throw analysisError(analysisTimeout(error, opts)); });
   const prepared = (await client.query(
     "SELECT parameter_types::pg_catalog.oid[]::pg_catalog.text AS oids, parameter_types::pg_catalog.text[] AS names FROM pg_catalog.pg_prepared_statements " +
       `WHERE name OPERATOR(pg_catalog.=) '${PROBE_NAME}'; DEALLOCATE ${PROBE_NAME}; SAVEPOINT ${PROBE_NAME}`,
@@ -115,20 +166,41 @@ export async function analyseStatement(client: ClientBase, statement: string): P
   if (parameterTypes.length !== row.names.length) throw new Error("sql_select's probe read parameter types it cannot pair");
   // The type names are Postgres's own spelling of the types it inferred (regtype output), never the
   // caller's text. No argument has a name, so the body can refer to one only as $n.
-  await client.query(extended(`CREATE FUNCTION pg_temp.${PROBE_NAME}(${row.names.join(", ")}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${text}\n; END`)).catch((error: unknown) => { throw analysisError(error); });
+  await client.query(extended(`CREATE FUNCTION pg_temp.${PROBE_NAME}(${row.names.join(", ")}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${text}\n; END`)).catch((error: unknown) => { throw analysisError(analysisTimeout(error, opts)); });
+  // The tree's size first, and the tree only if it is within the bound: a larger one is never sent.
+  // Its stored size is read without unpacking it (the catalog compresses it about tenfold), and one
+  // whose stored size is already over the bound is not unpacked at all; `OFFSET 0` has the text made once.
+  const within = `OPERATOR(pg_catalog.<=) ${MAX_TREE_BYTES}`;
   const stored = (await client.query(
-    "SELECT p.prosqlbody::pg_catalog.text AS body FROM pg_catalog.pg_proc p " +
-      `WHERE p.proname OPERATOR(pg_catalog.=) '${PROBE_NAME}' AND p.pronamespace OPERATOR(pg_catalog.=) pg_catalog.pg_my_temp_schema(); ` +
+    `SELECT pg_catalog.octet_length(b.body) AS size, CASE WHEN pg_catalog.octet_length(b.body) ${within} THEN b.body END AS body ` +
+      `FROM (SELECT CASE WHEN pg_catalog.pg_column_size(p.prosqlbody) ${within} THEN p.prosqlbody::pg_catalog.text END AS body FROM pg_catalog.pg_proc p ` +
+      `WHERE p.proname OPERATOR(pg_catalog.=) '${PROBE_NAME}' AND p.pronamespace OPERATOR(pg_catalog.=) pg_catalog.pg_my_temp_schema() OFFSET 0) b; ` +
       `ROLLBACK TO SAVEPOINT ${PROBE_NAME}; RELEASE SAVEPOINT ${PROBE_NAME}`,
-  )) as unknown as Array<{ rows: Array<{ body: string | null }> }>;
+  )) as unknown as Array<{ rows: Array<{ size: number | null; body: string | null }> }>;
   const bodies = stored[0]?.rows ?? [];
-  if (bodies.length !== 1 || typeof bodies[0]!.body !== "string") throw new Error("sql_select's probe could not read the statement's analysed tree");
+  if (bodies.length !== 1) throw new Error("sql_select's probe could not read the statement's analysed tree");
+  if (typeof bodies[0]!.body !== "string") {
+    throw new JudgeRefusal("size", "tree", `the statement is too large for sql_select to check: what Postgres makes of it is over 1 MB (${MAX_TREE_BYTES.toLocaleString("en-US")} bytes). ${TOO_LARGE_ADVICE}`);
+  }
   return { parameterTypes, body: bodies[0]!.body, text };
+}
+
+/**
+ * Runs `work` when every earlier call of this has finished and the event loop has turned once
+ * since: answers from several sessions can arrive in one turn of the loop, and their trees read
+ * back to back would hold it for the sum of them. Timers and other calls' I/O get their turn in
+ * between.
+ */
+let turn: Promise<void> = Promise.resolve();
+function inTurn<T>(work: () => T): Promise<T> {
+  const result = turn.then(() => new Promise<void>((resolve) => { setImmediate(resolve); })).then(work);
+  turn = result.then(() => undefined, () => undefined);
+  return result;
 }
 
 /** Step 4: reads an analysis, looks up what it refers to in `client`'s transaction, and judges it. */
 export async function judgeAnalysis(client: ClientBase, analysis: Analysis, opts: { major: number; lockedRelations: ReadonlySet<number> }): Promise<TreeReferences> {
-  const references = collectReferences(analysis.body, opts.major);
+  const references = await inTurn(() => collectReferences(analysis.body, opts.major));
   // The types Postgres is handed when the statement runs are held to the type rule too.
   for (const oid of analysis.parameterTypes) {
     const uses = references.types.get(oid) ?? new Set();
@@ -146,14 +218,15 @@ export async function judgeAnalysis(client: ClientBase, analysis: Analysis, opts
  * `client`'s open transaction and judges the result. `major` is the server's major version,
  * `lockedRelations` the OIDs of the company tables this transaction holds a lock on.
  *
- * Throws JudgeRefusal when the statement refers to anything the rules do not allow, or its tree
- * cannot be read. A Postgres error from analysing the statement (its own syntax error, an unknown
+ * Throws JudgeRefusal when the statement refers to anything the rules do not allow, its tree
+ * cannot be read, or it is too large to check (kind `size`: the tree is over MAX_TREE_BYTES, or
+ * Postgres did not finish analysing it in ANALYSIS_TIMEOUT_MS). A Postgres error from analysing the statement (its own syntax error, an unknown
  * column) is thrown as it is, as running the statement would have thrown it; any other failure of
  * the probe's own commands is thrown as it is too, and the caller refuses the call.
  * On every path that throws, the transaction must be rolled back by the caller.
  */
-export async function probeStatement(client: ClientBase, statement: string, opts: { major: number; lockedRelations: ReadonlySet<number> }): Promise<ProbeResult> {
-  const analysis = await analyseStatement(client, statement);
+export async function probeStatement(client: ClientBase, statement: string, opts: { major: number; lockedRelations: ReadonlySet<number> } & AnalysisOptions): Promise<ProbeResult> {
+  const analysis = await analyseStatement(client, statement, opts);
   const references = await judgeAnalysis(client, analysis, opts);
-  return { text: analysis.text, parameterTypes: analysis.parameterTypes, references };
+  return { text: analysis.text, parameterTypes: analysis.parameterTypes, references, treeBytes: Buffer.byteLength(analysis.body) };
 }

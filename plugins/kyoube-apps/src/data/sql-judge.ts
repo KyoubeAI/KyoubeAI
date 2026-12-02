@@ -78,7 +78,9 @@ const FIRST_NORMAL_OID = 16384;
 
 export type JudgeRefusalKind =
   | "version" | "unknown-node" | "unknown-field" | "malformed" | "node" | "statement"
-  | "relation" | "function" | "operator" | "type" | "collation" | "constraint";
+  | "relation" | "function" | "operator" | "type" | "collation" | "constraint"
+  /** Not a reference at all: the statement is too large to check (src/db/sql-probe.ts MAX_TREE_BYTES, ANALYSIS_TIMEOUT_MS). */
+  | "size";
 
 /**
  * The statement is refused. `kind` and `subject` are for the operator's log and never hold text of

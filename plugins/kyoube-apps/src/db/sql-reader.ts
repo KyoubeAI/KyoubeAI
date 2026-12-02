@@ -4,7 +4,7 @@ import { DataError } from "../data/errors.js";
 import { quoteIdent } from "../data/identifiers.js";
 import { JudgeRefusal, SUPPORTED_POSTGRES_MAJORS, unsupportedVersionMessage } from "../data/sql-judge.js";
 import { roleNameFor, schemaNameFor, type CompanyScope } from "./company-scope.js";
-import { probeStatement } from "./sql-probe.js";
+import { ANALYSIS_TIMEOUT_MS, probeStatement } from "./sql-probe.js";
 
 /**
  * Who is waiting for a call's answer, which decides how long the call may take. `tool`: an agent's
@@ -51,7 +51,11 @@ export type CallerKind = "tool" | "host";
  *
  * One deadline covers the whole call (CALL_BUDGET_MS, by who is calling): waiting for a session,
  * provisioning and logging in, the table locks, the probe and the statement each draw on what is
- * left of it, and a step that runs out answers a retryable `provider_unavailable`. So a call has
+ * left of it, and a step that runs out answers a retryable `provider_unavailable`. Postgres's own
+ * analysis of the statement has a limit of its own besides, far below the statement's
+ * (sql-probe.ts ANALYSIS_TIMEOUT_MS), and the tree it stores is read only within a size the
+ * plugin walks in milliseconds (MAX_TREE_BYTES): the check of one statement cannot take a call
+ * past its deadline, nor hold up another company's call. So a call has
  * answered, and its session is closed, before the core stops waiting for it: nine seconds for an
  * agent's tool call (the core's tool gateway waits ten), twenty-five for the REST route, an action
  * and the MCP route (the core's RPC waits thirty).
@@ -79,8 +83,6 @@ const CALL_BUDGET_MS: Readonly<Record<CallerKind, number>> = { tool: 9_000, host
 const RESERVED_AFTER_QUEUE_MS = 6_000;
 /** How long a login may take to connect, within what is left of the call. */
 const CONNECT_TIMEOUT_MS = 10_000;
-/** How long reading the locked tables' columns and Postgres's analysis of the statement (the probe) may take together, within what is left of the call. */
-const CHECK_TIMEOUT_MS = 5000;
 
 /** How many reader sessions one plugin process opens at a time; further calls wait, by company in turn (ReaderSlots). */
 const MAX_CONCURRENT = 4;
@@ -445,12 +447,14 @@ const TABLE_BUSY = "sql_select waited too long for a table it reads, which is be
 export interface ReaderCounters {
   /** Statements Postgres analysed and the judge accepted. */
   judged: number;
-  /** Statements the judge refused. Each had passed the validator (layer one), so each is a gap in it. */
+  /** Statements the judge refused. Each had passed the validator (layer one); but for those refused for their size (`refusedBy.size`), each is a gap in it. */
   refused: number;
   /** Statements handed to Postgres to run. */
   ran: number;
   /** The refusals by kind of reference (sql-judge.ts JudgeRefusalKind). */
   refusedBy: Record<string, number>;
+  /** The largest stored tree read from Postgres, in bytes: never over sql-probe.ts MAX_TREE_BYTES. */
+  largestTree: number;
 }
 
 export class SqlReader {
@@ -459,7 +463,7 @@ export class SqlReader {
   private readonly ready = new Map<string, Promise<void>>();
   private readonly secret: string;
   /** What the judge refused, for the operator's log and for tests. */
-  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {} };
+  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {}, largestTree: 0 };
   /** Kinds of refusal already logged: one line per kind and subject per process. */
   private readonly logged = new Set<string>();
 
@@ -627,12 +631,20 @@ export class SqlReader {
     const at = { step: "check" as "lock" | "check" | "run" };
     /** Whether the statement was given its whole allowance, so that running out of it is the statement's own slowness. */
     let fullAllowance = false;
+    /** Whether Postgres's analysis has its whole limit, so that outlasting it is the statement's own size. */
+    let wholeAnalysis = false;
+    /** The limit of this file's own commands and of Postgres's analysis of the statement, from now. */
+    const analysisLimit = (doing: string): number => {
+      const limit = deadline.cap(ANALYSIS_TIMEOUT_MS, doing);
+      wholeAnalysis = limit === ANALYSIS_TIMEOUT_MS;
+      return limit;
+    };
     try {
       // standard_conforming_strings on: the validator reads a backslash in a plain string as an
       // ordinary character, and Postgres does too only while this is on. pg_temp last, so a temp
       // table can never shadow one of the company's. Not READ ONLY yet, whatever the default: see the header.
       await client.query(
-        `BEGIN READ WRITE; SET LOCAL statement_timeout = ${deadline.cap(CHECK_TIMEOUT_MS, "starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
+        `BEGIN READ WRITE; SET LOCAL statement_timeout = ${analysisLimit("starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
           `SET LOCAL standard_conforming_strings = on; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
       );
       /** The OIDs of the company tables this transaction holds a lock on: the only relations the statement may read. */
@@ -647,7 +659,7 @@ export class SqlReader {
           await client.query(
             `SET LOCAL statement_timeout = ${deadline.cap(LOCK_TIMEOUT_MS, "waiting for a table")}; ` +
               `LOCK TABLE ${names.map((name) => `"${scope.schema}".${quoteIdent(name)}`).join(", ")} IN ACCESS SHARE MODE; ` +
-              `SET LOCAL statement_timeout = ${deadline.cap(CHECK_TIMEOUT_MS, "waiting for a table")}`,
+              `SET LOCAL statement_timeout = ${analysisLimit("waiting for a table")}`,
           );
           at.step = "check";
           // Read after the lock is granted: Postgres takes a fresh catalog snapshot then, and no
@@ -672,10 +684,11 @@ export class SqlReader {
         // will run, in the transaction that holds the locks, and the judge decides from what it
         // says. Nothing of the statement has run yet.
         try {
-          const probe = await probeStatement(client, built, { major, lockedRelations: locked });
+          const probe = await probeStatement(client, built, { major, lockedRelations: locked, analysisTimeoutIsWhole: wholeAnalysis });
           text = probe.text;
           types = probe.parameterTypes;
           this.counters.judged += 1;
+          this.counters.largestTree = Math.max(this.counters.largestTree, probe.treeBytes);
         } catch (error) {
           if (error instanceof JudgeRefusal) throw this.refused(error);
           throw error;
@@ -727,9 +740,11 @@ export class SqlReader {
       this.logged.add(key);
       const unknown = refusal.kind === "unknown-node" || refusal.kind === "unknown-field" || refusal.kind === "malformed";
       this.log(
-        unknown
-          ? "sql_select refused a statement whose tree it cannot read: Postgres wrote a node or a field its judge does not know (a Postgres version or a construct it was not built for)"
-          : "sql_select's validator accepted a statement that Postgres's own analysis shows to refer to something off its lists; the judge refused it and it did not run. This is a gap in the validator: please report it",
+        refusal.kind === "size"
+          ? "sql_select refused a statement because what Postgres makes of it is larger than it reads; it did not run"
+          : unknown
+            ? "sql_select refused a statement whose tree it cannot read: Postgres wrote a node or a field its judge does not know (a Postgres version or a construct it was not built for)"
+            : "sql_select's validator accepted a statement that Postgres's own analysis shows to refer to something off its lists; the judge refused it and it did not run. This is a gap in the validator: please report it",
         { kind: refusal.kind, reference: refusal.subject, refusedSoFar: this.counters.refused },
       );
     }

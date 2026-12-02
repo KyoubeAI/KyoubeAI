@@ -224,7 +224,7 @@ describe("statements the validator accepts", () => {
     const tool = new RecordsService(db.pool, schema, fresh);
     for (let call = 0; call < 3; call += 1) expect((await settle(tool.sqlSelect(a, "select xmin, title from deals where title = 'needle-in-the-log'", []))).error?.code).toBe("invalid");
     expect((await settle(tool.sqlSelect(a, "select tableoid, title from deals where title = 'needle-in-the-log'", []))).error?.code).toBe("invalid");
-    expect(fresh.counters).toEqual({ judged: 0, refused: 4, ran: 0, refusedBy: { type: 4 } });
+    expect(fresh.counters).toEqual({ judged: 0, refused: 4, ran: 0, refusedBy: { type: 4 }, largestTree: 0 });
     expect(lines).toEqual([
       { message: expect.stringMatching(/validator accepted a statement that Postgres's own analysis shows to refer to something off its lists; the judge refused it and it did not run\. This is a gap in the validator/), meta: { kind: "type", reference: "type xid", refusedSoFar: 1 } },
       { message: expect.stringMatching(/validator accepted/), meta: { kind: "type", reference: "type oid", refusedSoFar: 4 } },
@@ -249,10 +249,15 @@ describe("the order of a call, and what is left behind", () => {
     }
     const steps = sent.map((text) => text.replace(/\s+/g, " "));
     const at = (pattern: RegExp): number => steps.findIndex((step) => pattern.test(step));
-    const order = [/^SELECT session_user/, /^BEGIN READ WRITE; SET LOCAL statement_timeout/, /LOCK TABLE/, /^SELECT c\.oid::int8 AS oid, c\.relname/, /^PREPARE kyoube_probe AS select title from deals where title = \$1$/, /DEALLOCATE kyoube_probe; SAVEPOINT kyoube_probe/, /^CREATE FUNCTION pg_temp\.kyoube_probe\(text\) RETURNS void/, /prosqlbody/, /^SELECT 'function'::pg_catalog\.text AS class/, /^SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout/, /^SELECT \* FROM \( select title from deals/, /^ROLLBACK$/].map(at);
+    const order = [/^SELECT session_user/, /^BEGIN READ WRITE; SET LOCAL statement_timeout = 1000;/, /LOCK TABLE/, /^SELECT c\.oid::int8 AS oid, c\.relname/, /^PREPARE kyoube_probe AS select title from deals where title = \$1$/, /DEALLOCATE kyoube_probe; SAVEPOINT kyoube_probe/, /^CREATE FUNCTION pg_temp\.kyoube_probe\(text\) RETURNS void/, /prosqlbody/, /^SELECT 'function'::pg_catalog\.text AS class/, /^SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout/, /^SELECT \* FROM \( select title from deals/, /^ROLLBACK$/].map(at);
     expect(order.every((index) => index >= 0), `${JSON.stringify(order)} ${JSON.stringify(steps.map((step) => step.slice(0, 60)))}`).toBe(true);
     expect(order).toEqual([...order].sort((x, y) => x - y));
     expect(steps).toHaveLength(order.length);
+    // Postgres's analysis has its own short limit until the switch, set again after the lock's; the statement gets its five seconds only then.
+    expect(steps[at(/LOCK TABLE/)]).toMatch(/^SET LOCAL statement_timeout = 2000; LOCK TABLE .* IN ACCESS SHARE MODE; SET LOCAL statement_timeout = 1000$/);
+    expect(steps[at(/^SET LOCAL transaction_read_only = on/)]).toBe("SET LOCAL transaction_read_only = on; SET LOCAL statement_timeout = 5000");
+    // The tree's size is asked for in the statement that fetches it, and the tree comes only if it is within the bound.
+    expect(steps[at(/prosqlbody/)]).toMatch(/^SELECT pg_catalog\.octet_length\(b\.body\) AS size, CASE WHEN pg_catalog\.octet_length\(b\.body\) OPERATOR\(pg_catalog\.<=\) 1048576 THEN b\.body END AS body FROM \(SELECT CASE WHEN pg_catalog\.pg_column_size\(p\.prosqlbody\) OPERATOR\(pg_catalog\.<=\) 1048576 THEN p\.prosqlbody::pg_catalog\.text END AS body /);
     // The read-only switch is the last thing before the statement, and nothing of the statement ran before it.
     expect(sent.find((text) => text.includes("prosqlbody"))).toMatch(/ROLLBACK TO SAVEPOINT kyoube_probe; RELEASE SAVEPOINT kyoube_probe$/);
   });

@@ -28,8 +28,9 @@ import { DataError } from "./errors.js";
  * FROM item and no column list (IN lists, CASE arms, window definitions, VALUES rows) grow the
  * tree in step with the text, which MAX_SQL_LENGTH bounds: at most about 0.8 MB more.
  *
- * How generous. A join of eight tables of thirty columns each, returning twenty named columns,
- * counts 1,130: under a fifth of the bound. Ten tables of a hundred columns pass, and
+ * How generous. The fifteen realistic statements of the test suite count 62 at most. A join of
+ * eight tables of thirty columns each, returning twenty named columns, counts 1,130: under a
+ * fifth of the bound. Ten tables of a hundred columns pass, and
  * twenty-seven of fifteen. A statement over the bound can almost always be written under it by
  * joining subqueries that select only the columns needed: a subquery counts what it returns, not
  * what its tables hold.
