@@ -101,11 +101,25 @@ tool could reach, who may delete a company, and what need-to-know hides.
     reviews that reaches anything off the lists is refused before it runs, on Postgres 16 and 17.
     The check adds 4 to 8 ms a call and needs Postgres 16 or 17; on another major version every
     `sql_select` call answers `disabled` and doctor's line fails
-    ([docs/upgrading.md](docs/upgrading.md#a-new-postgres-major-version)). It refuses the system
-    columns `ctid`, `xmin`, `xmax`, `cmin`, `cmax` and `tableoid`, which the validator accepted.
+    ([docs/upgrading.md](docs/upgrading.md#a-new-postgres-major-version)). Of what the validator
+    accepts it is known to refuse the system columns `ctid`, `xmin`, `xmax`, `cmin`, `cmax` and
+    `tableoid`; over the test suite's statements it refuses nothing else, and anything else it
+    would refuse is refused and logged, not run. Each call now uses two transaction ids, and a
+    Postgres that logs data definition statements (`log_statement = ddl`) now logs each statement's
+    text, though not its `$n` parameters' values
+    ([docs/operations.md](docs/operations.md#what-reaches-the-databases-log)).
+  - **A bound on a statement's size.** A statement may hold 50 FROM items at most, and its joins
+    and select lists may spread over 6,000 columns at most (every JOIN counts the columns of what
+    it joins): Postgres's analysed form of a chain of joins grows with the square of its length,
+    and 650 tables joined were half a gigabyte of it. Ten tables of a hundred columns joined pass.
+    The plugin also reads that form only within 1 MB and gives Postgres one second to make it
+    ([docs/operations.md](docs/operations.md#how-large-a-statement-may-be)).
   - **One deadline for a call.** A call now has 9 seconds in all when an agent's tool call is
     waiting (the core's tool gateway answers after 10) and 25 otherwise (the core waits 30),
     whatever it waits for: a session, a login, a table being changed, the check or the statement.
+    The plugin's own work on a statement comes on top of what its clock sees: about 20 ms at most
+    for the check, and the validator's reading of the text, up to 0.3 seconds for a statement near
+    20,000 characters.
     Before, each step had a limit of its own, and a call the core had given up on could still take a
     session and run. A call that runs out of time, or cannot reach the database, answers
     `provider_unavailable`, to retry.

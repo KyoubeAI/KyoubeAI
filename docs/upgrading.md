@@ -157,6 +157,13 @@ to a `json` field is stored.
     the version, and `kyoube doctor`'s **apps sql isolation** line fails; the other data tools are
     not affected. See [A new Postgres major version](#a-new-postgres-major-version) before you
     change the database's version.
+  - **The database's log.** The check sends each statement to Postgres as the body of a `CREATE
+    FUNCTION`. If your Postgres logs data definition statements (`log_statement = ddl` or `mod`;
+    the shipped compose file sets neither), every read-only SQL statement is now in its log, with
+    the text between quotes it contains; a value passed as a `$n` parameter is not
+    ([docs/operations.md](operations.md#what-reaches-the-databases-log)).
+  - **Transaction ids.** A call now uses two (it used none), which matters only where autovacuum is
+    switched off ([docs/operations.md](operations.md#read-only-sqls-check-of-every-statement)).
   - **The table lock.** The call locks the tables it names against a schema change while it runs. A
     field added, renamed or removed meanwhile waits for it (at most its 5 seconds). A call that
     waits more than 2 seconds for a table being changed answers `provider_unavailable` too.
@@ -208,6 +215,13 @@ to a `json` field is stored.
       (`a value of type "xid" is not allowed in sql_select …`): they are values of the types `tid`,
       `xid`, `cid` and `oid`, which are off the cast list. Use the table's own `id`, `created_at`
       and `updated_at`.
+    - **Very large statements.** A statement with more than 50 tables, subqueries and functions in
+      FROM in all, or whose joins and select lists spread over more than 6,000 columns (every JOIN
+      counts all the columns of what it joins, every SELECT level the columns it returns, twice),
+      is refused (`the statement is too large for sql_select: …`). Ten tables of a hundred columns
+      joined pass, and twenty-seven of fifteen. Join subqueries that select only the columns
+      needed, and name columns instead of `*`
+      ([docs/operations.md](operations.md#how-large-a-statement-may-be)).
     - **Names that are SQL value words.** Postgres reads 15 words as a value of its own where they
       are written without quotes in place of a value: `current_date`, `current_time`, `current_timestamp`, `localtime`,
       `localtimestamp`, `current_role`, `current_user`, `session_user`, `system_user`, `user`,

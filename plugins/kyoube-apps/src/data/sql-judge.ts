@@ -61,8 +61,18 @@ import { STATEMENT_ALIAS, WRAPPER_FUNCTIONS } from "./sql-wrapper.js";
  *   hold the statement exactly once, and not as a LATERAL item. Inside the statement nothing may
  *   refer to a query level above the statement's own top.
  *
- * "Built-in" is an OID below 16384 (FirstNormalObjectId): made by initdb, and so pinned. Nothing
- * a company's role, its reader or the plugin's login role can do drops, replaces or renames one.
+ * "Built-in" is an object of the schema pg_catalog with an OID below 16384 (FirstNormalObjectId):
+ * one initdb made. Postgres gives no object made later an OID below 16384 (its counter starts
+ * there after initdb and, when it wraps, starts there again). Not all of them are pinned, and
+ * their OIDs are not all the same everywhere: those below 12000 are fixed by Postgres's source and
+ * cannot be dropped; those from 12000 to 16383 (the system views, information_schema, the
+ * collations initdb takes from the operating system) are numbered as initdb goes, differ from one
+ * build and cluster to the next, and a superuser can drop them. So the judge relies on no OID's
+ * value. It takes each OID from the tree, asks this server's catalog, in the statement's own
+ * transaction, which schema and name that object has, and holds the name to the lists; "below
+ * 16384" only says that initdb made it and not someone since. What it relies on is that changing an
+ * object initdb made (replacing a function of pg_catalog, dropping a collation) takes a superuser,
+ * and that no company's role, no reader and not the plugin's login role is one.
  *
  * What this is not. It judges what a statement refers to, not what an allowed function or operator
  * may reveal from its arguments, nor how long a statement runs. And it rests on Postgres's node

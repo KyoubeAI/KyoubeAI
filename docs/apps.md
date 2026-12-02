@@ -707,8 +707,11 @@ analyses it in the reader's session, and the plugin refuses it unless every tabl
 operator and type Postgres says it refers to is on the same lists. The validator is a tested
 definition, not a proof: five reviews of 1.19.0 before its release each found a way past it; each
 was closed, the reader role kept each one to the company's rows, and each would have been refused
-by that second reading. It refuses one thing the validator accepts: the system columns `ctid`,
-`xmin`, `xmax`, `cmin`, `cmax` and `tableoid`. It needs Postgres 16 or 17
+by that second reading. Of what the validator accepts, it is known to refuse one kind of statement,
+the system columns `ctid`, `xmin`, `xmax`, `cmin`, `cmax` and `tableoid`; over the test suite's
+statements it refuses nothing else, and whatever else it might refuse is refused and logged, not
+run. A statement is also bounded in size: at most 50 FROM items, and joins and select lists that
+spread over at most 6,000 columns. It needs Postgres 16 or 17
 ([SECURITY.md](../SECURITY.md#data), [docs/operations.md](operations.md#read-only-sqls-check-of-every-statement)).
 (Apps have no SQL call; this is the agents' and the REST route's tool.)
 

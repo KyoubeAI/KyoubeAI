@@ -479,15 +479,38 @@ the plugin's own SQL.
     function must be the one the catalog gives it.
   - **Types.** Every type must be on the cast list, or `name` (what `current_user` returns) or
     `record` (a row), or an array of one of those, or the row type of a locked company table. A
-    cast's target must be on the cast list itself, and so must a constant's type (or `name`):
-    Postgres runs a type's input function on a constant's text while it analyses the statement.
+    cast's target must be on the cast list itself. So must a constant's type, or it must be one of
+    three more whose input function reads only the constant's text: `name`, `jsonpath` (the path in
+    `meta @@ '$.a == 1'`, which reads only the value it is applied to) and `unknown`. Postgres runs
+    a type's input function on a constant's text while it analyses the statement.
+  - **Literals nothing gives a type.** A bare `NULL` or string stays of the type `unknown` where a
+    function takes any type (`concat(x, null)`, `jsonb_build_object('k', null)`), in a `ROW`, under
+    `IS NULL` and as an aggregate's argument (`count(null)`). `unknown` is accepted in exactly two
+    places: as a constant's own type, and in the list of an aggregate's argument types. A column,
+    a parameter or a function's result of that type is refused. An `unknown` holds its text and
+    nothing else, the catalog has no cast from it, and what turns one into another type is either
+    Postgres while it analyses (which leaves a constant of that type, judged as one) or a
+    conversion written into the tree, whose target must be on the cast list.
   - **The wrapper.** The tree is the tool's wrapper (the row cap) and, inside it, the statement.
     The judge knows which is which by position, not by anything the statement says, and inside the
     statement nothing may refer to a query level above the statement's own top.
 
-  "Built-in" means made by initdb. No role of the plugin, and no statement, can drop, replace or
-  rename such an object; a function someone made by hand in a company's schema is refused, under
-  an allowed name too.
+  "Built-in" means an object of `pg_catalog` that initdb made: one whose OID is below 16384, which
+  Postgres gives to nothing made later. The judge relies on no OID's value (those from 12000 up
+  differ between builds and clusters): it asks the server's catalog, in the statement's own
+  transaction, what schema and name each OID in the tree has, and holds the name to the lists.
+  Replacing or dropping an object initdb made takes a superuser; no role of the plugin and no
+  statement can. A function someone made by hand in a company's schema is refused, under an
+  allowed name too.
+
+  How large a statement may be is bounded three times, since Postgres's analysed form of a chain of
+  joins grows with the square of its length (650 tables joined, 16 kB of text, were half a
+  gigabyte, which the plugin read whole until a review of 1.19.0 before its release). The validator
+  refuses a statement with more than 50 FROM items, or whose joins and select lists spread over
+  more than 6,000 columns; the plugin reads Postgres's tree only within 1 MB, having asked for its
+  size first; and Postgres has one second for each step of the analysis. A statement over any of
+  them is answered `invalid`, saying what to reduce
+  ([`docs/operations.md`](docs/operations.md#how-large-a-statement-may-be)).
 
   What it rests on. Postgres's analysis is read in the form Postgres stores it in
   (`pg_proc.prosqlbody`, the output of its `nodeToString`). That form is internal to Postgres and
@@ -509,12 +532,30 @@ the plugin's own SQL.
     listed functions, and run (`tests/integration/sql-judge-probe.spec.ts`).
   - **The differential test's corpus, forms and keyword sweep, with the validator off.** Every
     statement goes to Postgres and to the judge as it was written: 109,644 statements on 16 and
-    113,768 on 17, of which 5,946 and 6,229 reach something off the lists by the differential
+    113,768 on 17, of which 5,927 and 6,210 reach something off the lists by the differential
     test's own reading of Postgres's tree when nothing checks them. The judge accepts none of
     those. And every tree Postgres stored for any of them, over 80,000 a version, held only nodes
     and fields the reader knows.
-  - **The same, with the validator on.** The judge refuses nothing the validator accepts but one
-    kind of statement, below.
+  - **A second reckoning that does not read that tree.** The differential test's reading and the
+    judge both start from the text Postgres stores, so a fault in understanding it could be shared.
+    For every statement the judge accepts, under any checker or none (75,419 statements on 16 and 78,491 on 17), Postgres is
+    therefore asked three other ways (`tests/integration/sql-observed.ts`): which relations it
+    locked to plan the statement, which gives every table, view and catalog the statement reads
+    by name or through a view; which objects its own dependency record lists for the statement,
+    which gives every function, operator, type and collation that initdb did not pin, by OID; and
+    which function names its plan prints. None of the three found anything off the lists in a
+    statement the judge accepted. What they cannot see: a call the planner removes (an immutable
+    function of constants only, a cast's function), and a constant of an OID alias type; the first
+    reckoning sees those. And where a function is put on the product's list by mistake in a test,
+    the first reckoning, which reads the same list, lets it be, and the second sees it.
+  - **The same, with the validator on.** Over the statements the validator accepts in that corpus,
+    in those forms and in the keyword sweep, the 15 report statements and the 102 statements it
+    accepts of those that exercise each construct, the judge refuses one kind, below, and no other. That is a statement
+    about those sets, not about every statement the validator accepts: where the two disagree on
+    one outside them, the statement is refused and the plugin logs it, and it does not run.
+  - **Planted faults.** A review planted 35 faults in the judge, the probe and the reader (a rule
+    dropped, a field unjudged, a failure of the check that lets the statement run). Each makes a
+    test fail.
   - **The reader, without a database.** Trees recorded from 16.15 and 17.11 are judged as recorded,
     and again after being changed by hand into what a later Postgres, a damaged text or a statement
     reaching outside itself would hold.
@@ -525,10 +566,18 @@ the plugin's own SQL.
   `xmin`, `xmax`, `cmin`, `cmax` and `tableoid`. They are values of the types `tid`, `xid`, `cid`
   and `oid`, which are off the cast list for a reason (transaction ids count every company's
   writes; `tableoid` is a catalog identifier), and the validator never looked at a bare column's
-  type. That gap the judge found; nothing else in the corpus differs.
+  type. That gap the judge found. A review before the release found a second kind that the judge
+  refused and should not have: a bare `NULL` or string where Postgres leaves it untyped
+  (`concat(x, null)`), and a path constant (`meta @@ '$.a == 1'`). Those were the judge's own rule
+  being too narrow, not a gap in the validator; the rule is as above now, and the test sets, which
+  held no such statement, hold them.
 
   What it costs is in [`docs/operations.md`](docs/operations.md#read-only-sqls-check-of-every-statement):
-  a few milliseconds a call, and catalog rows written and rolled back that autovacuum clears.
+  a few milliseconds a call, two transaction ids, and catalog rows written and rolled back that
+  autovacuum clears. One cost is of a different kind: the check hands each statement to Postgres
+  as the body of a `CREATE FUNCTION`, so a Postgres set to log data definition statements
+  (`log_statement = ddl` or `mod`) writes every statement's text into its log, strings included,
+  where a SELECT was not logged before. Values passed as `$n` parameters are not in it.
 
   **Before 1.19.0 this section said that a validator gap could not reach another company's data,
   and that was wrong; and the validator let statements through with no trick at all.** In every
@@ -590,18 +639,33 @@ the plugin's own SQL.
     random numbers. And one built-in operator, `text @@ text`, a text search match under the
     server's default text search configuration, so its answers depend on that setting.
   - **Time.** A statement may use CPU, memory and temporary disk within its 5 seconds, and can
-    tell how long its own work took.
+    tell how long its own work took. Before it runs, Postgres may spend up to a second on each of
+    the two steps of analysing it (milliseconds for a statement the validator accepts), and the
+    plugin's own process works on it without doing anything else meanwhile: about 20 ms at most
+    to check Postgres's tree, and the validator's reading of the text, which grows with its
+    length, up to 0.3 seconds for a statement near the limit of 20,000 characters, twice a call.
+    A caller who sends such statements one after another slows other companies' calls by that
+    much each.
   - **The form Postgres keeps a statement in.** Layer three reads it for 16 and 17. Postgres does
     not change it within a major version (stored views and rules are in it), and the reader refuses
     what it does not know; but it is no published interface, and a new major version needs a new
     inventory before read-only SQL runs on it ([`docs/upgrading.md`](docs/upgrading.md#a-new-postgres-major-version)).
-  - **One thing that still rests on the validator alone.** Analysing a statement is not inert:
-    Postgres runs a type's input function on a constant's text while it analyses. For the OID alias
-    types (`regclass`, `regrole` and the rest) that is a catalog lookup, and whether it fails tells
-    whether a name exists. The validator's cast list keeps constants to types whose input function
-    reads only its text, and it runs before Postgres sees the statement. Past a gap in that list,
-    the judge would still refuse the statement, but only after Postgres had looked the name up: one
-    answer, exists or not, per call.
+  - **What still rests on the validator alone: whether a name exists.** Analysing a statement is
+    not inert. Postgres resolves every name in it, and runs a type's input function on a
+    constant's text; for the OID alias types (`regclass`, `regrole` and the rest) that is a catalog
+    lookup. The validator refuses every name off its lists, and every cast off its cast list,
+    before Postgres sees the statement, so through the tool no such name reaches Postgres. Past a
+    gap in the validator, the judge still refuses the statement before it runs, but Postgres has
+    looked the names up by then, and the answer can tell which exist:
+    - a relation or a schema: no. Another company's table, a catalog, and a schema or a table that
+      is not there all get the same answer, whether Postgres refused the name or the judge did;
+    - a function, a type, an operator or a collation: yes. One that exists and is off the lists is
+      refused by the judge, by name; one that does not exist is Postgres's own "does not exist".
+      Those of `pg_catalog` are the same in every Postgres. What it tells beyond that is whether
+      someone made one by hand in a schema the company's role can use;
+    - a constant of an OID alias type: yes, for any kind of object the type names (a role, a
+      schema, a table), one answer, exists or not, per call.
+    No row, no column name and no value comes back either way.
   - **Functions made by hand.** The plugin makes no function, operator or type in a company's
     schema, and a statement that resolves to one is refused. If someone with the login role or a
     superuser made one between a statement's analysis and its run, a few milliseconds apart, the

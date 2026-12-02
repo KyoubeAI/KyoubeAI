@@ -220,9 +220,11 @@ export async function judgeAnalysis(client: ClientBase, analysis: Analysis, opts
  *
  * Throws JudgeRefusal when the statement refers to anything the rules do not allow, its tree
  * cannot be read, or it is too large to check (kind `size`: the tree is over MAX_TREE_BYTES, or
- * Postgres did not finish analysing it in ANALYSIS_TIMEOUT_MS). A Postgres error from analysing the statement (its own syntax error, an unknown
- * column) is thrown as it is, as running the statement would have thrown it; any other failure of
- * the probe's own commands is thrown as it is too, and the caller refuses the call.
+ * Postgres did not finish analysing it in ANALYSIS_TIMEOUT_MS). A Postgres error from analysing
+ * the statement (its own syntax error, an unknown column) is thrown as it is, as running the
+ * statement would have thrown it, but for a relation or a schema Postgres did not resolve, which
+ * is the judge's one refusal; any other failure of the probe's own commands is thrown as it is
+ * too, and the caller refuses the call.
  * On every path that throws, the transaction must be rolled back by the caller.
  */
 export async function probeStatement(client: ClientBase, statement: string, opts: { major: number; lockedRelations: ReadonlySet<number> } & AnalysisOptions): Promise<ProbeResult> {

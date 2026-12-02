@@ -94,6 +94,12 @@ Example `POST /tables` body:
   combined with `{ "and": [...] }`, `{ "or": [...] }`, `{ "not": {...} }`.
 - Update / delete — select rows with `ids` **or** `where` (exactly one); ≤ 500 ids and ≤ 1000 rows per call.
 - SQL — one read-only SELECT for joins, aggregates, and reports; use `$1, $2` placeholders with `params`.
+  Pass every value as a parameter, not written into the statement: a parameter's value never reaches the
+  database's log, and the statement's own text can (an operator may log statements).
+  Keep it in proportion: at most 50 tables, subqueries and functions in FROM in all, and no long chains of joins
+  over whole wide tables (the limit is counted in columns: every JOIN counts all the columns of what it joins).
+  When a statement is refused as too large, join subqueries that select only the columns needed
+  (`join (select id, total from orders) o on …`) and name columns instead of `*`.
   Write it plainly: no comments (`--`, `/* */`), no `$$…$$` dollar quoting, no `E'…'`, `U&'…'`, `B'…'`,
   `X'…'` or `N'…'` strings, a space between a type and its literal (`date '2024-01-01'`), and no
   characters outside ASCII except inside quoted strings. Names are plain (`deals`, `d.title`) or, quoted,
@@ -108,6 +114,8 @@ Example `POST /tables` body:
   `generate_series(1, 3) as g(n)`, `unnest($1::text[]) as u(tag)`) and select that; `q.count` or `u.u` is refused,
   because Postgres would read it as a function call. `system_user` is refused too, and so are the system
   columns `ctid`, `xmin`, `xmax`, `cmin`, `cmax` and `tableoid` (use `id`, `created_at`, `updated_at`).
+  A bare `null` or string is fine anywhere a listed function takes it (`concat(a, null)`,
+  `jsonb_build_object('k', null)`, `count(null)`).
   Never name anything after a word Postgres reads as a value of its own where a value is expected: `current_date`, `current_time`,
   `current_timestamp`, `localtime`, `localtimestamp`, `current_user`, `session_user`, `user`, `current_role`,
   `system_user`, `current_schema`, `current_catalog`, `true`, `false`, `null`. `as "user"` or

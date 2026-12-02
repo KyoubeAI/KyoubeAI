@@ -819,13 +819,26 @@ MCP route and an action are the core's own call into the plugin, which it gives 
 call has 9 seconds in all when an agent's tool call is waiting, and 25 otherwise, counted from the
 moment it asks for a session. Every step draws on what is left: the wait for a session, making the
 company's reader role on its first call, logging in and checking the session, the lock on the
-tables it reads (2 seconds for all of them together), Postgres's analysis of the statement, and the
-statement (5 seconds, or what is left if that is less). A step that runs out answers
-`provider_unavailable`, to retry; only a statement that had its whole 5 seconds and used them
-answers `limit: the query exceeded its time limit`. At the deadline the session is closed whatever
-the database is doing, so a call the core has stopped waiting for holds no session and runs no
-statement. `tests/integration/sql-reader-deadline.spec.ts` holds each step and then several at
-once, on Postgres 16 and 17, and the call ends on time.
+tables it reads (2 seconds for all of them together), Postgres's analysis of the statement (1
+second at most for each of its two steps, and a few milliseconds for any statement the validator
+accepts: [below](#how-large-a-statement-may-be)), and the statement (5 seconds, or what is left if
+that is less). A step that runs out answers `provider_unavailable`, to retry; only a statement that
+had its whole 5 seconds and used them answers `limit: the query exceeded its time limit`, and only
+one Postgres could not analyse in its whole second answers `invalid`, as too large. At the deadline
+the session is closed whatever the database is doing, so a call the core has stopped waiting for
+holds no session and runs no statement. `tests/integration/sql-reader-deadline.spec.ts` holds each
+step and then several at once, on Postgres 16 and 17, and the call ends on time.
+
+Up to 1.19.0's last fix that was not true of one kind of statement: a long chain of joins, whose
+analysed form the plugin read whole however large it was. 650 tables joined (16 kB of text) held
+the plugin for about ten seconds, and the tool call answered after 17 to 18 seconds. Such a
+statement is now refused in about 0.1 seconds before a session is opened; the largest statement
+that is admitted answers in about 0.1 seconds too (75 to 105 ms measured, most of it Postgres
+planning a join of 27 tables). What the plugin's own work on a call can still add to a
+deadline is its own time between two looks at the clock: at most about 20 ms for the check of one
+statement, and the validator's reading of the text, which grows with its length (about 13 ms per
+1,000 characters: 4 ms for a 650-character join of 27 tables, 0.2 to 0.3 seconds for a statement
+near the limit of 20,000 characters, and it is read twice in a call).
 
 What this guarantees, and the tests hold it to (`tests/unit/sql-reader-slots.spec.ts`, and on
 Postgres 16 and 17 `tests/integration/sql-reader.spec.ts`):
@@ -865,6 +878,11 @@ What remains:
 - **A call can be refused for being busy.** Under a flood, a call that has waited 10 seconds (an
   agent's tool call 3) is answered `provider_unavailable`, to try again. An agent's tool call that
   finds every session busy for 3 seconds is refused where the route would have waited longer.
+  Measured in a review of 1.19.0, on Postgres 16 and 17: while two companies each kept eight
+  5-second statements going, a third company's tool calls sent 0.3 and 6.5 seconds in were refused
+  after 3.0 seconds (`could not get a database session within 3 seconds`), those sent 2.5 and 4.0
+  seconds in were served in 2.8 and 1.4 seconds, and a call by the route sent 6.5 seconds in was
+  served in 4.2 seconds. One company on its own never delayed another (24 ms).
 - **A caller that gives up sooner than its deadline is not noticed.** The plugin cannot see an
   agent or an HTTP client close its connection, so such a call still takes its turn and runs within
   its 9 or 25 seconds. And the 9 seconds assume the tool gateway's default of 10: the plugin is not
@@ -897,9 +915,14 @@ version only once the KyoubeAI release you run supports it
 rolls it back, so every role must be allowed to create temporary objects in the `kyoube` database
 and to use the language `sql`. Postgres grants both to everyone by default, and KyoubeAI leaves them
 so. If someone has revoked one, calls answer `disabled: sql_select is switched off on this database:
-its roles may not create temporary objects …`, and doctor's line and the start step name the missing
-right and the statement that restores it (`GRANT TEMPORARY ON DATABASE kyoube TO PUBLIC`, as the
-cluster's superuser).
+its roles may not create temporary objects …` (or `… may not use the language sql …`), and doctor's
+line and the start step name the missing right and the statement that restores it (`GRANT TEMPORARY
+ON DATABASE kyoube TO PUBLIC`, `GRANT USAGE ON LANGUAGE sql TO PUBLIC`, as the cluster's superuser).
+
+A database, a role or a cluster whose transactions are read-only by default
+(`default_transaction_read_only = on`) needs nothing: the statement's transaction says outright
+that it starts read-write, makes its temporary function, rolls it back, and is switched to
+read-only before the statement runs, as everywhere.
 
 **What it costs.** Measured on Postgres 16.15 and 17.11 on one machine, the database in a container
 beside the plugin, over the 581 statements of the differential test's corpus that answer and over 15
@@ -911,8 +934,18 @@ report-style statements (joins, aggregates, windows, JSON) run 40 times each:
 | Added by the check, report statements: median, 95th percentile | 4.9 ms, 6.9 ms | 8.0 ms, 10.7 ms |
 | The whole call, report statements: median, 95th percentile | 23 ms, 32 ms | 32 ms, 42 ms |
 | Round trips added | 5 | 5 |
-| Write-ahead log per call | 5.1 kB | 5.1 kB |
+| Write-ahead log per call, by the statement's size (below) | 2.6 kB (`select 1`), 6.4 kB (a two-table report), 18 kB (10 tables joined), 100 kB (the largest admitted) | 2.4 kB, 4.4 kB, 20 kB, 99 kB |
+| Transaction ids per call | 2 | 2 |
 | Catalog rows written and rolled back per call | 1 in `pg_proc`, 2 in `pg_namespace`, 1 in `pg_shdepend`, 3 to 6 in `pg_depend` (5.4 on average for the report statements); none in `pg_type`, `pg_attribute` or `pg_class` | the same |
+
+**Transaction ids.** Before 1.19.0 a call used none (a read-only transaction that wrote nothing).
+Now each uses two: one for the transaction, which writes the function's catalog rows, and one for
+the savepoint they are rolled back to. Postgres has about two billion to use before it must have
+frozen old rows, and autovacuum starts a freezing pass of a table every 200 million
+(`autovacuum_freeze_max_age`). At ten calls a second that is one such pass about every four
+months, at one call a second about every three years: ordinary upkeep that autovacuum does unasked,
+and nothing to do unless autovacuum is switched off, in which case the database's age needs
+watching (`select datname, age(datfrozenxid) from pg_database`).
 
 Nothing of the check is ever committed, so no other session sees the function and no commit waits
 for the disk. Running the check in a transaction of its own, rolled back, writes the same rows (a
@@ -924,15 +957,95 @@ takes about 1.5 ms longer, for the commit. So it is done as above.
 Autovacuum clears them at its defaults. Over 10,000 calls in a row (30 to 40 a second) it vacuumed
 `pg_proc` 4 to 6 times, `pg_depend` 5 to 6, `pg_namespace` 5 to 7 and `pg_shdepend` 13 to 19; at the
 end `pg_proc` held 76 to 413 dead rows and `pg_depend` up to 2,226 until its next pass. `pg_proc`,
-which stores each statement's tree, grew from 2.4 MB to 8.7 MB on Postgres 16 during the run and was
-4.7 MB a minute later (the space is reused); on 17 it did not grow. If autovacuum is switched off
-for the database, or tuned not to visit the catalog, vacuum these four yourself; this shows where
-they stand:
+which stores each statement's tree (the larger ones in its TOAST table), grows between two passes
+and is given back by the next: with small statements, by a few megabytes (2.4 to 8.7 MB on
+Postgres 16 in that run, 4.7 MB a minute later; 1.3 to 5.0 MB on 17 in a review's 5,000 calls at 50
+a second). With the largest statement that is admitted, sent 1,000 times in a row at 11 to 13 a
+second, its TOAST table grew by 55 to 63 MB (about 60 kB a call) and was back to 1.2 MB, with no
+dead row, 30 to 40 seconds after the last call, when autovacuum had passed. So what a stream of
+large statements can hold on disk is what it writes in about a minute. If autovacuum is switched off for the database,
+or tuned not to visit the catalog, vacuum these four yourself; this shows where they stand:
 
 ```bash
 docker compose exec db psql -U kyoubeai -d kyoube -c \
   "select relname, n_dead_tup, last_autovacuum, pg_size_pretty(pg_total_relation_size(relid)) from pg_stat_sys_tables where relname in ('pg_proc', 'pg_depend', 'pg_namespace', 'pg_shdepend')"
 ```
+
+### How large a statement may be
+
+Postgres's analysed form of a statement is not as long as its text. For every JOIN it writes out
+every column of everything that join brings together, and for every SELECT level every column that
+level returns, so a chain of joins makes a tree that grows with the square of its length. Three
+bounds keep that small, each on its own, and `tests/integration/sql-judge-size.spec.ts` holds each
+to Postgres 16 and 17:
+
+1. **The statement's shape, before a session is opened.** The validator refuses a statement with
+   more than **50 FROM items** (tables, subqueries, functions and VALUES lists, at every level
+   together), or whose joins and select lists spread over more than **6,000 columns**: a joined
+   column counted once for every JOIN it is under, a returned column twice for every SELECT level
+   that returns it. Measured, a joined column is about 160 bytes of tree and a returned one about
+   300, so 6,000 is about one megabyte. The fifteen report statements of the test suite count 62 at
+   most; a join of eight tables of thirty columns returning twenty named columns counts 1,130; ten
+   tables of a hundred columns pass, and twenty-seven of fifteen. The answer says what to do:
+   `invalid: the statement is too large for sql_select: its joins and select lists spread over
+   about 6,079 columns, and 6,000 are allowed … Join fewer tables, join subqueries that select only
+   the columns needed, and name columns instead of *`. A subquery counts what it returns, not what
+   its tables hold, so twenty tables of a hundred columns, refused joined whole, pass when each is
+   joined as `(select id, total from …)`.
+2. **The tree's size, before the plugin reads it.** Postgres is asked how large the stored tree is
+   in the statement that fetches it, and sends it only if it is within **1 MB** (1,048,576 bytes).
+   A larger one is refused unread (`invalid: the statement is too large for sql_select to check:
+   what Postgres makes of it is over 1 MB …`). The bound is what the plugin can read without
+   holding up other calls: it reads and checks a tree in one go, at about 19 ms per megabyte, and
+   reads one at a time with a turn of its event loop between two. With three of the largest
+   admitted statements running at once, the longest the plugin stood still was 23 to 39 ms, and
+   another company's ordinary call took 62 to 86 ms at the median and 182 ms at most (17 to 27 ms
+   with nothing else going on).
+3. **Postgres's time, before it has stored a large tree.** Each of Postgres's two steps of the
+   analysis has **1 second**, not the statement's five. Storing a one-megabyte tree takes it about
+   12 ms, so that is far more than an admitted statement needs; a statement that outlasts it is
+   refused (`… Postgres had not finished analysing it after 1 s`).
+
+What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 100 columns:
+
+| Statement | Tree | Answer | The call | The plugin stands still | Write-ahead log |
+|---|---|---|---|---|---|
+| a two-table report | 9 kB | rows | 23 to 32 ms | under 1 ms | 4 to 6 kB |
+| 27 tables of 15 columns joined, or 10 of 100: the largest admitted | 0.86 to 0.92 MB | rows | 75 to 105 ms | 18 ms | 100 kB |
+| 40 tables joined | (2.0 MB) | `invalid`, by the shape | 11 to 22 ms, no session | 6 ms, the validator reading the text | none |
+| 300 tables joined (7.4 kB of text) | (108 MB) | `invalid`, by the shape | 70 to 86 ms, no session | 38 ms, the same | none |
+| 650 tables joined (16 kB) | (513 MB) | `invalid`, by the shape | 96 to 143 ms, no session | 97 ms, the same | none |
+
+Before these bounds the last row held the plugin for about ten seconds, answered after 17 to 18
+seconds, took 2.8 GB of memory and wrote 46 MB of write-ahead log, and the row above it held the
+plugin for 1.9 seconds.
+
+Process memory: 1,000 calls of the largest admitted statement in a row moved the plugin's memory
+between 95 and 196 MB (148 to 180 MB before the first).
+
+The second and third bounds do not depend on the first. With the validator switched off in a test,
+40 tables joined answer `invalid` in 50 ms (the tree's size), 100 in 0.15 seconds after 1.2 MB of
+write-ahead log, 300 in 1.2 to 1.4 seconds after 10 MB, and 650 in 2.1 to 2.2 seconds with little
+or nothing written (Postgres's second ran out); in none of them does the plugin read the tree or stand still.
+
+### What reaches the database's log
+
+The check sends each statement to Postgres as the body of a `CREATE FUNCTION`. That is a data
+definition statement, so a server that logs those (`log_statement = ddl` or `mod`; the shipped
+compose file sets neither) now writes every read-only SQL statement into its log, with the text
+between quotes that the statement contains:
+
+```
+LOG:  execute <unnamed>: CREATE FUNCTION pg_temp.kyoube_probe(text) RETURNS void LANGUAGE sql BEGIN ATOMIC SELECT * FROM (
+	select ref from orders where ref = 'ACME-4711' or ref = $1
+```
+
+Before 1.19.0 a SELECT was not logged at those settings. The same goes for anything else that
+records data definition statements (an audit extension). **A value passed as a parameter (`$1`)
+is not in that line**: the function is created with the parameters' types, never their values. So
+pass values as parameters where the log matters; the Data skill tells agents to. With
+`log_statement = all`, and with `log_min_duration_statement`, statements and parameter values were
+logged before 1.19.0 as they are now.
 
 **What to watch in the app log.**
 - `sql_select's validator accepted a statement that Postgres's own analysis shows to refer to
@@ -940,6 +1053,9 @@ docker compose exec db psql -U kyoubeai -d kyoube -c \
   please report it`, with the kind of reference (`function`, `relation`, `type`, …) and never the
   statement. The statement was refused; the line is there so that a gap in the first layer is heard
   of. One line per kind, per process.
+- `sql_select refused a statement because what Postgres makes of it is larger than it reads; it did
+  not run`: a statement over the size bound below that the validator let through. It was refused;
+  nothing is wrong, and the line is there once per process so that the bound is known to be met.
 - `sql_select refused a statement whose tree it cannot read: …`: Postgres wrote something the check
   does not know. The statement was refused. On a supported version this should not happen; report it
   with the node or field the line names.
