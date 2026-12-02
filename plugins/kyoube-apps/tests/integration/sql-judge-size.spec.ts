@@ -110,10 +110,10 @@ const AT_THE_SHAPE_BOUND: Record<string, string> = {
   "27 tables of 15 columns joined": chain(27),
   "10 tables of 100 columns joined": chain(10, "wide"),
   "10 tables of 100 columns joined FULL … USING": chain(10, "wide", "using (id)").replaceAll(" join ", " full join "),
-  "27 levels of select * over 100 columns": nested(27, "wide"),
-  "28 branches of select * over 100 columns": Array.from({ length: 28 }, () => "select * from wide").join(" union all "),
+  "25 levels of select * over 100 columns": nested(25, "wide"),
+  "26 branches of select * over 100 columns": Array.from({ length: 26 }, () => "select * from wide").join(" union all "),
   "50 tables of 100 columns in a comma list": `select 1 as one from ${Array.from({ length: 50 }, (_, i) => `wide a${i}`).join(", ")}`,
-  "the longest list of expressions 20,000 characters hold": `select ${Array.from({ length: 880 }, (_, i) => `ref || '${i}' as c${i}`).join(", ")} from orders`,
+  "the longest list of expressions the bound on the text's structure holds": `select ${Array.from({ length: 410 }, (_, i) => `ref || '${i}' as c${i}`).join(", ")} from orders`,
 };
 
 describe("the shape bound of layer one, against what Postgres stores", () => {
@@ -149,7 +149,10 @@ describe("the shape bound of layer one, against what Postgres stores", () => {
     const sent = vi.spyOn(reader, "select");
     for (const n of [300, 650]) {
       const result = await settle(records.sqlSelect(a, chain(n), [], { caller: "tool" }));
-      expect(result.error?.message, String(n)).toBe(`invalid: the statement reads from ${n} tables, subqueries and functions in all; sql_select allows 50 in one statement. Split it into several statements`);
+      // 300 tables by their number; 650 (16 kB) by the text's length, which is counted before anything is parsed (fix round 2).
+      expect(result.error?.message, String(n)).toBe(n === 300
+        ? "invalid: the statement reads from 300 tables, subqueries and functions in all; sql_select allows 50 in one statement. Split it into several statements"
+        : "invalid: the statement is too long for sql_select: it has 3,254 words and symbols, and 2,500 are allowed. Split it into several statements, and pass a long list of values as one array parameter (x = any($1::text[]))");
       expect(result.ms, String(n)).toBeLessThan(250);
     }
     // Under the FROM bound, by the columns: 40 tables of 15, 15 tables of 100.

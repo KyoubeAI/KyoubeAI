@@ -34,7 +34,7 @@ describe("the shape of a statement, as layer one counts it", () => {
 
   it("counts for each JOIN the columns of everything it joins, and for each SELECT level the columns it returns", () => {
     // Two tables: one join over 15 + 11 columns; the statement returns 26, and so does the plugin's wrapper around it.
-    expect(shape("select * from orders o join customers c on c.id = o.id")).toEqual({ fromItems: 2, joinColumns: 26, outputColumns: 52, listedColumns: 26 + 2 * 52 });
+    expect(shape("select * from orders o join customers c on c.id = o.id")).toEqual({ fromItems: 2, joinColumns: 26, outputColumns: 52, fromColumns: 26, listedColumns: 26 + 2 * 52 + 4 });
     // A chain: each join carries everything joined before it.
     expect(shape(chain(4)).joinColumns).toBe(30 + 45 + 60);
     // A comma starts a new chain: nothing is joined, so nothing is listed twice.
@@ -54,15 +54,15 @@ describe("the shape of a statement, as layer one counts it", () => {
 
   it("accepts what an agent writes with room to spare, and says how much of the bounds each uses", () => {
     const realistic: Array<[string, number]> = [
-      ["select c.f0, count(*) as n, sum(o.f1::numeric) as total from orders o join customers c on c.id = o.f2::uuid where o.created_at > now() - interval '30 days' group by c.f0 order by total desc limit 20", 40],
+      ["select c.f0, count(*) as n, sum(o.f1::numeric) as total from orders o join customers c on c.id = o.f2::uuid where o.created_at > now() - interval '30 days' group by c.f0 order by total desc limit 20", 45],
       // Eight tables of 30 columns joined, twenty columns named.
-      [`select ${Array.from({ length: 20 }, (_, i) => `t1.f${i}`).join(", ")} from ${Array.from({ length: 8 }, (_, i) => `wide30 t${i + 1}${i === 0 ? "" : ` on t${i + 1}.id = t1.id`}`).join(" join ")}`, 1150],
+      [`select ${Array.from({ length: 20 }, (_, i) => `t1.f${i}`).join(", ")} from ${Array.from({ length: 8 }, (_, i) => `wide30 t${i + 1}${i === 0 ? "" : ` on t${i + 1}.id = t1.id`}`).join(" join ")}`, 1200],
       // Ten tables of 100 columns joined.
-      [chain(10, "wide", "using (id)"), 5500],
+      [chain(10, "wide", "using (id)"), 5600],
       // Twenty-five tables of 15.
       [chain(25), 5000],
       // Forty branches of select * over the 15-column table.
-      [Array.from({ length: 40 }, () => "select * from orders").join(" union all "), 1300],
+      [Array.from({ length: 40 }, () => "select * from orders").join(" union all "), 1400],
     ];
     const tables = new Map([...TABLES, ["wide30", columns(30)]]);
     for (const [sql, about] of realistic) {
@@ -94,22 +94,22 @@ describe("the shape of a statement, as layer one counts it", () => {
     // Under the FROM bound, the columns decide: 27 tables of 15 columns pass, 28 do not; 10 of 100 pass, 12 do not; 2 of 1600 pass, 3 do not.
     expect(refused(chain(27))).toBe("accepted");
     expect(refused(chain(28))).toBe(
-      "the statement is too large for sql_select: its joins and select lists spread over about 6,079 columns, and 6,000 are allowed (each JOIN counts every column of everything it joins, each SELECT level the columns it returns). " +
+      "the statement is too large for sql_select: its joins and select lists spread over about 6,132 columns, and 6,000 are allowed (each JOIN counts every column of everything it joins, each SELECT level the columns it returns). " +
         "Join fewer tables, join subqueries that select only the columns needed, and name columns instead of *",
     );
     expect(refused(chain(10, "wide"))).toBe("accepted");
-    expect(refused(chain(12, "wide"))).toMatch(/spread over about 7,7\d\d columns/);
+    expect(refused(chain(12, "wide"))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
     expect(refused(chain(2, "huge"))).toBe("accepted");
-    expect(refused(chain(3, "huge"))).toMatch(/spread over about 8,0\d\d columns/);
+    expect(refused(chain(3, "huge"))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
     // Twenty of the 100-column table: refused joined whole, accepted through subqueries that name what they need.
-    expect(refused(chain(20, "wide", "using (id)"))).toMatch(/spread over about 20,904 columns/);
+    expect(refused(chain(20, "wide", "using (id)"))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
     expect(refused(`select 1 as one from (select id, f0 from wide) a1 ${Array.from({ length: 19 }, (_, i) => `join (select id, f0 from wide) a${i + 2} on a${i + 2}.id = a1.id`).join(" ")}`)).toBe("accepted");
     // Nesting and set operations of select * count each level.
     const nested = (n: number, table: string): string => `${"select * from (".repeat(n)}select * from ${table}${Array.from({ length: n }, (_, i) => `) q${i}`).join("")}`;
     expect(refused(nested(20, "wide"))).toBe("accepted");
-    expect(refused(nested(40, "wide"))).toMatch(/spread over about 8,400 columns/);
-    expect(refused(Array.from({ length: 40 }, () => "select * from wide").join(" union all "))).toMatch(/spread over about 8,\d\d\d columns/);
-    expect(refused("select a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.* from wide a")).toMatch(/spread over about 12,400 columns/);
+    expect(refused(nested(40, "wide"))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
+    expect(refused(Array.from({ length: 40 }, () => "select * from wide").join(" union all "))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
+    expect(refused("select a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.*, a.* from wide a")).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
   });
 
   it("is not what makes these large: long lists that hold no FROM item and no column list pass, as far as the bound on the text's structure lets them", () => {

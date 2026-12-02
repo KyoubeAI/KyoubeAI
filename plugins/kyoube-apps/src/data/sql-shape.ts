@@ -47,6 +47,8 @@ export const MAX_FROM_ITEMS = 50;
 /** How many columns a statement's joins and select lists may spread over, counted as the header says. */
 export const MAX_LISTED_COLUMNS = 6_000;
 
+/** How many column names of a FROM item cost Postgres what one joined column does (about 20 bytes against 160). */
+const FROM_COLUMNS_PER_LISTED = 8;
 /** A table the validator was given no columns for (tests; RecordsService always gives them). */
 const UNKNOWN_TABLE_COLUMNS = 32;
 
@@ -56,12 +58,16 @@ export interface StatementShape {
   joinColumns: number;
   /** For each SELECT level, the columns it returns; the wrapper's level included. */
   outputColumns: number;
-  /** joinColumns + 2 × outputColumns: what MAX_LISTED_COLUMNS bounds. */
+  /** For each FROM item, its columns: Postgres lists their names once for every item. */
+  fromColumns: number;
+  /** joinColumns + 2 × outputColumns + fromColumns / 8: what MAX_LISTED_COLUMNS bounds. */
   listedColumns: number;
 }
 
 type Node = Record<string, unknown>;
 type Scope = ReadonlyMap<string, number>;
+/** The FROM items in sight of a query level, by the name a statement can qualify with, with the columns of each: its own, and those of the levels around it. */
+interface Sight { widths: Map<string, number>; outer: Sight | undefined }
 
 const STATEMENT_TYPES = new Set(["select", "union", "union all", "values", "with", "with recursive"]);
 
@@ -72,38 +78,64 @@ class Counter {
   fromItems = 0;
   joinColumns = 0;
   outputColumns = 0;
+  fromColumns = 0;
+  /** The widest of the company's tables: what a name counts that this cannot place. */
+  private readonly widestTable: number;
 
-  constructor(private readonly tableColumns: ReadonlyMap<string, readonly string[]>) {}
+  constructor(private readonly tableColumns: ReadonlyMap<string, readonly string[]>) {
+    this.widestTable = Math.max(UNKNOWN_TABLE_COLUMNS, ...[...tableColumns.values()].map((columns) => columns.length));
+  }
 
-  /** Anything that is not itself a statement: looks for the statements inside it. */
-  visit(value: unknown, scope: Scope): void {
+  /** The columns `alias.*` stands for: the FROM item of that name at this level or one around it; a name it cannot place counts as the widest thing in sight. */
+  private starOf(alias: string, sight: Sight | undefined, scope: Scope): number {
+    for (let at = sight; at; at = at.outer) {
+      const width = at.widths.get(alias);
+      if (width !== undefined) return width;
+    }
+    return this.widest(sight, scope);
+  }
+
+  private widest(sight: Sight | undefined, scope: Scope): number {
+    let most = this.widestTable;
+    for (const width of scope.values()) most = Math.max(most, width);
+    for (let at = sight; at; at = at.outer) for (const width of at.widths.values()) most = Math.max(most, width);
+    return most;
+  }
+
+  /** Anything that is not itself a statement: looks for the statements inside it, and for `alias.*` in an expression, which Postgres writes out column by column wherever it stands (ROW(a.*), a comparison of rows, a function's argument). */
+  visit(value: unknown, scope: Scope, sight: Sight | undefined): void {
     if (Array.isArray(value)) {
-      for (const item of value) this.visit(item, scope);
+      for (const item of value) this.visit(item, scope, sight);
       return;
     }
     if (!isNode(value)) return;
     if (typeof value.type === "string" && STATEMENT_TYPES.has(value.type)) {
-      this.statement(value, scope);
+      this.statement(value, scope, sight);
       return;
     }
-    for (const [key, inner] of Object.entries(value)) if (key !== "_location") this.visit(inner, scope);
+    // A bare * in an expression is count(*)'s, which names no column.
+    if (value.type === "ref" && value.name === "*" && nameOf(value.table) !== undefined) this.outputColumns += this.starOf(nameOf(value.table)!, sight, scope);
+    for (const [key, inner] of Object.entries(value)) if (key !== "_location") this.visit(inner, scope, sight);
   }
 
-  /** Counts a statement and everything in it, and returns how many columns it returns. `scope` is the WITH queries in sight, by name, with the columns each returns. */
-  statement(node: Node, scope: Scope): number {
+  /** Counts a statement and everything in it, and returns how many columns it returns. `scope` is the WITH queries in sight, by name, with the columns each returns; `sight` the FROM items of the levels around it. */
+  statement(node: Node, scope: Scope, sight: Sight | undefined): number {
     switch (node.type) {
       case "select":
-        return this.select(node, scope);
+        return this.select(node, scope, sight);
       case "union":
       case "union all": {
-        const left = isNode(node.left) ? this.statement(node.left, scope) : 0;
-        if (isNode(node.right)) this.statement(node.right, scope);
-        return left;
+        const left = isNode(node.left) ? this.statement(node.left, scope, sight) : 0;
+        const right = isNode(node.right) ? this.statement(node.right, scope, sight) : 0;
+        const width = Math.max(left, right);
+        // UNION without ALL has Postgres list a sort operator for every column, at every UNION: once more each.
+        if (node.type === "union") this.outputColumns += width;
+        return width;
       }
       case "values": {
-        this.visit(node.values, scope);
-        const first = Array.isArray(node.values) ? node.values[0] : undefined;
-        const width = Array.isArray(first) ? first.length : 0;
+        this.visit(node.values, scope, sight);
+        let width = 0;
+        for (const row of Array.isArray(node.values) ? node.values : []) if (Array.isArray(row)) width = Math.max(width, row.length);
         this.outputColumns += width;
         return width;
       }
@@ -111,42 +143,52 @@ class Counter {
         const inner = new Map(scope);
         for (const bound of Array.isArray(node.bind) ? node.bind : []) {
           if (!isNode(bound)) continue;
-          const width = isNode(bound.statement) ? this.statement(bound.statement, inner) : 0;
+          const width = isNode(bound.statement) ? this.statement(bound.statement, inner, sight) : 0;
           const name = nameOf(bound.alias);
           if (name !== undefined) inner.set(name, width);
         }
-        return isNode(node.in) ? this.statement(node.in, inner) : 0;
+        return isNode(node.in) ? this.statement(node.in, inner, sight) : 0;
       }
       case "with recursive": {
+        // The query returns what the first branch of its body returns (the branch that does not refer to it): the list
+        // of names after it renames the first of those columns and does not cut the rest off. That branch's width is
+        // found first, without counting (were it to name the query all the same, the query is as wide as the widest
+        // thing in sight meanwhile), and the whole body is then counted with it.
         const inner = new Map(scope);
         const name = nameOf(node.alias);
-        if (name !== undefined) inner.set(name, Array.isArray(node.columnNames) ? node.columnNames.length : 1);
-        if (isNode(node.bind)) this.statement(node.bind, inner);
-        return isNode(node.in) ? this.statement(node.in, inner) : 0;
+        const named = Array.isArray(node.columnNames) ? node.columnNames.length : 0;
+        if (name !== undefined) inner.set(name, Math.max(named, this.widest(sight, scope)));
+        let first: unknown = node.bind;
+        while (isNode(first) && (first.type === "union" || first.type === "union all")) first = first.left;
+        const body = isNode(first) ? new Counter(this.tableColumns).statement(first, inner, sight) : 0;
+        if (name !== undefined) inner.set(name, Math.max(named, body));
+        if (isNode(node.bind)) this.statement(node.bind, inner, sight);
+        return isNode(node.in) ? this.statement(node.in, inner, sight) : 0;
       }
       default:
-        // Not a statement this knows: counted for whatever statements it holds, and as one column.
-        for (const [key, inner] of Object.entries(node)) if (key !== "_location") this.visit(inner, scope);
-        return 1;
+        // Not a statement this knows: counted for whatever statements it holds, and as wide as the widest thing in sight.
+        for (const [key, inner] of Object.entries(node)) if (key !== "_location") this.visit(inner, scope, sight);
+        return this.widest(sight, scope);
     }
   }
 
-  private select(node: Node, scope: Scope): number {
-    /** The columns of each FROM item, by the name the statement can qualify with; and of all of them. */
-    const widths = new Map<string, number>();
+  private select(node: Node, scope: Scope, outer: Sight | undefined): number {
+    /** This level's FROM items: in sight of what follows them in FROM (a LATERAL subquery) and of every expression of the level. */
+    const sight: Sight = { widths: new Map(), outer };
     let all = 0;
     /** The columns of everything joined so far in the FROM item being read: a JOIN's left side. */
     let joined = 0;
     for (const item of Array.isArray(node.from) ? node.from : []) {
       if (!isNode(item)) continue;
       this.fromItems += 1;
-      const { name, width } = this.fromItem(item, scope);
-      if (name !== undefined) widths.set(name, width);
+      const { name, width } = this.fromItem(item, scope, sight);
+      if (name !== undefined) sight.widths.set(name, width);
       all += width;
+      this.fromColumns += width;
       if (isNode(item.join)) {
         this.joinColumns += joined + width;
         joined += width;
-        this.visit(item.join, scope);
+        this.visit(item.join, scope, sight);
       } else {
         // After a comma: a new item, joined to nothing yet.
         joined = width;
@@ -157,38 +199,39 @@ class Counter {
       const expr = isNode(column) ? column.expr : undefined;
       if (isNode(expr) && expr.type === "ref" && expr.name === "*") {
         const table = nameOf(expr.table);
-        returned += table === undefined ? all : widths.get(table) ?? all;
+        returned += table === undefined ? all : this.starOf(table, sight, scope);
       } else {
         returned += 1;
-        this.visit(expr, scope);
+        this.visit(expr, scope, sight);
       }
     }
-    this.outputColumns += returned;
-    for (const [key, inner] of Object.entries(node)) if (key !== "from" && key !== "columns" && key !== "_location") this.visit(inner, scope);
+    // DISTINCT has Postgres list a sort operator for every column it returns: once more.
+    this.outputColumns += node.distinct ? 2 * returned : returned;
+    for (const [key, inner] of Object.entries(node)) if (key !== "from" && key !== "columns" && key !== "_location") this.visit(inner, scope, sight);
     return returned;
   }
 
-  private fromItem(item: Node, scope: Scope): { name: string | undefined; width: number } {
+  private fromItem(item: Node, scope: Scope, sight: Sight): { name: string | undefined; width: number } {
     if (item.type === "table" && isNode(item.name)) {
       const table = nameOf(item.name);
       const alias = typeof item.name.alias === "string" ? item.name.alias : table;
-      if (table === undefined) return { name: alias, width: UNKNOWN_TABLE_COLUMNS };
+      if (table === undefined) return { name: alias, width: this.widest(sight, scope) };
       // A bare name is a WITH query in sight before it is a table, as in Postgres.
       const cte = item.name.schema === undefined ? scope.get(table) : undefined;
       return { name: alias, width: cte ?? this.tableColumns.get(table)?.length ?? UNKNOWN_TABLE_COLUMNS };
     }
     if (item.type === "statement" && isNode(item.statement)) {
-      return { name: typeof item.alias === "string" ? item.alias : undefined, width: this.statement(item.statement, scope) };
+      return { name: typeof item.alias === "string" ? item.alias : undefined, width: this.statement(item.statement, scope, sight) };
     }
     if (item.type === "call") {
-      this.visit(item.args, scope);
+      this.visit(item.args, scope, sight);
       const named = isNode(item.alias) && Array.isArray(item.alias.columns) ? item.alias.columns.length : 0;
       const args = Array.isArray(item.args) ? item.args.length : 0;
       return { name: nameOf(item.alias), width: (named > 0 ? named : Math.max(2, args)) + (item.withOrdinality === true ? 1 : 0) };
     }
-    // Not a FROM item this knows: counted for whatever statements it holds.
-    for (const [key, inner] of Object.entries(item)) if (key !== "_location" && key !== "join") this.visit(inner, scope);
-    return { name: undefined, width: UNKNOWN_TABLE_COLUMNS };
+    // Not a FROM item this knows: counted for whatever statements it holds, and as wide as the widest thing in sight.
+    for (const [key, inner] of Object.entries(item)) if (key !== "_location" && key !== "join") this.visit(inner, scope, sight);
+    return { name: undefined, width: this.widest(sight, scope) };
   }
 }
 
@@ -196,9 +239,12 @@ class Counter {
 export function statementShape(statement: Statement, tableColumns: ReadonlyMap<string, readonly string[]>): StatementShape {
   const counter = new Counter(tableColumns);
   // The plugin's wrapper (sql-wrapper.ts) returns the statement's columns once more.
-  const returned = counter.statement(statement as unknown as Node, new Map());
+  const returned = counter.statement(statement as unknown as Node, new Map(), undefined);
   counter.outputColumns += returned;
-  return { fromItems: counter.fromItems, joinColumns: counter.joinColumns, outputColumns: counter.outputColumns, listedColumns: counter.joinColumns + 2 * counter.outputColumns };
+  return {
+    fromItems: counter.fromItems, joinColumns: counter.joinColumns, outputColumns: counter.outputColumns, fromColumns: counter.fromColumns,
+    listedColumns: counter.joinColumns + 2 * counter.outputColumns + Math.ceil(counter.fromColumns / FROM_COLUMNS_PER_LISTED),
+  };
 }
 
 /** Throws DataError("invalid", …) when `statement` is over either bound, saying which and what to reduce. */
