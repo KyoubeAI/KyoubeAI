@@ -12,6 +12,7 @@ import {
   type WithRecursiveStatement,
   type WithStatement,
 } from "pgsql-ast-parser";
+import { assertWithinShape } from "./sql-shape.js";
 import { DataError } from "./errors.js";
 import { assertFromItemsAreNamed, assertNoValueKeywordNames, assertReferencesAreColumns } from "./sql-columns.js";
 import { ALLOWED_CAST_TYPES, ALLOWED_QUOTED_CAST_TYPES, ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
@@ -303,7 +304,9 @@ function assertWithinLength(sql: string): void {
  * as the value, where the parser reads a WITH query or a table of that name. And everything in FROM
  * but a table or a WITH query must carry an alias (`assertFromItemsAreNamed`): Postgres names an
  * unaliased function in FROM itself (`trim(…)` is `btrim`), and a qualifier is judged by the names
- * the validator knows.
+ * the validator knows. And the statement's shape is bounded (`assertWithinShape`, sql-shape.ts):
+ * how many FROM items it holds, and how many columns its joins and select lists spread over,
+ * which is what decides how large a tree Postgres builds of it.
  */
 export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions): string {
   assertWithinLength(sql);
@@ -311,6 +314,7 @@ export function assertReadOnlySelect(sql: string, options: ReadOnlySelectOptions
   const { text, statement } = parseReadOnlySelect(sql, options);
   assertNoValueKeywordNames(statement, text);
   assertFromItemsAreNamed(statement);
+  assertWithinShape(statement, options.tableColumns ?? new Map());
   assertReferencesAreColumns(statement, options.tableColumns ?? new Map(), text);
   return text;
 }
