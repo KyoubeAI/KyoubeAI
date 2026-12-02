@@ -170,6 +170,38 @@ describe("runAgentRules", () => {
     expect(lines).toHaveLength(1);
   });
 
+  it("--watch says the missing key, a failed pass and a pass's failures each once while unchanged, all from one memory", async () => {
+    // One step per pass; the wait between two passes moves to the next step.
+    const script = ["no-key", "no-key", "ok", "ok", "down", "down", "ok", "down", "fail", "fail", "down", "fail", "no-key"];
+    let step = 0;
+    const env: NodeJS.ProcessEnv = {};
+    const at = () => script[step];
+    const fake = api({ reconcileGuard: async () => { if (at() === "fail") throw new Error("boom"); return QUIET_GUARD; } });
+    const { deps, lines, sleeps } = await setup(fake);
+    const sleep = async (ms: number) => {
+      sleeps.push(ms);
+      if (ms !== PASS_INTERVAL_MS) return;
+      step += 1;
+      env.KYOUBE_BOARD_API_KEY = at() === "no-key" ? undefined : "k";
+    };
+    const waitForHealth = async () => { if (at() === "down") throw new Error("core down"); };
+    expect(await runAgentRules([], { watch: true }, env, { ...deps, sleep, waitForHealth, maxPasses: script.length })).toBe(0);
+    const ok = "kyoube: agent rules: 1 company, 0 changes, 0 skipped, 0 failures; self-test not applicable";
+    const failed = "kyoube: agent rules: 1 company, 0 changes, 0 skipped, 1 failure; self-test not applicable";
+    const failures = "kyoube: agent rules: Acme: guard failed: boom";
+    const wait = "kyoube: agent rules wait for a board API key (kyoube setup)";
+    const down = "kyoube: agent rules pass failed: core down";
+    expect(lines).toEqual([wait, ok, down, down, failed, failures, down, failures, wait]);
+    expect(sleeps).toEqual(Array(script.length - 1).fill(PASS_INTERVAL_MS));
+  });
+
+  it("--once says a missing key and a failed pass on their own lines", async () => {
+    const { deps, lines } = await setup();
+    expect(await runAgentRules([], { once: true }, {}, deps)).toBe(NO_KEY_EXIT_CODE);
+    expect(await runAgentRules([], { once: true }, ENV, { ...deps, waitForHealth: async () => { throw new Error("core down"); } })).toBe(1);
+    expect(lines).toEqual(["kyoube: no board API key yet — run kyoube setup", "kyoube: agent rules pass failed: core down"]);
+  });
+
   it("--watch renews a stored key with under a week left before its first pass, the pass uses the new key, and the old one goes an hour later", async () => {
     for (const env of [{}, { KYOUBE_AGENT_RULES: "off" }]) {
       const { deps, config, lines } = await setup();

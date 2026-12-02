@@ -6,6 +6,7 @@ import { createBoardKeyApi, renewBoardKeyIfDue, RENEWAL_CHECK_MS, revokeReplaced
 import { applyPass, groupsPass, revertPass } from "../agent-rules/pass.js";
 import { failureLines, summarize } from "../agent-rules/report.js";
 import { assertStateWritable, mergeGovernancePrevious, readState, resolveStatePath, writeState } from "../agent-rules/state.js";
+import { watch } from "../watch.js";
 import { NO_KEY_EXIT_CODE } from "./ensure-plugins.js";
 
 export const PASS_INTERVAL_MS = 60_000;
@@ -116,94 +117,114 @@ export async function runAgentRules(
   let replacedKeyId: string | null = null;
   let passes = 0;
 
-  while (true) {
-    try {
-      await deps.waitForHealth(config.paperclipApiUrl);
-      let apiKey = await resolveBoardApiKey(env, keyPath, explicitKey);
-      if (!apiKey) {
-        if (mode !== "watch") {
-          deps.log("kyoube: no board API key yet — run kyoube setup");
-          return NO_KEY_EXIT_CODE;
+  /**
+   * One pass: "no-key" when there is no board key yet, else 1 when it left failures and 0 when not.
+   * It throws when something on the way fails. In `--watch` it says its summary and failures only
+   * when they changed since the last pass said them (lastSummary, lastFailures).
+   */
+  const pass = async (): Promise<number | "no-key"> => {
+    await deps.waitForHealth(config.paperclipApiUrl);
+    let apiKey = await resolveBoardApiKey(env, keyPath, explicitKey);
+    if (!apiKey) return "no-key";
+    // Only the key kyoube setup stored is renewed; one from the environment or --api-key is the operator's.
+    const keyIsStored = !explicitKey && !env.KYOUBE_BOARD_API_KEY?.trim();
+    if (mode === "watch" && keyIsStored && deps.now().getTime() - lastKeyCheck >= RENEWAL_CHECK_MS) {
+      lastKeyCheck = deps.now().getTime();
+      const keyApi = deps.createKeyApi({ apiBase: config.paperclipApiUrl });
+      if (replacedKeyId) {
+        if (!(await revokeReplacedKey({ api: keyApi, keyPath, keyId: replacedKeyId }).catch(() => false))) {
+          deps.log(`kyoube: could not revoke the replaced board key ${replacedKeyId}; it expires on its own within a week`);
         }
-        if (lastSummary !== "no-key") deps.log("kyoube: agent rules wait for a board API key (kyoube setup)");
-        lastSummary = "no-key";
-      } else {
-        // Only the key kyoube setup stored is renewed; one from the environment or --api-key is the operator's.
-        const keyIsStored = !explicitKey && !env.KYOUBE_BOARD_API_KEY?.trim();
-        if (mode === "watch" && keyIsStored && deps.now().getTime() - lastKeyCheck >= RENEWAL_CHECK_MS) {
-          lastKeyCheck = deps.now().getTime();
-          const keyApi = deps.createKeyApi({ apiBase: config.paperclipApiUrl });
-          if (replacedKeyId) {
-            if (!(await revokeReplacedKey({ api: keyApi, keyPath, keyId: replacedKeyId }).catch(() => false))) {
-              deps.log(`kyoube: could not revoke the replaced board key ${replacedKeyId}; it expires on its own within a week`);
-            }
-            replacedKeyId = null;
-          }
-          const renewal = await renewBoardKeyIfDue({ api: keyApi, keyPath, now: deps.now() }).catch(
-            (error: unknown): BoardKeyRenewal => ({ status: "failed", reason: error instanceof Error ? error.message : String(error) }),
-          );
-          const keyLine = renewalLine(renewal);
-          if (keyLine && keyLine !== lastKeyLine) deps.log(keyLine);
-          lastKeyLine = keyLine;
-          if (renewal?.status === "renewed") {
-            replacedKeyId = renewal.oldKeyId;
-            apiKey = (await resolveBoardApiKey(env, keyPath)) ?? apiKey;
-          }
-        }
-        // Created on the first run (mode 600, as node), then reused; the plugins read the same file.
-        const rulesToken = await ensureRulesToken(rulesTokenPath);
-        const api = deps.createApi({ apiBase: config.paperclipApiUrl, apiKey }, rulesToken);
-        const passDeps = { api, now: deps.now };
-        const state = await readState(statePath, deps.log);
-        // Pre-flight: unwritable state aborts the pass before any remote write happens. A probe
-        // rather than a rewrite of the file, which could undo a save another pass made since the read.
-        await assertStateWritable(statePath);
-        await waitForPlugin(api, deps.sleep);
-        const result = mode === "off" ? await revertPass(passDeps, state) : groupsOnly ? await groupsPass(passDeps, state) : await applyPass(passDeps, state);
-        let writeErrorLine = "";
-        const couldNotSave = (error: unknown) => {
-          writeErrorLine = `kyoube: agent rules: could not save ${statePath}: ${error instanceof Error ? error.message : String(error)}`;
-        };
-        let next = result.state;
-        if (mode !== "off") {
-          // After a restart the loop's first pass and install.sh/update.sh's --once overlap: keep the
-          // governance values the other one saved meanwhile. `off` saves its record as it is, so its
-          // deletions stick. A malformed file was already reported by the read above.
-          try {
-            const fresh = await readState(statePath, () => {});
-            // A group-only pass changed nothing else, so it keeps the file as it now is and adds its report.
-            next = groupsOnly
-              ? { ...fresh, lastGroupsPass: result.state.lastGroupsPass ?? null }
-              : { ...result.state, governancePrevious: mergeGovernancePrevious(fresh.governancePrevious, result.state.governancePrevious) };
-          } catch (readError) {
-            couldNotSave(readError);
-          }
-        }
-        try {
-          await writeState(statePath, next);
-        } catch (writeError) {
-          couldNotSave(writeError);
-        }
-        const summary = summarize(result.report);
-        const failures = failureLines(result.report).join("\n");
-        const allFailures = failures + (writeErrorLine ? (failures ? "\n" : "") + writeErrorLine : "");
-        if (mode !== "watch" || summary !== lastSummary) deps.log(summary);
-        if (allFailures && (mode !== "watch" || allFailures !== lastFailures)) deps.log(allFailures);
-        lastSummary = summary;
-        lastFailures = allFailures;
-        if (mode !== "watch") return allFailures ? 1 : 0;
+        replacedKeyId = null;
       }
-    } catch (error) {
-      const line = `kyoube: agent rules pass failed: ${error instanceof Error ? error.message : String(error)}`;
-      if (mode !== "watch") {
-        deps.log(line);
-        return 1;
+      const renewal = await renewBoardKeyIfDue({ api: keyApi, keyPath, now: deps.now() }).catch(
+        (error: unknown): BoardKeyRenewal => ({ status: "failed", reason: error instanceof Error ? error.message : String(error) }),
+      );
+      const keyLine = renewalLine(renewal);
+      if (keyLine && keyLine !== lastKeyLine) deps.log(keyLine);
+      lastKeyLine = keyLine;
+      if (renewal?.status === "renewed") {
+        replacedKeyId = renewal.oldKeyId;
+        apiKey = (await resolveBoardApiKey(env, keyPath)) ?? apiKey;
       }
-      if (line !== lastFailures) deps.log(line);
-      lastFailures = line;
     }
-    passes += 1;
-    if (deps.maxPasses !== undefined && passes >= deps.maxPasses) return 0;
-    await deps.sleep(PASS_INTERVAL_MS);
+    // Created on the first run (mode 600, as node), then reused; the plugins read the same file.
+    const rulesToken = await ensureRulesToken(rulesTokenPath);
+    const api = deps.createApi({ apiBase: config.paperclipApiUrl, apiKey }, rulesToken);
+    const passDeps = { api, now: deps.now };
+    const state = await readState(statePath, deps.log);
+    // Pre-flight: unwritable state aborts the pass before any remote write happens. A probe
+    // rather than a rewrite of the file, which could undo a save another pass made since the read.
+    await assertStateWritable(statePath);
+    await waitForPlugin(api, deps.sleep);
+    const result = mode === "off" ? await revertPass(passDeps, state) : groupsOnly ? await groupsPass(passDeps, state) : await applyPass(passDeps, state);
+    let writeErrorLine = "";
+    const couldNotSave = (error: unknown) => {
+      writeErrorLine = `kyoube: agent rules: could not save ${statePath}: ${error instanceof Error ? error.message : String(error)}`;
+    };
+    let next = result.state;
+    if (mode !== "off") {
+      // After a restart the loop's first pass and install.sh/update.sh's --once overlap: keep the
+      // governance values the other one saved meanwhile. `off` saves its record as it is, so its
+      // deletions stick. A malformed file was already reported by the read above.
+      try {
+        const fresh = await readState(statePath, () => {});
+        // A group-only pass changed nothing else, so it keeps the file as it now is and adds its report.
+        next = groupsOnly
+          ? { ...fresh, lastGroupsPass: result.state.lastGroupsPass ?? null }
+          : { ...result.state, governancePrevious: mergeGovernancePrevious(fresh.governancePrevious, result.state.governancePrevious) };
+      } catch (readError) {
+        couldNotSave(readError);
+      }
+    }
+    try {
+      await writeState(statePath, next);
+    } catch (writeError) {
+      couldNotSave(writeError);
+    }
+    const summary = summarize(result.report);
+    const failures = failureLines(result.report).join("\n");
+    const allFailures = failures + (writeErrorLine ? (failures ? "\n" : "") + writeErrorLine : "");
+    if (mode !== "watch" || summary !== lastSummary) deps.log(summary);
+    if (allFailures && (mode !== "watch" || allFailures !== lastFailures)) deps.log(allFailures);
+    lastSummary = summary;
+    lastFailures = allFailures;
+    return allFailures ? 1 : 0;
+  };
+  const failedLine = (error: unknown) => `kyoube: agent rules pass failed: ${error instanceof Error ? error.message : String(error)}`;
+
+  if (mode !== "watch") {
+    try {
+      const outcome = await pass();
+      if (outcome !== "no-key") return outcome;
+      deps.log("kyoube: no board API key yet — run kyoube setup");
+      return NO_KEY_EXIT_CODE;
+    } catch (error) {
+      deps.log(failedLine(error));
+      return 1;
+    }
   }
+  // A pass a minute for the life of the container. The pass keeps its own memory of what it said:
+  // the wait for a key, a failed pass and a pass's failures are each said once while unchanged, and a
+  // failed pass is weighed against the failures before it, which watch()'s own memory does not do.
+  await watch({
+    intervalMs: PASS_INTERVAL_MS,
+    sleep: deps.sleep,
+    log: deps.log,
+    pass: async () => {
+      try {
+        if ((await pass()) === "no-key") {
+          if (lastSummary !== "no-key") deps.log("kyoube: agent rules wait for a board API key (kyoube setup)");
+          lastSummary = "no-key";
+        }
+      } catch (error) {
+        const line = failedLine(error);
+        if (line !== lastFailures) deps.log(line);
+        lastFailures = line;
+      }
+      passes += 1;
+      return deps.maxPasses !== undefined && passes >= deps.maxPasses ? "done" : "retry";
+    },
+  });
+  return 0;
 }
