@@ -57,13 +57,15 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other thirty-four entries of `patches.mjs` are
+   one of these patches is in scope here. The other thirty-seven entries of `patches.mjs` are
    standing: licensing, user groups,
-   need-to-know visibility, agent questions, assistant connections, company deletion and the New task
-   dialog's files message. They are described in their own sections ([Groups](#groups),
-   [Visibility](#visibility), [Assistant connections](#assistant-connections),
-   [Who can delete a company](#who-can-delete-a-company), `docs/licensing.md` for the user limit, and
-   `docs/architecture.md` for the files message), and a flaw in any of them is in scope too.
+   need-to-know visibility, agent questions, assistant connections, company deletion, feedback
+   sharing and the New task dialog's files message. They are described in their own sections
+   ([Groups](#groups), [Visibility](#visibility), [Assistant connections](#assistant-connections),
+   [Who can delete a company](#who-can-delete-a-company),
+   [Feedback votes stay on the instance](#feedback-votes-stay-on-the-instance), `docs/licensing.md`
+   for the user limit, and `docs/architecture.md` for the files message), and a flaw in any of them
+   is in scope too.
 2. **Kyoube plugins — trusted code.** `kyoube.terminal`, `kyoube.apps` and `kyoube.files` are first-party
    code, reviewed and shipped with the image, running as core plugin workers. The apps plugin holds its
    **own** database credential — the `kyoube` Postgres login role (`LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT`,
@@ -2083,7 +2085,9 @@ closed, explicitly built environment (that is what keeps database credentials an
 of a shell), so it sets the same two switches on every shell it spawns — which is where you install
 and sign in to the harnesses. Both names are conventions rather than one product's switch. **This is
 not a claim that the image is telemetry-free**: it bundles third-party software this project does not
-build, and what follows says exactly which parts were verified and which were not.
+build, and what follows says exactly which parts were verified and which were not. Neither switch
+stops the core's upload of feedback votes; standing core patches do, as
+[Feedback votes stay on the instance](#feedback-votes-stay-on-the-instance) below says.
 
 | Component | Where it comes from | What is known |
 |---|---|---|
@@ -2118,6 +2122,66 @@ The core facts above were read from an upstream checkout of `master` dated 2026-
 image pins a published release (`KYOUBE_CORE_VERSION`). They are the same code family, not a
 byte-for-byte comparison against the image, so treat the `DO_NOT_TRACK` behaviour as verified for
 that source and re-check it after a large upstream bump.
+
+### Feedback votes stay on the instance
+
+People can vote **Helpful** or **Needs work** on what an agent wrote: its messages in a task or in
+the Conference Room (Board chat), or a document revision it made. The vote is saved on the instance.
+The core can also upload it to its vendor. When the instance's sharing preference is "allowed", the
+core queues the vote, and its delivery worker POSTs it, gzipped and with no credential, to
+`https://telemetry.paperclip.ing/feedback-traces` (`PAPERCLIP_FEEDBACK_EXPORT_BACKEND_URL` only
+changes the address). It does this right after the vote and then every five seconds until an upload
+succeeds. The upload carries:
+- the vote, the voter's user id, and the company's and task's ids;
+- the task's identifier, title and the start of its description;
+- the voted text, with up to three messages or document revisions either side of it;
+- the agent's name, role, title, model and skills, and its instructions file (up to 8,000
+  characters: the `AGENTS.md` that holds KyoubeAI's working rules);
+- the run that wrote the voted text: its record, events and costs, its full log, and the harness's
+  own session files (Claude Code's transcript and debug log, Codex's session, OpenCode's output).
+
+The core redacts only text shaped like a secret, an email address or a phone number.
+`DO_NOT_TRACK=1` turns off the core's telemetry client, not this upload. (Read in the core
+2026.1117.0 image, `server/dist/services/feedback.js` and `feedback-share-client.js`.)
+
+**Since 1.19.0 nothing is uploaded.** Three standing core patches (`feedback-share-off-*`, marker
+`kyoube-feedback-share`) make the vote's one sharing decision "no", whatever the request or the
+stored preference say. A vote is then saved locally with a metadata-only record, nothing is queued,
+and no run context is gathered. The core's upload client is never built, whatever the export address
+says, so a vote an earlier version queued is marked failed ("Feedback export backend is not
+configured") the first time the server starts, without being sent. Its row is kept, and it is never
+retried. The vote buttons never open the sharing dialog and never ask to share. The image also sets
+`PAPERCLIP_SETTING_DEFAULTS` (`feedbackDataSharingPreference`: `not_allowed`) and hides the AI
+feedback sharing setting (`PAPERCLIP_HIDDEN_SETTINGS`), so no page offers the choice. A preference
+stored by an earlier version stays in the database and no longer does anything; the settings API
+refuses to change it (`settings_operator_managed`). Voting itself works as before. Going back to
+1.18 (`./update.sh --rollback`) brings that version's upload back. `kyoube doctor`'s
+`feedback sharing` line fails when a marker is missing from the running server. It warns when this
+instance had stored "allowed", or when the core records votes as uploaded.
+
+**Before 1.19.0, one click by a member could send agent run logs and transcripts out of the
+instance.** In every release from 1.0.0 to 1.18.3 the preference started at "prompt". The first vote
+anyone cast opened a dialog that, through the rebrand, said voted outputs would be "shared with
+KyoubeAI Labs". It linked "our terms of service" to KyoubeAI's licence. KyoubeAI never received
+anything. The first person to answer, any member but a viewer who could see the task, set the
+preference for the whole instance, with no admin check. After "Always allow", every vote by anyone
+was uploaded as above. The Conference Room (Board chat, an experimental page that is off by default)
+opened the dialog on every vote, whatever the setting. An admin could later choose "Don't allow" in
+Settings, but traces already queued were still sent. This was verified in the released 1.15.0 and
+1.18.2 images. The cores of the earlier releases (2026.916.1, 2026.1005.0 and 2026.1012.0) carry the
+same upload, the same first-answer rule and the same Board chat buttons; the dialog's rebranded
+wording was checked in the two images only.
+
+What to do after updating: run `kyoube doctor`.
+- If its `feedback sharing` line warns that the stored preference is "allowed", someone answered
+  "Always allow". Every vote cast on that instance since then was uploaded with the material listed
+  above.
+- If it counts votes recorded as uploaded, that many left the instance. The core's own list of
+  traces (`GET /api/companies/:companyId/feedback-traces?status=sent`, as an owner or admin) names
+  their tasks.
+
+Treat what those runs held as disclosed to the upstream vendor, and rotate any secret, token or
+password that appeared in them. The redaction catches only text that looks like one.
 
 ## Out of scope
 

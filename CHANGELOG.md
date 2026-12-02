@@ -229,6 +229,21 @@ tool could reach, who may delete a company, and what need-to-know hides.
   when the deletion is refused. Archiving a company and changing its settings are unchanged. The
   rule holds for the route only: an admin with the Terminal, or an operator acting through an agent,
   can still remove a company outside it ([SECURITY.md](SECURITY.md#who-can-delete-a-company)).
+- **Feedback votes stay on the instance.** In every release from 1.0.0 to 1.18.3, a Helpful or Needs
+  work vote on an agent's output could be uploaded to the upstream core's vendor, at
+  `telemetry.paperclip.ing/feedback-traces`. The upload carried the task's title and context, the
+  agent's name, instructions and skills, and the run's full log and harness session transcript; the
+  core redacts only text shaped like a secret, an email address or a phone number. `DO_NOT_TRACK`
+  did not stop it. The first vote opened a dialog saying voted outputs would be "shared with
+  KyoubeAI Labs", though KyoubeAI never received anything. The first person to answer, any member
+  but a viewer, set the preference for the whole instance; after "Always allow" every vote by anyone
+  was uploaded. The experimental Conference Room (Board chat) asked on every vote. Three new
+  standing core patches (`feedback-share-off-*`) save votes locally only: nothing is queued or sent
+  whatever the stored preference, a vote an earlier version queued is never sent, and the dialog no
+  longer opens. The image sets the preference's default to "not allowed" and hides the setting.
+  `kyoube doctor` has a `feedback sharing` line. It warns when this instance had stored "allowed" or
+  the core records votes as uploaded; then treat those runs as disclosed and rotate any secret that
+  appeared in them ([SECURITY.md](SECURITY.md#feedback-votes-stay-on-the-instance)).
 - **Need-to-know reaches the rest of the core.** In 1.13.0 to 1.18.3, a person a need-to-know
   company restricts (an operator or viewer in no group that sees everything) could read content of
   tasks hidden from them through core pages and routes that need-to-know did not reach, among them:
@@ -391,12 +406,13 @@ tool could reach, who may delete a company, and what need-to-know hides.
 - Core patches: `child-stdin-closed-early` and `setup-token-copy-hint` are gone, since the core
   carries upstream PRs #14057 and #15550. The `onboarding-skip-harness-*` entries are redone for the
   new first-run wizard, and the other `mcp-*` entries for the new core. `new-task-files-message` is
-  now a standing entry: KyoubeAI's own behaviour, not a wait for upstream. Three more standing
+  now a standing entry: KyoubeAI's own behaviour, not a wait for upstream. Six more standing
   entries are new: `visibility-attention-filter` (the Inbox), `visibility-import-check` (company
-  import) and `company-delete-owner-only` (see Security), and the route gate judges many more
-  routes; `kyoube doctor` also checks the need-to-know markers in `routes/attention.js` and
-  `routes/companies.js`. The theme's sidebar check now picks the one bundle file whose sidebar
-  sections all match, since the core ships three sidebars, and no longer expects a Pipelines link.
+  import), `company-delete-owner-only` and the three `feedback-share-off-*` (see Security), and the
+  route gate judges many more routes; `kyoube doctor` also checks the need-to-know markers in
+  `routes/attention.js` and `routes/companies.js`. The theme's sidebar check now picks the one
+  bundle file whose sidebar sections all match, since the core ships three sidebars, and no longer
+  expects a Pipelines link.
   The rebrand leaves the personal-Muse kit exactly as upstream ships it, so a person setting up a
   personal Muse sees upstream's name in it ([docs/branding.md](docs/branding.md)).
 - `.env` and the compose file pass `KYOUBE_CLASSIC_LAYOUT`, `KYOUBE_NATIVE_RUNNER` and five core

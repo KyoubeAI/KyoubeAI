@@ -71,7 +71,7 @@ served title, manifest, icon, bundle and plugin catalogue.
 | Skill keys and slugs (`paperclipai/paperclip/paperclip`, `paperclip-board`), enum values (`paperclip_runner`, `paperclip_managed`), CSS classes, localStorage keys, package names, the `X-Paperclip-Run-Id` header | Lookup keys, not display text. Their labels are rebranded; the keys show only in URLs, API JSON and the Skills library's key column. |
 | The paperclip glyph used as an *attachment* icon | A generic icon in ~20 places; the brand instances (favicon, lockup, loading animation) are replaced. |
 | `FROM ghcr.io/paperclipai/paperclip:<version>`, `renovate.json`, `scripts/bump-core.sh` | Build inputs. |
-| `telemetry.paperclip.ing` endpoints | Off by default (`DO_NOT_TRACK=1`); pointing them at a host we do not run would only turn silence into errors. |
+| `telemetry.paperclip.ing` endpoints | Never reached: the telemetry client is off (`DO_NOT_TRACK=1`), and the feedback upload is blocked by the standing core patches `feedback-share-off-*` (`SECURITY.md`, "Feedback votes stay on the instance"); pointing them at a host we do not run would only turn silence into errors. The vote dialog and the settings section that offered that upload still read "shared with KyoubeAI Labs" in the served bundle after the rebrand; since 1.19.0 neither is ever shown. |
 | The Paperclip copyright notice in `NOTICE.md` and the "Built on" line in the README | The MIT license the core is distributed under requires the notice. |
 | Rows already stored in a database before the rebrand (old comments, run transcripts, agents' saved instructions, built-in agents created earlier) | Data, not code. New rows are branded. |
 
@@ -209,8 +209,9 @@ covered only the two `dist` trees, so most counts are larger without anything ha
   `--paperclip-mention-*`.
 - **Container environment variable names** (314 distinct `PAPERCLIP_*`): read by the core, its
   adapters, CLI, MCP server and skills. Operators set the `KYOUBE_*` keys; compose maps them.
-- **Hosts left alone**: `telemetry.paperclip.ing` (off by default), `paperclip.invalid` (an example
-  domain), and the `paperclip.dev/schemas/prp/v1/…` `$id`s of the runtime protocol's JSON schemas.
+- **Hosts left alone**: `telemetry.paperclip.ing` (never reached: telemetry is off and the feedback
+  upload is patched out), `paperclip.invalid` (an example domain), and the
+  `paperclip.dev/schemas/prp/v1/…` `$id`s of the runtime protocol's JSON schemas.
 
 ### Known residuals: text that cannot be rewritten
 

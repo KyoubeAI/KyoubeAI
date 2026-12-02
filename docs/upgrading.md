@@ -302,6 +302,18 @@ to a `json` field is stored.
   shell access reaches every project folder and the database: a restricted person who can give it
   work can have it read hidden work. [Visibility](groups.md#visibility) has the full list, and
   [SECURITY.md](../SECURITY.md#visibility) the gaps that remain.
+- **Feedback votes stay on the instance (security).** On 1.0 to 1.18, the first time someone voted
+  Helpful or Needs work on an agent's output, a dialog asked whether voted outputs could be "shared
+  with KyoubeAI Labs". The first person to answer "Always allow", any member but a viewer, turned
+  sharing on for the whole instance. From then on every vote uploaded the agent's run log, session
+  transcript, instructions and the task's context to the upstream core's vendor
+  (`telemetry.paperclip.ing`). `DO_NOT_TRACK` did not stop it, and KyoubeAI never received anything.
+  1.19.0 blocks the upload with three standing core patches: votes are saved locally only, the
+  dialog no longer opens, and the setting is hidden. A vote an earlier version queued is never sent.
+  After the update, run `kyoube doctor`. If its `feedback sharing` line warns that the stored
+  preference is "allowed", or counts votes recorded as uploaded, treat those runs as disclosed and
+  rotate any secret that appeared in them
+  ([Feedback votes stay on the instance](../SECURITY.md#feedback-votes-stay-on-the-instance)).
 - **The update.** From 1.18.3, `./update.sh` stops the app while it backs up and waits up to 600
   seconds for the new start. From 1.18.2 the update still runs 1.18.2's script: it backs up with the
   app running, writes a backup without a `MANIFEST` (which `--rollback` accepts), and waits 300
@@ -825,10 +837,10 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   are a fix to an upstream bug that shipped here first; the new core either carries the upstream fix
   (delete the entry — that is the intended outcome) or changed the code's shape (check the upstream
   file the entry names; redo the pattern only if the bug is still there). The `standing` entries
-  (licensing, user groups, agent questions, work-object visibility, company deletion, the MCP
-  connector and `new-task-files-message`, which posts the files added in the New task dialog as the
-  task's first message) are never deleted: when one fails, redo it for the new core, as
-  `CONTRIBUTING.md` ("Never patch the core") describes. Never loosen a pattern to make the
+  (licensing, user groups, agent questions, work-object visibility, company deletion, feedback
+  sharing, the MCP connector and `new-task-files-message`, which posts the files added in the New
+  task dialog as the task's first message) are never deleted: when one fails, redo it for the new
+  core, as `CONTRIBUTING.md` ("Never patch the core") describes. Never loosen a pattern to make the
   build pass. An entry that declares its upstream fix (`upstreamFix`) does not stop the build
   on a core that carries that fix: the log says `<id>: already fixed upstream`, and the entry is
   deleted at the bump all the same.
@@ -871,22 +883,24 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   names (`taskSearchScore` in `server/dist/services/task-search.js`, `COMPANY_SEARCH_MAX_TOKENS` in
   `packages/shared/dist/validators/search.js`). Delete the old ones.
 - **The other fixtures that carry the core version in their name still pass on the old core.**
-  `packages/visibility/tests/fixtures/core-attention-<version>.js` and the eighteen `*-<version>.*`
-  fixtures in `docker/core-patches/tests/fixtures` are read by their literal names, so after a bump
+  `packages/visibility/tests/fixtures/core-attention-<version>.js` and the twenty-three
+  `*-<version>.*` fixtures in `docker/core-patches/tests/fixtures` are read by their literal names, so after a bump
   their tests still run on the old core's code. Copy each again from the new image, rename it, change
   the name (and the offsets, lines or sha256 the test records) in the test that reads it, run the
   suite, and delete the old one. The comment above each read says which of three kinds it is:
   - a whole file, byte for byte (`docker run --rm --entrypoint cat ghcr.io/paperclipai/paperclip:<version> /app/<path>`):
     `core-attention`, `visibility-attention-routes`, `visibility-import-routes`, `live-event-delivery`,
     `local-ai-browser-login`, `login-runner-lifecycle`, `setup-token-parse`, `setup-token-runner`,
+    `feedback`, `feedback-share-client`,
     `onboarding-wizard` (a UI chunk, whose hashed name the test records) and every file under
     `mcp-<version>/`, at its path under `/app`;
   - a range of lines (`sed -n '<from>,<to>p'`): `visibility-authorization-board`, from
     `server/dist/services/authorization.js`, and `visibility-live-events-ws`, from
     `server/dist/realtime/live-events-ws.js`;
   - a byte slice (`dd … skip=<offset> count=<length>`, the command in the test's comment, which also
-    checks each slice's sha256): the five `company-delete-*`, and `new-task-dialog` and `issues-api`
-    from the main UI bundle.
+    checks each slice's sha256): the five `company-delete-*`, `new-task-dialog` and `issues-api`
+    from the main UI bundle, and the three `feedback-buttons-*` from the issue page's UI chunk
+    (`ui/dist/assets/issue-detail-<hash>.js`, whose hashed name the test records).
 
   The `*-upstream-*` fixtures are the core's files with upstream pull requests applied, not a core
   version, and stay as they are.

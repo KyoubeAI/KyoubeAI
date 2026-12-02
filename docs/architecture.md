@@ -432,6 +432,11 @@ The fourth is who may delete a company (`SECURITY.md`, "Who can delete a company
 member and policy administration, the `users:manage_permissions` grant (owners by default) or an
 instance admin who is a member of the company, where the core lets any member but a viewer delete the
 whole company.
+The fifth keeps feedback votes on the instance (`SECURITY.md`, "Feedback votes stay on the
+instance"): `feedback-share-off-vote`, `feedback-share-off-upload` and `feedback-share-off-ui` make
+a vote's one sharing decision no, never build the core's upload client, and stop the vote buttons
+asking to share, where the core can upload a vote with the agent's run log and session transcript
+to its vendor.
 The `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai` (`docs/mcp.md`): they
 name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
 generic API tools, rewrite the setup page, and
@@ -465,7 +470,7 @@ that code or already carries the fix fails the build with the patch's id — the
 entry. The one exception: an entry may also declare the shape of the upstream fix (`upstreamFix`), and
 on a core that carries it exactly once the entry is skipped with `<id>: already fixed upstream` in the
 build log, so the weekly build against the core's pre-releases keeps working; the entry is still deleted
-at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, work-object visibility, company deletion, the MCP connector and `new-task-files-message`) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
+at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, work-object visibility, company deletion, feedback sharing, the MCP connector and `new-task-files-message`) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
 `docs/upgrading.md` what to do when the step fails at a bump.
 
 **Where the server starts.** The container starts the server from `server/dist/index.js` through tsx

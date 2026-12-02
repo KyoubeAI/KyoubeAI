@@ -530,6 +530,22 @@ through here.
 
 A value that is empty, negative or not a number counts as unset for the first three.
 
+### Feedback sharing is off, and not a setting
+
+People's Helpful and Needs work votes on agents' output are saved on the instance and never
+uploaded. Standing core patches do that, whatever is stored
+([Feedback votes stay on the instance](../SECURITY.md#feedback-votes-stay-on-the-instance)). The
+image also sets two core settings, in its own environment rather than through `.env`:
+- `PAPERCLIP_SETTING_DEFAULTS`, which makes the preference "not allowed" where nobody chose one;
+- `PAPERCLIP_HIDDEN_SETTINGS`, which leaves the AI feedback sharing section out of
+  Settings → General.
+
+Neither can be changed from `.env`. A preference stored by an earlier version stays in the database,
+and the core no longer lets anyone change it, but it no longer does anything. `kyoube doctor`'s
+`feedback sharing` line shows it: `ok` when the patches are in the running server, `WARN` when the
+stored preference is "allowed" or the core records votes as uploaded (votes left the instance under
+an earlier version), and `FAIL` when a patch is missing.
+
 ## Licence commands
 
 Run these in the container or from the Terminal page; `docs/licensing.md` has the whole picture.
