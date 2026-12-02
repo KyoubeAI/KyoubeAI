@@ -2446,7 +2446,8 @@ grep -Eq '^ok +agent rules +in force in ' "$TMP/doctor.log" || { echo "doctor di
 grep -Eq '^ok +apps sql isolation +72 built-in functions revoked from PUBLIC' "$TMP/doctor.log" \
   || { echo "doctor did not report apps sql isolation ok with 72 built-in functions revoked after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +licence enforcement +active' "$TMP/doctor.log" || { echo "doctor did not report the licence enforcement active after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
-grep -Eq '^ok +feedback sharing +off \(KyoubeAI core patch\): votes stay on this instance; stored preference: none; no vote recorded as uploaded$' "$TMP/doctor.log" \
+# Any write to the general settings stores the core's "prompt" for the preference; "allowed" would warn.
+grep -Eq '^ok +feedback sharing +off \(KyoubeAI core patch\): votes stay on this instance; stored preference: (none|prompt|not_allowed); no vote recorded as uploaded$' "$TMP/doctor.log" \
   || { echo "doctor did not report feedback sharing off, with nothing stored or uploaded, after the restore:" >&2; grep 'feedback sharing' "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +licence +Free: 1 of 5 users' "$TMP/doctor.log" || { echo "doctor did not report Free: 1 of 5 users after the restore:" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 [[ "$(compose exec -T app cat /kyoubeai/kyoube/instance-id | tr -d '\r')" == "$INSTANCE_ID_BEFORE" ]] || { echo "the instance ID changed across backup and restore" >&2; exit 1; }
