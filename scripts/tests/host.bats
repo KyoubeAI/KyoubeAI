@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   # shellcheck source=../lib/host.sh
   . "$BATS_TEST_DIRNAME/../lib/host.sh"
@@ -311,4 +313,89 @@ fake_docker() {
     [ "$KYOUBE_START_TIMEOUT" = "${pair#* }" ] || { echo "'${pair% *}' became '$KYOUBE_START_TIMEOUT'"; return 1; }
     [ $((KYOUBE_START_TIMEOUT / 60)) -ge 0 ]
   done
+}
+
+# docker_log_stub SCRIPT: a docker on PATH that logs each call to $BATS_TEST_TMPDIR/calls, then runs SCRIPT (sh) with
+# its arguments; and a sleep that only logs.
+docker_log_stub() {
+  fake_docker "echo \"\$*\" >> \"$BATS_TEST_TMPDIR/calls\"; $1"
+  printf '#!/bin/sh\necho "sleep $*" >> "%s/calls"\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/bin/sleep"
+  chmod +x "$BATS_TEST_TMPDIR/bin/sleep"
+}
+
+@test "pull_image announces each try with its number, waits five seconds between tries, and dies with the failure after the third" {
+  docker_log_stub 'exit 1'
+  run pull_image reg.example/kyoubeai:1.2.0 "==> downloading reg.example/kyoubeai:1.2.0 (attempt %s of 3)" "could not download it"
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = "==> downloading reg.example/kyoubeai:1.2.0 (attempt 1 of 3)" ]
+  [ "${lines[1]}" = "==> downloading reg.example/kyoubeai:1.2.0 (attempt 2 of 3)" ]
+  [ "${lines[2]}" = "==> downloading reg.example/kyoubeai:1.2.0 (attempt 3 of 3)" ]
+  [ "${lines[3]}" = "error: could not download it" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "$(printf 'pull reg.example/kyoubeai:1.2.0\nsleep 5\npull reg.example/kyoubeai:1.2.0\nsleep 5\npull reg.example/kyoubeai:1.2.0')" ]
+}
+
+@test "pull_image stops at the first try that works, and says its line as it is apart from the %s" {
+  docker_log_stub '[ "$(grep -c "^pull" "'"$BATS_TEST_TMPDIR"'/calls")" -ge 2 ]'
+  run pull_image x:1 'try %s: 100%d \n' "never said"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' 'try 1: 100%d \n' 'try 2: 100%d \n')" ]
+  [ "$(grep -c '^pull x:1$' "$BATS_TEST_TMPDIR/calls")" = 2 ]
+  [ "$(grep -c '^sleep 5$' "$BATS_TEST_TMPDIR/calls")" = 1 ]
+}
+
+@test "start_and_wait waits KYOUBE_START_TIMEOUT for a healthy stack, and on failure prints the app's last log lines on stderr and dies" {
+  docker_log_stub 'exit 0'
+  KYOUBE_START_TIMEOUT=900 start_and_wait "never said"
+  [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "compose up -d --no-build --wait --wait-timeout 900" ]
+  : > "$BATS_TEST_TMPDIR/calls"
+  docker_log_stub 'case "$*" in "compose up "*) exit 1 ;; "compose logs "*) echo "app log line" ;; esac'
+  run --separate-stderr start_and_wait "it did not come up"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [ "$stderr" = "$(printf 'app log line\nerror: it did not come up')" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "$(printf 'compose up -d --no-build --wait --wait-timeout 600\ncompose logs --tail 50 app')" ]
+}
+
+@test "post_start_check runs a quiet agent-rules pass, then doctor as node, and returns doctor's status" {
+  docker_log_stub 'case "$*" in *"agent-rules --once") echo "pass output"; exit 1 ;; *" doctor") echo "FAIL something"; exit 3 ;; esac'
+  run post_start_check
+  [ "$status" -eq 3 ]
+  [ "$output" = "FAIL something" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "$(printf 'compose exec -T -u node app kyoube agent-rules --once\ncompose exec -T -u node app kyoube doctor')" ]
+}
+
+@test "head_release_tag names the newest release tag on HEAD, and nothing for a pre-release, no tag or no repository" {
+  head_release_tag > none.txt
+  [ ! -s none.txt ]
+  git init -q repo && cd repo
+  git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+  [ -z "$(head_release_tag)" ]
+  git tag v1.2.0-rc1
+  git tag v1.0.0
+  [ -z "$(head_release_tag)" ]
+  git tag v1.2.0
+  git tag v1.10.0
+  [ "$(head_release_tag)" = v1.10.0 ]
+  git -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  [ -z "$(head_release_tag)" ]
+}
+
+@test "container_id prints a service's container, stopped too, and fails quietly when there is none" {
+  docker_log_stub '[ "$*" = "compose ps -aq app" ] && printf "abc123\r\ndef456\r\n"; exit 0'
+  [ "$(container_id app)" = abc123 ]
+  run container_id db
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
+
+@test "require_db exits 1 with the caller's line on stderr unless db is running" {
+  docker_log_stub 'exit 0'
+  run --separate-stderr require_db "backup: the 'db' service is not running; start it before backing up"
+  [ "$status" -eq 1 ]
+  [ "$stderr" = "backup: the 'db' service is not running; start it before backing up" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "compose ps -q db" ]
+  docker_log_stub '[ "$*" = "compose ps -q db" ] && printf "db123\r\n"; exit 0'
+  run require_db "never said"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }

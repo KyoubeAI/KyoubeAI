@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Helpers shared by install.sh and update.sh (and the checksum helpers by
-# scripts/backup.sh and scripts/restore.sh). Sourced, never run. Works with
+# Helpers shared by install.sh and update.sh (and the checksum and container
+# helpers by scripts/backup.sh and scripts/restore.sh). Sourced, never run. Works with
 # the bash 3.2 macOS ships: no associative arrays, no ${x,,}, no mapfile, and
 # no `sed -i` (GNU and BSD sed disagree on its flags).
 
@@ -344,4 +344,56 @@ dc_exec_node() { dc_exec -u node "$@"; }
 health_field() {
   docker compose exec -T app curl -fsS http://127.0.0.1:3100/api/health 2>/dev/null \
     | sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" | head -1
+}
+
+# head_release_tag: the newest release tag (vX.Y.Z, KYOUBE_MIN_RELEASE or later, never a pre-release) on the commit
+# this checkout is at; nothing when it has none or git cannot tell. A commit can carry several tags (v1.2.0 and
+# v1.2.0-rc1); only a release tag counts.
+head_release_tag() { git tag --points-at HEAD 2>/dev/null | latest_release "$KYOUBE_MIN_RELEASE" || true; }
+
+# pull_image REF ANNOUNCE FAILURE: downloads REF in up to three tries, five seconds apart. ANNOUNCE is the line said
+# before each try, with the try's number in place of its %s (only that is replaced: it is not a printf format); after
+# the third failed try it dies with FAILURE.
+pull_image() {
+  local attempt
+  for attempt in 1 2 3; do
+    say "${2//"%s"/$attempt}"
+    if docker pull "$1"; then return 0; fi
+    [ "$attempt" -lt 3 ] || die "$3"
+    sleep 5
+  done
+}
+
+# start_and_wait FAILURE: starts the stack (no build) and waits up to KYOUBE_START_TIMEOUT seconds for it to report
+# healthy; when it does not, prints the app's last 50 log lines on stderr and dies with FAILURE.
+start_and_wait() {
+  if ! docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT"; then
+    docker compose logs --tail 50 app >&2 || true
+    die "$1"
+  fi
+}
+
+# post_start_check: after a start, one fresh agent-rules pass (quiet, and its failure is not one), so doctor's
+# `agent rules` line reads it rather than none or a stale one (the background loop makes its first pass up to a minute
+# after the container is healthy), then `kyoube doctor`, whose status it returns.
+post_start_check() {
+  dc_exec_node app kyoube agent-rules --once >/dev/null 2>&1 || true
+  dc_exec_node app kyoube doctor
+}
+
+# container_id SERVICE: the id of the stack's SERVICE container, running or stopped (`docker compose ps -q` lists
+# running ones only, and restore.sh stops `app`); status 1, with nothing printed, when there is none.
+container_id() {
+  local id
+  id="$(docker compose ps -aq "$1" | tr -d '\r' | head -1)"
+  [ -n "$id" ] || return 1
+  printf '%s\n' "$id"
+}
+
+# require_db MESSAGE: exits 1, saying MESSAGE on stderr, unless the stack's db container is running.
+require_db() {
+  if [ -z "$(docker compose ps -q db | tr -d '\r')" ]; then
+    printf '%s\n' "$1" >&2
+    exit 1
+  fi
 }

@@ -234,16 +234,11 @@ merge_settings() { # LABEL
 restart_and_check() { # TARGET_LABEL
   local log bad
   say "==> restarting on $1"
-  if ! docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT"; then
-    docker compose logs --tail 50 app >&2 || true
-    die "KyoubeAI did not come back healthy on $1 within $KYOUBE_START_TIMEOUT seconds. A slow start is not a failure (the first start after an update runs database migrations): read docker compose logs -f app, and run ./update.sh again to carry on once it is healthy or the problem is fixed. Only if the log shows an error you cannot fix, return to the version and data from before this update: ./update.sh --rollback"
-  fi
+  start_and_wait "KyoubeAI did not come back healthy on $1 within $KYOUBE_START_TIMEOUT seconds. A slow start is not a failure (the first start after an update runs database migrations): read docker compose logs -f app, and run ./update.sh again to carry on once it is healthy or the problem is fixed. Only if the log shows an error you cannot fix, return to the version and data from before this update: ./update.sh --rollback"
   offer_harnesses
   log="$(mktemp)"
-  # A fresh agent-rules pass first, so doctor's `agent rules` line reads it rather than a pass from
-  # before this restart (the background loop makes its first pass up to a minute later).
-  dc_exec_node app kyoube agent-rules --once >/dev/null 2>&1 || true
-  dc_exec_node app kyoube doctor | tee "$log" || true
+  # A fresh agent-rules pass, so doctor's `agent rules` line reads it rather than a pass from before this restart.
+  post_start_check | tee "$log" || true
   bad="$(grep '^FAIL' "$log" | grep -v '^FAIL harnesses in use' || true)"
   rm -f "$log"
   [ -z "$bad" ] || warn "kyoube doctor reports a problem after the update. If it does not clear up, ./update.sh --rollback returns to the version and data from before it."
@@ -404,9 +399,8 @@ require_forward() {
 }
 
 update_release() {
-  local want="$1" current target from image_repo new_ref point stack newcode here attempt
-  # A commit can carry several tags (v1.2.0 and v1.2.0-rc1); only a release tag counts.
-  current="$(git tag --points-at HEAD 2>/dev/null | latest_release "$KYOUBE_MIN_RELEASE" || true)"
+  local want="$1" current target from image_repo new_ref point stack newcode here
+  current="$(head_release_tag)"
   git fetch --tags --quiet origin || die "could not fetch releases from origin; check the network and run ./update.sh again"
   if [ -n "$want" ]; then
     target="v$want"
@@ -461,12 +455,8 @@ update_release() {
   say "Release notes: https://github.com/KyoubeAI/KyoubeAI/blob/$target/CHANGELOG.md"
   confirm "A backup is taken first. Continue?" || { say "Nothing was changed."; exit 1; }
   if ! docker image inspect "$new_ref" >/dev/null 2>&1; then
-    for attempt in 1 2 3; do
-      say "==> downloading $new_ref before changing anything (attempt $attempt of 3)"
-      if docker pull "$new_ref"; then break; fi
-      [ "$attempt" -lt 3 ] || die "could not download $new_ref; nothing was changed. If the error said 'denied', see docs/operations.md, 'The published image on GHCR'; otherwise check the network, then run ./update.sh again"
-      sleep 5
-    done
+    pull_image "$new_ref" "==> downloading $new_ref before changing anything (attempt %s of 3)" \
+      "could not download $new_ref; nothing was changed. If the error said 'denied', see docs/operations.md, 'The published image on GHCR'; otherwise check the network, then run ./update.sh again"
   fi
   USED="$(harness_types_in_use)"
   [ -z "$USED" ] || say "    agents use: $(printf '%s' "$USED" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
@@ -597,7 +587,7 @@ resume_update() {
 }
 
 do_rollback() {
-  local mode ref branch backup from to again previous sums attempt notes="" target
+  local mode ref branch backup from to again previous sums notes="" target
   [ -f "$STATE" ] || die "there is no update to roll back. To restore any backup: bash scripts/restore.sh backups/<timestamp>"
   mode="$(env_get "$STATE" mode)"; ref="$(env_get "$STATE" ref)"; branch="$(env_get "$STATE" branch)"
   backup="$(env_get "$STATE" backup)"; from="$(env_get "$STATE" from)"; to="$(env_get "$STATE" to)"
@@ -628,12 +618,8 @@ do_rollback() {
   if ! runs_source_build "$ENV_BEFORE"; then
     previous="$(image_ref "$ENV_BEFORE")"
     if ! docker image inspect "$previous" >/dev/null 2>&1; then
-      for attempt in 1 2 3; do
-        say "==> downloading $previous before changing anything (attempt $attempt of 3)"
-        if docker pull "$previous"; then break; fi
-        [ "$attempt" -lt 3 ] || die "could not download $previous, the image this rollback returns to; nothing was changed. Check the network, then run ./update.sh --rollback again"
-        sleep 5
-      done
+      pull_image "$previous" "==> downloading $previous before changing anything (attempt %s of 3)" \
+        "could not download $previous, the image this rollback returns to; nothing was changed. Check the network, then run ./update.sh --rollback again"
     fi
   fi
   # A step that fails leaves $STATE in place, marked rollback=1: every run but --rollback then refuses, so nothing

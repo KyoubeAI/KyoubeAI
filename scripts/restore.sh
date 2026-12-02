@@ -39,7 +39,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$(cd "$SRC" && pwd)"
 TAR_IMAGE="${KYOUBE_BACKUP_IMAGE:-alpine:3.20}"
 cd "$ROOT"
-# sha256_check: sha256sum -c, or shasum -a 256 -c on a Mac, which has no sha256sum.
+# sha256_check: sha256sum -c, or shasum -a 256 -c on a Mac, which has no sha256sum. require_db and container_id (the
+# app container is stopped below).
 # shellcheck source=scripts/lib/host.sh
 . "$ROOT/scripts/lib/host.sh"
 
@@ -57,17 +58,6 @@ for file in "$CORE_DUMP" kyoube.dump roles.sql "$HOME_TGZ" SHA256SUMS; do
     exit 1
   fi
 done
-
-# `docker compose ps -q` lists running containers only; `app` is stopped below.
-container_id() { # service -> container id
-  local id
-  id="$(docker compose ps -aq "$1" | tr -d '\r' | head -1)"
-  if [[ -z "$id" ]]; then
-    echo "restore: no '$1' container in this compose project — bring the stack up first" >&2
-    return 1
-  fi
-  printf '%s\n' "$id"
-}
 
 # Admin SQL against the maintenance database, as the compose superuser over the
 # container's trusted unix socket. Output is dropped; errors are fatal.
@@ -87,11 +77,8 @@ restore_db() { # database dump-file [extra pg_restore flags...]
   psql_admin "ALTER DATABASE ${db}_restore_tmp RENAME TO ${db}"
 }
 
-if [[ -z "$(docker compose ps -q db | tr -d '\r')" ]]; then
-  echo "restore: the 'db' service is not running; start it before restoring" >&2
-  exit 1
-fi
-APP_CID="$(container_id app)"
+require_db "restore: the 'db' service is not running; start it before restoring"
+APP_CID="$(container_id app)" || { echo "restore: no 'app' container in this compose project — bring the stack up first" >&2; exit 1; }
 PROJECT="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$APP_CID" | tr -d '\r')"
 docker image inspect "$TAR_IMAGE" >/dev/null 2>&1 || docker pull "$TAR_IMAGE" >&2
 

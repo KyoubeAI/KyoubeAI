@@ -26,27 +26,13 @@ OUT="${BACKUP_DIR:-$ROOT/backups}/$STAMP"
 # Any image with a POSIX tar and gzip works; it only ever sees /kyoubeai.
 TAR_IMAGE="${KYOUBE_BACKUP_IMAGE:-alpine:3.20}"
 cd "$ROOT"
-# sha256_sums: sha256sum, or shasum -a 256 on a Mac, which has no sha256sum.
+# sha256_sums: sha256sum, or shasum -a 256 on a Mac, which has no sha256sum. require_db and container_id (the app
+# container may be stopped: update.sh stops it for the backup).
 # shellcheck source=scripts/lib/host.sh
 . "$ROOT/scripts/lib/host.sh"
 
-# `docker compose ps -q` lists running containers only, so -a is required for a
-# service that may be stopped (restore.sh stops `app` before it calls this).
-container_id() { # service -> container id
-  local id
-  id="$(docker compose ps -aq "$1" | tr -d '\r' | head -1)"
-  if [[ -z "$id" ]]; then
-    echo "backup: no '$1' container in this compose project — is the stack created?" >&2
-    return 1
-  fi
-  printf '%s\n' "$id"
-}
-
-if [[ -z "$(docker compose ps -q db | tr -d '\r')" ]]; then
-  echo "backup: the 'db' service is not running; start it before backing up" >&2
-  exit 1
-fi
-APP_CID="$(container_id app)"
+require_db "backup: the 'db' service is not running; start it before backing up"
+APP_CID="$(container_id app)" || { echo "backup: no 'app' container in this compose project — is the stack created?" >&2; exit 1; }
 PROJECT="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$APP_CID" | tr -d '\r')"
 docker image inspect "$TAR_IMAGE" >/dev/null 2>&1 || docker pull "$TAR_IMAGE" >&2
 

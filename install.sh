@@ -85,8 +85,7 @@ main() {
     release="edge-$(git rev-parse --short HEAD)"
   else
     git diff --quiet HEAD -- || die "tracked files in $KYOUBE_DIR have local changes; stash them (git stash) or use --edge"
-    # A commit can carry several tags (v1.2.0 and v1.2.0-rc1); only a release tag counts.
-    current="$(git tag --points-at HEAD 2>/dev/null | latest_release "$KYOUBE_MIN_RELEASE" || true)"
+    current="$(head_release_tag)"
     if [ -n "$want" ]; then
       version_ge "$want" "$KYOUBE_MIN_RELEASE" || die "install.sh installs $KYOUBE_MIN_RELEASE or later; see README for older releases"
       tag="v$want"
@@ -160,7 +159,7 @@ main() {
   fi
 
   # 3. The image: the one .env selects (on an existing install it keeps its own KYOUBE_IMAGE, a mirror for one).
-  local ref attempt waits
+  local ref waits
   ref="$(image_ref .env)"
   if [ -n "$image" ]; then
     docker image inspect "$image" >/dev/null 2>&1 || die "image $image is not on this machine"
@@ -171,12 +170,8 @@ main() {
   elif docker image inspect "$ref" >/dev/null 2>&1; then
     say "    $ref is already on this machine"
   else
-    for attempt in 1 2 3; do
-      say "==> downloading $ref (about 3 GB; attempt $attempt of 3)"
-      if docker pull "$ref"; then break; fi
-      [ "$attempt" -lt 3 ] || die "could not download $ref. If the error said 'denied', see docs/operations.md, 'The published image on GHCR'; otherwise check the network, then run ./install.sh again"
-      sleep 5
-    done
+    pull_image "$ref" "==> downloading $ref (about 3 GB; attempt %s of 3)" \
+      "could not download $ref. If the error said 'denied', see docs/operations.md, 'The published image on GHCR'; otherwise check the network, then run ./install.sh again"
   fi
 
   # 4. Start.
@@ -184,10 +179,7 @@ main() {
   elif [ "$KYOUBE_START_TIMEOUT" -lt 120 ]; then waits="1 minute"
   else waits="$((KYOUBE_START_TIMEOUT / 60)) minutes"; fi
   say "==> starting KyoubeAI (the first start runs database migrations; up to $waits)"
-  if ! docker compose up -d --no-build --wait --wait-timeout "$KYOUBE_START_TIMEOUT"; then
-    docker compose logs --tail 50 app >&2 || true
-    die "KyoubeAI did not become healthy within $KYOUBE_START_TIMEOUT seconds; the log above usually says why, and docker compose logs -f app shows more (a slow first start is not a failure). ./install.sh is safe to run again."
-  fi
+  start_and_wait "KyoubeAI did not become healthy within $KYOUBE_START_TIMEOUT seconds; the log above usually says why, and docker compose logs -f app shows more (a slow first start is not a failure). ./install.sh is safe to run again."
 
   # 5. Claim.
   local public status
@@ -212,11 +204,8 @@ main() {
     dc_exec_node app kyoube setup || die "kyoube setup did not finish; run ./install.sh again to retry"
   fi
 
-  # 7. Check and finish.
-  # A fresh agent-rules pass first, so doctor's `agent rules` line reads it rather than none or a stale
-  # one (the background loop makes its first pass up to a minute after the container is healthy).
-  dc_exec_node app kyoube agent-rules --once >/dev/null 2>&1 || true
-  dc_exec_node app kyoube doctor || warn "kyoube doctor reported a problem (above); ./install.sh is safe to run again"
+  # 7. Check and finish: a fresh agent-rules pass, then doctor.
+  post_start_check || warn "kyoube doctor reported a problem (above); ./install.sh is safe to run again"
   say ""
   say "KyoubeAI is running at $public"
   say "  Folder:  $KYOUBE_DIR"
@@ -233,7 +222,7 @@ main() {
 keep_version() {
   local tag="${1:-}" here commit why=""
   if [ -n "$tag" ]; then
-    here="$(git tag --points-at HEAD 2>/dev/null | latest_release "$KYOUBE_MIN_RELEASE" || true)"; here="${here:-$(git rev-parse --short HEAD)}"
+    here="$(head_release_tag)"; here="${here:-$(git rev-parse --short HEAD)}"
     [ "$(env_get .env KYOUBE_VERSION)" != "${tag#v}" ] \
       || die "this install runs $tag (KYOUBE_VERSION in .env), but this checkout is at $here, and ./install.sh never switches the checkout of an install that has data; nothing was changed. To repair it: git checkout $tag, then ./install.sh. Moving to another version is ./update.sh"
     keep_refusal "$tag"
