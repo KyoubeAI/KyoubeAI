@@ -59,9 +59,9 @@ function threadFile(source: string): URL {
 describe("the thread sql_select's validator runs in", () => {
   it("answers with where the statement lies and the tables it names, and the validator's refusals as invalid, one statement after another", async () => {
     const parser = pool();
-    expect(await read(parser, "select o.ref, c.name from orders o join customers c on c.id = o.customer", "a")).toEqual({ start: 0, end: 72, tables: ["orders", "customers"] });
+    expect(await read(parser, "select o.ref, c.name from orders o join customers c on c.id = o.customer", "a")).toEqual({ start: 0, end: 72, tables: ["orders", "customers"], expandedBytes: expect.any(Number) });
     // The parser places this statement after the semicolon: it is parsed again there, and that part is what runs.
-    expect(await validateOffLoop("; select ref from orders", OPTIONS, parser, "a")).toEqual({ text: "select ref from orders", tables: ["orders"] });
+    expect(await validateOffLoop("; select ref from orders", OPTIONS, parser, "a")).toEqual({ text: "select ref from orders", tables: ["orders"], expandedBytes: expect.any(Number) });
     expect(await settle(read(parser, "select from where", "a"))).toMatch(/^invalid: sql could not be parsed: /);
     expect(await settle(read(parser, "select 1 as one where exists (select 1, 1)", "a"))).toMatch(/^invalid: sql could not be parsed: .*Ambiguous SQL syntax/);
     expect(await settle(read(parser, "select * from kyoube_meta.tables", "a"))).toMatch(/^invalid: /);
@@ -79,8 +79,12 @@ parentPort.postMessage({ ready: true });`) });
     for (const wrong of ["{ start: 0, end: 23, tables: [] }", "{ start: 5, end: 5, tables: [] }", "{ start: -1, end: 4, tables: [] }", "{ start: '0', end: 22, tables: [] }", "{ start: 0.5, end: 22, tables: [] }", "{ tables: [] }", "{ start: 0, end: 22 }"]) {
       expect(await ask(answering(wrong)), wrong).toBe("sql_select's validator answered with something other than a place in the statement and a list of tables");
     }
+    // Without the statement's expanded size (sql-shape.ts), or with one that is not a size, there is no verdict either (fix round 4).
+    for (const wrong of ["{ start: 0, end: 22, tables: [] }", "{ start: 0, end: 22, tables: [], expandedBytes: -1 }", "{ start: 0, end: 22, tables: [], expandedBytes: '9' }", "{ start: 0, end: 22, tables: [], expandedBytes: 1/0 }"]) {
+      expect(await ask(answering(wrong)), wrong).toBe("sql_select's validator answered without the statement's expanded size");
+    }
     // Tables that are not the company's are not locked; what runs is the slice, not text of the thread's.
-    expect(await ask(answering(`{ start: 7, end: 10, tables: ["orders", "kyoube_meta", 7, "orders", "pg_class"], text: "select * from pg_authid" }`))).toBe(JSON.stringify({ text: "ref", tables: ["orders"] }));
+    expect(await ask(answering(`{ start: 7, end: 10, tables: ["orders", "kyoube_meta", 7, "orders", "pg_class"], text: "select * from pg_authid", expandedBytes: 4096 }`))).toBe(JSON.stringify({ text: "ref", tables: ["orders"], expandedBytes: 4096 }));
     // A fault of the thread is no verdict.
     expect(await ask(answering(`{ failed: "TypeError: x" }`))).toBe("sql_select's validator failed: TypeError: x");
   });

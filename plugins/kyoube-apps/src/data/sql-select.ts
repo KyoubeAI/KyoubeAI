@@ -405,8 +405,12 @@ function parsePrepared(text: string): { select: ParsedSelect; start: number; end
   return { select, start: first.start, end: first.end };
 }
 
-/** What the validator says of a statement it accepts: the text to run, and the tables to lock for it. */
-export interface ValidatedSelect { text: string; tables: string[] }
+/**
+ * What the validator says of a statement it accepts: the text to run, the tables to lock for it, and
+ * its expanded size (sql-shape.ts): at least the bytes of the tree Postgres stores for it, which the
+ * reader reserves the probe's charge by (sql-probe-budget.ts).
+ */
+export interface ValidatedSelect { text: string; tables: string[]; expandedBytes: number }
 
 /**
  * Everything after prepareSelect, on the calling thread: the parse, and every rule over the tree.
@@ -417,7 +421,8 @@ export interface ValidatedSelect { text: string; tables: string[] }
  */
 export function validatePrepared(text: string, options: ReadOnlySelectOptions): ValidatedSelect & { start: number; end: number } {
   const { select, start, end } = parsePrepared(text);
-  return { text: assertSelectAllowed(select, options), start, end, tables: referencedTablesIn(select.statement) };
+  const allowed = assertSelectAllowedShape(select, options);
+  return { text: allowed.text, start, end, tables: referencedTablesIn(select.statement), expandedBytes: allowed.expandedBytes };
 }
 
 /**
@@ -434,14 +439,15 @@ export function validatePrepared(text: string, options: ReadOnlySelectOptions): 
 export async function validateOffLoop(sql: string, options: ReadOnlySelectOptions, pool: SqlParsePool, turn: string): Promise<ValidatedSelect> {
   const text = prepareSelect(sql);
   const answer = await pool.validate(text, options, turn);
-  const { start, end, tables } = answer;
+  const { start, end, tables, expandedBytes } = answer;
   if (typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > text.length || start >= end || !Array.isArray(tables)) {
     throw new Error("sql_select's validator answered with something other than a place in the statement and a list of tables");
   }
+  if (typeof expandedBytes !== "number" || !Number.isFinite(expandedBytes) || expandedBytes < 0) throw new Error("sql_select's validator answered without the statement's expanded size");
   const allowed = new Set(options.allowedTables);
   const named = new Set<string>();
   for (const name of tables as unknown[]) if (typeof name === "string" && allowed.has(name)) named.add(name);
-  return { text: text.slice(start, end), tables: [...named] };
+  return { text: text.slice(start, end), tables: [...named], expandedBytes };
 }
 
 /**
@@ -452,14 +458,19 @@ export async function validateOffLoop(sql: string, options: ReadOnlySelectOption
  * the tables' locks.
  */
 export function assertSelectAllowed(select: ParsedSelect, options: ReadOnlySelectOptions): string {
+  return assertSelectAllowedShape(select, options).text;
+}
+
+/** assertSelectAllowed, with the statement's expanded size (sql-shape.ts) beside its text. */
+export function assertSelectAllowedShape(select: ParsedSelect, options: ReadOnlySelectOptions): { text: string; expandedBytes: number } {
   const { text, statement } = select;
   return shallow(() => {
     assertAllowedReferences(statement, new Set(options.allowedTables));
     assertNoValueKeywordNames(statement, text);
     assertFromItemsAreNamed(statement);
-    assertWithinShape(statement, options.tableColumns ?? new Map());
+    const shape = assertWithinShape(statement, options.tableColumns ?? new Map());
     assertReferencesAreColumns(statement, options.tableColumns ?? new Map(), text);
-    return text;
+    return { text, expandedBytes: shape.expandedBytes };
   });
 }
 

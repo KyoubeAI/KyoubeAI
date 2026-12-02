@@ -31,7 +31,7 @@ try {
 port.on("message", (request: Request) => {
   try {
     const answer = validatePrepared(request.text, { allowedTables: request.allowedTables, tableColumns: new Map(request.tableColumns) });
-    port.postMessage({ id: request.id, start: answer.start, end: answer.end, tables: answer.tables });
+    port.postMessage({ id: request.id, start: answer.start, end: answer.end, tables: answer.tables, expandedBytes: answer.expandedBytes });
   } catch (error) {
     // The validator's own refusals (all of them `invalid`) cross as their message; anything else is a fault, and is said to be one.
     if (error instanceof DataError && error.code === "invalid") port.postMessage({ id: request.id, refused: error.message.slice("invalid: ".length) });

@@ -74,8 +74,8 @@ const START_LIMIT_MS = 10_000;
 export const START_BACKOFF_MS = 1_000;
 export const START_BACKOFF_MAX_MS = 30_000;
 
-/** A thread's answer for a statement it accepts, as it came (sql-select.ts validateOffLoop checks it): where the statement to run lies in the prepared text, and the tables it names. */
-export interface ThreadVerdict { start: unknown; end: unknown; tables: unknown }
+/** A thread's answer for a statement it accepts, as it came (sql-select.ts validateOffLoop checks it): where the statement to run lies in the prepared text, the tables it names, and its expanded size (sql-shape.ts). */
+export interface ThreadVerdict { start: unknown; end: unknown; tables: unknown; expandedBytes: unknown }
 
 /** What the pool has done in this process, for the operator's log and for tests. */
 export interface ParseCounters { read: number; overTime: number; overMemory: number; slow: number; waitedOut: number; threads: number; startFailures: number }
@@ -224,7 +224,7 @@ export class SqlParsePool {
     worker.unref();
     thread.startTimer = setTimeout(() => { if (!thread.ready) this.lost(thread, new Error("the validator's thread did not start in time")); }, START_LIMIT_MS);
     thread.startTimer.unref();
-    worker.on("message", (message: { ready?: boolean; id?: number; start?: unknown; end?: unknown; tables?: unknown; refused?: unknown; failed?: unknown }) => {
+    worker.on("message", (message: { ready?: boolean; id?: number; start?: unknown; end?: unknown; tables?: unknown; expandedBytes?: unknown; refused?: unknown; failed?: unknown }) => {
       if (!this.threads.includes(thread)) return;
       if (message.ready) {
         thread.ready = true;
@@ -250,7 +250,7 @@ export class SqlParsePool {
       // The validator's refusal is `invalid` with its message; a fault of the thread is no answer about the statement.
       if (message.refused !== undefined) active.job.reject(new DataError("invalid", String(message.refused)));
       else if (message.failed !== undefined) active.job.reject(new Error(`sql_select's validator failed: ${String(message.failed)}`));
-      else active.job.resolve({ start: message.start, end: message.end, tables: message.tables });
+      else active.job.resolve({ start: message.start, end: message.end, tables: message.tables, expandedBytes: message.expandedBytes });
       this.next();
     });
     worker.on("error", (error: Error & { code?: string }) => this.lost(thread, error));
