@@ -284,6 +284,25 @@ export interface ReadOnlySelectOptions {
    * refused.
    */
   tableColumns?: ReadonlyMap<string, readonly string[]>;
+  /**
+   * How long each parameter's value is, in bytes of its text, by its place ($1 first): the planner
+   * works out the statement with them as constants (src/data/sql-shape.ts counts what it makes of
+   * them). Missing, a parameter counts as empty.
+   */
+  parameterBytes?: readonly number[];
+}
+
+/** How long each of a call's parameters is, as node-pg sends it: a string as itself, anything else as its JSON (a buffer's at least twice its bytes, as its hex is). */
+export function parameterBytesOf(params: readonly unknown[]): number[] {
+  return params.map((value) => {
+    if (value === null || value === undefined) return 0;
+    if (typeof value === "string") return Buffer.byteLength(value);
+    try {
+      return Buffer.byteLength(JSON.stringify(value) ?? String(value));
+    } catch {
+      return Buffer.byteLength(String(value));
+    }
+  });
 }
 
 function assertWithinLength(sql: string): void {
@@ -468,7 +487,7 @@ export function assertSelectAllowedShape(select: ParsedSelect, options: ReadOnly
     assertAllowedReferences(statement, new Set(options.allowedTables));
     assertNoValueKeywordNames(statement, text);
     assertFromItemsAreNamed(statement);
-    const shape = assertWithinShape(statement, options.tableColumns ?? new Map());
+    const shape = assertWithinShape(statement, options.tableColumns ?? new Map(), options.parameterBytes ?? []);
     assertReferencesAreColumns(statement, options.tableColumns ?? new Map(), text);
     return { text, expandedBytes: shape.expandedBytes };
   });

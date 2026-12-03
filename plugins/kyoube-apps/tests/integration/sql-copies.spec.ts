@@ -72,7 +72,7 @@ describe("statements whose tree Postgres multiplies", () => {
     const answer = await answerOf(records.sqlSelect(scopes[0]!, bigConstant(), [], { caller: "tool" }));
     // Measured 13.3 MB on 16.15 and 17.11 before fix round 4; refused by layer one since.
     expect(await walSince(from)).toBeLessThanOrEqual(400 * 1024);
-    expect(answer).toMatch(/^invalid: the statement is too large for sql_select: the database would build about ([\d.]+ MB|[\d.]+ GB|more than a petabyte) to analyse it, and 1\.5 MB is allowed\. BETWEEN analyses/);
+    expect(answer).toMatch(/^invalid: the statement is too large for sql_select: the database would build about ([\d.]+ MB|[\d.]+ GB|more than a petabyte) to analyse and plan it, and 1\.5 MB is allowed\. BETWEEN analyses/);
   }, 60_000);
   for (const [i, depth] of [[1, 20], [2, 21]] as const) {
     it(`BETWEEN nested ${depth} deep (0.6 kB): answered, and Postgres done, within 2 s; refused by layer one, so Postgres is never asked`, async () => {
@@ -81,7 +81,7 @@ describe("statements whose tree Postgres multiplies", () => {
       const answer = await answerOf(records.sqlSelect(scopes[i]!, nest("a.paid", depth), [], { caller: "tool" }));
       // Measured 3.2 s (20) and 6.1 s (21) before; 22 held a backend 10.5 s and 8.9 GB.
       expect(performance.now() - started).toBeLessThan(2_000);
-      expect(answer).toMatch(/^invalid: the statement is too large for sql_select: the database would build about ([\d.]+ MB|[\d.]+ GB|more than a petabyte) to analyse it, and 1\.5 MB is allowed\. BETWEEN analyses the expression on its left twice/);
+      expect(answer).toMatch(/^invalid: the statement is too large for sql_select: the database would build about ([\d.]+ MB|[\d.]+ GB|more than a petabyte) to analyse and plan it, and 1\.5 MB is allowed\. BETWEEN analyses the expression on its left twice/);
       expect(sent).not.toHaveBeenCalled();
       expect(reader.probeBudget.spentBy(IDS[i]!)).toBe(0);
       sent.mockRestore();

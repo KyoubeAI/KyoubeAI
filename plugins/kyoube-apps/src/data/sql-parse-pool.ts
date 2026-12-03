@@ -81,7 +81,7 @@ export interface ThreadVerdict { start: unknown; end: unknown; tables: unknown; 
 export interface ParseCounters { read: number; overTime: number; overMemory: number; slow: number; waitedOut: number; threads: number; startFailures: number }
 
 interface Job {
-  id: number; turn: string; request: { text: string; allowedTables: string[]; tableColumns: Array<[string, string[]]> };
+  id: number; turn: string; request: { text: string; allowedTables: string[]; tableColumns: Array<[string, string[]]>; parameterBytes: number[] };
   resolve(value: ThreadVerdict): void; reject(error: Error): void; waitTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -165,7 +165,10 @@ export class SqlParsePool {
     // No thread could be started a moment ago and none is up: refused at once, not queued behind a start that is not coming.
     if (!this.threads.some((thread) => thread.ready) && performance.now() < this.startAfter) return Promise.reject(UNAVAILABLE(new Error("the validator's thread could not be started")));
     return new Promise<ThreadVerdict>((resolve, reject) => {
-      const request = { text, allowedTables: [...options.allowedTables], tableColumns: [...(options.tableColumns ?? new Map<string, readonly string[]>())].map(([name, columns]) => [name, [...columns]] as [string, string[]]) };
+      const request = {
+        text, allowedTables: [...options.allowedTables], tableColumns: [...(options.tableColumns ?? new Map<string, readonly string[]>())].map(([name, columns]) => [name, [...columns]] as [string, string[]]),
+        parameterBytes: [...(options.parameterBytes ?? [])],
+      };
       const job: Job = { id: this.nextId++, turn, request, resolve, reject };
       job.waitTimer = setTimeout(() => {
         // Still waiting: withdrawn, so it is not read for nobody later.

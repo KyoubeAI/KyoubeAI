@@ -18,8 +18,8 @@ import { validatePrepared } from "./sql-select.js";
 const port = parentPort;
 if (!port) throw new Error("sql-thread.ts is a worker thread's entry and was loaded as something else");
 
-/** A request: its id, the prepared text, the company's table names, and their columns. */
-interface Request { id: number; text: string; allowedTables: string[]; tableColumns: Array<[string, string[]]> }
+/** A request: its id, the prepared text, the company's table names, their columns, and how long each parameter is. */
+interface Request { id: number; text: string; allowedTables: string[]; tableColumns: Array<[string, string[]]>; parameterBytes?: number[] }
 
 // Once before the first statement, so that no statement is timed against the parser's start-up.
 try {
@@ -30,7 +30,7 @@ try {
 
 port.on("message", (request: Request) => {
   try {
-    const answer = validatePrepared(request.text, { allowedTables: request.allowedTables, tableColumns: new Map(request.tableColumns) });
+    const answer = validatePrepared(request.text, { allowedTables: request.allowedTables, tableColumns: new Map(request.tableColumns), parameterBytes: request.parameterBytes ?? [] });
     port.postMessage({ id: request.id, start: answer.start, end: answer.end, tables: answer.tables, expandedBytes: answer.expandedBytes });
   } catch (error) {
     // The validator's own refusals (all of them `invalid`) cross as their message; anything else is a fault, and is said to be one.

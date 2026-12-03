@@ -8,7 +8,7 @@ import { compileQuery, compileWhere, type QuerySpec } from "./filter.js";
 import { quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.js";
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
 import { sharedSqlParsePool, type SqlParsePool } from "./sql-parse-pool.js";
-import { validateOffLoop, type ValidatedSelect } from "./sql-select.js";
+import { parameterBytesOf, validateOffLoop, type ValidatedSelect } from "./sql-select.js";
 import { SQL_SELECT_ROW_LIMIT } from "./sql-wrapper.js";
 
 export type Row = Record<string, unknown>;
@@ -279,8 +279,10 @@ export class RecordsService {
     // to run lies in the text and the tables it names (sql-select.ts validateOffLoop).
     const pool = this.testSeams.sqlParsePool ?? sharedSqlParsePool();
     let verdict: ValidatedSelect | undefined;
-    if (!this.testSeams.withoutValidator) verdict = await validateOffLoop(sql, { allowedTables, tableColumns }, pool, scope.companyId);
     if (!Array.isArray(params) || params.length > 50) throw new DataError("invalid", "params must be an array of at most 50 values");
+    // The planner works out the statement with its parameters as constants: the validator counts what it makes of them.
+    const parameterBytes = parameterBytesOf(params);
+    if (!this.testSeams.withoutValidator) verdict = await validateOffLoop(sql, { allowedTables, tableColumns, parameterBytes }, pool, scope.companyId);
     const named = verdict ? verdict.tables : allowedTables;
     /**
      * The validator's verdict for the columns read under the locks: the one above when those are the
@@ -291,7 +293,7 @@ export class RecordsService {
       if (!verdict) return sql;
       const final = named.every((name) => sameColumns(tableColumns.get(name), columns.get(name)))
         ? verdict
-        : await validateOffLoop(sql, { allowedTables, tableColumns: columns }, pool, scope.companyId);
+        : await validateOffLoop(sql, { allowedTables, tableColumns: columns, parameterBytes }, pool, scope.companyId);
       // With its expanded size (sql-shape.ts), which the reader reserves the probe's charge by.
       return { text: final.text, expandedBytes: final.expandedBytes };
     };
