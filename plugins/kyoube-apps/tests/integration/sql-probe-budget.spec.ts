@@ -200,8 +200,10 @@ describe("one probe of a company at a time (fix round 4)", () => {
     await next;
     const nextDoneAt = performance.now();
     expect(reader.counters.cutProbes).toBe(1);
-    // Postgres went on after the call had answered, and the next call ran after it.
-    expect(backendGoneAt).toBeGreaterThan(answeredAt + 50);
+    // Postgres went on after the call had answered, and the next call ran after it. Since fix round 5 the
+    // deadline also sends a cancel, which ends the backend at Postgres's next check for one: 54 to 87 ms
+    // after the answer here, where it ran on for 108 to 164 ms before.
+    expect(backendGoneAt).toBeGreaterThan(answeredAt);
     expect(nextDoneAt).toBeGreaterThanOrEqual(backendGoneAt);
     // Charged for all the time it ran at the unknown rate, the 150 ms before the cut and the rest after.
     expect(reader.probeBudget.spentBy(C)).toBeGreaterThanOrEqual(unknownProbeCharge(backendGoneAt - answeredAt + 150));
