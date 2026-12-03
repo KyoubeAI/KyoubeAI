@@ -378,6 +378,8 @@ describe("runRebrand", () => {
         "skills/paperclip/SKILL.md": SKILL_LINE,
         "skills-releases/paperclip/v0/SKILL.md": SKILL_LINE,
         "skills-releases/paperclip/v7-roster/SKILL.md": SKILL_LINE,
+        // The doc the core skill sends every agent to, which says to fetch and run upstream's installer.
+        "doc/CLI.md": "Recommended installation:\n\ncurl -fsSLO https://paperclip.ing/install.sh\ncurl -fsSLO https://paperclip.ing/install.sh.sha256\n",
       };
 
       it("passes on what the image carries today: allowlisted hosts counted per host, the owner's pending decisions printed as known residuals", async () => {
@@ -388,10 +390,10 @@ describe("runRebrand", () => {
         expect(result.hostsAllowlisted).toEqual({
           "connect.paperclip.ing": 1, "id.paperclip.ing": 1, "pages.paperclip.ing": 1, "paperclip.ing": 4, "telemetry.paperclip.ing": 3,
         });
-        expect(result.hostsKnownResidual).toBe(8);
+        expect(result.hostsKnownResidual).toBe(10);
         const out = lines.join("\n");
-        expect(out).toContain("rebrand: paperclip.ing hosts: allowlisted 10 (connect.paperclip.ing 1, id.paperclip.ing 1, pages.paperclip.ing 1, paperclip.ing 4, telemetry.paperclip.ing 3), known residual 8, on neither list 0");
-        for (const [rel, host, n] of [["packages/adapter-utils/src/git-workspace-sync.ts", "paperclip.ing", 1], ["packages/adapter-utils/src/github-launcher.ts", "paperclip.ing", 1], ["skills/paperclip/SKILL.md", "paperclip.ing", 2], ["skills-releases/paperclip/v0/SKILL.md", "paperclip.ing", 2], ["skills-releases/paperclip/v7-roster/SKILL.md", "paperclip.ing", 2]]) {
+        expect(out).toContain("rebrand: paperclip.ing hosts: allowlisted 10 (connect.paperclip.ing 1, id.paperclip.ing 1, pages.paperclip.ing 1, paperclip.ing 4, telemetry.paperclip.ing 3), known residual 10, on neither list 0");
+        for (const [rel, host, n] of [["packages/adapter-utils/src/git-workspace-sync.ts", "paperclip.ing", 1], ["packages/adapter-utils/src/github-launcher.ts", "paperclip.ing", 1], ["skills/paperclip/SKILL.md", "paperclip.ing", 2], ["skills-releases/paperclip/v0/SKILL.md", "paperclip.ing", 2], ["skills-releases/paperclip/v7-roster/SKILL.md", "paperclip.ing", 2], ["doc/CLI.md", "paperclip.ing", 2]]) {
           expect(out).toMatch(new RegExp(`rebrand: {3}! known residual ${rel.replace(/[.]/g, "\\.")} \\(${host.replace(/[.]/g, "\\.")} x${n}\\): owner decision pending: `));
           // Pinned to the host on that line only: the rest of the file is still swept for the name.
           expect(knownResidualReason(rel)).toBeUndefined();
@@ -436,6 +438,7 @@ describe("runRebrand", () => {
           ["packages/adapter-utils/src/git-workspace-sync.ts", `${PINNED["packages/adapter-utils/src/git-workspace-sync.ts"]}const HELP = "https://paperclip.ing/help";\n`],
           ["packages/shared/src/telemetry/other.ts", 'const ENDPOINT = "https://telemetry.paperclip.ing/ingest";\n'],
           ["server/dist/services/feedback-share-client.js", `${CLASSIFIED["server/dist/services/feedback-share-client.js"]}await fetch("https://telemetry.paperclip.ing/other");\n`],
+          ["doc/CLI.md", `${PINNED["doc/CLI.md"]}Join the waitlist at https://paperclip.ing/waitlist/.\n`],
         ];
         for (const [rel, content] of misplaced) {
           const one = await makeTree({ ...CLASSIFIED, ...PINNED, [rel]: content });

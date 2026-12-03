@@ -866,10 +866,11 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   allowlist entry without a reason that holds, to make the build pass.
   Every new `paperclip.ing` host must be classified at the bump: allowlisted only if no user sees it,
   otherwise rewritten or, when that would change what the core does, a known residual marked "owner
-  decision pending". Three such decisions are open (`docs/branding.md`, "Brand leaks left in place"):
+  decision pending". Four such decisions are open (`docs/branding.md`, "Brand leaks left in place"):
   the agents' default git identity `noreply@paperclip.ing` (`github-launcher.ts`), the workspace
-  sync's commit identity (`git-workspace-sync.ts`), and the core skill's `Co-Authored-By` line
-  (`skills/paperclip` and its two releases).
+  sync's commit identity (`git-workspace-sync.ts`), the core skill's `Co-Authored-By` line
+  (`skills/paperclip` and its two releases), and the installer in `doc/CLI.md` that the core skill
+  sends agents to (upstream's `paperclip.ing/install.sh`).
 - **The image build stops at the `pwa` step** with `pwa verification failed:` and one or more lines.
   The core changed something the installable app and push notifications rely on; nothing was written.
   Each line names the file; read the new one in the core before changing anything:

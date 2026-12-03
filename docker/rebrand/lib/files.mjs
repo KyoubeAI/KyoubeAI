@@ -255,6 +255,14 @@ export const SWEEP_KNOWN_RESIDUALS = [
     reason:
       "owner decision pending: the bundled core skill, and the two frozen releases of it a company can pin, tell every agent to end each commit message with `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`, so agents' commits in a project's repository carry upstream's address. Changing it changes what agents are told to do",
   },
+  {
+    // 2026.1117: the installer the core skill's CLI doc tells agents to run, owner decision pending (docs/branding.md).
+    pattern: /^doc\/CLI\.md$/,
+    host: "paperclip.ing",
+    text: /https:\/\/paperclip\.ing\/install\.sh(?:\.sha256)?/,
+    reason:
+      "owner decision pending: the bundled core skill tells every agent to see doc/CLI.md (skills/paperclip/SKILL.md, \"See `doc/CLI.md` for the full safe/unsafe matrix\"; references/company-skills.md), and that file's recommended installation downloads and runs upstream's installer from paperclip.ing/install.sh. An agent that follows the pointer may run it or quote it to a person. Changing it changes what agents are told",
+  },
 ];
 
 /**
@@ -294,8 +302,8 @@ export const HOST_ALLOWLIST = [
   },
   {
     host: "paperclip.ing",
-    files: ["doc/CLI.md", "doc/INSTALLING.md"],
-    reason: "upstream's installer (paperclip.ing/install.sh and its checksum), a real upstream endpoint, in upstream's install docs; the server serves no doc file, and KyoubeAI installs with its own install.sh",
+    files: ["doc/INSTALLING.md"],
+    reason: "upstream's installer (paperclip.ing/install.sh and its checksum), a real upstream endpoint, in upstream's install doc; the server serves no doc file, nothing hands it to an agent, and KyoubeAI installs with its own install.sh",
   },
   {
     host: "paperclip.ing",
