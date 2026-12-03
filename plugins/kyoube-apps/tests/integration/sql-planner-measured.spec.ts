@@ -13,9 +13,10 @@ import { createTestDatabase } from "./setup.js";
  *
  * - Every place the planner copies or grows a part of an admitted statement (tests/sql-planner-forms.ts) is planned
  *   at growing sizes as the reader runs it (EXPLAIN of the wrapped statement, JIT off): every statement layer one
- *   admits is planned within PLANNING_MS_BOUND and PLANNING_MEMORY_BOUND, and at most PLANNING_MEMORY_PER_EXPANDED_BYTE
- *   bytes of backend growth for each byte of its expanded size; and every family that grows without bound is refused
- *   somewhere. With KYOUBE_SQL_PLANNER_OUT set (a path), the table is written there under the server's major.
+ *   admits is planned within PLANNING_MS_BOUND and PLANNING_MEMORY_BOUND; where the planner copies (COPYING), with at
+ *   most PLANNING_MEMORY_PER_EXPANDED_BYTE bytes of backend growth for each byte of its expanded size (the join search
+ *   grows with the items and the chains of equalities, which layer one bounds apart: MAX_FROM_ITEMS,
+ *   MAX_EQUIVALENT_ITEMS); and every family that grows without bound is refused somewhere. With KYOUBE_SQL_PLANNER_OUT set (a path), the table is written there under the server's major.
  * - pg_proc on this server agrees with FOLD_RULES (src/data/sql-shape.ts): what a rule says the planner does not fold
  *   is an aggregate, a window function, a set-returning or a volatile function in every form of it; and the functions
  *   on the lists written in SQL, which the planner inlines, are the ones named here, each naming each argument once.
@@ -27,6 +28,8 @@ const PLANNING_MEMORY_BOUND = 100 * 1024 * 1024;
 /** The most backend growth per byte of expanded size, past a fixed 4 MB (EXPLAIN's own and the session's). */
 export const PLANNING_MEMORY_PER_EXPANDED_BYTE = 48;
 const PLANNING_BASE = 4 * 1024 * 1024;
+/** The places where the planner copies a part of the statement, whose growth follows the expanded size. */
+const COPYING = /^(pull-up|append relation|qualifier pushdown|inlining|constant folding|WITH queries)/;
 
 const SCHEMA = "planner";
 const options = { allowedTables: ["t"], tableColumns: new Map([["t", EXPANSION_COLUMNS]]) };
@@ -42,7 +45,9 @@ beforeAll(async () => {
   url = at.toString();
   admin = new pg.Client({ connectionString: url });
   await admin.connect();
-  await admin.query(`CREATE SCHEMA ${SCHEMA}; SET search_path TO ${SCHEMA}; ${EXPANSION_DDL}`);
+  // With a primary key, as every company table has, and indexes on other columns, as a company may add: an equivalence
+  // class over indexed columns costs the planner most.
+  await admin.query(`CREATE SCHEMA ${SCHEMA}; SET search_path TO ${SCHEMA}; ${EXPANSION_DDL}; ALTER TABLE t ADD PRIMARY KEY (id); CREATE INDEX ON t (n); CREATE INDEX ON t (m); CREATE INDEX ON t (x)`);
   major = Math.floor(Number((await admin.query<{ v: string }>("SELECT current_setting('server_version_num') AS v")).rows[0]!.v) / 10000);
 }, 120_000);
 afterAll(async () => {
@@ -82,7 +87,7 @@ describe("every place the planner copies or grows a statement (the factor table)
         rows.push({ name, place: family.place, n, expanded: one.expanded, fold: one.fold, ms: +planned.ms.toFixed(2), memory: planned.memory, perByte: +Math.max(0, perByte).toFixed(1) });
         if (planned.ms > PLANNING_MS_BOUND) over.push(`${name}, n = ${n}: planned in ${planned.ms} ms`);
         if (planned.memory > PLANNING_MEMORY_BOUND) over.push(`${name}, n = ${n}: planning grew the backend ${planned.memory} bytes`);
-        if (perByte > PLANNING_MEMORY_PER_EXPANDED_BYTE) over.push(`${name}, n = ${n}: ${perByte.toFixed(1)} bytes of planning for each byte of expanded size`);
+        if (COPYING.test(family.place) && perByte > PLANNING_MEMORY_PER_EXPANDED_BYTE) over.push(`${name}, n = ${n}: ${perByte.toFixed(1)} bytes of planning for each byte of expanded size`);
       }
       rows.push({ name, place: family.place, refusedAt: refusedAt ?? null });
     }
@@ -98,6 +103,7 @@ describe("every place the planner copies or grows a statement (the factor table)
     for (const name of [
       "subqueries n deep, the column named twice a level", "subqueries n deep, the column named three times a level", "WITH queries n deep, each named once, its column twice",
       "a condition of 400 additions over a UNION ALL of n branches", "the same, branches without FROM", "a condition of 400 additions pushed through n DISTINCT subqueries",
+      "a chain of equalities on id over n items", "n EXISTS subqueries equal on id", "n items equal in a chain, one member 200 additions long",
       "char(n) padding of an empty string, 8 times", "repeat('ab', n), 8 times", "lpad of n characters, 8 times", "format with a width of n, 8 times", "a constant string joined to itself n times",
     ]) {
       expect(rows.find((row) => row.name === name && "refusedAt" in row)?.refusedAt, name).not.toBeNull();

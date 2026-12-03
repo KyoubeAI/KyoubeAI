@@ -85,6 +85,17 @@ export const MAX_FROM_ITEMS = 50;
 /** How many columns a statement's joins and select lists may spread over, counted as the header says. */
 export const MAX_LISTED_COLUMNS = 6_000;
 /**
+ * The most tables, subqueries and WITH queries one chain of equalities may span (`a.x = b.y and b.y = c.z` is one
+ * chain of three). The planner makes an equivalence class of such a chain, and every set of the items it spans
+ * becomes a join to plan, each with the conditions the class implies and the index paths they open. Measured over
+ * tables with their primary key, as the reader plans (1.19.0, fix round 5, 17.11): with the planner's defaults a
+ * chain on `id` over 9 items planned in 83 ms and 92 MB, over 11 in 0.68 s and 720 MB, and over 49 (genetic
+ * search) in 53 s; under the reader's settings (geqo_threshold 8, effort 1) a chain over 16 planned in 186 ms, three
+ * of 16 in 562 ms, and six of 8 over 48 items, the most this admits, in 198 ms. EXISTS and IN subqueries the planner
+ * pulls up join the chain.
+ */
+export const MAX_EQUIVALENT_ITEMS = 8;
+/**
  * The most the expanded size may be, in bytes: one and a half times the largest tree the judge reads
  * (sql-probe.ts MAX_TREE_BYTES). The expanded size is an upper bound, about one and a half to two
  * times what Postgres stores for most statements, so this admits what the judge can read (a join of
@@ -1229,6 +1240,140 @@ class Counter {
   }
 }
 
+/**
+ * The most items one chain of equalities spans, anywhere in the statement: every `=` between two operands, a row
+ * or a list compared place by place, `x IN (SELECT …)` and `x = ANY (SELECT …)` with the subquery's columns, and a
+ * JOIN USING with the item before it. A column of one FROM item is one member wherever it is named, so equalities
+ * that share it join; any other operand is a member of its own, and counts the items it names. Every FROM item
+ * is an item of its own, at whatever level and under whatever alias (eight EXISTS subqueries that each name `t z`
+ * are eight items); a column named without its table counts as every item of its level (counted high).
+ */
+export function equivalentItems(statement: Statement): number {
+  type Levels = ReadonlyArray<ReadonlyMap<string, string>>;
+  const parent = new Map<string, string>();
+  const items = new Map<string, Set<string>>();
+  const levelsOf = new WeakMap<object, Levels>();
+  let serial = 0;
+  const find = (key: string): string => {
+    let at = key;
+    while (parent.get(at) !== at) at = parent.get(at)!;
+    parent.set(key, at);
+    return at;
+  };
+  const member = (key: string, named: Iterable<string>): string => {
+    if (!parent.has(key)) {
+      parent.set(key, key);
+      items.set(key, new Set());
+    }
+    for (const name of named) items.get(find(key))!.add(name);
+    return key;
+  };
+  const join = (a: string, b: string): void => {
+    const x = find(a);
+    const y = find(b);
+    if (x === y) return;
+    parent.set(y, x);
+    for (const name of items.get(y)!) items.get(x)!.add(name);
+  };
+  const aliasOf = (item: unknown): string | undefined => {
+    if (!isNode(item)) return undefined;
+    if (item.type === "table" && isNode(item.name)) return typeof item.name.alias === "string" ? item.name.alias : nameOf(item.name);
+    return typeof item.alias === "string" ? item.alias : nameOf(item.alias);
+  };
+  /** The items a SELECT can name: its own FROM items, each given a key of its own, inside the levels around it. */
+  const levels = (select: Node, outer: Levels): Levels => {
+    const known = levelsOf.get(select);
+    if (known !== undefined) return known;
+    const own = new Map<string, string>();
+    if (Array.isArray(select.from)) {
+      for (const item of select.from) {
+        const alias = aliasOf(item);
+        if (alias !== undefined) own.set(alias, `${alias}#${serial++}`);
+      }
+    }
+    const all = [...outer, own];
+    levelsOf.set(select, all);
+    return all;
+  };
+  /** The items a column names: its table's, or every item of the nearest level with any, for a bare column. */
+  const itemsOf = (table: string | undefined, at: Levels): string[] => {
+    for (let i = at.length - 1; i >= 0; i -= 1) {
+      const level = at[i]!;
+      if (table === undefined) {
+        if (level.size > 0) return [...level.values()];
+      } else {
+        const key = level.get(table);
+        if (key !== undefined) return [key];
+      }
+    }
+    return [`${table ?? "?"}#outside`];
+  };
+  /** The items an expression names, outside any subquery in it. */
+  const namedIn = (value: unknown, at: Levels, into: Set<string>): Set<string> => {
+    if (Array.isArray(value)) value.forEach((each) => namedIn(each, at, into));
+    else if (isNode(value) && value.type !== "select" && value.type !== "union" && value.type !== "union all" && value.type !== "with") {
+      if (value.type === "ref") for (const key of itemsOf(nameOf(value.table), at)) into.add(key);
+      else for (const key in value) if (key !== "_location") namedIn(value[key], at, into);
+    }
+    return into;
+  };
+  /** The members an operand stands for, place by place, each a key and the items it names. */
+  const members = (value: unknown, at: Levels): Array<[string, string[]]> => {
+    if (!isNode(value)) return [];
+    if (value.type === "ref") {
+      const keys = itemsOf(nameOf(value.table), at);
+      return [[`${keys.join("|")}.${String(value.name)}`, keys]];
+    }
+    if (value.type === "list" && Array.isArray(value.expressions)) return value.expressions.flatMap((each: unknown) => members(each, at));
+    if (value.type === "call" && nameOf(value.function) === "row" && Array.isArray(value.args)) return value.args.flatMap((each: unknown) => members(each, at));
+    if (value.type === "call" && ["any", "some", "all"].includes(String(nameOf(value.function))) && Array.isArray(value.args) && isNode(value.args[0]) && value.args[0].type === "select") return members(value.args[0], at);
+    if (value.type === "select" && Array.isArray(value.columns)) {
+      const inner = levels(value, at);
+      return value.columns.flatMap((column: unknown) => (isNode(column) ? members(column.expr, inner) : []));
+    }
+    const named = namedIn(value, at, new Set());
+    return named.size === 0 ? [] : [[`#${serial++}`, [...named]]];
+  };
+  const pair = (left: unknown, right: unknown, at: Levels): void => {
+    const leftMembers = members(left, at);
+    const rightMembers = members(right, at);
+    if (leftMembers.length === 0 || rightMembers.length === 0) return;
+    const a = leftMembers.map(([key, named]) => member(key, named));
+    const b = rightMembers.map(([key, named]) => member(key, named));
+    if (a.length === b.length) a.forEach((key, index) => join(key, b[index]!));
+    else for (const key of [...a, ...b]) join(a[0]!, key);
+  };
+  const walk = (value: unknown, outer: Levels): void => {
+    if (Array.isArray(value)) {
+      for (const each of value) walk(each, outer);
+      return;
+    }
+    if (!isNode(value)) return;
+    let at = outer;
+    if (value.type === "select") {
+      at = levels(value, outer);
+      const own = at[at.length - 1]!;
+      let before: string | undefined;
+      for (const item of Array.isArray(value.from) ? value.from : []) {
+        const alias = aliasOf(item);
+        if (isNode(item) && isNode(item.join) && Array.isArray(item.join.using) && alias !== undefined && before !== undefined) {
+          for (const column of item.join.using) {
+            const name = nameOf(column);
+            if (name !== undefined) join(member(`${own.get(before)}.${name}`, [own.get(before)!]), member(`${own.get(alias)}.${name}`, [own.get(alias)!]));
+          }
+        }
+        before = alias ?? before;
+      }
+    }
+    if (value.type === "binary" && (value.op === "=" || value.op === "IN")) pair(value.left, value.right, at);
+    for (const key in value) if (key !== "_location") walk(value[key], at);
+  };
+  walk(statement, []);
+  let most = 0;
+  for (const key of parent.keys()) if (find(key) === key) most = Math.max(most, items.get(key)!.size);
+  return most;
+}
+
 /** The operands of AND in a condition, at any depth, and how many AND nodes join them. */
 function conjuncts(value: unknown): { parts: unknown[]; ands: number } {
   if (isNode(value) && value.type === "binary" && value.op === "AND") {
@@ -1382,6 +1527,16 @@ export function assertWithinShape(statement: Statement, tableColumns: ReadonlyMa
   };
   if (shape.fromItems > MAX_FROM_ITEMS) {
     throw new DataError("invalid", `the statement reads from ${count(shape.fromItems)} tables, subqueries and functions in all; sql_select allows ${count(MAX_FROM_ITEMS)} in one statement. Split it into several statements`);
+  }
+  // A chain of equalities over more items than the planner's equivalence classes handle in time (MAX_EQUIVALENT_ITEMS).
+  const equivalent = equivalentItems(statement);
+  if (equivalent > MAX_EQUIVALENT_ITEMS) {
+    throw new DataError(
+      "invalid",
+      `the statement is too large for sql_select: it makes one chain of equalities over ${count(equivalent)} tables, subqueries and WITH queries (a.x = b.y and b.y = c.z ` +
+        `is one chain over three; EXISTS and IN subqueries are part of it), and ${count(MAX_EQUIVALENT_ITEMS)} are allowed, as planning such a chain grows fast with its length. ` +
+        "Compare each table with one other instead of chaining them all on one column, or split the statement",
+    );
   }
   // A value the planner works out whose size a constant decides that the statement does not write as a number.
   if (shape.unboundedFold !== undefined) {

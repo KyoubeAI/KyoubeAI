@@ -804,9 +804,17 @@ export class SqlReader {
       // table can never shadow one of the company's. Not READ ONLY yet, whatever the default: see the header.
       // JIT off: compiling a statement's expressions is work Postgres does not interrupt either, and it grows with
       // them (fix round 5: 16,384 additions compiled for 2.5 s in 674 MB on 17.11), for statements that run 5 s at most.
+      // The join search, bounded (fix round 5, measured on 17.11 over tables with their primary key): it is exhaustive
+      // below geqo_threshold items, and an equivalence class makes every set of the items it spans a join to plan, so
+      // eleven items in two chains on id planned in 186 MB; from 8 items the genetic search plans instead, and at
+      // effort 1 it tries 100 orders, not 500 (six chains of 8 over 48 items: 885 ms at effort 5, 198 ms at 1). Long
+      // chains are refused by layer one (MAX_EQUIVALENT_ITEMS). Merge joins off: for every set of items it joins, the
+      // planner tries each merge condition as the first sort key, which grows with their square (ROW(a0.*) = ROW(a1.*)
+      // over 8 tables of 100 columns: 1.6 s and 1.7 GB, and 21 ms and 29 MB without). Hash joins do the same joins; a
+      // FULL JOIN that needs a merge join still gets one.
       await client.query(
         `BEGIN READ WRITE; SET LOCAL statement_timeout = ${analysisLimit("starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
-          `SET LOCAL standard_conforming_strings = on; SET LOCAL jit = off; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
+          `SET LOCAL standard_conforming_strings = on; SET LOCAL jit = off; SET LOCAL enable_mergejoin = off; SET LOCAL geqo_threshold = 8; SET LOCAL geqo_effort = 1; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
       );
       /** The OIDs of the company tables this transaction holds a lock on: the only relations the statement may read. */
       const locked = new Set<number>();

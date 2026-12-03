@@ -57,8 +57,8 @@ describe("the shape of a statement, as layer one counts it", () => {
       ["select c.f0, count(*) as n, sum(o.f1::numeric) as total from orders o join customers c on c.id = o.f2::uuid where o.created_at > now() - interval '30 days' group by c.f0 order by total desc limit 20", 45],
       // Eight tables of 30 columns joined, twenty columns named.
       [`select ${Array.from({ length: 20 }, (_, i) => `t1.f${i}`).join(", ")} from ${Array.from({ length: 8 }, (_, i) => `wide30 t${i + 1}${i === 0 ? "" : ` on t${i + 1}.id = t1.id`}`).join(" join ")}`, 1200],
-      // Ten tables of 100 columns joined.
-      [chain(10, "wide", "using (id)"), 5600],
+      // Ten tables of 100 columns joined, each to the one before (a chain of ten on one column is refused since fix round 5).
+      [`select 1 as one from wide a1 ${Array.from({ length: 9 }, (_, i) => `join wide a${i + 2} on a${i + 2}.id = a${i + 1}.f0`).join(" ")} limit 1`, 5600],
       // Twenty-five tables of 15.
       [chain(25), 5000],
       // Forty branches of select * over the 15-column table.
@@ -102,8 +102,8 @@ describe("the shape of a statement, as layer one counts it", () => {
     expect(refused(chain(2, "huge"))).toBe("accepted");
     expect(refused(chain(3, "huge"))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
     // Twenty of the 100-column table: refused joined whole, accepted through subqueries that name what they need.
-    expect(refused(chain(20, "wide", "using (id)"))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
-    expect(refused(`select 1 as one from (select id, f0 from wide) a1 ${Array.from({ length: 19 }, (_, i) => `join (select id, f0 from wide) a${i + 2} on a${i + 2}.id = a1.id`).join(" ")}`)).toBe("accepted");
+    expect(refused(chain(20, "wide"))).toMatch(/spread over about [\d,]+ columns, and 6,000 are allowed/);
+    expect(refused(`select 1 as one from (select id, f0 from wide) a1 ${Array.from({ length: 19 }, (_, i) => `join (select id, f0 from wide) a${i + 2} on a${i + 2}.id = a${i + 1}.f0`).join(" ")}`)).toBe("accepted");
     // Nesting and set operations of select * count each level.
     const nested = (n: number, table: string): string => `${"select * from (".repeat(n)}select * from ${table}${Array.from({ length: n }, (_, i) => `) q${i}`).join("")}`;
     expect(refused(nested(20, "wide"))).toBe("accepted");

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "../../src/data/sql-functions.js";
 import { prepareSelect, validatePrepared } from "../../src/data/sql-select.js";
-import { FOLD_RULES } from "../../src/data/sql-shape.js";
+import { parse } from "pgsql-ast-parser";
+import { equivalentItems, FOLD_RULES, MAX_EQUIVALENT_ITEMS } from "../../src/data/sql-shape.js";
 
 /**
  * Review of fix round 4 (s2rr4): the planner pulls a subquery in FROM (or a WITH query named once) up into the
@@ -83,7 +84,31 @@ describe("conditions the planner pushes down into subqueries and the branches of
   });
 
   it("but not a join condition's copies into items it does not name, nor an ordinary statement's", () => {
-    expect(answer(`select 1 as one from (select id, ref from orders) a1 ${Array.from({ length: 19 }, (_, i) => `join (select id, ref from orders) a${i + 2} on a${i + 2}.id = a1.id`).join(" ")}`)).toMatch(/^admitted/);
+    expect(answer(`select 1 as one from (select id, ref from orders) a1 ${Array.from({ length: 19 }, (_, i) => `join (select id, ref from orders) a${i + 2} on a${i + 2}.id = a${i + 1}.ref`).join(" ")}`)).toMatch(/^admitted/);
     expect(answer("select s.ref, s.n from (select o.ref, count(*) as n from orders o where o.paid group by o.ref) s where s.n > 2 order by s.n desc")).toMatch(/^admitted/);
+  });
+});
+
+describe("chains of equalities, which make every set of the items they span a join the planner plans (MAX_EQUIVALENT_ITEMS)", () => {
+  const rep = (n: number, f: (i: number) => string, s: string): string => Array.from({ length: n }, (_, i) => f(i)).join(s);
+  const chain = /^invalid: the statement is too large for sql_select: it makes one chain of equalities over (\d+) tables, subqueries and WITH queries/;
+  it("admits a chain over 8 items and refuses one over 9, however it is written", () => {
+    expect(MAX_EQUIVALENT_ITEMS).toBe(8);
+    expect(equivalentItems(parse(`select 1 as one from orders a1 ${rep(7, (i) => `join orders a${i + 2} on a${i + 2}.id = a1.id`, " ")}`)[0]!)).toBe(8);
+    expect(answer(`select 1 as one from orders a1 ${rep(7, (i) => `join orders a${i + 2} on a${i + 2}.id = a1.id`, " ")}`)).toMatch(/^admitted/);
+    for (const sql of [
+      `select 1 as one from orders a1 ${rep(8, (i) => `join orders a${i + 2} on a${i + 2}.id = a1.id`, " ")}`,
+      `select 1 as one from ${rep(9, (i) => `orders a${i}`, ", ")} where ${rep(8, (i) => `a${i + 1}.id = a${i}.id`, " and ")}`,
+      `select 1 as one from orders a1 ${rep(8, (i) => `join orders a${i + 2} using (id)`, " ")}`,
+      // Every EXISTS names the same alias: each is an item of its own.
+      `select 1 as one from orders a where ${rep(8, () => "exists (select * from orders z where z.id = a.id)", " and ")}`,
+      `select 1 as one from orders a where ${rep(8, (i) => `a.id in (select z${i}.id from orders z${i})`, " and ")}`,
+      `select 1 as one from ${rep(9, (i) => `orders a${i}`, ", ")} where ${rep(8, (i) => `(a${i + 1}.id, a${i + 1}.ref) = (a${i}.id, a${i}.customer)`, " and ")}`,
+    ]) expect(answer(sql), sql.slice(0, 80)).toMatch(chain);
+  });
+  it("but not joins that each compare two items, nor a chain broken by other columns", () => {
+    expect(answer(`select 1 as one from ${rep(30, (i) => `orders a${i}`, ", ")} where ${rep(29, (i) => `a${i + 1}.id = a${i}.ref`, " and ")}`)).toMatch(/^admitted/);
+    expect(answer(`select 1 as one from ${rep(48, (i) => `orders a${i}`, ", ")} where ${rep(47, (j) => { const i = j + 1; return i % 8 === 0 ? `a${i}.ref = a${i - 1}.customer` : `a${i}.id = a${i - (i % 8)}.id`; }, " and ")}`)).toMatch(/^admitted/);
+    expect(answer("select o.ref, c.ref from orders o join orders c on c.id = o.customer where o.id = (select max(z.id) from orders z where z.customer = o.customer)")).toMatch(/^admitted/);
   });
 });

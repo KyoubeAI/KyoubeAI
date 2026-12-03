@@ -152,7 +152,7 @@ async function analysis(sql: string): Promise<{ ms: number; memory: number; plan
     await admin.query({ text: `CREATE FUNCTION pg_temp.kyoube_size() RETURNS void LANGUAGE sql BEGIN ATOMIC ${WRAP(sql)}\n; END`, queryMode: "extended" } as pg.QueryConfig);
     ms += performance.now() - started;
     memory = Math.max(memory, (await peak()) - base);
-    await admin.query("ROLLBACK; BEGIN; SET LOCAL jit = off");
+    await admin.query("ROLLBACK; BEGIN; SET LOCAL jit = off; SET LOCAL enable_mergejoin = off; SET LOCAL geqo_threshold = 8; SET LOCAL geqo_effort = 1");
     await admin.query(`SET LOCAL search_path TO "${a.schema}", pg_temp; SET LOCAL statement_timeout = 20000`);
     base = await resetPeak();
     const plan = await admin.query<{ "QUERY PLAN": string }>({ text: `EXPLAIN (SUMMARY ON, COSTS OFF) ${WRAP(sql)}`, queryMode: "extended" } as pg.QueryConfig);

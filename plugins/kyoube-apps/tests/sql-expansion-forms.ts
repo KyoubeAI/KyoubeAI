@@ -230,13 +230,13 @@ export interface Planned {
 
 /**
  * Plans `sql` in a session of its own as a superuser, with search_path at `schema`: EXPLAIN (SUMMARY) of the text
- * the reader runs (the statement in its wrapper), under SET jit = off as the reader sets it.
+ * the reader runs (the statement in its wrapper), under the planner settings the reader sets (jit, enable_mergejoin, geqo_threshold, geqo_effort).
  */
 export async function measurePlanning(url: string, schema: string, sql: string, timeoutMs = 60_000): Promise<Planned | { error: string }> {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    await client.query(`SET search_path TO "${schema}", pg_temp; SET statement_timeout = ${timeoutMs}; SET jit = off`);
+    await client.query(`SET search_path TO "${schema}", pg_temp; SET statement_timeout = ${timeoutMs}; SET jit = off; SET enable_mergejoin = off; SET geqo_threshold = 8; SET geqo_effort = 1`);
     await client.query("COPY (SELECT 5) TO '/proc/self/clear_refs'");
     const before = (await client.query<{ rss: string }>(STATUS)).rows[0]!;
     const plan = await client.query<{ "QUERY PLAN": string }>({ text: `EXPLAIN (SUMMARY ON, COSTS OFF) ${WRAP(sql)}`, queryMode: "extended" } as pg.QueryConfig);
