@@ -45,6 +45,13 @@ export interface ScopingOptions {
    * random depth up to this (expressionOf).
    */
   expressions?: number;
+  /**
+   * With clauses (1.19.0, fix round 5; needs `expressions`): levels also group (GROUP BY, HAVING, aggregates with
+   * FILTER and ORDER BY), use window functions, ORDER BY, DISTINCT ON, LIMIT and OFFSET; and FROM also holds
+   * subqueries and WITH queries whose columns are expressions, which the level above names several times, nested in
+   * one another up to `depth` deep (the planner pulls them up and copies each column's expression for each name).
+   */
+  clauses?: boolean;
 }
 
 /**
@@ -56,7 +63,7 @@ export interface ScopingOptions {
  * forms at random, one in four expressions nests one form in its own copied operand, up to `depth`
  * deep, and some constants are long. `kind` is the type wanted: a condition, a number or a text.
  */
-export function expressionOf(random: () => number, refs: readonly string[], depth: number, kind: "bool" | "num" | "text" = "bool", budget = { forms: 200 }): string {
+export function expressionOf(random: () => number, refs: readonly string[], depth: number, kind: "bool" | "num" | "text" = "bool", budget = { forms: 200 }, numbers: readonly string[] = []): string {
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
   const chance = (p: number): boolean => random() < p;
   const o = (): string => (refs.length > 0 ? pick(refs) : "");
@@ -64,8 +71,10 @@ export function expressionOf(random: () => number, refs: readonly string[], dept
   const longText = (): string => `'${"Qz7_".repeat(1 + Math.floor(random() ** 3 * 1200)).slice(0, 1 + Math.floor(random() ** 3 * 4800))}'`;
   const items = (make: () => string): string => Array.from({ length: 1 + Math.floor(random() ** 2 * 8) }, make).join(", ");
   const leaf = (k: "bool" | "num" | "text"): string => {
+    // A computed column of a subquery or WITH query in sight, more often than not when there is one: named several times.
+    if (k === "num" && numbers.length > 0 && chance(0.6)) return pick(numbers);
     if (k === "num") return pick([col("qty", "7"), col("total", "2.5"), "7", "-3", `extract(day from ${col("placed", "now()")})`]);
-    if (k === "text") return pick([col("ref", "'r'"), col("site", "'s'"), "'abc'", chance(0.2) ? longText() : "'x'", `${col("meta", "'{}'::jsonb")} ->> 'k'`]);
+    if (k === "text") return pick([col("ref", "'r'"), col("site", "'s'"), "'abc'", chance(0.2) ? longText() : "'x'", `(${col("meta", "'{}'::jsonb")} ->> 'k')`]);
     return pick([col("paid", "true"), "true", `${col("qty", "1")} > 1`, `${col("tags", "array['a']")} @> array['rush']`]);
   };
   // At most 200 forms in one expression (and `budget.forms` across the expressions that share it), whatever the depth: a
@@ -149,7 +158,55 @@ export function scopingStatement(random: () => number, options: ScopingOptions):
    */
   /** The `orders` items in sight, for expressions. */
   const ordersIn = (aliases: readonly string[]): string[] => aliases.filter((alias) => /^o\d+$/.test(alias));
-  const query = (level: number, sight: readonly string[], queries: readonly string[], withQuery = true): string => {
+  /**
+   * A subquery whose columns are numeric expressions over an `orders` item and the columns of a subquery like it
+   * nested inside (down to `depth`), each naming those columns at random, so several times: what the planner pulls
+   * up, copying a column's expression for every name of it.
+   */
+  const computed = (depth: number): { text: string; columns: string[] } => {
+    const own = `k${serial++}`;
+    let from = `orders ${own}`;
+    let numbers: string[] = [];
+    if (depth > 0 && chance(0.7)) {
+      const inner = computed(depth - 1);
+      const name = `k${serial++}`;
+      from += chance(0.5) ? ` join (${inner.text}) ${name} on true` : `, (${inner.text}) ${name}`;
+      numbers = inner.columns.map((column) => `${name}.${column}`);
+    }
+    const columns = Array.from({ length: 1 + Math.floor(random() * 3) }, (_, i) => `x${i}`);
+    const list = columns.map((column) => `${expressionOf(random, [own], 1 + Math.floor(random() * 3), "num", budget, numbers)} as ${column}`);
+    const where = chance(0.4) ? ` where ${expressionOf(random, [own], 2, "bool", budget, numbers)}` : "";
+    return { text: `select ${list.join(", ")} from ${from}${where}`, columns };
+  };
+  /** The clauses of a level that reads `refs` (orders items) and `numbers` (computed columns in sight): GROUP BY and the rest, or windows and the rest. */
+  const clausesOf = (refs: readonly string[], numbers: readonly string[]): { columns: string[] | undefined; grouped: string; order: string; distinctOn: string } => {
+    const e = (kind: "bool" | "num" | "text", depth = 2): string => expressionOf(random, refs, depth, kind, budget, numbers);
+    // A key that reads the level's own column (a constant would be a position in GROUP BY and ORDER BY).
+    const key = (kind: "num" | "text"): string => (refs.length === 0 ? (numbers.length > 0 ? `(${pick(numbers)} + ${e("num", 1)})` : "1") : kind === "num" ? `(${refs[0]}.qty + ${e("num", 1)})` : `(${refs[0]}.ref || (${e("text", 1)}))`);
+    if (refs.length > 0 && chance(0.4)) {
+      // Grouped: the keys, aggregates (FILTER, ORDER BY inside), a window over the groups; HAVING; ORDER BY, LIMIT, OFFSET.
+      const keys = Array.from({ length: 1 + Math.floor(random() * 2) }, () => key(pick(["num", "text"])));
+      const columns = keys.map((key) => `${key} as ${fresh()}`);
+      columns.push(`count(*) filter (where ${e("bool")}) as ${fresh()}`, `sum(${e("num")}) as ${fresh()}`);
+      if (chance(0.5)) columns.push(`string_agg(${e("text", 1)}, ',' order by ${e("text", 1)}) as ${fresh()}`);
+      if (chance(0.5)) columns.push(`rank() over (order by count(*) desc) as ${fresh()}`);
+      const having = chance(0.5) ? ` having count(*) > 0 and sum(${e("num", 1)}) is not null` : "";
+      return { columns, grouped: ` group by ${keys.join(", ")}${having}`, order: ` order by 1${chance(0.5) ? ` limit ${1 + Math.floor(random() * 50)} offset ${Math.floor(random() * 5)}` : ""}`, distinctOn: "" };
+    }
+    const columns: string[] = [];
+    if (refs.length > 0) {
+      columns.push(`sum(${e("num")}) over (partition by ${key("num")} order by ${key("num")}) as ${fresh()}`);
+      if (chance(0.5)) columns.push(`row_number() over (order by ${key("text")}) as ${fresh()}`);
+      if (chance(0.5)) columns.push(`lag(${e("num", 1)}) over (partition by ${key("text")} order by ${key("num")}) as ${fresh()}`);
+    }
+    // DISTINCT ON its key, which ORDER BY must begin with; or ORDER BY alone.
+    const first = key("num");
+    const on = chance(0.3);
+    const order = ` order by ${first}${chance(0.5) ? `, ${key("num")}` : ""}`;
+    return { columns: columns.length > 0 ? columns : undefined, grouped: "", order: `${chance(0.7) || on ? order : ""}${chance(0.4) ? ` limit ${1 + Math.floor(random() * 100)}` : ""}${chance(0.3) ? ` offset ${Math.floor(random() * 10)}` : ""}`, distinctOn: on ? `distinct on (${first}) ` : "" };
+  };
+  /** `branch`: the query is a branch of a set operation, which takes no ORDER BY, LIMIT or OFFSET of its own (nor DISTINCT ON, which needs ORDER BY). */
+  const query = (level: number, sight: readonly string[], queries: readonly string[], withQuery = true, branch = false): string => {
     const own: string[] = [];
     const from: string[] = [];
     if (options.expressions !== undefined) {
@@ -159,6 +216,21 @@ export function scopingStatement(random: () => number, options: ScopingOptions):
     const items = size("items", level);
     queriesLeft -= 1;
     const deeper = level < options.depth && queriesLeft > 0;
+    /** The computed columns of the subqueries and WITH queries of this level, as `alias.x0`; and the WITH queries to put before it. */
+    const numbers: string[] = [];
+    const withs: string[] = [];
+    if (options.clauses && options.expressions !== undefined && deeper && chance(0.6)) {
+      const made = computed(Math.floor(random() * (options.depth - level + 1)));
+      const name = `k${serial++}`;
+      if (withQuery && chance(0.4)) {
+        withs.push(`${name} as (${made.text})`);
+        from.push(chance(0.5) ? `join ${name} on true` : `, ${name}`);
+      } else {
+        from.push(chance(0.5) ? `join (${made.text}) ${name} on true` : `, (${made.text}) ${name}`);
+      }
+      own.push(name);
+      for (const column of made.columns) numbers.push(`${name}.${column}`);
+    }
     const first = from.length;
     for (let i = first; i < first + items; i += 1) {
       const alias = chance(0.5) ? pick(NAMES) : `${pick(NAMES)}${i}`;
@@ -193,26 +265,36 @@ export function scopingStatement(random: () => number, options: ScopingOptions):
       else if (kind === "outer star" && sight.length > 0) columns.push(`${pick(sight)}.*`);
       else if (kind === "row") columns.push(`${rowOf(seen)} as ${fresh()}`);
       else if (kind === "scalar") columns.push(`(select ${rowOf([...seen, "z"])} from ${pick(SCOPING_TABLES)} z limit 1) as ${fresh()}`);
-      else if (options.expressions !== undefined && chance(0.5)) columns.push(`${expressionOf(random, ordersIn(seen), options.expressions, pick(["bool", "num", "text"]), budget)} as ${fresh()}`);
+      else if (options.expressions !== undefined && chance(numbers.length > 0 ? 0.8 : 0.5)) columns.push(`${expressionOf(random, ordersIn(seen), options.expressions, pick(["bool", "num", "num", "text"]), budget, numbers)} as ${fresh()}`);
       else columns.push(`1 as ${fresh()}`);
     }
     let where = "";
     if (chance(0.5)) {
       const conditions: string[] = [];
       for (let i = size("conditions", level); i > 0; i -= 1) {
-        if (options.expressions !== undefined && chance(0.5)) conditions.push(expressionOf(random, ordersIn(seen), options.expressions, "bool", budget));
+        if (options.expressions !== undefined && chance(0.5)) conditions.push(expressionOf(random, ordersIn(seen), options.expressions, "bool", budget, numbers));
         else conditions.push(deeper && chance(0.6) ? `exists (${query(level + 1, seen, queries)})` : `${rowOf(seen)} is not null`);
       }
       where = ` where ${conditions.join(" and ")}`;
     }
-    let text = `select ${columns.join(", ")} from ${from.join(" ").replace(/ ,/g, ",")}${where}`;
-    // Another branch of the same text: the same width, so UNION ALL is valid.
-    if (chance(0.15)) text = `${text} union all ${text}`;
+    let tail = "";
+    let distinctOn = "";
+    if (options.clauses && options.expressions !== undefined) {
+      const clauses = clausesOf(own.filter((alias) => /^o\d+$/.test(alias)), numbers);
+      if (clauses.columns && clauses.grouped !== "") columns.splice(0, columns.length, ...clauses.columns);
+      else if (clauses.columns) columns.push(...clauses.columns);
+      tail = `${clauses.grouped}${branch ? "" : clauses.order}`;
+      distinctOn = branch ? "" : clauses.distinctOn;
+    }
+    let text = `select ${distinctOn}${columns.join(", ")} from ${from.join(" ").replace(/ ,/g, ",")}${where}${tail}`;
+    // Another branch of the same text: the same width, so UNION ALL is valid (not after ORDER BY, LIMIT or OFFSET).
+    if (tail === "" && chance(0.15)) text = `${text} union all ${text}`;
+    if (withs.length > 0) text = `with ${withs.join(", ")} ${text}`;
     if (withQuery && deeper && chance(0.3)) {
       // A WITH query, plain or recursive, named like the aliases; it sees the levels around this one, and itself if recursive.
       const name = pick(["a", "q", "w", "r"]);
       const recursive = chance(0.5);
-      const body = query(level + 1, sight, queries, false);
+      const body = query(level + 1, sight, queries, false, recursive);
       const bound = recursive ? `${body} union all select * from ${name} where false` : body;
       // The parser wants a recursive query's list of names; Postgres renames as many columns as it lists, and keeps the rest.
       return `with ${recursive ? `recursive ${name}(x)` : name} as (${bound}) ${query(level, sight, [...queries, name], false)}`;
