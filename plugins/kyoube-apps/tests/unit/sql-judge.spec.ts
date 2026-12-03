@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ACCEPTED_NODES, catalogQuery, collectReferences, judgeReferences, JudgeRefusal, SUPPORTED_POSTGRES_MAJORS, type CatalogRow } from "../../src/data/sql-judge.js";
 import { NODE_INVENTORY, type NodeInventory } from "../../src/data/sql-node-inventory.js";
-import { STATEMENT_ALIAS, WRAPPER_FUNCTIONS, wrapStatement } from "../../src/data/sql-wrapper.js";
+import { cappedSelect, SQL_SELECT_ROW_LIMIT, STATEMENT_ALIAS, WRAPPER_FUNCTIONS, wrapperTag, wrapStatement } from "../../src/data/sql-wrapper.js";
 import { parseFieldList } from "../../src/data/sql-node-text.js";
 
 /**
@@ -299,7 +299,10 @@ describe.each(SUPPORTED_POSTGRES_MAJORS)("the judge over trees recorded from Pos
 
   it("tells the plugin's wrapper from the caller's statement by position, and holds the statement exactly once", () => {
     // The wrapper is what sql-wrapper.ts writes: every recorded tree but the hand-wrapped ones holds one statement.
-    expect(wrapStatement("select 1")).toBe(`SELECT * FROM (\nselect 1\n) AS ${STATEMENT_ALIAS} LIMIT 1001`);
+    expect(wrapStatement("select 1")).toBe(cappedSelect("select 1", wrapperTag("select 1")));
+    // The statement once, on lines of its own, as the non-LATERAL FROM item STATEMENT_ALIAS of a level that adds a LIMIT and nothing else.
+    expect(wrapStatement("select 1").split("\nselect 1\n")).toHaveLength(2);
+    expect(wrapStatement("select 1")).toContain(`\n      SELECT ${STATEMENT_ALIAS}.* FROM (\nselect 1\n      ) AS ${STATEMENT_ALIAS} LIMIT ${SQL_SELECT_ROW_LIMIT + 1}\n`);
     expect(collectReferences(plain.tree, major).statements).toBe(1);
     for (const name of ["a statement outside any wrapper", "a wrapper that holds two statements", "a wrapper that holds the statement LATERAL"]) {
       const tree = byName(name);
@@ -317,19 +320,20 @@ describe.each(SUPPORTED_POSTGRES_MAJORS)("the judge over trees recorded from Pos
     const inWrapper = byName("a call off the list in the wrapper's own level");
     const inStatement = byName("the same call inside the statement");
     const brokeOut = byName("a statement that closed the wrapper's subquery and wrote a second one");
-    // Today the wrapper calls nothing of its own.
-    expect([...WRAPPER_FUNCTIONS]).toEqual([]);
-    expect(verdict(inWrapper.tree, major, inWrapper.facts, inWrapper.locked)).toEqual({ kind: "function", subject: "function pg_column_size (call)" });
+    // The wrapper calls the byte cap's two measures of a row of its own, and nothing else.
+    expect([...WRAPPER_FUNCTIONS].sort()).toEqual(["octet_length", "pg_column_size"]);
     const functions = WRAPPER_FUNCTIONS as Set<string>;
-    functions.add("pg_column_size");
+    // Not named for the wrapper, the call is refused in the wrapper's level too.
+    functions.delete("pg_column_size");
     try {
-      // Named for the wrapper, the call is accepted in the wrapper's level and nowhere in the statement.
-      expect(verdict(inWrapper.tree, major, inWrapper.facts, inWrapper.locked)).toBe("accepted");
-      expect(verdict(inStatement.tree, major, inStatement.facts, inStatement.locked)).toEqual({ kind: "function", subject: "function pg_column_size (call)" });
-      expect(verdict(brokeOut.tree, major, brokeOut.facts, brokeOut.locked)).toEqual({ kind: "function", subject: "function pg_sleep (call)" });
+      expect(verdict(inWrapper.tree, major, inWrapper.facts, inWrapper.locked)).toEqual({ kind: "function", subject: "function pg_column_size (call)" });
     } finally {
-      functions.delete("pg_column_size");
+      functions.add("pg_column_size");
     }
+    // Named for the wrapper, the call is accepted in the wrapper's level and nowhere in the statement.
+    expect(verdict(inWrapper.tree, major, inWrapper.facts, inWrapper.locked)).toBe("accepted");
+    expect(verdict(inStatement.tree, major, inStatement.facts, inStatement.locked)).toEqual({ kind: "function", subject: "function pg_column_size (call)" });
+    expect(verdict(brokeOut.tree, major, brokeOut.facts, brokeOut.locked)).toEqual({ kind: "function", subject: "function pg_sleep (call)" });
   });
 
   it("refuses a statement that refers to a query level above its own top, and accepts one that refers to its own outer levels", () => {
