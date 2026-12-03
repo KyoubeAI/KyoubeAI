@@ -113,7 +113,8 @@ async function stored(sql: string, read = false): Promise<{ bytes: number; wal: 
 const AT_THE_SHAPE_BOUND: Record<string, string> = {
   "27 tables of 15 columns joined": chain(27),
   "10 tables of 100 columns joined": chain(10, "wide"),
-  "10 tables of 100 columns joined FULL … USING": chain(10, "wide", "using (id)").replaceAll(" join ", " full join "),
+  // Eight: USING (id) makes a chain of equalities, and a longer one is refused (MAX_EQUIVALENT_ITEMS, fix round 5).
+  "8 tables of 100 columns joined FULL … USING": chain(8, "wide", "using (id)").replaceAll(" join ", " full join "),
   "25 levels of select * over 100 columns": nested(25, "wide"),
   "26 branches of select * over 100 columns": Array.from({ length: 26 }, () => "select * from wide").join(" union all "),
   "50 tables of 100 columns in a comma list": `select 1 as one from ${Array.from({ length: 50 }, (_, i) => `wide a${i}`).join(", ")}`,
