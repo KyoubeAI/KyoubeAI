@@ -82,16 +82,19 @@ export type CallerKind = "tool" | "host";
  */
 const LOCK_TIMEOUT_MS = 2000;
 /**
- * How long a probe whose session was cut (the call's deadline passed, the connection was lost) is
- * still counted as under way, at most, while its backend may still be analysing: Postgres does not
- * stop the analysis of a statement when its client goes, nor at its statement_timeout, until it is
- * done (R-1 of 1.19.0's fix round 4: a statement layer one admits is analysed in well under a
- * second, but this does not count on it). The company's next probe waits for it, and it is charged
- * at the unknown rate (sql-probe-budget.ts) for all of it.
+ * How long a call whose session was cut (its deadline passed, its connection was lost) is still
+ * counted as under way, at most, while its backend may still be at work: Postgres does not stop the
+ * analysis or the planning of a statement when its client goes, at its statement_timeout, at a cancel
+ * or at pg_terminate_backend, until it is done (1.19.0's fix rounds 4 and 5: a statement layer one
+ * admits is analysed and planned in well under a second, but this does not count on it). The call
+ * keeps its session slot (ReaderSlots) and its company's turn (ProbeTurns) until the backend has
+ * ended, and its company is charged at the unknown rate (sql-probe-budget.ts) for the time.
  */
-const CUT_PROBE_WAIT_MS = 60_000;
-/** How often the reader asks whether a cut probe's backend is still there. */
-const CUT_PROBE_POLL_MS = 100;
+const CUT_BACKEND_WAIT_MS = 60_000;
+/** How often the reader asks whether a cut call's backend is still there. */
+const CUT_BACKEND_POLL_MS = 100;
+/** How long the connection that asks may take to open, and each question to be answered: it is the reader's own, never the plugin's pool. */
+const CUT_BACKEND_ASK_MS = 2_000;
 /**
  * How long a whole call may take, from the moment it asks for a session to its answer: less than
  * its caller waits (CallerKind), so that a call has answered, and has given its session back,
@@ -414,6 +417,37 @@ function parameterTypes(oids: readonly number[]): number[] {
   return Object.assign([...oids], { getTypeParser: (oid: number, format?: string) => pg.types.getTypeParser(oid, format as "text") });
 }
 
+/** Which step a call is at (a Postgres error means different things in each), and, once its probe was cut, the end of its backend. */
+interface CallState { step: "lock" | "check" | "run"; ending?: Promise<number> }
+
+/**
+ * Asks the server to cancel what `client`'s backend is doing: the protocol's cancel request, on a
+ * connection of its own, with the backend's key (no login, so no role needs a right to signal the
+ * reader's backends). Best effort, and given up after CUT_BACKEND_ASK_MS.
+ */
+function cancelBackend(client: pg.Client): void {
+  const target = client as unknown as { processID?: unknown; secretKey?: unknown; host?: unknown; port?: unknown };
+  const pid = target.processID;
+  const key = target.secretKey;
+  if (typeof pid !== "number" || typeof key !== "number") return;
+  const host = typeof target.host === "string" && target.host.length > 0 ? target.host : "localhost";
+  const port = typeof target.port === "number" ? target.port : Number(target.port ?? 5432);
+  type CancelConnection = { connect(...args: unknown[]): void; cancel(pid: number, key: number): void; on(event: string, listener: () => void): void; stream?: { destroy(): void } };
+  const Connection = (pg as unknown as { Connection: new () => CancelConnection }).Connection;
+  try {
+    const connection = new Connection();
+    const timer = setTimeout(() => connection.stream?.destroy(), CUT_BACKEND_ASK_MS);
+    timer.unref?.();
+    connection.on("error", () => {});
+    connection.on("end", () => clearTimeout(timer));
+    connection.on("connect", () => connection.cancel(pid, key));
+    if (host.startsWith("/")) connection.connect(`${host}/.s.PGSQL.${port}`);
+    else connection.connect(port, host);
+  } catch {
+    // Nothing more to do: the call answers at its deadline, and its slot waits for the backend.
+  }
+}
+
 /** What a call that ran out of its time hears: retryable, like every other way a call can find the database busy. */
 function outOfTime(doing: string): DataError {
   return busy(`sql_select ran out of time while ${doing}: the database or its sessions were slow to answer`);
@@ -494,6 +528,10 @@ export interface ReaderCounters {
   overBudget: number;
   /** Probes whose session was cut while Postgres analysed (the call's deadline, a lost connection): each kept its company's turn until its backend finished. */
   cutProbes: number;
+  /** Calls whose session was cut after the probe, while Postgres planned or ran the statement: each kept its session slot and its company's turn until its backend finished, and was charged for the time. */
+  cutRuns: number;
+  /** Cut calls whose backend was still there after CUT_BACKEND_WAIT_MS: their slot was given back all the same, and the line logged. */
+  outlived: number;
 }
 
 /**
@@ -532,10 +570,12 @@ export class SqlReader {
   private readonly ready = new Map<string, Promise<void>>();
   private readonly secret: string;
   /** What the judge refused, for the operator's log and for tests. */
-  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {}, largestTree: 0, overBudget: 0, cutProbes: 0 };
+  readonly counters: ReaderCounters = { judged: 0, refused: 0, ran: 0, refusedBy: {}, largestTree: 0, overBudget: 0, cutProbes: 0, cutRuns: 0, outlived: 0 };
   /** What each company's probes made Postgres write in the last minute, and the bound on it. */
   readonly probeBudget: ProbeBudget;
   private readonly probeTurns = new ProbeTurns();
+  /** The backends of cut calls being waited for, by pid: when each ended (performance.now()). */
+  private readonly endings = new Map<number, Promise<number>>();
   /** Kinds of refusal already logged: one line per kind and subject per process. */
   private readonly logged = new Set<string>();
 
@@ -592,6 +632,8 @@ export class SqlReader {
     // Rejects with a retryable error when no session came free in time: the call then opens none.
     const queue = Math.min(this.options.queueDeadlineMs ?? QUEUE_DEADLINE_MS, Math.max(budget - RESERVED_AFTER_QUEUE_MS, budget / 3));
     const release = await this.slots.take(scope.companyId, { deadlineMs: deadline.cap(queue, "waiting for a database session") });
+    /** When the call's session was cut while its backend may still be at work: the end of that backend, which the slot waits for. */
+    let held: Promise<unknown> | undefined;
     try {
       let session: { client: pg.Client; major: number };
       try {
@@ -606,25 +648,66 @@ export class SqlReader {
         throw error;
       }
       const { client, major } = session;
-      // Whatever the server is doing when the deadline passes, the call answers then and its session is closed.
+      const pid = (client as unknown as { processID?: unknown }).processID;
+      /** What the call is doing, and, once its probe was cut, the end of its backend (run() sets it). */
+      const call: CallState = { step: "check" };
+      // Whatever the server is doing when the deadline passes, the call answers then and its session is closed;
+      // and the server is asked to cancel what the backend is doing (it stops a running statement at once, though
+      // not Postgres's analysis or planning of one).
       let expired = false;
+      let cutAt = 0;
       const guard = setTimeout(() => {
         expired = true;
+        cutAt = performance.now();
+        cancelBackend(client);
         (client as unknown as { connection?: { stream?: { destroy(): void } } }).connection?.stream?.destroy();
       }, Math.max(1, Math.ceil(deadline.left())));
       try {
-        return await this.run(client, scope, major, statement, params, timeout, deadline);
+        return await this.run(client, scope, major, statement, params, timeout, deadline, call);
       } catch (error) {
+        const lost = isConnectionFailure(error);
+        if ((expired || lost) && typeof pid === "number") held = this.outlives(scope.companyId, pid, call, cutAt || performance.now());
         if (expired) throw outOfTime("running the call");
-        if (isConnectionFailure(error)) throw unreachable(error);
+        if (lost) throw unreachable(error);
         throw error;
       } finally {
         clearTimeout(guard);
         await client.end().catch(() => {});
       }
     } finally {
-      release();
+      // A cut call's slot is given back when its backend has ended, so that cut calls never hold more backends than slots.
+      if (held) void held.then(release, release);
+      else release();
     }
+  }
+
+  /**
+   * A call's session was cut (its deadline, a lost connection) while its backend `pid` may still be at
+   * work: what it waits for before its slot is given back. A probe that was cut is waited for already
+   * (run() keeps its turn and charges it); after the probe, the company's turn is taken again until the
+   * backend has ended, and the company charged at the unknown rate for the time from the cut to that end.
+   */
+  private outlives(companyId: string, pid: number, call: CallState, cutAt: number): Promise<unknown> {
+    if (call.ending) return call.ending;
+    const ending = this.backendEnds(pid, cutAt);
+    if (call.step === "run") {
+      this.counters.cutRuns += 1;
+      void this.probeTurns.take(companyId, async () => {}).then((done) => ending.then((endedAt) => {
+        this.probeBudget.charge(companyId, unknownProbeCharge(endedAt - cutAt));
+        done();
+      }));
+    }
+    return ending;
+  }
+
+  /** When the backend `pid` of a cut call has ended (performance.now()), asked on a connection of the reader's own; one watch per backend. */
+  private backendEnds(pid: number, since: number): Promise<number> {
+    let ending = this.endings.get(pid);
+    if (!ending) {
+      ending = this.watchBackend(pid, since).finally(() => this.endings.delete(pid));
+      this.endings.set(pid, ending);
+    }
+    return ending;
   }
 
   private async open(scope: CompanyScope, deadline: Deadline): Promise<{ client: pg.Client; major: number }> {
@@ -702,9 +785,9 @@ export class SqlReader {
     }
   }
 
-  private async run(client: pg.Client, scope: CompanyScope, major: number, statement: ReaderStatement, params: unknown[], timeout: number, deadline: Deadline): Promise<QueryResult> {
+  private async run(client: pg.Client, scope: CompanyScope, major: number, statement: ReaderStatement, params: unknown[], timeout: number, deadline: Deadline, call: CallState): Promise<QueryResult> {
     /** Which step a Postgres error belongs to: the same SQLSTATE means different things in each. */
-    const at = { step: "check" as "lock" | "check" | "run" };
+    const at = call;
     /** Whether the statement was given its whole allowance, so that running out of it is the statement's own slowness. */
     let fullAllowance = false;
     /** Whether Postgres's analysis has its whole limit, so that outlasting it is the statement's own size. */
@@ -719,9 +802,11 @@ export class SqlReader {
       // standard_conforming_strings on: the validator reads a backslash in a plain string as an
       // ordinary character, and Postgres does too only while this is on. pg_temp last, so a temp
       // table can never shadow one of the company's. Not READ ONLY yet, whatever the default: see the header.
+      // JIT off: compiling a statement's expressions is work Postgres does not interrupt either, and it grows with
+      // them (fix round 5: 16,384 additions compiled for 2.5 s in 674 MB on 17.11), for statements that run 5 s at most.
       await client.query(
         `BEGIN READ WRITE; SET LOCAL statement_timeout = ${analysisLimit("starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
-          `SET LOCAL standard_conforming_strings = on; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
+          `SET LOCAL standard_conforming_strings = on; SET LOCAL jit = off; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
       );
       /** The OIDs of the company tables this transaction holds a lock on: the only relations the statement may read. */
       const locked = new Set<number>();
@@ -790,8 +875,9 @@ export class SqlReader {
               // time it took, until Postgres is done with it.
               handedOn = true;
               this.counters.cutProbes += 1;
-              void this.cutProbeEnds(pid, started).then((total) => {
-                settle(Math.max(charge, unknownProbeCharge(total)));
+              call.ending = this.backendEnds(pid, started);
+              void call.ending.then((endedAt) => {
+                settle(Math.max(charge, unknownProbeCharge(endedAt - started)));
                 done();
               });
             } else {
@@ -844,21 +930,51 @@ export class SqlReader {
   }
 
   /**
-   * How long since `started` the backend `pid` took to finish, once its session was cut: asked of the
-   * server through the plugin's own pool until it is gone, for CUT_PROBE_WAIT_MS at most.
+   * Waits until the backend `pid` has left pg_stat_activity, for CUT_BACKEND_WAIT_MS from `since` at
+   * most, and says when (performance.now()). It asks on a connection of its own, as the login role,
+   * opened within CUT_BACKEND_ASK_MS, each question answered within it too, and the whole wait cut at
+   * its limit by a timer whatever the server does: never on the plugin's pool, which may be busy.
    */
-  private async cutProbeEnds(pid: number, started: number): Promise<number> {
-    for (;;) {
-      const ms = performance.now() - started;
-      if (ms >= CUT_PROBE_WAIT_MS) return ms;
-      let running = false;
-      try {
-        running = (await this.pool.query("SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid OPERATOR(pg_catalog.=) $1", [pid])).rows.length > 0;
-      } catch {
-        running = false;
+  private async watchBackend(pid: number, since: number): Promise<number> {
+    const limit = since + CUT_BACKEND_WAIT_MS;
+    let asker: pg.Client | undefined;
+    const ask = async (): Promise<boolean> => {
+      if (!asker) {
+        const next = new pg.Client({ connectionString: this.options.connectionString, application_name: "kyoube-apps-sql-watch", connectionTimeoutMillis: CUT_BACKEND_ASK_MS, query_timeout: CUT_BACKEND_ASK_MS, statement_timeout: CUT_BACKEND_ASK_MS });
+        next.on("error", () => {});
+        try {
+          await next.connect();
+        } catch (error) {
+          await next.end().catch(() => {});
+          throw error;
+        }
+        asker = next;
       }
-      if (!running) return performance.now() - started;
-      await new Promise((resolve) => setTimeout(resolve, CUT_PROBE_POLL_MS));
+      return (await asker.query("SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid OPERATOR(pg_catalog.=) $1", [pid])).rows.length > 0;
+    };
+    try {
+      for (;;) {
+        const left = limit - performance.now();
+        if (left <= 0) break;
+        let running = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          running = await Promise.race([ask(), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), left); })]);
+        } catch {
+          // No answer this time (no connection to be had, a question cut off): asked again, within the limit.
+          await asker?.end().catch(() => {});
+          asker = undefined;
+        } finally {
+          clearTimeout(timer);
+        }
+        if (!running) return performance.now();
+        await new Promise((resolve) => setTimeout(resolve, Math.max(1, Math.min(CUT_BACKEND_POLL_MS, limit - performance.now()))));
+      }
+      this.counters.outlived += 1;
+      this.log("a cut sql_select call's backend was still at work after its limit; its session slot is given back all the same", { pid, waitedMs: Math.round(performance.now() - since) });
+      return performance.now();
+    } finally {
+      await asker?.end().catch(() => {});
     }
   }
 

@@ -224,7 +224,7 @@ describe("statements the validator accepts", () => {
     const tool = new RecordsService(db.pool, schema, fresh);
     for (let call = 0; call < 3; call += 1) expect((await settle(tool.sqlSelect(a, "select xmin, title from deals where title = 'needle-in-the-log'", []))).error?.code).toBe("invalid");
     expect((await settle(tool.sqlSelect(a, "select tableoid, title from deals where title = 'needle-in-the-log'", []))).error?.code).toBe("invalid");
-    expect(fresh.counters).toEqual({ judged: 0, refused: 4, ran: 0, refusedBy: { type: 4 }, largestTree: 0, overBudget: 0, cutProbes: 0 });
+    expect(fresh.counters).toEqual({ judged: 0, refused: 4, ran: 0, refusedBy: { type: 4 }, largestTree: 0, overBudget: 0, cutProbes: 0, cutRuns: 0, outlived: 0 });
     expect(lines).toEqual([
       { message: expect.stringMatching(/validator accepted a statement that Postgres's own analysis shows to refer to something off its lists; the judge refused it and it did not run\. This is a gap in the validator/), meta: { kind: "type", reference: "type xid", refusedSoFar: 1 } },
       { message: expect.stringMatching(/validator accepted/), meta: { kind: "type", reference: "type oid", refusedSoFar: 4 } },
