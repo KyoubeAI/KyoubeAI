@@ -266,9 +266,14 @@ describe("Postgres's own time to analyse a statement", () => {
     // Layer one off: 650 tables joined, 16 kB of text. Postgres needs seconds to store its half gigabyte of tree.
     const before = reader.counters.ran;
     const result = await settle(alone.sqlSelect(a, chain(650), [], { caller: "tool" }));
-    expect(result.error?.message).toBe(
-      "invalid: the statement is too large for sql_select to check: Postgres had not finished analysing it after 1 s. Join fewer tables, join subqueries that select only the columns needed, and name columns instead of *",
-    );
+    const timedOut = "invalid: the statement is too large for sql_select to check: Postgres had not finished analysing it after 1 s. Join fewer tables, join subqueries that select only the columns needed, and name columns instead of *";
+    // A server with the database's cap on each process's memory (docker-compose.yml, fix round 5) may stop it at
+    // the cap before the second is up: answered as too large as well.
+    const limits = String((await admin.query<{ l: string }>("SELECT pg_read_file('/proc/' || pg_backend_pid() || '/limits') AS l")).rows[0]!.l);
+    const capped = !/^Max data size\s+unlimited/m.test(limits);
+    const answer = result.error?.message ?? "";
+    if (capped) expect(answer === timedOut || /^invalid: the statement is too large for sql_select: the database ran out of the memory one of its processes may hold/.test(answer), answer).toBe(true);
+    else expect(answer).toBe(timedOut);
     // PREPARE and the function's creation each within the limit, and the rest of the call: far inside a tool call's nine seconds.
     expect(result.ms).toBeLessThan(3500);
     expect(reader.counters.ran).toBe(before);
