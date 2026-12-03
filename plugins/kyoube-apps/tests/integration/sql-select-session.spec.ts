@@ -12,8 +12,9 @@ import { createTestDatabase } from "./setup.js";
 /**
  * What sql_select sends on the reader's own session (src/db/sql-reader.ts), read off that session's
  * connection (reader-wire.ts): Postgres prepares the statement as the session validated it, alone;
- * it analyses, for the judge, that statement inside the byte cap's wrapper (sql-wrapper.ts); and the
- * text that runs is that same text and nothing more.
+ * it analyses, for the judge, that statement inside the byte cap's wrapper (sql-wrapper.ts), and the
+ * text that runs is that same text and nothing more; and the session raises work_mem after its
+ * preamble, before the locks, the analysis and the run.
  */
 const C = "4b4b4b4b-4b4b-4b4b-8b4b-4b4b4b4b4b4b";
 
@@ -72,5 +73,25 @@ describe("sql_select on the reader's own session", () => {
       expect(cappedSelect("STATEMENT", tag!).split("STATEMENT")).toEqual(run.split(statement));
     }
     expect(new Set(tags).size).toBe(tags.length);
+  });
+
+  it("raises work_mem in the statement's transaction, after the preamble and before the tables are locked, the statement analysed, the transaction made read-only and the statement run", async () => {
+    wire.reset();
+    await records.sqlSelect(scope, "select title from deals order by title");
+    const sent = wire.sent();
+    const at = (match: (text: string) => boolean) => sent.findIndex((message) => match(message.text));
+    const preamble = at((text) => text.startsWith("BEGIN READ WRITE;"));
+    const workMem = at((text) => text === "SET LOCAL work_mem = '16384kB'");
+    const lock = at((text) => text.includes("LOCK TABLE "));
+    const prepare = at((text) => text.startsWith("PREPARE kyoube_probe AS "));
+    const readOnly = at((text) => text.startsWith("SET LOCAL transaction_read_only = on;"));
+    const run = sent.findLastIndex((message) => message.type === "P");
+    const end = at((text) => text === "ROLLBACK");
+    expect([preamble, workMem, lock, prepare, readOnly, run, end].every((index) => index >= 0), JSON.stringify(sent)).toBe(true);
+    expect(preamble < workMem && workMem < lock && lock < prepare && prepare < readOnly && readOnly < run && run < end, JSON.stringify(sent)).toBe(true);
+    // Nothing is sent between the switch to read-only (with the statement's own time limit) and the run.
+    expect(run - readOnly).toBe(1);
+    // Through SET, a command: set_config, the function, is one kyoube harden-apps-db takes from PUBLIC.
+    expect(sent.some((message) => message.text.includes("set_config"))).toBe(false);
   });
 });
