@@ -1,13 +1,13 @@
 import path from "node:path";
 import { definePlugin, type PaperclipPlugin, type PluginContext, type PluginLogger } from "@paperclipai/plugin-sdk";
-import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
 import type { Pool } from "pg";
 import { createPolicyReader, VISIBILITY_DIR, type PolicyReader } from "@kyoube/visibility";
-import { paramReaders, RoleResolver, rulesTokenMatches, RULES_TOKEN_PATH, type KyoubeConfig } from "@kyoube/plugin-kit/worker";
+import { RoleResolver, rulesTokenMatches, RULES_TOKEN_PATH, type KyoubeConfig } from "@kyoube/plugin-kit/worker";
+import { actionRegistrar } from "./action-runtime.js";
 import { handleApiRequest, handleRoute, ok } from "./api-routes.js";
+import { registerAppActions } from "./apps/actions.js";
 import { handleAppsApiRequest } from "./apps/api-routes.js";
-import { MAX_APP_NOTES } from "./apps/manifest.js";
-import { AppService, confirmations, parseDecideInput, parseRuntimeMethod, type AppServiceDeps } from "./apps/service.js";
+import { AppService, type AppServiceDeps } from "./apps/service.js";
 import { TaskService, type TaskServiceDeps } from "./tasks/service.js";
 import { AppTaskStore } from "./tasks/store.js";
 import { registerAppTools } from "./apps/tools.js";
@@ -17,29 +17,31 @@ import { AiColumnService } from "./decisions/columns.js";
 import { SecretCache } from "./secrets/cache.js";
 import { ProviderResolver, validateDecisionsConfig } from "./decisions/config.js";
 import { asBackgroundWork, BackgroundAccess } from "./host-scope.js";
+import { registerConnectionActions } from "./connections/actions.js";
 import { handleConnectionsApiRequest } from "./connections/api-routes.js";
 import { handleMcpApiRequest } from "./mcp/api-routes.js";
 import { registerConnectionTools } from "./connections/tools.js";
 import { validateConnectionsConfig } from "./connections/config.js";
 import { ConnectionService, type ConnectionServiceDeps } from "./connections/service.js";
-import { guardFrom, guardOption } from "./decisions/guardrail.js";
+import { registerDecisionActions } from "./decisions/actions.js";
 import { Guardrail } from "./decisions/guardrail-service.js";
 import { purgeGuardrailHolds } from "./decisions/holds.js";
 import { DecisionService, type DecisionServiceDeps } from "./decisions/service.js";
 import { purgeDecisionData } from "./decisions/store.js";
 import { registerDecisionTools } from "./decisions/tools.js";
 import { DataError } from "./data/errors.js";
-import { levelAllows, parseLevel, type DataActor } from "./data/permissions.js";
+import { registerDataActions } from "./data/actions.js";
 import { DataService, type DataServiceDeps, type MutationEvent } from "./data/service.js";
 import { GroupService } from "./groups/service.js";
 import { GroupStore } from "./groups/store.js";
-import { isManagerRole, levelSource } from "./groups/levels.js";
+import { registerGroupActions } from "./groups/actions.js";
 import { fileLicenceGate, type LicenceGate } from "./groups/licence.js";
 import { VisibilityWriter } from "./groups/visibility-writer.js";
 import { dataIndexBuilds, startDataIndexes, type DataIndexBuilds, type DataIndexLog, type DataIndexOptions, type DataIndexRun } from "./db/data-indexes.js";
 import { runMetaMigrations } from "./db/migrate.js";
 import { createPool as defaultCreatePool } from "./db/pool.js";
-import { APPS_SKILL_KEY, DATA_SKILL_KEY, DECISIONS_SKILL_KEY, FILL_JOB_KEY, PLUGIN_ID, PURGE_JOB_KEY, VISIBILITY_JOB_KEY } from "./manifest.js";
+import { FILL_JOB_KEY, PLUGIN_ID, PURGE_JOB_KEY, VISIBILITY_JOB_KEY } from "./manifest.js";
+import { createSkillInstaller } from "./skills/install.js";
 import { registerTools } from "./tools.js";
 
 export interface AppsPluginDeps {
@@ -75,65 +77,6 @@ export function visibilityPolicyDir(home: string, override?: string): { dir: str
     dir: override ?? VISIBILITY_DIR,
     warning: underHome === VISIBILITY_DIR ? null : `the kyoube home is ${home}, but the core reads the visibility policy from ${VISIBILITY_DIR}, so it is written there`,
   };
-}
-
-type Params = Record<string, unknown>;
-
-/**
- * Invariant (Ruling P2-R23): the actor is narrowed to "user" | "agent" from
- * the host-authenticated `context.actor` ONLY — never from `params` — and must
- * never produce `{ kind: "system" }` (see `systemActor()` in data/service.ts),
- * which grants unconditional schema access and is plugin-internal only.
- */
-export function actorFromAction(context: PluginPerformActionContext): DataActor {
-  const actor = context.actor;
-  if (actor.type === "user" && actor.userId) return { kind: "user", id: actor.userId, runId: null };
-  if (actor.type === "agent" && actor.agentId) return { kind: "agent", id: actor.agentId, runId: actor.runId ?? null };
-  throw new DataError("forbidden", "data actions require a signed-in user or an agent run");
-}
-
-/**
- * The kit's readers of an action's params, refusing with DataError "invalid". `companyOf` is ruling
- * P2-R6: the host's company scope wins. A caller-supplied `companyId` is only a fallback for a
- * bridge call the host did not scope; when the host did scope the call, a different
- * `params.companyId` is a spoofing attempt, not a fallback, and is rejected outright.
- */
-const { str, optionalStr, companyOf } = paramReaders((message) => new DataError("invalid", message), { scopeMismatch: "companyId does not match the authorised company" });
-
-/** The version union `AppService.get` takes; the merged runner asks for `"latest"`. */
-function versionRef(params: Params): number | "current" | "latest" {
-  const value = params.version;
-  if (value === undefined || value === null) return "latest";
-  if (value === "current" || value === "latest") return value;
-  if (typeof value === "number" && Number.isInteger(value)) return value;
-  throw new DataError("invalid", "version must be an integer, current, or latest");
-}
-
-/** A numbered version, as a rollback requires. */
-function versionNumber(params: Params): number {
-  const value = params.version;
-  if (typeof value !== "number" || !Number.isInteger(value)) throw new DataError("invalid", "version must be an integer");
-  return value;
-}
-
-/** The same, but absent means "the latest version", as a publish allows. */
-function optionalVersionNumber(params: Params): number | undefined {
-  return params.version === undefined || params.version === null ? undefined : versionNumber(params);
-}
-
-/**
- * The note recorded with a new app version. Absent and null both mean "no
- * note"; anything else is checked rather than cast, so a number (or an object)
- * from a bridge caller is refused here instead of reaching the store as a
- * would-be string — the same rule the `apps_create`/`apps_update` tool schemas
- * and the REST body schema apply.
- */
-function optionalNotes(params: Params): string | null {
-  const value = params.notes;
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") throw new DataError("invalid", "notes must be a string");
-  if (value.length > MAX_APP_NOTES) throw new DataError("invalid", `notes must be at most ${MAX_APP_NOTES} characters`);
-  return value;
 }
 
 export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
@@ -448,253 +391,18 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       registerAppTools(ctx, appService);
       registerConnectionTools(ctx, requireConnections());
 
-      // ---- UI reads (company scope is host-authorised; reads need only member access) ----
-      // Ruling P2-R10, as corrected by P2-R29: `params.userId` here is
-      // client-supplied, not host-authenticated. Upstream's `bridge/data` route
-      // passes `body.params` straight through and merges only `companyId` into
-      // it (verified against 2026.831.1 `server/src/routes/plugins.ts`; the SDK's
-      // `handleGetData` merges only `companyId` and `renderEnvironment`) — unlike
-      // the action path, which derives a trusted actor from the signed-in user.
-      // Reads are safe regardless: the host's `assertCompanyAccess` gates company
-      // membership before a read reaches this worker, and every read bridge needs
-      // no more than `read`, which every member holds. The level this actor
-      // resolves to is therefore advisory — `data.access` reports what the named
-      // user may do, it does not authorise the caller — so never expose anything
-      // above `read` through a data read. Every mutation and schema change takes
-      // its actor from the host-authenticated action context (`actorFromAction`).
-      const readActor = (params: Params): DataActor => ({ kind: "user", id: typeof params.userId === "string" ? params.userId : null, runId: null });
-      ctx.data.register("data.tables", async (params) => dataService.listTables(str(params, "companyId"), readActor(params)));
-      ctx.data.register("data.table", async (params) => dataService.describeTable(str(params, "companyId"), readActor(params), str(params, "table")));
-      ctx.data.register("data.rows", async (params) => dataService.query(str(params, "companyId"), readActor(params), str(params, "table"), {
-        where: params.where, orderBy: params.orderBy as never, limit: params.limit as number | undefined, offset: params.offset as number | undefined,
-      }));
-      ctx.data.register("data.count", async (params) => ({ count: await dataService.count(str(params, "companyId"), readActor(params), str(params, "table"), params.where) }));
-      ctx.data.register("data.ai_cells", async (params) => dataService.aiCells(str(params, "companyId"), readActor(params), str(params, "table"),
-        Array.isArray(params.rowIds) ? params.rowIds.filter((id): id is string => typeof id === "string") : []));
-      ctx.data.register("data.access", async (params) => {
-        const companyId = str(params, "companyId");
-        const access = await dataService.myAccess(companyId, readActor(params));
-        // The sidebar asks this for every company a person opens, and the host
-        // scopes the read to that company — the first such visit is also the
-        // first chance to put the Kyoube skills into a company that predates the
-        // worker (see `ensureSkillsOnce`). Awaited, not fired and forgotten: the
-        // host only lets the reconcile through while this invocation is open.
-        await ensureSkillsOnce(companyId);
-        return access;
-      });
-
-      // ---- UI actions (actor supplied by the host) ----
-      // The actor may be an agent as well as a person, so the actions the guardrail covers take its
-      // `issueId` and `confirmationId` too; a person's call carries neither and is never checked.
-      const action = (key: string, fn: (companyId: string, actor: DataActor, params: Params) => Promise<unknown>) =>
-        ctx.actions.register(key, async (params, context) => fn(companyOf(context, params), actorFromAction(context), params));
-
-      action("data.create_table", (c, a, p) => dataService.createTable(c, a, { name: str(p, "name"), displayName: p.displayName as string | undefined, description: p.description as string | undefined, fields: Array.isArray(p.fields) ? p.fields : [] }));
-      action("data.add_field", (c, a, p) => dataService.addField(c, a, str(p, "table"), p.field));
-      action("data.update_field", (c, a, p) => dataService.updateField(c, a, str(p, "table"), str(p, "field"), { displayName: p.displayName as string | undefined, description: p.description as string | null | undefined, required: p.required as boolean | undefined, choices: p.choices as string[] | undefined, decision: p.decision }));
-      action("data.remove_field", (c, a, p) => dataService.removeField(c, a, str(p, "table"), str(p, "field"), guardFrom(p)));
-      action("data.drop_table", (c, a, p) => dataService.dropTable(c, a, str(p, "table"), guardFrom(p)));
-      action("data.rename_table", (c, a, p) => dataService.renameTable(c, a, str(p, "table"), str(p, "newName"), guardFrom(p)));
-      action("data.refill_ai_column", (c, a, p) => dataService.refillAiColumn(c, a, str(p, "table"), str(p, "field")));
-      action("data.insert", (c, a, p) => dataService.insert(c, a, str(p, "table"), Array.isArray(p.rows) ? p.rows : []));
-      action("data.update", (c, a, p) => dataService.update(c, a, str(p, "table"), { ids: p.ids as string[] | undefined, where: p.where }, (p.patch ?? {}) as Record<string, unknown>, undefined, guardFrom(p)));
-      action("data.delete", (c, a, p) => dataService.delete(c, a, str(p, "table"), { ids: p.ids as string[] | undefined, where: p.where }, undefined, guardFrom(p)));
-      action("data.sql_select", (c, a, p) => dataService.sqlSelect(c, a, str(p, "sql"), Array.isArray(p.params) ? p.params : [], { caller: "host" }));
-      action("data.grants", async (c, a) => {
-        const [settings, grants, agents] = await Promise.all([dataService.getSettings(c, a), dataService.listAgentGrants(c, a), ctx.agents.list({ companyId: c })]);
-        return { settings, grants, agents: agents.map((agent) => ({ id: agent.id, name: agent.name, status: agent.status })) };
-      });
-      action("data.set_agent_grant", (c, a, p) => dataService.setAgentGrant(c, a, str(p, "agentId"), parseLevel(p.level)));
-      action("data.set_settings", (c, a, p) => dataService.setSettings(c, a, { defaultAgentLevel: p.defaultAgentLevel === undefined ? undefined : parseLevel(p.defaultAgentLevel), hardDelete: p.hardDelete as boolean | undefined }));
-      // ---- groups (docs/groups.md) ----
-      action("groups.list", (c, a) => groupService.list(c, a));
-      action("groups.save", (c, a, p) => groupService.save(c, a, p.group));
-      action("groups.delete", (c, a, p) => groupService.remove(c, a, str(p, "id")));
-      action("groups.set_visibility", (c, a, p) => groupService.setVisibilityMode(c, a, p.mode));
-      // What the pickers offer: company members, agents, live apps and projects. Same gate as the list.
-      // Member rows carry ids and roles only (no name or email), so the pickers show ids.
-      action("groups.options", async (c, a) => {
-        await groupService.assertManager(c, a);
-        const [members, agents, appList, projects] = await Promise.all([
-          ctx.access.members.list({ companyId: c }), ctx.agents.list({ companyId: c }), appService.list(c, a), ctx.projects.list({ companyId: c }),
-        ]);
-        return {
-          members: members.filter((m) => m.principalType === "user" && m.status === "active").map((m) => ({ id: m.principalId, role: m.membershipRole })),
-          agents: agents.filter((agent) => agent.status !== "terminated").map((agent) => ({ id: agent.id, name: agent.name })),
-          apps: appList.filter((app) => app.status !== "archived").map((app) => ({ id: app.id, name: app.name, icon: app.icon })),
-          projects: projects.filter((project) => project.archivedAt == null).map((project) => ({ id: project.id, name: project.name })),
-        };
-      });
-      // The Data access page's people table: each active member's effective level and where it comes from.
-      // The levels take their group levels from the groups loaded here, the ones each source names,
-      // rather than reading each person's groups again.
-      action("groups.people_levels", async (c, a) => {
-        await dataService.assertAdmin(c, a);
-        const members = (await ctx.access.members.list({ companyId: c })).filter((m) => m.principalType === "user" && m.status === "active");
-        const all = await groupService.list(c, a);
-        const levels = await dataService.peopleLevels(c, members.map((m) => m.principalId), all.groups);
-        return members.map((m) => {
-          const levelled = all.groups.filter((g) => g.dataLevel && g.members.includes(m.principalId)).map((g) => g.name);
-          return { userId: m.principalId, role: m.membershipRole, level: levels.get(m.principalId)!, source: levelSource(m.membershipRole, levelled) };
-        });
-      });
-      // ---- managed skills ----
-      // Both skills are imported into a company's skill library (never enabled
-      // on an agent — that stays a per-agent choice on the agent's Skills tab).
-      // `reconcile` is idempotent, so every path below may repeat it: the
-      // board-only `skills.install` route (`kyoube ensure-plugins`, each
-      // container start), the first `data.access` read for a company, the
-      // `company.created` event, and the Data-access page's button. All of them
-      // run inside a host-issued invocation scoped to the company, which is what
-      // the host requires for `skills.managed.reconcile` — the worker's own
-      // start-up code has no such scope and cannot do this.
-      const reconcileSkills = async (companyId: string) => ({
-        data: await ctx.skills.managed.reconcile(DATA_SKILL_KEY, companyId),
-        apps: await ctx.skills.managed.reconcile(APPS_SKILL_KEY, companyId),
-        decisions: await ctx.skills.managed.reconcile(DECISIONS_SKILL_KEY, companyId),
-      });
-      // One caller at a time per company. A new company is reached by several
-      // of the paths above at once (the event, the sidebar's reads, the route);
-      // two reconciles that both find a skill missing both import it, and the
-      // host refuses the second ("A company skill with slug … already exists",
-      // core 2026.1117.0, logged as an error). Each caller waits for the one
-      // before it to settle and then makes its own calls, in its own
-      // invocation, by which time they are no-ops.
-      const installing = new Map<string, Promise<unknown>>();
-      const installSkills = async (companyId: string) => {
-        const before = installing.get(companyId);
-        const mine = (async () => {
-          if (before) await before.catch(() => undefined);
-          return reconcileSkills(companyId);
-        })();
-        installing.set(companyId, mine);
-        try {
-          return await mine;
-        } finally {
-          if (installing.get(companyId) === mine) installing.delete(companyId);
-        }
-      };
-      installSkillsForCompany = installSkills;
-      const skillsInstalled = new Set<string>();
-      const ensureSkillsOnce = async (companyId: string) => {
-        if (skillsInstalled.has(companyId)) return;
-        try {
-          await installSkills(companyId);
-          skillsInstalled.add(companyId);
-        } catch (error) {
-          // The read or event that triggered this must still succeed; the next
-          // touch of the company tries again.
-          ctx.logger.warn("Kyoube skill install failed for a company", { companyId, error: String(error) });
-        }
-      };
+      // ---- UI reads and actions (actor supplied by the host; src/action-runtime.ts) ----
+      const action = actionRegistrar(ctx);
+      const skills = createSkillInstaller(ctx);
+      installSkillsForCompany = skills.install;
       ctx.events.on("company.created", async (event) => {
-        await ensureSkillsOnce(event.companyId);
+        await skills.ensureOnce(event.companyId);
       });
-
-      action("data.setup_company", async (c, a) => {
-        await dataService.getSettings(c, a); // admin gate
-        await dataService.scope(c);
-        const result = await installSkills(c);
-        skillsInstalled.add(c);
-        return result;
-      });
-
-      // ---- Apps (same actor rules; AppService enforces read/write/schema) ----
-      action("apps.list", (c, a) => appService.list(c, a));
-      action("apps.get", (c, a, p) => appService.get(c, a, str(p, "slug"), versionRef(p)));
-      action("apps.create", (c, a, p) => appService.create(c, a, p.manifest, p.source, optionalNotes(p)));
-      action("apps.update", (c, a, p) => appService.update(c, a, str(p, "slug"), p.manifest, p.source, optionalNotes(p)));
-      action("apps.publish", (c, a, p) => appService.publish(c, a, str(p, "slug"), optionalVersionNumber(p), { ...confirmations(p), ...guardOption(p) }));
-      action("apps.rollback", (c, a, p) => appService.rollback(c, a, str(p, "slug"), versionNumber(p), { ...confirmations(p), ...guardOption(p) }));
-      action("apps.archive", (c, a, p) => appService.archive(c, a, str(p, "slug"), guardOption(p)));
-      // The runner has no viewer name to show yet (the action context carries
-      // ids, not display names), so the app sees an empty one.
-      action("apps.runtime", (c, a, p) => appService.runtime(c, a, str(p, "slug"), ""));
-      // One action for every data call a running app makes. The method is
-      // narrowed here — before the service — so a page cannot name anything
-      // outside the runtime surface; `params` stays opaque JSON that
-      // AppService checks against the app's declared tables.
-      action("apps.data", (c, a, p) => appService.runtimeData(c, a, str(p, "slug"), parseRuntimeMethod(p.method), (p.params ?? {}) as Params));
-      // Typed decisions from a running app (docs/decisions.md). `set` and `input` arrive from app
-      // code through the bridge; `parseDecideInput` and AppService check them before anything runs.
-      action("apps.decide", (c, a, p) => appService.runtimeDecide(c, a, str(p, "slug"), str(p, "set"), parseDecideInput(p.input)));
-      action("apps.connection_call", (c, a, p) => appService.runtimeConnection(c, a, str(p, "slug"), str(p, "name"), p.request));
-      // App tasks (docs/app-tasks.md). `rowId` and `inputs` stay opaque here: TaskService checks them
-      // against the published template. Only the named keys are passed on, never the host's extras.
-      action("apps.task_start", (c, a, p) => appService.runtimeTaskStart(c, a, str(p, "slug"), str(p, "template"), { rowId: p.rowId, inputs: p.inputs }));
-      action("apps.task_get", (c, a, p) => appService.runtimeTaskGet(c, a, str(p, "slug"), str(p, "id")));
-      action("apps.task_list", (c, a, p) => {
-        const template = optionalStr(p, "template");
-        const rowId = optionalStr(p, "rowId");
-        return appService.runtimeTaskList(c, a, str(p, "slug"), { ...(template !== undefined ? { template } : {}), ...(rowId !== undefined ? { rowId } : {}) });
-      });
-      action("apps.task_cancel", (c, a, p) => appService.runtimeTaskCancel(c, a, str(p, "slug"), str(p, "id")));
-      // The connections each published app's current version declares, for the viewer's own app list.
-      const declaredConnections = async (c: string, a: DataActor): Promise<Array<{ slug: string; name: string; connections: Array<{ name: string; access: string }> }>> => {
-        const rows = (await appService.currentManifests(c, a)).map(({ app, version }) => ({
-          slug: app.slug, name: app.name, connections: (version.manifest.connections ?? []).map((entry) => ({ name: entry.name, access: entry.access })),
-        }));
-        return rows.filter((row) => row.connections.length > 0);
-      };
-      action("apps.uses", async (c, a) => Object.fromEntries((await declaredConnections(c, a)).map((row) => [row.slug, row.connections])));
-      // ---- connections admin (owners and admins, by role, fresh) ----
-      const assertConnectionsAdmin = async (c: string, a: DataActor) => {
-        if (a.kind !== "user" || !a.id || !isManagerRole(await roles.resolveFresh(c, a.id))) throw new DataError("forbidden", "only company owners and admins manage connections");
-      };
-      action("connections.status", async (c, a) => {
-        await assertConnectionsAdmin(c, a);
-        // The apps lookup needs read access to company data; without it the section still shows connections and grants.
-        const [status, declared] = await Promise.all([requireConnections().status(c), declaredConnections(c, a).catch(() => [])]);
-        const configured = new Set(status.connections.map((row) => row.name));
-        const usedBy = (name: string) => declared.filter((row) => row.connections.some((entry) => entry.name === name)).map((row) => ({ slug: row.slug, name: row.name, access: row.connections.find((entry) => entry.name === name)!.access }));
-        const missing = [...new Set(declared.flatMap((row) => row.connections.map((entry) => entry.name)))].filter((name) => !configured.has(name)).sort().map((name) => ({ name, apps: usedBy(name) }));
-        return { connections: status.connections.map((row) => ({ ...row, apps: usedBy(row.name) })), problems: status.problems, missing };
-      });
-      // Which apps hand work to which agents: the current version's templates, each with the agent id that
-      // version stored at publish (never re-resolved from the name) and whether that agent can take the work.
-      action("tasks.overview", async (c, a) => {
-        await assertConnectionsAdmin(c, a);
-        const rows = await Promise.all((await appService.currentManifests(c, a)).map(async ({ app, version }) => {
-          try {
-            const templates = Object.entries(version.manifest.tasks ?? {});
-            if (templates.length === 0) return null;
-            const stored = version.taskAgents ?? {};
-            // Each template answers on its own: one that can't be checked never drops the rest of the app.
-            const out = await Promise.all(templates.map(async ([key, template]) => {
-              const agentId = stored[key] ?? null;
-              const agent = agentId ? await ctx.agents.get(agentId, c).catch(() => null) : null;
-              const usable = agent !== null && agent.status !== "terminated" && agent.status !== "pending_approval";
-              let status: "ready" | "agent_cannot_write" | "agent_missing" = usable ? "ready" : "agent_missing";
-              if (usable && template.writes.length > 0) {
-                // An agent whose access can't be read can't be confirmed to write.
-                const canWrite = await dataService.levelFor(c, { kind: "agent", id: agentId! }).then((level) => levelAllows(level, "write"), () => false);
-                if (!canWrite) status = "agent_cannot_write";
-              }
-              return { key, agentId, agentName: agent?.name ?? null, table: template.table, writes: template.writes, status };
-            }));
-            return { slug: app.slug, name: app.name, templates: out };
-          } catch {
-            return null;
-          }
-        }));
-        return rows.filter((row) => row !== null);
-      });
-      action("connections.grants", async (c, a) => {
-        await assertConnectionsAdmin(c, a);
-        const [grants, agents] = await Promise.all([requireConnections().listGrants(c, a), ctx.agents.list({ companyId: c })]);
-        return { grants, agents: agents.filter((agent) => agent.status !== "terminated").map((agent) => ({ id: agent.id, name: agent.name })) };
-      });
-      action("connections.set_grant", (c, a, p) => requireConnections().setGrant(c, a, str(p, "agentId"), str(p, "connection"), p.access as never));
-      action("apps.decision_outcome", (c, a, p) => appService.decideOutcome(c, a, str(p, "slug"), str(p, "decisionId"), str(p, "question"), p.value));
-      action("apps.publish_preview", (c, a, p) => appService.publishPreview(c, a, str(p, "slug"), p.version === undefined || p.version === null || p.version === "latest" ? "latest" : versionNumber(p)));
-
-      // ---- typed decisions (same actor rules; DecisionService checks the admin gate) ----
-      action("decisions.settings", (c, a) => decisionService.getSettings(c, a));
-      // Only the five settings are passed on: the host adds its own keys (`companyId`, and possibly
-      // others) to every action's params, and the service's schema is strict.
-      const DECISION_SETTING_KEYS = ["agents", "columns", "apps", "guardrail", "dailyCap"] as const;
-      action("decisions.set_settings", (c, a, p) => decisionService.setSettings(c, a,
-        Object.fromEntries(DECISION_SETTING_KEYS.filter((key) => p[key] !== undefined).map((key) => [key, p[key]]))));
+      registerDataActions(ctx, action, { dataService, skills });
+      registerGroupActions(ctx, action, { groupService, dataService, appService });
+      registerAppActions(action, { appService });
+      registerConnectionActions(ctx, action, { appService, dataService, roles, requireConnections });
+      registerDecisionActions(action, { decisionService });
 
       // ---- maintenance ----
       // Jobs run with no host invocation, as background work (src/host-scope.ts).

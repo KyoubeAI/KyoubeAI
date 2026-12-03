@@ -1,0 +1,64 @@
+import type { PluginContext } from "@paperclipai/plugin-sdk";
+import { APPS_SKILL_KEY, DATA_SKILL_KEY, DECISIONS_SKILL_KEY } from "../manifest.js";
+
+export interface SkillInstaller {
+  /** Imports the three skills into a company's library, one caller at a time per company. */
+  install(companyId: string): Promise<unknown>;
+  /** `install` once per company for this worker's life; a failure is logged, never thrown, and tried again next time. */
+  ensureOnce(companyId: string): Promise<void>;
+  /** The companies `ensureOnce` will not install again. */
+  readonly installed: Set<string>;
+}
+
+/**
+ * The managed skills. All three are imported into a company's skill library (never enabled
+ * on an agent — that stays a per-agent choice on the agent's Skills tab).
+ * `reconcile` is idempotent, so every path that calls it may repeat it: the
+ * board-only `skills.install` route (`kyoube ensure-plugins`, each
+ * container start), the first `data.access` read for a company, the
+ * `company.created` event, and the Data-access page's button. All of them
+ * run inside a host-issued invocation scoped to the company, which is what
+ * the host requires for `skills.managed.reconcile` — the worker's own
+ * start-up code has no such scope and cannot do this.
+ */
+export function createSkillInstaller(ctx: PluginContext): SkillInstaller {
+  const reconcileSkills = async (companyId: string) => ({
+    data: await ctx.skills.managed.reconcile(DATA_SKILL_KEY, companyId),
+    apps: await ctx.skills.managed.reconcile(APPS_SKILL_KEY, companyId),
+    decisions: await ctx.skills.managed.reconcile(DECISIONS_SKILL_KEY, companyId),
+  });
+  // One caller at a time per company. A new company is reached by several
+  // of the paths above at once (the event, the sidebar's reads, the route);
+  // two reconciles that both find a skill missing both import it, and the
+  // host refuses the second ("A company skill with slug … already exists",
+  // core 2026.1117.0, logged as an error). Each caller waits for the one
+  // before it to settle and then makes its own calls, in its own
+  // invocation, by which time they are no-ops.
+  const installing = new Map<string, Promise<unknown>>();
+  const installSkills = async (companyId: string) => {
+    const before = installing.get(companyId);
+    const mine = (async () => {
+      if (before) await before.catch(() => undefined);
+      return reconcileSkills(companyId);
+    })();
+    installing.set(companyId, mine);
+    try {
+      return await mine;
+    } finally {
+      if (installing.get(companyId) === mine) installing.delete(companyId);
+    }
+  };
+  const skillsInstalled = new Set<string>();
+  const ensureSkillsOnce = async (companyId: string) => {
+    if (skillsInstalled.has(companyId)) return;
+    try {
+      await installSkills(companyId);
+      skillsInstalled.add(companyId);
+    } catch (error) {
+      // The read or event that triggered this must still succeed; the next
+      // touch of the company tries again.
+      ctx.logger.warn("Kyoube skill install failed for a company", { companyId, error: String(error) });
+    }
+  };
+  return { install: installSkills, ensureOnce: ensureSkillsOnce, installed: skillsInstalled };
+}
