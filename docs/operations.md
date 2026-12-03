@@ -826,9 +826,20 @@ accepts: [below](#how-large-a-statement-may-be)), and the statement (5 seconds, 
 that is less). A step that runs out answers `provider_unavailable`, to retry; only a statement that
 had its whole 5 seconds and used them answers `limit: the query exceeded its time limit`, and only
 one Postgres could not analyse in its whole second answers `invalid`, as too large. At the deadline
-the session is closed whatever the database is doing, so a call the core has stopped waiting for
-holds no session and runs no statement. `tests/integration/sql-reader-deadline.spec.ts` holds each
-step and then several at once, on Postgres 16 and 17, and the call ends on time.
+the plugin asks Postgres to cancel the statement and closes the session, and the call ends on time:
+`tests/integration/sql-reader-deadline.spec.ts` holds each step and then several at once, on
+Postgres 16 and 17. Neither the cancel nor the closing stops a backend while Postgres plans a
+statement or works out its constants, so the call keeps its session slot, and its company its turn,
+until Postgres shows that backend gone: the plugin asks on a connection of its own (2 seconds to
+connect and to answer each time) and waits 60 seconds from the cut at most, and charges the company
+for that time as for a check of unknown size, 32 MB a second, so a company whose calls keep outliving
+their deadline is soon answered busy. A call the core has stopped waiting for therefore still counts
+against the four sessions in all and three per company until its backend has ended: in
+`tests/integration/sql-planner.spec.ts`, two companies sending, seven at a time for 10 seconds,
+statements that Postgres plans for over a second with calls given 0.7 seconds, held at most 4 backends at once and 3 of one company, on 16 and 17; before, they held 10 to 12 at once, 7 to 8 of one company. A
+backend still at work 60 seconds after the cut is no longer waited for; what keeps a statement from
+taking that long is the count before it reaches Postgres ([below](#how-large-a-statement-may-be)),
+and what it can hold meanwhile is capped by the database service ([Resource limits](#resource-limits)).
 
 **What the plugin itself does for a statement, and for how long.** The plugin serves every company
 from one process with one event loop, so what matters is how long one statement can keep that loop
@@ -984,10 +995,11 @@ a second). With the largest statement that is admitted, sent 1,000 times in a ro
 second, its TOAST table grew by 55 to 63 MB (about 60 kB a call) and was back to 1.2 MB, with no
 dead row, 30 to 40 seconds after the last call, when autovacuum had passed. So what a stream of
 large statements can hold on disk is what it writes in about a minute: one statement the validator
-admits wrote 0.30 MB of write-ahead log at most, over the 4,920 statements of
+admits wrote 0.35 MB of write-ahead log at most, over the 7,920 statements of
 `tests/integration/sql-shape-stored.spec.ts` on each of Postgres 16 and 17 (0.1 MB for the join of
-27 tables), and the test holds each to 1.2 MB and to what it is charged. And one company's checks write at most 16 MB a minute, whatever the
-validator admits ([below](#what-one-companys-checks-may-write)). If autovacuum is switched off for the database,
+27 tables), and the test holds each to 1.2 MB and to what it is charged. And one company's checks are
+held to 16 MB a minute, and to one check more, about 13.5 MB, should the validator count a statement short
+([below](#what-one-companys-checks-may-write)). If autovacuum is switched off for the database,
 or tuned not to visit the catalog, vacuum these four yourself; this shows where they stand:
 
 ```bash
@@ -1075,7 +1087,8 @@ what follows, and `tests/integration/sql-judge-size.spec.ts`, `sql-shape-stored.
    about 6,132 columns, and 6,000 are allowed … Join fewer tables, join subqueries that select only
    the columns needed, and name columns instead of *`. A subquery counts what it returns, not what
    its tables hold, so twenty tables of a hundred columns, refused joined whole, pass when each is
-   joined as `(select id, total from …)`.
+   joined as `(select id, total from …)` (each to another on its own columns: one chain of
+   equalities over more than 8 of them is refused, step 5).
 2. **What Postgres would build, before a session is opened.** The validator counts an upper bound
    on the size of the tree Postgres builds to analyse the statement, its *expanded size*: every
    node of the statement at a measured cost in bytes, multiplied by how many times Postgres builds
@@ -1095,16 +1108,19 @@ what follows, and `tests/integration/sql-judge-size.spec.ts`, `sql-shape-stored.
    less`. Otherwise it says to shorten constants and lists or split the statement. As properties, on
    Postgres 16 and 17 (`tests/integration/sql-shape-stored.spec.ts`): of 1,920 statements of 40
    forms that make Postgres write columns out or copy operands, over tables of 6 to 1,000 columns at
-   every size, the validator admits 1,135; of 3,000 generated at random over the scoping rules
+   every size, the validator admits 1,090; of 3,000 generated at random over the scoping rules
    (stars, aliases reused at every level, VALUES, ROW, LATERAL and plain subqueries in FROM,
    recursive and plain WITH queries, at random depth over tables of 6 to 1,000 columns), half of them
-   with expressions of every admitted form composed at random depth and nested in their own copied
-   operands, it admits 1,809. For none did Postgres store more than 86 per cent of the expanded size;
-   the largest tree it stored was 0.97 MB, the most write-ahead log 0.30 MB, both steps of its
-   analysis took 27 ms at most, and its backend grew by 6.2 MB at most. Grown term by term, the
+   with expressions drawn from the admitted forms (`tests/sql-expansion-forms.ts`) and nested in their
+   own copied operands at random depth, it admits 1,697; and of 3,000 more that also compose
+   window functions, `FILTER`, aggregate `ORDER BY`, `GROUP BY`, `HAVING`, `ORDER BY`, `DISTINCT ON`,
+   `OFFSET`, and computed columns of subqueries and WITH queries named several times at random depth,
+   it admits 2,045. For none did Postgres store more than 79 per cent of the expanded size;
+   the largest tree it stored was 1.03 MB, the most write-ahead log 0.35 MB, both steps of its
+   analysis took 25 ms at most, and its backend grew by 4.8 MB at most in them. Grown term by term, the
    backend grew 8.2 bytes at most for each byte of expanded size (5.1 on 16), so an analysis the
    bound admits takes about 13 MB at most; the tests hold each admitted statement to 0.5 seconds and
-   100 MB. The realistic statements of the test suite count 24 kB at most; the join of twenty-seven
+   100 MB for its analysis and for its planning (step 5). The realistic statements of the test suite count 24 kB at most; the join of twenty-seven
    tables 1.12 MB, of ten tables of a hundred columns 1.07 MB; `BETWEEN` and `IN` as people write
    them, with a column or a short expression on the left, a few kilobytes.
 3. **The tree's size, before the plugin reads it.** Postgres is asked how large the stored tree is
@@ -1123,6 +1139,56 @@ what follows, and `tests/integration/sql-judge-size.spec.ts`, `sql-shape-stored.
    refused (`… Postgres had not finished analysing it after 1 s`). This second covers what Postgres
    does once it has built the tree, storing it and writing its log; it does not cover the building,
    which Postgres does not interrupt, and which the second bound is for.
+5. **What Postgres's planner makes of it, before it runs.** Postgres plans the statement after its
+   analysis, and nothing interrupts planning either: not the statement's timeout, a cancel or
+   `pg_terminate_backend`. The planner copies parts of the statement and works out its constants,
+   and the validator counts both into the expanded size of step 2. It pulls a subquery in FROM, or a
+   WITH query named once, up into the level above and puts a copy of a computed column wherever that
+   level names it, so the count takes every subquery and WITH query as pulled up: a column named k
+   times at each of n levels counts k^n. It puts a copy of a level's conditions into every subquery
+   and `UNION ALL` branch below it, and the count takes each condition once for each copy. It works
+   out every call of constants and keeps each value until it is done, and the count takes each
+   constant at the size its function or type makes from the arguments written (`repeat`, `lpad`,
+   `rpad`, `format`'s widths, `char(n)`, numeric arithmetic and the rest: a test holds every function
+   on the lists to such a rule, and checks on 16 and 17 that Postgres makes no larger value); a
+   length, count or width given as a constant must be written as a number (`repeat('ab', $1)` is
+   refused). And it tries the statement's joins in many orders, each with the conditions they imply:
+   the validator refuses a chain of equalities over **8** tables, subqueries and WITH queries
+   (`a.id = b.id and c.id = b.id …`, with EXISTS and IN subqueries, and outer joins, which a condition
+   in WHERE can make inner: over 11 tables with their primary key it planned in 0.68 seconds and
+   720 MB) and more than **300** columns compared for equality
+   between them (`ROW(a.*) = ROW(b.*)` over tables of 1,000 columns: 1.1 seconds), and the reader
+   plans with merge joins off and the genetic join search from 8 tables at its lowest effort
+   (`enable_mergejoin`, `geqo_threshold`, `geqo_effort`: eleven tables in two chains planned in 186 MB
+   with Postgres's defaults, 0.2 MB with these). The answers say what to change: `invalid: the
+   statement is too large for sql_select: the database would build about 1.7 GB to analyse and plan
+   it, and 1.5 MB is allowed. The database puts a copy of a subquery's or WITH query's column wherever
+   the level above names it, so nesting multiplies the statement (here about 18,887 times). Name each
+   computed column of a subquery or WITH query once in the level above (t.x * 2, not t.x + t.x), or
+   compute it in the level that uses it; and nest less`. Every place the planner was found to copy or
+   grow a statement is a family of statements planned at growing sizes on 16 and 17
+   (`tests/integration/sql-planner-measured.spec.ts`; the table below), and where the validator admits
+   one, Postgres planned it in 104 ms and 12 MB at most; in the sweeps of step 2, every admitted statement planned in 27 ms and 26 MB at most. The
+   tests hold each admitted statement to 0.5 seconds and 100 MB of planning.
+
+   | Where the planner copies or grows | Families measured | Planning at most, where admitted (16 / 17) |
+   |---|---|---|
+   | pull-up | 6 families; 5 refused at a size | 2 ms, 4 MB / 3 ms, 4 MB |
+   | append relation | 2 families; 0 refused at a size | 0.9 ms, 2 MB / 2 ms, 3 MB |
+   | qualifier pushdown | 4 families; 4 refused at a size | 3 ms, 4 MB / 2 ms, 5 MB |
+   | equivalence classes | 8 families; 5 refused at a size | 30 ms, 11 MB / 38 ms, 12 MB |
+   | join search | 4 families; 1 refused at a size | 89 ms, 8 MB / 104 ms, 8 MB |
+   | inlining of SQL functions | 2 families; 1 refused at a size | 2 ms, 4 MB / 3 ms, 4 MB |
+   | constant folding | 7 families; 5 refused at a size | 10 ms, 2 MB / 2 ms, 3 MB |
+   | sublinks pulled up as joins | 1 families; 1 refused at a size | 0.7 ms, 2 MB / 2 ms, 2 MB |
+   | WITH queries named more than once | 1 families; 0 refused at a size | 7 ms, 2 MB / 5 ms, 2 MB |
+   | OR clauses split per item | 1 families; 0 refused at a size | 2 ms, 6 MB / 2 ms, 7 MB |
+   | windows and DISTINCT ON | 2 families; 0 refused at a size | 0.4 ms, 2 MB / 1 ms, 2 MB |
+   | grouping sets (`GROUPING SETS`, `CUBE`, `ROLLUP`) and `OVERLAPS` | refused by the validator | none planned |
+   | SQL functions the planner inlines | `pg_proc` read on 16 and 17: ten on the lists, each naming each argument once but `overlaps`, refused | as inlining above |
+
+   What the count still misses costs one statement an error, not the server:
+   the database caps each backend at 1 GiB ([Resource limits](#resource-limits)).
 
 What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 100 columns:
 
@@ -1134,12 +1200,18 @@ What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 
 | 300 tables joined (7.4 kB of text) | (108 MB) | `invalid`, by the shape | 21 to 28 ms, no session (the parser's thread reads it first) | under 1 ms | none |
 | 650 tables joined (16 kB) | (513 MB) | `invalid`, by the text's length | 2 to 3 ms, no session | under 1 ms | none |
 | `BETWEEN` nested 22 deep (593 characters) | (4.1 GB counted) | `invalid`, by the expanded size | 78 ms, no session | 3 ms | none |
+| subqueries nested 20 deep, each naming its column twice (836 characters) | (1.7 GB counted) | `invalid`, by the expanded size | 88 to 111 ms, no session | in the validator's thread | none |
+| `length(''::char(10485760))` 200 times (7.1 kB) | (2.0 GB of constants counted) | `invalid`, by the folded constants | 43 ms, no session | in the validator's thread | none |
 
 Before these bounds the 650 tables held the plugin for about ten seconds, answered after 17 to 18
 seconds, took 2.8 GB of memory and wrote 46 MB of write-ahead log, and the 300 held the plugin for
 1.9 seconds. Before the expanded size, `BETWEEN` nested 22 deep was admitted, and its probe held a
 Postgres backend for 10.5 seconds and 8.9 GB (9.7 GB on 17), charged 8 kB; 21 deep took 6.1
-seconds, 20 deep 3.2. Now no backend sees it.
+seconds, 20 deep 3.2. Now no backend sees it. Before the planner's copies were counted, the
+subqueries nested 20 deep planned for 15 to 19 seconds in 8.5 to 9.0 GB (21 deep: 36 seconds and
+17.3 GB), and one company sending them in a loop took the database to 45 GB; the 200 constants took a
+backend to 1.98 GB. Now no backend sees them either, and one that met them would stop at the
+database's 1 GiB cap with `out of memory`.
 
 Process memory: 1,000 calls of the largest admitted statement in a row moved the plugin's memory
 between 95 and 196 MB (148 to 180 MB before the first).
@@ -1195,11 +1267,18 @@ companies are not affected, and the window is kept per plugin process.
   call, so a company can send about 960 of the largest of them a minute, sixteen a second without a
   pause. The join of 27 tables is charged 143 kB: about 117 a minute, so one company sending it back
   to back, as a test does, is answered busy within the minute. The most any admitted statement was
-  charged in the sweeps is 418 kB: 39 of those a minute.
+  charged in the sweeps is 445 kB: 35 of those a minute.
 - **What Postgres holds at once**: one check of a company at a time, so one backend analysing one
-  statement of at most 1.5 MB of expanded size, which took 6.2 MB and 27 ms at most in the sweeps
-  (13 MB at most by the per-byte measurement). The plugin runs at most four `sql_select` sessions at
-  once in all, so any number of companies hold at most four such analyses at once: about 52 MB.
+  statement of at most 1.5 MB of expanded size (4.8 MB at most in the sweeps, 13 MB at most by the
+  per-byte measurement). Planning comes after the check, in the same session: 26 MB at most
+  for an admitted statement as measured, and the tests hold each to 100 MB. So a backend of
+  `sql_select` holds about 100 MB at most for a statement the validator counts right, before it runs
+  (running, a statement uses `work_mem` for each sort and hash as any query does). The plugin holds
+  at most four `sql_select` sessions at once, three for one company, and a call past its deadline
+  keeps its place until Postgres has ended its backend ([sessions](#how-long-a-call-waits-for-a-session)):
+  about 300 MB for one company and 400 MB for any number of them. Should the count be short, the
+  database's cap holds each backend to 1 GiB ([Resource limits](#resource-limits)): 3 GiB for one
+  company and 4 GiB in all, at most, after which the statement fails with `out of memory`.
 
 ### What reaches the database's log
 
@@ -1242,8 +1321,34 @@ so a runaway agent would otherwise be able to fork until the host runs out of pr
 it only if you see `fork: Resource temporarily unavailable` in the app log with a genuinely busy
 instance.
 
-There is no memory or CPU limit by default, because a limit that is too low makes agent runs fail in
-ways that are hard to diagnose. Add them in `docker-compose.override.yml` (untracked, so `./update.sh`
+The `db` service ships with `ulimits: data:` of 1 GiB, soft and hard: no Postgres process may hold
+more than 1 GiB of private memory (RLIMIT_DATA, which Linux counts for private mappings since 4.7).
+The shared buffers are shared memory and are not counted, so the cap does not limit `shared_buffers`.
+A statement that would take its backend past it fails with `ERROR: out of memory` and ends its own
+transaction; the server, the postmaster and every other session carry on, with no restart. It is the
+second line of defence behind read-only SQL's count of what a statement makes Postgres build
+([below](#how-large-a-statement-may-be)): whatever that count misses costs one statement an error,
+not the machine's memory. Measured on throwaway containers of `postgres:17-alpine` (17.11) and
+`postgres:16` (16.15) capped at 1 GiB, the four statements an earlier count missed (subqueries
+nested 20 and 21 deep that name a column twice a level, `BETWEEN` nested 22 deep sent past the
+count, and 200 constants of ten million characters each), which uncapped took 2 to 17 GB, each
+ended with `out of memory` within 0.8 to 1.9 seconds; the postmaster kept its process, a session
+beside them answered throughout and one held open survived, and the log had no `terminated by
+signal`. Ordinary work sits far below the cap: the whole Apps integration suite, run against capped containers of both versions, took no backend past 85 MB of private memory (VmData, sampled every 50 ms; 3 to 5 MB for the median backend), apart from the tests that send statements past the validator on purpose, which the cap stopped at 1 GiB, each answered `invalid: the statement is too large for sql_select: the database ran out of the memory one of its processes may hold …`. Raise it in `docker-compose.override.yml` if
+a query of your own needs more, for instance with a large `work_mem`; changing it recreates the `db`
+container on the next `docker compose up -d`, a restart of a few seconds:
+
+```yaml
+services:
+  db:
+    ulimits:
+      data:
+        soft: 4294967296
+        hard: 4294967296
+```
+
+There is no memory or CPU limit on the containers themselves by default, because a limit that is too
+low makes agent runs fail in ways that are hard to diagnose. Add them in `docker-compose.override.yml` (untracked, so `./update.sh`
 is not blocked by local edits) when the instance shares a host:
 
 ```yaml

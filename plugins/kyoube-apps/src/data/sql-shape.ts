@@ -46,14 +46,33 @@ import { ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
  * over the tree. Above MAX_EXPANDED_BYTES the statement is refused, naming BETWEEN or IN when their
  * copies are what puts it over. Measured, as properties on Postgres 16.15 and 17.11
  * (tests/integration/sql-shape-stored.spec.ts): of 1,920 statements of 40 forms over tables of 6,
- * 15, 100 and 1,000 columns at every size, and 3,000 generated at random over the scoping rules
- * with expressions of every admitted form composed at random depth (tests/integration/
- * sql-scoping-gen.ts), Postgres never stored more than 86 per cent of the expanded size it
- * counted, stored 0.97 MB at most, wrote 0.30 MB of WAL at most, took 27 ms at most for both steps
- * of its analysis and grew its backend by 6.2 MB at most. Per position (tests/unit/
- * sql-expansion.spec.ts against tests/fixtures/sql-expansion-measured.json), the backend grew at most
- * 8.2 bytes (17; 5.1 on 16) for each byte the expanded size counts, so the bound holds what one
- * analysis can take to about 13 MB.
+ * 15, 100 and 1,000 columns at every size; 3,000 generated at random over the scoping rules, half
+ * with expressions drawn from the admitted forms and nested in their own copied operands at random
+ * depth (tests/integration/sql-scoping-gen.ts); and 3,000 more that also compose windows, FILTER,
+ * aggregate ORDER BY, GROUP BY, HAVING, ORDER BY, DISTINCT ON, OFFSET and computed columns of
+ * subqueries and WITH queries named several times at random depth: Postgres never stored more than
+ * 79 per cent of the expanded size it counted, and the sweeps' maxima are in docs/operations.md.
+ * Per position (tests/unit/sql-expansion.spec.ts against tests/fixtures/sql-expansion-measured.json),
+ * the backend grew at most 8.2 bytes (17; 5.1 on 16) for each byte the expanded size counts, so the
+ * bound holds what one analysis can take to about 13 MB.
+ *
+ * And, since the fifth review (fix round 5): Postgres then plans the statement, which nothing
+ * interrupts either, and its planner copies too. It pulls a subquery in FROM, or a WITH query named
+ * once, up into the level above, putting a copy of a computed column wherever that level names it
+ * (836 bytes nested 20 deep, each level naming its column twice: 15 to 19 s and 8.5 to 9.0 GB); it
+ * puts a copy of a level's conditions into each subquery and UNION ALL branch below it; and it works
+ * out calls of constants and keeps every value until it is done (length(''::char(10485760)) 200
+ * times: 1.98 GB). So the expanded size counts every subquery and WITH query as pulled up (k names a
+ * level, k^n over n levels: the `copying` pass), each condition once for each copy (`targets`), and
+ * each constant at the size its function or type makes from the arguments written (FOLD_RULES, held
+ * to the lists by an enumeration test and to Postgres by tests/integration/sql-planner-measured.spec.ts);
+ * a growing size given by anything but a written number is refused. And it bounds the join search:
+ * a chain of equalities over more than MAX_EQUIVALENT_ITEMS items and more than MAX_JOIN_EQUALITIES
+ * columns compared between items are refused, and the reader plans with merge joins off and the
+ * genetic search from 8 items at effort 1 (src/db/sql-reader.ts). Every place the planner was found
+ * to copy or grow a statement is a family of tests/sql-planner-forms.ts, measured on 16 and 17. What
+ * the count still misses costs one statement an error: the database caps each backend at 1 GiB
+ * (docker-compose.yml, `ulimits: data:`).
  *
  * The listed columns, measured: a joined column is about 160 bytes of tree and a returned one about
  * 300, so MAX_LISTED_COLUMNS is about one megabyte of tree. Should a count still be short somewhere,
@@ -108,7 +127,10 @@ export const MAX_JOIN_EQUALITIES = 300;
  * (sql-probe.ts MAX_TREE_BYTES). The expanded size is an upper bound, about one and a half to two
  * times what Postgres stores for most statements, so this admits what the judge can read (a join of
  * 27 tables of 15 columns stores 0.95 MB) while a statement whose tree would be larger than the
- * judge reads is refused unread by the probe, after Postgres has built no more than this.
+ * judge reads is refused unread by the probe, after Postgres has built no more than this. Since fix
+ * round 5 it also holds what the planner copies and the constants it works out (the header): the
+ * families of tests/sql-planner-forms.ts and the sweeps' statements admitted under it planned within
+ * 0.5 s and 100 MB on 16 and 17 (docs/operations.md has the maxima).
  */
 export const MAX_EXPANDED_BYTES = 1_572_864;
 /**
@@ -1603,7 +1625,7 @@ export function assertWithinShape(statement: Statement, tableColumns: ReadonlyMa
       throw new DataError(
         "invalid",
         `the statement is too large for sql_select: the database would build about ${megabytes(shape.expandedBytes)} to analyse and plan it, and ${megabytes(MAX_EXPANDED_BYTES)} is allowed. ` +
-          `${shape.copiedBy.map((name) => why[name]).join(", and ")}, so nesting multiplies the statement (here ${shape.copiedBy.includes("subquery") || shape.copiedBy.includes("condition") ? "about" : "up to"} ${count(times)} times). ` +
+          `${capitalised(shape.copiedBy.map((name) => why[name]).join(", and "))}, so nesting multiplies the statement (here ${shape.copiedBy.includes("subquery") || shape.copiedBy.includes("condition") ? "about" : "up to"} ${count(times)} times). ` +
           `${capitalised(shape.copiedBy.map((name) => how[name]).join("; "))}; and nest less`,
       );
     }

@@ -121,12 +121,42 @@ tool could reach, who may delete a company, and what need-to-know hides.
     each form it admits at the number of times Postgres builds it, as measured on 16 and 17, and
     refuses a statement over 1.5 MB, naming `BETWEEN` or `IN` when their copies put it over; the
     realistic statements of the test suite count 24 kB at most. Of everything the validator admits
-    in the tests' sweeps (4,920 statements on each of Postgres 16 and 17, 3,000 of them at random
-    over Postgres's scoping rules with expressions of every admitted form composed at random depth),
-    Postgres stores 0.97 MB of tree at most and never more than 86 per cent of the expanded size,
-    writes 0.30 MB of log, analyses in 27 ms and grows its backend by 6.2 MB at most. The plugin
+    in the tests' sweeps (7,920 statements on each of Postgres 16 and 17: 3,000 at random over
+    Postgres's scoping rules, half with expressions drawn from the admitted forms and nested in their
+    own copied operands, and 3,000 that also compose windows, `FILTER`, aggregate `ORDER BY`,
+    `GROUP BY`, `HAVING`, `ORDER BY`, `DISTINCT ON`, `OFFSET` and computed columns of subqueries and
+    WITH queries named several times), Postgres stores 1.03 MB of tree at most and never more than 79
+    per cent of the expanded size, writes 0.35 MB of log, analyses in 25 ms and grows its backend by
+    4.8 MB at most. The plugin
     also reads that form only within 1 MB, and gives Postgres one second for each step once it has
     built it ([docs/operations.md](docs/operations.md#how-large-a-statement-may-be)).
+  - **What the planner makes of a statement is counted too.** Postgres plans a statement after its
+    analysis, and no timeout, cancel or `pg_terminate_backend` interrupts planning either. The
+    planner pulls a subquery in FROM or a WITH query named once up into the level above, copying a
+    computed column wherever that level names it: 836 characters of subqueries nested 20 deep, each
+    naming its column twice, planned for 15 to 19 seconds in 8.5 to 9.0 GB on 16 and 17 (17.3 GB 21
+    deep). It copies a level's conditions into every subquery and `UNION ALL` branch below it, and
+    works out calls of constants, keeping every value until it is done: `length(''::char(10485760))`
+    200 times took a backend to 1.98 GB. The expanded size now counts every subquery and WITH query
+    as pulled up (k names a level count k^n over n levels), each condition once for every copy, and
+    each constant at the size its function or type makes from the arguments written; a test holds
+    every function on the lists to such a rule and checks on 16 and 17 that Postgres makes no larger
+    value, and a length, count or width given as a constant must be written as a number. The
+    validator also refuses a chain of equalities over 8 tables, subqueries and WITH queries
+    (`a.id = b.id and c.id = b.id …`, EXISTS and IN subqueries included: over 11 tables with their
+    primary key it planned in 720 MB) and more than 300 columns compared for equality between them
+    (`ROW(a.*) = ROW(b.*)` over tables of 1,000 columns: 1.1 s), and the reader plans with merge
+    joins off and the genetic join search from 8 tables at its lowest effort. Every place the
+    planner was found to copy or grow a statement is measured on 16 and 17 in
+    `tests/integration/sql-planner-measured.spec.ts`; admitted statements planned in 104 ms and
+    26 MB at most. Each refusal says what to change, and the `kyoube-data` skill says how to
+    shorten ([docs/operations.md](docs/operations.md#how-large-a-statement-may-be)).
+  - **A memory cap on the database.** The `db` service caps each Postgres process at 1 GiB of private
+    memory (`ulimits: data:`; the shared buffers are shared memory and not counted). A statement
+    that would take its backend past it fails with `out of memory` and ends its own transaction; the
+    server, the postmaster and the other sessions carry on. The statements above, sent past the
+    count, each end that way on 16 and 17; ordinary work stays far below the cap (the Apps integration suite took no backend past 85 MB)
+    ([docs/operations.md](docs/operations.md#resource-limits)).
   - **A budget for what checking a company's statements may write.** Postgres writes the form it
     stores for a statement to its write-ahead log before the check rolls it back. Each check is now
     reserved, before it runs, what its expanded size allows, and charged after to its company what
@@ -163,7 +193,11 @@ tool could reach, who may delete a company, and what need-to-know hides.
     runs; 17 to 19 ms in the fourth round's); tests hold each to 50 ms.
     Before, each step had a limit of its own, and a call the core had given up on could still take a
     session and run. A call that runs out of time, or cannot reach the database, answers
-    `provider_unavailable`, to retry.
+    `provider_unavailable`, to retry. At the deadline the plugin asks Postgres to cancel the
+    statement, and since Postgres does not stop planning for that, the call keeps its session slot,
+    and its company its turn, until Postgres has ended its backend (60 seconds at most, watched on a
+    connection of its own), charged to the company at 32 MB a second of its budget; before, a
+    company's calls past their deadline left up to 8 backends running untracked.
 
   [SECURITY.md](SECURITY.md#data) says what each layer rests on and what remains. `kyoube doctor`
   gains an **apps sql isolation** line, which fails until all of it is in place.
@@ -260,6 +294,11 @@ tool could reach, who may delete a company, and what need-to-know hides.
 - **The first start takes a few seconds to a few minutes**, depending on how much the instance holds,
   and the healthcheck's 600-second start period stands. An update from 1.18.2 still runs 1.18.2's
   script, which waits 300 seconds and backs up with the app running.
+- **The database container is recreated once.** Its new memory cap (`ulimits: data:` on `db`, see
+  Security) changes the service, so the `docker compose up -d` that starts 1.19 stops Postgres and
+  starts it again on the same volume, a few seconds, after the backup. To give it more, set
+  `ulimits: data:` under `db` in an untracked `docker-compose.override.yml`
+  ([docs/upgrading.md](docs/upgrading.md#moving-to-119)).
 - **People are put on the Classic layout once.** The core's new default is its Coordinator
   workspace. The theme and the Studio sidebar are built for the Classic layout; Coordinator works but
   is not restyled and shows no Team, Build group or Workspace link. The new `kyoube layout --watch`
@@ -333,8 +372,9 @@ tool could reach, who may delete a company, and what need-to-know hides.
   keeps the core's look. A phone keeps the core's header, which now wraps instead of squeezing the
   name.
 - **Read-only SQL opens a database session per call.** Since each call logs in as the company's
-  reader (see Security), it opens at most 4 sessions at a time per server, at most 3 of them for one
-  company, and at most 8 per company at the database. A session that comes free goes first to a
+  reader (see Security), it holds at most 4 sessions at a time per server, at most 3 of them for one
+  company, counting a call past its deadline until Postgres has ended its backend, and at most 8 per
+  company at the database. A session that comes free goes first to a
   company with nothing running, in the order such companies came to wait, so however many calls
   other companies have queued, such a company waits only for the companies ahead of it
   ([docs/operations.md](docs/operations.md#how-long-a-call-waits-for-a-session)). When no session

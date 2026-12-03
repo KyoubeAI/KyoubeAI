@@ -525,11 +525,13 @@ the plugin's own SQL.
   expression the validator admits, on 16 and 17 (the left of `BETWEEN` twice, of `IN` once per item,
   every other once), and a test holds the validator's list of forms to that measurement, so a form
   added without one fails it. As properties on 16 and 17: of 1,920 statements of 40 forms that make
-  Postgres write columns out or copy operands, 1,135 are admitted, and of 3,000 generated at random
-  over Postgres's scoping rules with expressions of every admitted form composed at random depth,
-  1,809; for none did Postgres store more than 86 per cent of the expanded size, and the largest tree
-  is 0.97 MB, the most write-ahead log 0.30 MB, the longest analysis 27 ms and the most a backend grew
-  6.2 MB.
+  Postgres write columns out or copy operands, 1,090 are admitted; of 3,000 generated at random
+  over Postgres's scoping rules, half with expressions drawn from the admitted forms and nested in
+  their own copied operands at random depth, 1,697; and of 3,000 more that also compose windows,
+  `FILTER`, aggregate `ORDER BY`, `GROUP BY`, `HAVING`, `ORDER BY`, `DISTINCT ON`, `OFFSET` and
+  computed columns of subqueries and WITH queries named several times, 2,045. For none did Postgres
+  store more than 79 per cent of the expanded size, and the largest tree is 1.03 MB, the most write-ahead
+  log 0.35 MB, the longest analysis 25 ms and the most a backend grew in it 4.8 MB.
   Because a count was wrong four times, what it costs when it is wrong is bounded on its own: every
   check is reserved before it runs what its expanded size allows and charged after to its company
   what it made Postgres write, a company has one check at a time, and a company whose charges and
@@ -538,6 +540,33 @@ the plugin's own SQL.
   that; a statement it counted short adds one check's worth, about 13.5 MB, at most. A review's
   flood wrote 235 MB in 10 seconds before the budget; it writes 14.7 MB now
   ([`docs/operations.md`](docs/operations.md#what-one-companys-checks-may-write)).
+
+  Postgres then plans the statement, and planning, like the building of the analysed tree, is not
+  stopped by the statement's timeout, a cancel or `pg_terminate_backend`. The planner copies too: it
+  pulls a subquery in FROM or a WITH query named once up into the level above, copying a computed
+  column wherever that level names it (836 characters of subqueries nested 20 deep, each naming its
+  column twice, planned for 15 to 19 seconds in 8.5 to 9.0 GB on 16 and 17, which a fifth review
+  found); it copies a level's conditions into every subquery and `UNION ALL` branch below it; it
+  works out calls of constants and keeps each value until it is done (`length(''::char(10485760))`
+  200 times, 7 kB of text, took a backend to 1.98 GB); and it tries the statement's joins in many
+  orders. Since 1.19.0's last fixes the expanded size counts every subquery and WITH query as pulled
+  up, each condition once for every copy, and each constant at the size its function or type makes
+  from the arguments written (a test holds every function on the lists to a rule, and checks on 16
+  and 17 that Postgres makes no larger value); the validator refuses a chain of equalities over 8
+  tables, subqueries and WITH queries and more than 300 columns compared for equality between them;
+  and the reader plans with merge joins off and the genetic join search from 8 items at its lowest
+  effort. Every place the planner was found to copy or grow a statement was measured on 16 and 17
+  (`tests/integration/sql-planner-measured.spec.ts`): where the validator admits a form, Postgres
+  planned it in 104 ms and 12 MB at most, and in the sweeps above every admitted statement planned in 27 ms and 26 MB at most.
+
+  Because every review found a construct the count had missed, the database service also caps each
+  Postgres process at 1 GiB of private memory (`ulimits: data:` in `docker-compose.yml`). A statement
+  past it fails with `out of memory` and ends its own transaction, and the call is answered `invalid`,
+  as too large; the server and the other sessions carry on, as measured on 16 and 17 with the four
+  statements above sent past the count. It bounds
+  memory, not time: the backend of a statement the count missed may plan for longer than its call,
+  and the plugin keeps that call's session slot, and its company's turn, until the backend has
+  ended, 60 seconds at most ([`docs/operations.md`](docs/operations.md#how-long-a-call-waits-for-a-session)).
 
   And the statement's text is bounded before the validator parses it (2,500 words and symbols, 1,000
   items in one list, and three more counts), and the validator (the parse, its rules and the count
@@ -673,11 +702,12 @@ the plugin's own SQL.
     (`current_schema`, `current_catalog`), all of them the caller's own company's. The clock, and
     random numbers. And one built-in operator, `text @@ text`, a text search match under the
     server's default text search configuration, so its answers depend on that setting.
-  - **Time.** A statement may use CPU, memory and temporary disk within its 5 seconds, and can
-    tell how long its own work took. Before it runs, Postgres analyses it in two steps, each with a
-    statement timeout of a second, which Postgres checks only once it has built the tree; the
-    building is bounded by the validator's expanded size (27 ms and 6.2 MB at most for a statement
-    it accepts, as measured). The
+  - **Time.** A statement may use CPU and temporary disk within its 5 seconds, and memory up to the
+    database's cap of 1 GiB a process, and can tell how long its own work took. Before it runs,
+    Postgres analyses it in two steps, each with a statement timeout of a second, which Postgres
+    checks only once it has built the tree, and plans it, which no timeout interrupts; both are
+    bounded by the validator's counts (25 ms and 4.8 MB at most for the analysis of a statement it
+    accepts, 104 ms and 26 MB for its planning, as measured). The
     plugin's own process, which serves every company from one event loop, is kept from other
     calls by one statement for 3.8 ms at most while it reads the statement (single passes over
     its text, at most 2.1 ms on 20,000 characters) and up to 41 to 46 ms while it checks Postgres's
@@ -723,9 +753,10 @@ the plugin's own SQL.
   company's role. It could wait
   out the 5-second statement timeout, take advisory locks the plugin's own provisioning waits on
   (released when the call ends), send a `NOTIFY`, write a WAL message, and cancel or end another
-  `sql_select` session of the same company. Any statement may use CPU, memory and temporary disk
-  within its 5 seconds, and `sql_select` opens at most 4 sessions at a time per server, at most 3 of
-  them for one company, and 8 per company at the database
+  `sql_select` session of the same company. Any statement may use CPU and temporary disk within its
+  5 seconds and up to 1 GiB of memory a process, and `sql_select` holds at most 4 sessions at a time
+  per server, at most 3 of them for one company, counting a call past its deadline until Postgres has
+  ended its backend (60 seconds at most), and 8 per company at the database
   ([`docs/operations.md`](docs/operations.md#read-only-sqls-database-sessions)).
 
   Every reader's password is derived from one secret, `KYOUBE_DB_PASSWORD`, which is also the login

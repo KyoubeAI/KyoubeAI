@@ -100,11 +100,22 @@ Example `POST /tables` body:
   over whole wide tables (the limit is counted in columns: every JOIN counts all the columns of what it joins).
   When a statement is refused as too large, join subqueries that select only the columns needed
   (`join (select id, total from orders) o on …`) and name columns instead of `*`.
-  When it is refused because the database "would build about N MB to analyse it", shorten what the database
-  copies: it analyses the left side of `BETWEEN` twice and the left side of `IN (…)` once for each item of the
-  list, so write that left side as a column, a constant or a parameter, do not nest `BETWEEN` or `IN` inside
-  the left side of another, compare with `= any($1::int[])` instead of a long `IN` list, and pass long
-  constants as parameters.
+  When it is refused because the database "would build about N MB to analyse and plan it", shorten what the
+  database copies: it analyses the left side of `BETWEEN` twice and the left side of `IN (…)` once for each item
+  of the list, so write that left side as a column, a constant or a parameter, do not nest `BETWEEN` or `IN`
+  inside the left side of another, compare with `= any($1::int[])` instead of a long `IN` list, and pass long
+  constants as parameters. When planning, it puts a copy of a subquery's or WITH query's computed column wherever
+  the level above names it, and a copy of a level's conditions into each subquery and `UNION ALL` branch below
+  it: name each computed column once in the level above (`t.x * 2`, not `t.x + t.x`) or compute it where it is
+  used, put a long condition inside the subquery it is about, and nest less.
+  When it "would make about N MB of constants while it plans it", write smaller lengths, counts and widths
+  (`repeat`, `lpad`, `rpad`, `format`'s widths, `char(n)`, `varchar(n)`); such a length, count or width must
+  be written as a number when it is a constant (not computed, not a parameter), or come from a column.
+  When it "makes one chain of equalities over N tables" (`a.id = b.id and c.id = b.id …`, with EXISTS and IN
+  subqueries; 8 tables are allowed), join each table to one other on its own columns instead of all on one, or
+  split the statement. When it "compares about N columns for equality", compare the columns that identify a
+  row (`a.id = b.id`), not whole rows (`row(a.*) = row(b.*)`). When the database "ran out of the memory one of
+  its processes may hold", shorten the statement or split it.
   Keep the text in proportion too: at most 2,500 words and symbols, 1,000 items in one list, brackets 64 deep.
   Never write a long list of values into the statement: pass it as one array parameter
   (`where id = any($1::uuid[])`, `where stage = any($1::text[])`). Inside a condition (`exists (…)`,

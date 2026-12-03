@@ -319,6 +319,20 @@ to a `json` field is stored.
   core into its file storage in the home volume, in the background, checks them, and then empties
   them in the database. That emptying is what makes 1.19.0 a floor. `scripts/backup.sh` saves the
   storage with the home volume.
+- **The database is capped at 1 GiB of private memory per process, and restarts once for it.**
+  1.19's `docker-compose.yml` gives the `db` service `ulimits: data:` of 1 GiB (RLIMIT_DATA, soft and
+  hard). No Postgres process may then hold more than 1 GiB of its own memory; the shared buffers are
+  shared memory and are not counted. A statement that would take its backend past the cap fails with
+  `ERROR: out of memory` and ends its own transaction, while the server, the other sessions and the
+  postmaster carry on. It is a second line of defence behind read-only SQL's count of what a
+  statement costs, measured far above ordinary work
+  ([Resource limits](operations.md#resource-limits)). The update brings it with the checkout: a
+  changed limit makes Compose recreate the `db` container, so the `docker compose up -d` that starts
+  1.19 stops Postgres and starts it again on the same `pgdata` volume, a few seconds, after the backup
+  and with the app restarting anyway. `./install.sh` starts a new instance with the cap from the same
+  file. `./update.sh --rollback` checks out the earlier release, whose file has no cap, and recreates
+  `db` once more. To give the database more, set `ulimits: data:` under `db` in your untracked
+  `docker-compose.override.yml`; the override's value replaces the shipped one.
 - **Plugins.** The core loads the new plugin versions from the image itself, so `ensure-plugins`
   logs `plugins ok (installed 0, upgraded 0, skipped 7)`. From 1.18.3, `kyoube doctor` lists
   `kyoube.apps` 0.16.2, `kyoube.files` 0.5.2, `kyoube.license` 0.1.1 and `kyoube.notify` 0.3.0, and
