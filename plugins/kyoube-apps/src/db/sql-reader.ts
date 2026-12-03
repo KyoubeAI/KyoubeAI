@@ -57,9 +57,12 @@ export type CallerKind = "tool" | "host";
  * tables' names and the statement), so what comes before a session is inside it. Postgres's own
  * analysis of the statement has a limit of its own besides, far below the statement's
  * (sql-probe.ts ANALYSIS_TIMEOUT_MS), though Postgres does not stop at it while it expands the
- * statement (a review measured 10.5 s and 8.9 GB past it): what bounds that is layer one's
- * expanded size (src/data/sql-shape.ts), which refuses, before any session, a statement whose
- * analysis would build more than a megabyte. The tree Postgres stores is read only within
+ * statement (a review measured 10.5 s and 8.9 GB past it), nor while it plans it: what bounds both
+ * is layer one's expanded size (src/data/sql-shape.ts), which refuses, before any session, a
+ * statement whose analysis and planning it counts at more than MAX_EXPANDED_BYTES (1.5 MB), with
+ * its bounds on the join search, and behind it the database's cap of 1 GiB a backend
+ * (docker-compose.yml). A call whose deadline passes keeps its session slot and its company's turn
+ * until Postgres has ended its backend (outlives(), CUT_BACKEND_WAIT_MS at most). The tree Postgres stores is read only within
  * MAX_TREE_BYTES, which the judge walks in 41 to 46 ms at most measured, holding the event loop.
  * What a company's probes make Postgres write is bounded on its own: one probe of a company at a
  * time (ProbeTurns), its charge reserved from the expanded size before it runs and settled after,
@@ -177,6 +180,10 @@ const MENDABLE_LOGIN_CODES = new Set(["28P01", "28000", "42501", "3D000"]);
  * caller hears a retryable `provider_unavailable` instead of a driver error.
  */
 const NO_SLOT_CODES = new Set(["53300", "57P03"]);
+/** The answer to a statement whose backend ran out of memory (53200), most likely at the database's cap on one process. */
+const OUT_OF_MEMORY =
+  "the statement is too large for sql_select: the database ran out of the memory one of its processes may hold while it analysed, planned or ran it. " +
+  "Shorten it, join fewer or narrower tables and subqueries, or split it into several statements";
 
 /** Every role the session's role can SET ROLE to, and every role whose privileges it has, other than itself. */
 const SESSION_CHECK_SQL =
@@ -924,6 +931,9 @@ export class SqlReader {
       // 57014 anywhere but in a statement that had its whole allowance: the call's time ran out, not the statement's.
       if (code === "57014" && at.step === "check") throw outOfTime("checking the statement");
       if (code === "57014" && at.step === "run" && !fullAllowance) throw outOfTime("running the statement");
+      // 53200: the backend ran out of the memory one process may hold (the database service's cap, docker-compose.yml)
+      // while Postgres analysed, planned or ran the statement: the statement's own size, whatever the count said.
+      if (code === "53200" && (at.step === "check" || at.step === "run")) throw new DataError("invalid", OUT_OF_MEMORY, { cause: error });
       // The probe could not make its temporary function: TEMP on the database is missing for this company's role,
       // or USAGE on the language its body is written in. Either is the operator's to give back, not the caller's.
       const denied = code === "42501" && at.step === "check" ? String((error as { message?: unknown }).message ?? "") : "";

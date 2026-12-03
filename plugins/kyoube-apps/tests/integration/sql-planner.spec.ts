@@ -122,10 +122,12 @@ describe("the constants the planner folds", () => {
   it("fold200 (length(''::char(10485760)) two hundred times): refused, or planned with the backend under 100 MB", async () => {
     const sql = `select ${Array.from({ length: 200 }, (_, i) => `length(''::char(10485760)) as c${i}`).join(", ")}`;
     const watch = watchReaders();
+    const started = performance.now();
     const answer = await records.sqlSelect(a, sql, [], { caller: "tool" }).then(() => "accepted", (e: Error) => e.message);
+    const answeredMs = performance.now() - started;
     await readersGone(60_000);
     const seen = await watch.stop();
-    process.stderr.write(`# fold200: ${answer.slice(0, 160)}; reader backend peak ${Math.round(seen.peakBytes / 1048576)} MB\n`);
+    process.stderr.write(`# fold200: ${answer.slice(0, 160)}; answered ${Math.round(answeredMs)} ms; reader backend peak ${Math.round(seen.peakBytes / 1048576)} MB\n`);
     expect(/^invalid: /.test(answer) || seen.peakBytes < 100 * 1048576).toBe(true);
   }, 120_000);
 });
@@ -160,4 +162,27 @@ describe("a call past its deadline leaves nothing running untracked", () => {
     expect(seen.most).toBeLessThanOrEqual(4);
     expect(answers["accepted"] ?? 0).toBe(0);
   }, 180_000);
+});
+
+describe("the database's cap on each process's private memory (docker-compose.yml), where the server has one", () => {
+  it("a statement the count missed ends with out of memory, answered as too large, and the server carries on", async (ctx) => {
+    // The cap is the db service's (ulimits: data:); a test server without one skips this.
+    const limits = String((await admin.query<{ l: string }>("SELECT pg_read_file('/proc/' || pg_backend_pid() || '/limits') AS l")).rows[0]!.l);
+    const cap = /^Max data size\s+(\S+)/m.exec(limits)?.[1];
+    if (cap === undefined || cap === "unlimited") ctx.skip();
+    const startedAt = (await admin.query<{ t: string }>("SELECT pg_postmaster_start_time()::text AS t")).rows[0]!.t;
+    // The pull-up 20 deep, sent past layer one as a construct the count missed would be: 8.5 to 9.0 GB uncapped.
+    const built = async (session: { lockTables(names: string[]): Promise<unknown> }) => {
+      await session.lockTables(["orders"]);
+      return { text: pullup(20, "sub"), expandedBytes: 50_000 };
+    };
+    const started = performance.now();
+    const answer = await reader.select(a, built, [], { timeoutMs: 5_000, caller: "tool" }).then(() => "accepted", (e: Error) => e.message);
+    const answeredMs = performance.now() - started;
+    process.stderr.write(`# capped at ${cap} bytes: ${answer.slice(0, 140)}; answered ${Math.round(answeredMs)} ms\n`);
+    expect(answer).toMatch(/^invalid: the statement is too large for sql_select: the database ran out of the memory one of its processes may hold/);
+    expect((await admin.query<{ t: string }>("SELECT pg_postmaster_start_time()::text AS t")).rows[0]!.t).toBe(startedAt);
+    // The other company's next call is answered as usual.
+    await expect(reader.select(b, "SELECT 1 AS one", [], { timeoutMs: 5_000 })).resolves.toBeDefined();
+  }, 120_000);
 });

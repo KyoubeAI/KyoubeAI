@@ -10,6 +10,19 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     restart: unless-stopped
+    # A cap on each database process's private memory (RLIMIT_DATA: 1 GiB). A
+    # statement that would make its backend hold more fails with "out of
+    # memory" and ends its own transaction; the server, the other sessions and
+    # the shared buffers (shared memory, not counted) carry on. It is the
+    # second line of defence behind sql_select's count of what a statement
+    # costs: whatever the count misses costs one statement an error, not the
+    # machine. Ordinary work stays far below it: the Apps integration suite's
+    # largest backend held 85 MB (docs/operations.md, Resource limits).
+    # Changing it recreates this container on the next `docker compose up -d`.
+    ulimits:
+      data:
+        soft: 1073741824
+        hard: 1073741824
     healthcheck:
       # -h 127.0.0.1 is load-bearing: the entrypoint runs an init pass on a
       # unix socket with TCP not yet listening, so a socket-based pg_isready
