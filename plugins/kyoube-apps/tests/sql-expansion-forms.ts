@@ -219,3 +219,33 @@ export async function measureExpansion(url: string, schema: string, sql: string)
     await client.end().catch(() => {});
   }
 }
+
+/** What planning a statement costs, as the reader has it run: EXPLAIN of the wrapped statement, JIT off. */
+export interface Planned {
+  /** EXPLAIN's Planning Time, in ms. */
+  ms: number;
+  /** The backend's most growth while it plans and explains: VmHWM after less VmRSS before. EXPLAIN's text is in it too (counted high). */
+  memory: number;
+}
+
+/**
+ * Plans `sql` in a session of its own as a superuser, with search_path at `schema`: EXPLAIN (SUMMARY) of the text
+ * the reader runs (the statement in its wrapper), under SET jit = off as the reader sets it.
+ */
+export async function measurePlanning(url: string, schema: string, sql: string, timeoutMs = 60_000): Promise<Planned | { error: string }> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    await client.query(`SET search_path TO "${schema}", pg_temp; SET statement_timeout = ${timeoutMs}; SET jit = off`);
+    await client.query("COPY (SELECT 5) TO '/proc/self/clear_refs'");
+    const before = (await client.query<{ rss: string }>(STATUS)).rows[0]!;
+    const plan = await client.query<{ "QUERY PLAN": string }>({ text: `EXPLAIN (SUMMARY ON, COSTS OFF) ${WRAP(sql)}`, queryMode: "extended" } as pg.QueryConfig);
+    const after = (await client.query<{ hwm: string }>(STATUS)).rows[0]!;
+    const line = plan.rows.map((row) => row["QUERY PLAN"]).find((text) => text.startsWith("Planning Time:")) ?? "";
+    return { ms: Number(/([\d.]+) ms/.exec(line)?.[1] ?? Number.NaN), memory: Math.max(0, Number(after.hwm) - Number(before.rss)) };
+  } catch (error) {
+    return { error: String((error as Error).message).slice(0, 160) };
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
