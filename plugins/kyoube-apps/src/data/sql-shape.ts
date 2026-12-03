@@ -363,6 +363,14 @@ interface Columns {
   readonly all: ColumnCost;
   /** Each column in order, with its name, when every one is known by its place (no `*` among them): for a list of names after an alias, and a set operation's branches. */
   readonly ordered?: ReadonlyArray<{ readonly name: string | undefined; readonly cost: ColumnCost }>;
+  /**
+   * How many copies the planner makes of a condition of the level that reads this item, pushed down into it: one
+   * in the item's own level, one more in each subquery below it the condition can be pushed on into, and all that
+   * for each branch of a set operation (an append relation gets a copy of the condition for every branch). A table
+   * or a function: none (0 when absent). Counted high: as if every condition named this item and every subquery
+   * kept it.
+   */
+  readonly targets?: number;
 }
 /** A table's columns: each a column Postgres reads, which no name of it copies. */
 const TABLE_COLUMNS: Columns = { named: new Map(), other: TABLE_COLUMN, all: TABLE_COLUMN };
@@ -390,18 +398,19 @@ function costliest(columns: Columns): ColumnCost {
 /** `columns` under the names of a list after an alias: by place when the places are known, else every name at the costliest. */
 function renamed(columns: Columns, names: readonly string[]): Columns {
   if (names.length === 0) return columns;
-  if (columns.ordered) return columnsInOrder(columns.ordered.map((column, index) => ({ name: index < names.length ? names[index] : column.name, cost: column.cost })));
+  if (columns.ordered) return { ...columnsInOrder(columns.ordered.map((column, index) => ({ name: index < names.length ? names[index] : column.name, cost: column.cost }))), targets: columns.targets };
   const most = costliest(columns);
-  return { named: new Map(names.map((name) => [name, most])), other: most, all: columns.all };
+  return { named: new Map(names.map((name) => [name, most])), other: most, all: columns.all, targets: columns.targets };
 }
 
 /** The columns of a set operation's branches together: by place, each the sum of the branches' (a qualifier is pushed into, and an append relation built for, every branch), named by the first. */
 function branchesTogether(first: Columns, second: Columns): Columns {
+  const targets = sat((first.targets ?? 0) + (second.targets ?? 0));
   if (first.ordered && second.ordered && first.ordered.length === second.ordered.length) {
-    return columnsInOrder(first.ordered.map((column, index) => ({ name: column.name, cost: bothColumns(column.cost, second.ordered![index]!.cost) })));
+    return { ...columnsInOrder(first.ordered.map((column, index) => ({ name: column.name, cost: bothColumns(column.cost, second.ordered![index]!.cost) }))), targets };
   }
   const each = bothColumns(costliest(first), costliest(second));
-  return { named: new Map(), other: each, all: bothColumns(first.all, second.all) };
+  return { named: new Map(), other: each, all: bothColumns(first.all, second.all), targets };
 }
 
 export interface StatementShape {
@@ -422,7 +431,7 @@ export interface StatementShape {
   nameLookups: number;
   /** The most times any part of the statement is built (1 when nothing is copied). */
   copies: number;
-  /** The forms that copy an operand, where they did: "BETWEEN", "IN", and "subquery" for a pulled-up column named. */
+  /** The forms that copy an operand, where they did: "BETWEEN", "IN", "subquery" for a pulled-up column named, and "condition" for a condition pushed into the subqueries below its level. */
   copiedBy: string[];
   /** What the planner's folded constants come to, at most (part of expandedBytes). */
   foldBytes: number;
@@ -813,7 +822,9 @@ class Counter {
         return constant(sum + 16 * all.length + SMALL_VALUE);
       case "cast": {
         const pad = castPadding(node.to);
-        return constant(pad < 0 ? sat(sum * (1 - pad)) + SMALL_VALUE : sum + pad + SMALL_VALUE);
+        // A cast's value is its operand's in another form (SMALL_VALUE covers a number or a date as text), and char(n)'s
+        // padding besides: not its operand's and SMALL_VALUE again, which would make a chain of casts cost its square.
+        return constant(pad < 0 ? sat(sum * (1 - pad)) + SMALL_VALUE : Math.max(sum, SMALL_VALUE) + pad);
       }
       default:
         break;
@@ -822,11 +833,18 @@ class Counter {
       const op = form.slice("binary ".length);
       if (op === "^") return constant(this.numericPower(v("left"), node.right));
       if (op === "||") return constant(sum + SMALL_VALUE);
-      if (["+", "-", "*", "/", "%"].includes(op)) return constant(sum + NUMERIC_SCALE_BYTES);
+      // Arithmetic: a sum or a remainder has at most one digit more than its longer operand, a product as many as
+      // both together, a quotient its longer operand's and a scale of up to 1,000 digits; never past the largest
+      // numeric. (Each step of a chain is folded and kept: a chain of sums costs about its length times its longest
+      // operand.)
+      const longer = Math.max(v("left"), v("right"));
+      if (op === "+" || op === "-" || op === "%") return constant(Math.min(longer + 1, NUMERIC_MAX_TEXT_BYTES + SMALL_VALUE));
+      if (op === "*") return constant(Math.min(sum + 1, NUMERIC_MAX_TEXT_BYTES + SMALL_VALUE));
+      if (op === "/") return constant(Math.min(longer + NUMERIC_SCALE_BYTES, NUMERIC_MAX_TEXT_BYTES + SMALL_VALUE));
       if (op === "#>>" || op === "#-") return constant(v("left") + SMALL_VALUE);
       return constant(SMALL_VALUE);
     }
-    if (form.startsWith("unary ")) return constant((form === "unary -" || form === "unary +" ? sum : 0) + SMALL_VALUE);
+    if (form.startsWith("unary ")) return constant(form === "unary -" || form === "unary +" ? Math.max(sum, SMALL_VALUE) + 1 : SMALL_VALUE);
     if (form.startsWith("ternary ")) return constant(SMALL_VALUE);
     if (form.startsWith("call ")) return this.foldCall(form.slice("call ".length), node, folds);
     // case, arrayIndex, member, extract, substring, overlay: at most their operands together.
@@ -949,7 +967,7 @@ class Counter {
         }
         this.outputColumns = sat(this.outputColumns + this.add(width));
         const list = places.map((cost, index) => ({ name: `column${index + 1}`, cost }));
-        this.returnedColumns = spread ? { named: new Map(), other: list.reduce((most, column) => eitherColumn(most, column.cost), NO_COLUMN), all: columnsInOrder(list).all } : columnsInOrder(list);
+        this.returnedColumns = { ...(spread ? { named: new Map(), other: list.reduce((most, column) => eitherColumn(most, column.cost), NO_COLUMN), all: columnsInOrder(list).all } : columnsInOrder(list)), targets: 1 };
         return width;
       }
       case "with": {
@@ -1052,6 +1070,19 @@ class Counter {
     let all = 0;
     /** The columns of everything joined so far in the FROM item being read: a JOIN's left side. */
     let joined = 0;
+    /** The copies the planner makes of a condition of this level in each of its FROM items (Columns.targets), and in them all. */
+    const targetsOf = new Map<string, number>();
+    let below = 0;
+    /** This level's conditions, each operand of AND on its own: what each cost, and the FROM items it names. */
+    const conditions: Array<{ cost: number; names: Set<string> | undefined }> = [];
+    const condition = (value: unknown): void => {
+      const { parts, ands } = conjuncts(value);
+      for (let i = 0; i < ands; i += 1) {
+        this.look();
+        this.addBytes(EXPANSION_COSTS.node);
+      }
+      for (const part of parts) conditions.push({ cost: this.costOf(() => this.visit(part)), names: itemsNamed(part) });
+    };
     for (const item of Array.isArray(node.from) ? node.from : []) {
       if (!isNode(item)) continue;
       this.fromItems += 1;
@@ -1060,13 +1091,15 @@ class Counter {
       // Declared once it is counted: in sight of what follows it in FROM and of every expression of this level,
       // and of everything nested in them.
       this.items.declare(name, width, columns);
+      below = sat(below + (columns.targets ?? 0));
+      if (name !== undefined) targetsOf.set(name, columns.targets ?? 0);
       all = sat(all + width);
       this.fromColumns = sat(this.fromColumns + this.add(width));
       if (isNode(item.join)) {
         this.allow(item.join, STATEMENT_FIELDS.JOIN, "JOIN");
         this.joinColumns = sat(this.joinColumns + this.add(joined + width));
         joined = sat(joined + width);
-        this.visit(item.join.on);
+        condition(item.join.on);
         if (Array.isArray(item.join.using)) this.addBytes(EXPANSION_COSTS.using * item.join.using.length);
       } else {
         // After a comma: a new item, joined to nothing yet.
@@ -1106,8 +1139,25 @@ class Counter {
     }
     // DISTINCT has Postgres list a sort operator for every column it returns: once more.
     this.outputColumns = sat(this.outputColumns + this.add(Math.max(0, (node.distinct === "distinct" ? 2 * returned : returned) - inExpressions)));
-    this.visit(node.where);
-    this.visit(node.having);
+    condition(node.where);
+    condition(node.having);
+    // The planner pushes a condition down into a subquery in FROM, on through the subqueries below it, and into every
+    // branch of a set operation, a copy each time (review of fix round 4); and a condition that joins items can give
+    // each of them a condition derived from it. So each operand of AND is counted again for every copy in each item of
+    // this level it names, and in every item of it when it names a column without saying whose.
+    if (this.copying && below > 0) {
+      let pushed = 0;
+      for (const each of conditions) {
+        let copies = 0;
+        if (each.names === undefined) copies = below;
+        else for (const name of each.names) copies = sat(copies + (targetsOf.get(name) ?? 0));
+        pushed = sat(pushed + sat(each.cost * copies));
+      }
+      if (pushed > 0) {
+        this.addBytes(pushed);
+        this.copiedBy.add("condition");
+      }
+    }
     for (const key of ["groupBy", "orderBy"] as const) {
       for (const item of Array.isArray(node[key]) ? (node[key] as unknown[]) : []) {
         this.addBytes(EXPANSION_COSTS.sortItem);
@@ -1129,7 +1179,7 @@ class Counter {
       this.visit(node.limit.offset);
     }
     this.items.backTo(mark);
-    this.returnedColumns = spread === undefined ? columnsInOrder(listed) : spreadColumns(listed, spread);
+    this.returnedColumns = { ...(spread === undefined ? columnsInOrder(listed) : spreadColumns(listed, spread)), targets: sat(1 + below) };
     return returned;
   }
 
@@ -1177,6 +1227,39 @@ class Counter {
     }
     throw new DataError("invalid", `${describe(String(item.type))} in FROM is not something sql_select accepts`);
   }
+}
+
+/** The operands of AND in a condition, at any depth, and how many AND nodes join them. */
+function conjuncts(value: unknown): { parts: unknown[]; ands: number } {
+  if (isNode(value) && value.type === "binary" && value.op === "AND") {
+    const left = conjuncts(value.left);
+    const right = conjuncts(value.right);
+    return { parts: [...left.parts, ...right.parts], ands: left.ands + right.ands + 1 };
+  }
+  return { parts: value === undefined || value === null ? [] : [value], ands: 0 };
+}
+
+/** The items a condition names its columns by (`a.x`, `a.*`), at any depth; undefined when it names a column without saying whose. */
+function itemsNamed(value: unknown): Set<string> | undefined {
+  const names = new Set<string>();
+  let unplaced = false;
+  const walk = (at: unknown): void => {
+    if (unplaced) return;
+    if (Array.isArray(at)) {
+      for (const item of at) walk(item);
+      return;
+    }
+    if (!isNode(at)) return;
+    if (at.type === "ref") {
+      const table = nameOf(at.table);
+      if (table === undefined) unplaced = true;
+      else names.add(table);
+      return;
+    }
+    for (const key in at) if (key !== "_location") walk(at[key]);
+  };
+  walk(value);
+  return unplaced ? undefined : names;
 }
 
 /** The names of a list after an alias (`t(a, b)`). */
@@ -1318,17 +1401,19 @@ export function assertWithinShape(statement: Statement, tableColumns: ReadonlyMa
         BETWEEN: "BETWEEN analyses the expression on its left twice",
         IN: "IN analyses the expression on its left once for each item of its list",
         subquery: "the database puts a copy of a subquery's or WITH query's column wherever the level above names it",
+        condition: "the database puts a copy of a level's conditions into each subquery in its FROM, each subquery below that, and each branch of a UNION ALL there",
       };
       const how: Record<string, string> = {
         BETWEEN: "write the left side of BETWEEN as a column, a constant or a parameter",
         IN: "write the left side of IN as a column, a constant or a parameter, or compare with = ANY (ARRAY[…]) instead of a long IN list",
         subquery: "name each computed column of a subquery or WITH query once in the level above (t.x * 2, not t.x + t.x), or compute it in the level that uses it",
+        condition: "put a long condition inside the subquery it is about, or nest and join fewer subqueries under it",
       };
-      const times = shape.copies > 1 && !shape.copiedBy.includes("subquery") ? shape.copies : Math.ceil(shape.expandedBytes / Math.max(1, once.expandedBytes));
+      const times = shape.copies > 1 && !shape.copiedBy.includes("subquery") && !shape.copiedBy.includes("condition") ? shape.copies : Math.ceil(shape.expandedBytes / Math.max(1, once.expandedBytes));
       throw new DataError(
         "invalid",
         `the statement is too large for sql_select: the database would build about ${megabytes(shape.expandedBytes)} to analyse and plan it, and ${megabytes(MAX_EXPANDED_BYTES)} is allowed. ` +
-          `${shape.copiedBy.map((name) => why[name]).join(", and ")}, so nesting multiplies the statement (here ${shape.copiedBy.includes("subquery") ? "about" : "up to"} ${count(times)} times). ` +
+          `${shape.copiedBy.map((name) => why[name]).join(", and ")}, so nesting multiplies the statement (here ${shape.copiedBy.includes("subquery") || shape.copiedBy.includes("condition") ? "about" : "up to"} ${count(times)} times). ` +
           `${capitalised(shape.copiedBy.map((name) => how[name]).join("; "))}; and nest less`,
       );
     }

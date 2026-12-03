@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "../../src/data/sql-functions.js";
 import { prepareSelect, validatePrepared } from "../../src/data/sql-select.js";
+import { FOLD_RULES } from "../../src/data/sql-shape.js";
 
 /**
  * Review of fix round 4 (s2rr4): the planner pulls a subquery in FROM (or a WITH query named once) up into the
@@ -42,5 +44,46 @@ describe("the constants the planner folds", () => {
   it("refuses length(''::char(10485760)) two hundred times (fold200)", () => {
     const sql = `select ${Array.from({ length: 200 }, (_, i) => `length(''::char(10485760)) as c${i}`).join(", ")}`;
     expect(answer(sql)).toMatch(/^invalid: /);
+  });
+});
+
+describe("every function on the lists has a rule for what the planner folds of it (enumeration)", () => {
+  it("FOLD_RULES names every function of ALLOWED_SQL_FUNCTIONS and every construct parsed as a call, and nothing else", () => {
+    expect([...ALLOWED_SQL_FUNCTIONS, ...SQL_CALL_CONSTRUCTS].filter((name) => !FOLD_RULES[name]).sort()).toEqual([]);
+    expect(Object.keys(FOLD_RULES).filter((name) => !ALLOWED_SQL_FUNCTIONS.has(name) && !SQL_CALL_CONSTRUCTS.has(name)).sort()).toEqual([]);
+  });
+
+  it("each function whose value grows with a constant argument is bounded by the number written, or refused when the constant is not written", () => {
+    // The growing ones (FOLD_RULES kinds other than not folded, small and inputs), each with a large constant: refused for its constants.
+    const growing = Object.entries(FOLD_RULES).filter(([, rule]) => !["not folded", "small", "inputs"].includes(rule.kind)).map(([name]) => name).sort();
+    expect(growing).toEqual(["array_to_string", "concat_ws", "exp", "format", "lpad", "power", "regexp_match", "regexp_replace", "repeat", "replace", "rpad", "to_char"]);
+    for (const sql of ["select repeat('ab', 1000000) as v", "select lpad('x', 1000000) as v", "select rpad('x', 1000000, 'y') as v", "select format('%2000000s', 'x') as v", "select length(''::char(2000000)) as v"]) {
+      expect(answer(sql), sql).toMatch(/^invalid: the statement is too large for sql_select: the database would make about [\d.]+ MB of constants while it plans it/);
+    }
+    // A count or a length that is a parameter or an expression of constants: refused, as the planner works it out whatever it is.
+    for (const sql of ["select repeat('ab', $1) as v", "select lpad('x', 10 * 10) as v", "select format('%*s', $1, 'x') as v"]) expect(answer(sql), sql).toMatch(/must be written in the statement as a number/);
+    // And the same over a table's columns is the run's, not the planner's: admitted.
+    for (const sql of ["select repeat('-', a.qty) as bar from orders a", "select lpad(a.ref, 10, '0') as r from orders a"]) expect(answer(sql), sql).toMatch(/^admitted/);
+  });
+
+  it("a chain of constant additions costs its length, not its square (1,240 of them and of casts: tests/integration/sql-parse-limits.spec.ts)", () => {
+    expect(answer(`select ${Array.from({ length: 600 }, () => "1").join(" + ")} as c`)).toMatch(/^admitted/);
+  });
+});
+
+describe("conditions the planner pushes down into subqueries and the branches of a UNION ALL", () => {
+  const branches = (n: number): string => Array.from({ length: n }, (_, i) => `select a.qty + ${i} as x from orders a`).join(" union all ");
+  const long = (x: string): string => `(${x}${" + 1".repeat(400)})`;
+  it("count a copy for every branch and every subquery the condition can go into", () => {
+    expect(answer(`select s.x from (${branches(1)}) s where ${long("s.x")} > 0`)).toMatch(/^admitted/);
+    expect(answer(`select s.x from (${branches(10)}) s where ${long("s.x")} > 0`)).toMatch(/^invalid: the statement is too large for sql_select: the database would build about [\d.]+ MB to analyse and plan it.*a copy of a level's conditions into each subquery in its FROM/);
+    const nested = (n: number): string => `select q.qty from ${"(select distinct * from ".repeat(n)}orders${Array.from({ length: n }, (_, i) => `) q${i === n - 1 ? "" : i}`).join("")} where ${long("q.qty")} > 0`;
+    expect(answer(nested(1))).toMatch(/^admitted/);
+    expect(answer(nested(10))).toMatch(/^invalid: .*a copy of a level's conditions/);
+  });
+
+  it("but not a join condition's copies into items it does not name, nor an ordinary statement's", () => {
+    expect(answer(`select 1 as one from (select id, ref from orders) a1 ${Array.from({ length: 19 }, (_, i) => `join (select id, ref from orders) a${i + 2} on a${i + 2}.id = a1.id`).join(" ")}`)).toMatch(/^admitted/);
+    expect(answer("select s.ref, s.n from (select o.ref, count(*) as n from orders o where o.paid group by o.ref) s where s.n > 2 order by s.n desc")).toMatch(/^admitted/);
   });
 });
