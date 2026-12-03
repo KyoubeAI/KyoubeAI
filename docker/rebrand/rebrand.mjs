@@ -153,7 +153,7 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
       for (const [index, line] of text.split("\n").entries()) {
         for (const match of line.matchAll(PAPERCLIP_HOST_RE)) {
           const host = match[1].toLowerCase();
-          const reason = hostAllowlisted(rel, host) ? null : knownHostResidualReason(rel, host, line, match.index);
+          const reason = hostAllowlisted(rel, host, line, match.index) ? null : knownHostResidualReason(rel, host, line, match.index);
           if (reason === null) {
             hostsAllowlisted[host] = (hostsAllowlisted[host] ?? 0) + 1;
           } else if (reason) {

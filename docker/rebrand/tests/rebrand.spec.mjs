@@ -366,6 +366,9 @@ describe("runRebrand", () => {
         "doc/connections/README.md": "Sign-in tokens are never reused; id.paperclip.ing never holds them.\n",
         "doc/connections/GLOSSARY.md": "| Connector service | a relay at `connect.paperclip.ing` |\n",
         ".agents/skills/prepare-paperclip-pr/SKILL.md": "`Co-Authored-By: Paperclip <noreply@paperclip.ing>`\n",
+        "docs/feedback-voting.md": "- Default endpoint: when no feedback export backend URL is configured, Paperclip falls back to `https://telemetry.paperclip.ing`\n",
+        // The feedback upload's default backend, never reached: the standing patch feedback-share-off-upload returns before it is read.
+        "server/dist/services/feedback-share-client.js": 'const DEFAULT_FEEDBACK_EXPORT_BACKEND_URL = "https://telemetry.paperclip.ing";\n',
       };
       // The agents' git identity and the core skill's co-author line: owner decision pending.
       const SKILL_LINE = "- **Commit Co-author**: add EXACTLY `Co-Authored-By: Paperclip <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: Paperclip <noreply@paperclip.ing>`.\n";
@@ -383,13 +386,13 @@ describe("runRebrand", () => {
         const result = await runRebrand({ root, brandDir, verify: true, report: true, log: (line) => lines.push(line) });
         expect(result.hostResiduals).toEqual([]);
         expect(result.hostsAllowlisted).toEqual({
-          "connect.paperclip.ing": 1, "id.paperclip.ing": 1, "pages.paperclip.ing": 1, "paperclip.ing": 4, "telemetry.paperclip.ing": 1,
+          "connect.paperclip.ing": 1, "id.paperclip.ing": 1, "pages.paperclip.ing": 1, "paperclip.ing": 4, "telemetry.paperclip.ing": 3,
         });
         expect(result.hostsKnownResidual).toBe(8);
         const out = lines.join("\n");
-        expect(out).toContain("rebrand: paperclip.ing hosts: allowlisted 8 (connect.paperclip.ing 1, id.paperclip.ing 1, pages.paperclip.ing 1, paperclip.ing 4, telemetry.paperclip.ing 1), known residual 8, on neither list 0");
-        for (const [rel, n] of [["packages/adapter-utils/src/git-workspace-sync.ts", 1], ["packages/adapter-utils/src/github-launcher.ts", 1], ["skills/paperclip/SKILL.md", 2], ["skills-releases/paperclip/v0/SKILL.md", 2], ["skills-releases/paperclip/v7-roster/SKILL.md", 2]]) {
-          expect(out).toMatch(new RegExp(`rebrand: {3}! known residual ${rel.replace(/[.]/g, "\\.")} \\(paperclip\\.ing x${n}\\): owner decision pending: `));
+        expect(out).toContain("rebrand: paperclip.ing hosts: allowlisted 10 (connect.paperclip.ing 1, id.paperclip.ing 1, pages.paperclip.ing 1, paperclip.ing 4, telemetry.paperclip.ing 3), known residual 8, on neither list 0");
+        for (const [rel, host, n] of [["packages/adapter-utils/src/git-workspace-sync.ts", "paperclip.ing", 1], ["packages/adapter-utils/src/github-launcher.ts", "paperclip.ing", 1], ["skills/paperclip/SKILL.md", "paperclip.ing", 2], ["skills-releases/paperclip/v0/SKILL.md", "paperclip.ing", 2], ["skills-releases/paperclip/v7-roster/SKILL.md", "paperclip.ing", 2]]) {
+          expect(out).toMatch(new RegExp(`rebrand: {3}! known residual ${rel.replace(/[.]/g, "\\.")} \\(${host.replace(/[.]/g, "\\.")} x${n}\\): owner decision pending: `));
           // Pinned to the host on that line only: the rest of the file is still swept for the name.
           expect(knownResidualReason(rel)).toBeUndefined();
         }
@@ -404,6 +407,7 @@ describe("runRebrand", () => {
           "skills/other/SKILL.md": "Add `Co-Authored-By: Paperclip <noreply@paperclip.ing>` to each commit.\n",
           "skills-releases/paperclip/v8/SKILL.md": SKILL_LINE,
           "server/dist/services/mail.js": 'const FROM = "noreply@paperclip.ing";\n',
+          "server/dist/services/other-upload.js": 'const TRACES = "https://telemetry.paperclip.ing/feedback-traces";\n',
         };
         const listed = await makeTree(planted);
         const result = await runRebrand({ ...listed, verify: false, report: false, log: () => {} });
@@ -411,6 +415,7 @@ describe("runRebrand", () => {
           'packages/adapter-utils/src/other-git.ts:1: paperclip.ing: const args = ["-c", "user.email=noreply@paperclip.ing"];',
           'packages/shared/src/evil.ts:1: evil.paperclip.ing: export const SINK = "https://evil.paperclip.ing/collect";',
           'server/dist/services/mail.js:1: paperclip.ing: const FROM = "noreply@paperclip.ing";',
+          'server/dist/services/other-upload.js:1: telemetry.paperclip.ing: const TRACES = "https://telemetry.paperclip.ing/feedback-traces";',
           "skills-releases/paperclip/v8/SKILL.md:1: paperclip.ing: - **Commit Co-author**: add EXACTLY `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: ",
           "skills-releases/paperclip/v8/SKILL.md:1: paperclip.ing: - **Commit Co-author**: add EXACTLY `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: ",
           "skills/other/SKILL.md:1: paperclip.ing: Add `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>` to each commit.",
@@ -421,7 +426,7 @@ describe("runRebrand", () => {
         }
       });
 
-      it("allows a classified host only in the files classified for it, and a pinned residual only on its own line", async () => {
+      it("allows a classified host only in the files classified for it, a host classified on one line only on that line, and a pinned residual only on its own line", async () => {
         const misplaced = [
           ["doc/connections/GLOSSARY.md", "Sign in at id.paperclip.ing.\n"],
           ["doc/connections/NEW-CONNECTOR.md", "A relay at connect.paperclip.ing.\n"],
@@ -429,6 +434,8 @@ describe("runRebrand", () => {
           ["doc/OTHER.md", "Join the waitlist at https://paperclip.ing/waitlist/.\n"],
           ["skills/paperclip/SKILL.md", `${SKILL_LINE}Questions go to support@paperclip.ing.\n`],
           ["packages/adapter-utils/src/git-workspace-sync.ts", `${PINNED["packages/adapter-utils/src/git-workspace-sync.ts"]}const HELP = "https://paperclip.ing/help";\n`],
+          ["packages/shared/src/telemetry/other.ts", 'const ENDPOINT = "https://telemetry.paperclip.ing/ingest";\n'],
+          ["server/dist/services/feedback-share-client.js", `${CLASSIFIED["server/dist/services/feedback-share-client.js"]}await fetch("https://telemetry.paperclip.ing/other");\n`],
         ];
         for (const [rel, content] of misplaced) {
           const one = await makeTree({ ...CLASSIFIED, ...PINNED, [rel]: content });

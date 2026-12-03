@@ -260,14 +260,28 @@ export const SWEEP_KNOWN_RESIDUALS = [
 /**
  * Hosts under upstream's domain the image keeps on purpose. An entry without
  * `files` holds anywhere; one with `files` only in those files, so the same host
- * anywhere else still fails. The sweep fails on any `paperclip.ing` host outside
+ * anywhere else still fails; one with `text` as well only where that text holds
+ * it, so the same host elsewhere in the file still fails. The sweep fails on any `paperclip.ing` host outside
  * the allowlisted trees that is on neither this list nor a host entry of
  * SWEEP_KNOWN_RESIDUALS: a URL the rules missed, or one a core bump added.
  */
 export const HOST_ALLOWLIST = [
   {
     host: "telemetry.paperclip.ing",
-    reason: "upstream's telemetry and feedback-export endpoints the server calls; off in this image (DO_NOT_TRACK=1), and pointing them at a host we do not run would only turn silence into errors",
+    files: ["packages/shared/src/telemetry/client.ts", "packages/shared/dist/telemetry/client.js"],
+    reason: "upstream's telemetry client's ingest endpoint; the client is off in this image (docker/Dockerfile sets DO_NOT_TRACK=1, which packages/shared/src/telemetry/config.ts reads), and pointing it at a host we do not run would only turn silence into errors. DO_NOT_TRACK does not stop the feedback upload to the same host; the standing core patch feedback-share-off-upload does (server/dist/services/feedback-share-client.js, below)",
+  },
+  {
+    // 2026.1117: the feedback upload's default backend, on its one line.
+    host: "telemetry.paperclip.ing",
+    files: ["server/dist/services/feedback-share-client.js"],
+    text: /DEFAULT_FEEDBACK_EXPORT_BACKEND_URL = "https:\/\/telemetry\.paperclip\.ing"/,
+    reason: "the feedback upload's default backend, which the image never reaches: the standing core patch feedback-share-off-upload (docker/core-patches/patches.mjs, applied before the rebrand) makes createFeedbackTraceShareClientFromConfig return null before it reads this constant, so no upload client is built and no vote leaves the instance (SECURITY.md, \"Feedback votes stay on the instance\"). DO_NOT_TRACK does not stop the upload; the patch does, and the build fails if it does not apply. Any other use of the host in this file still fails the sweep",
+  },
+  {
+    host: "telemetry.paperclip.ing",
+    files: ["docs/feedback-voting.md"],
+    reason: "upstream's doc stating the feedback upload's default backend (the upload itself is patched out: feedback-share-off-upload); docs/ is the source of upstream's doc site and the server serves no file of it",
   },
   {
     host: "pages.paperclip.ing",
@@ -313,20 +327,22 @@ export const HOST_ALLOWLIST = [
 /** A host under upstream's domain, read whole (`x.paperclip.ingest` is not one). */
 export const PAPERCLIP_HOST_RE = /(?<![A-Za-z0-9-])((?:[A-Za-z0-9-]+\.)*paperclip\.ing)(?![A-Za-z0-9-])/gi;
 
-/** Whether HOST_ALLOWLIST keeps this host in this file. */
-export function hostAllowlisted(relToRoot, host) {
-  return HOST_ALLOWLIST.some((entry) => entry.host === host && (!entry.files || entry.files.includes(relToRoot)));
+/** Whether `text` matches somewhere in `line` that covers `index`. */
+function textCovers(text, line, index) {
+  for (const match of line.matchAll(new RegExp(text.source, "g"))) {
+    if (index >= match.index && index < match.index + match[0].length) return true;
+  }
+  return false;
+}
+
+/** Whether HOST_ALLOWLIST keeps this host, at `index` of `line`, in this file. */
+export function hostAllowlisted(relToRoot, host, line, index) {
+  return HOST_ALLOWLIST.some((entry) => entry.host === host && (!entry.files || entry.files.includes(relToRoot)) && (!entry.text || textCovers(entry.text, line, index)));
 }
 
 /** The reason a host at `index` of `line` in this file is a known residual, or undefined. */
 export function knownHostResidualReason(relToRoot, host, line, index) {
-  for (const entry of SWEEP_KNOWN_RESIDUALS) {
-    if (entry.host !== host || !entry.pattern.test(relToRoot)) continue;
-    for (const match of line.matchAll(new RegExp(entry.text.source, "g"))) {
-      if (index >= match.index && index < match.index + match[0].length) return entry.reason;
-    }
-  }
-  return undefined;
+  return SWEEP_KNOWN_RESIDUALS.find((entry) => entry.host === host && entry.pattern.test(relToRoot) && textCovers(entry.text, line, index))?.reason;
 }
 
 /** The reason this whole file is a known residual, or undefined if it is not one (a host entry covers only its host). */
