@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "../../src/data/sql-functions.js";
 import { prepareSelect, validatePrepared } from "../../src/data/sql-select.js";
 import { parse } from "pgsql-ast-parser";
-import { equivalentItems, FOLD_RULES, MAX_EQUIVALENT_ITEMS } from "../../src/data/sql-shape.js";
+import { equivalentItems, FOLD_RULES, MAX_EQUIVALENT_ITEMS, MAX_JOIN_EQUALITIES } from "../../src/data/sql-shape.js";
 
 /**
  * Review of fix round 4 (s2rr4): the planner pulls a subquery in FROM (or a WITH query named once) up into the
@@ -110,5 +110,28 @@ describe("chains of equalities, which make every set of the items they span a jo
     expect(answer(`select 1 as one from ${rep(30, (i) => `orders a${i}`, ", ")} where ${rep(29, (i) => `a${i + 1}.id = a${i}.ref`, " and ")}`)).toMatch(/^admitted/);
     expect(answer(`select 1 as one from ${rep(48, (i) => `orders a${i}`, ", ")} where ${rep(47, (j) => { const i = j + 1; return i % 8 === 0 ? `a${i}.ref = a${i - 1}.customer` : `a${i}.id = a${i - (i % 8)}.id`; }, " and ")}`)).toMatch(/^admitted/);
     expect(answer("select o.ref, c.ref from orders o join orders c on c.id = o.customer where o.id = (select max(z.id) from orders z where z.customer = o.customer)")).toMatch(/^admitted/);
+  });
+});
+
+describe("columns compared for equality between items, each a join condition the planner weighs for every join it tries (MAX_JOIN_EQUALITIES)", () => {
+  const wide = (n: number): string[] => ["id", ...Array.from({ length: n - 1 }, (_, i) => `c${i}`)];
+  const tables = new Map([["orders", opts.tableColumns.get("orders")!], ["w300", wide(300)], ["w301", wide(301)], ["w1000", wide(1000)]]);
+  const answerOver = (sql: string): string => {
+    try { return `admitted ${validatePrepared(prepareSelect(sql), { allowedTables: [...tables.keys()], tableColumns: tables }).expandedBytes}`; } catch (e) { return String((e as Error).message); }
+  };
+  const refused = /^invalid: the statement is too large for sql_select: it compares about ([\d,]+) columns for equality between its tables/;
+  it("admits ROW(a.*) = ROW(b.*) over 300 columns, and refuses it over 301 or through a subquery of a wider table", () => {
+    expect(MAX_JOIN_EQUALITIES).toBe(300);
+    expect(answerOver("select 1 as one from w300 a, w300 b where row(a.*) = row(b.*)")).toMatch(/^admitted/);
+    expect(answerOver("select 1 as one from w301 a, w301 b where row(a.*) = row(b.*)")).toMatch(refused);
+    expect(answerOver("select 1 as one from w1000 a join w1000 b on row(a.*) = row(b.*)")).toMatch(refused);
+    expect(answerOver("select 1 as one from (select * from w1000) a, w300 b where row(a.*) = row(b.*)")).toMatch(refused);
+    // Counted over the whole statement: 300 and one more.
+    expect(answerOver("select 1 as one from w300 a, w300 b, w300 c where row(a.*) = row(b.*) and a.id = c.c0")).toMatch(refused);
+    expect(answerOver("select 1 as one from w300 a, w300 b, w300 c where row(a.*) = row(b.*) and row(b.*) = row(c.*)")).toMatch(refused);
+  });
+  it("but not a whole-row comparison, which is one condition, nor columns compared within one item or with constants", () => {
+    expect(answerOver("select 1 as one from w1000 a, w1000 b where a = b")).toMatch(/^admitted/);
+    expect(answerOver("select 1 as one from w1000 a where row(a.*) = row(a.*)")).toMatch(/^admitted/);
   });
 });

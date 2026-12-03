@@ -96,6 +96,14 @@ export const MAX_LISTED_COLUMNS = 6_000;
  */
 export const MAX_EQUIVALENT_ITEMS = 8;
 /**
+ * The most columns a statement may compare for equality between two of its tables, subqueries or WITH queries,
+ * `a.*` counted as every column of `a` (`ROW(a.*) = ROW(b.*)` compares them all). Each is a join condition the
+ * planner weighs for every join of the two it tries: measured under the reader's settings (1.19.0, fix round 5,
+ * 17.11), ROW(a0.*) = ROW(a1.*) over tables of 100 columns planned in 27 ms at most over 2 to 48 items, of 300
+ * columns in 114 ms and 34 MB, and of 1,000 in 1.1 s and 119 MB.
+ */
+export const MAX_JOIN_EQUALITIES = 300;
+/**
  * The most the expanded size may be, in bytes: one and a half times the largest tree the judge reads
  * (sql-probe.ts MAX_TREE_BYTES). The expanded size is an upper bound, about one and a half to two
  * times what Postgres stores for most statements, so this admits what the judge can read (a join of
@@ -1249,7 +1257,19 @@ class Counter {
  * are eight items); a column named without its table counts as every item of its level (counted high).
  */
 export function equivalentItems(statement: Statement): number {
+  return equivalence(statement).items;
+}
+
+/**
+ * The most items one chain of equalities spans (equivalentItems), and how many columns the statement compares
+ * for equality between two items or more, `a.*` counted at the columns of `a`'s table, and at the widest of
+ * `tableColumns` when `a` is a subquery, a WITH query or a column named without its table (counted high).
+ */
+export function equivalence(statement: Statement, tableColumns: ReadonlyMap<string, readonly string[]> = new Map()): { items: number; equalities: number } {
   type Levels = ReadonlyArray<ReadonlyMap<string, string>>;
+  const widest = Math.max(1, ...[...tableColumns.values()].map((columns) => columns.length));
+  const widths = new Map<string, number>();
+  let equalities = 0;
   const parent = new Map<string, string>();
   const items = new Map<string, Set<string>>();
   const levelsOf = new WeakMap<object, Levels>();
@@ -1288,7 +1308,11 @@ export function equivalentItems(statement: Statement): number {
     if (Array.isArray(select.from)) {
       for (const item of select.from) {
         const alias = aliasOf(item);
-        if (alias !== undefined) own.set(alias, `${alias}#${serial++}`);
+        if (alias === undefined) continue;
+        const key = `${alias}#${serial++}`;
+        own.set(alias, key);
+        const table = isNode(item) && item.type === "table" && isNode(item.name) ? nameOf(item.name) : undefined;
+        widths.set(key, (table === undefined ? undefined : tableColumns.get(table)?.length) ?? widest);
       }
     }
     const all = [...outer, own];
@@ -1317,12 +1341,13 @@ export function equivalentItems(statement: Statement): number {
     }
     return into;
   };
-  /** The members an operand stands for, place by place, each a key and the items it names. */
-  const members = (value: unknown, at: Levels): Array<[string, string[]]> => {
+  /** The members an operand stands for, place by place, each a key, the items it names and how many columns it is. */
+  const members = (value: unknown, at: Levels): Array<[string, string[], number?]> => {
     if (!isNode(value)) return [];
     if (value.type === "ref") {
       const keys = itemsOf(nameOf(value.table), at);
-      return [[`${keys.join("|")}.${String(value.name)}`, keys]];
+      const width = value.name === "*" ? Math.max(...keys.map((key) => widths.get(key) ?? widest)) : 1;
+      return [[`${keys.join("|")}.${String(value.name)}`, keys, width]];
     }
     if (value.type === "list" && Array.isArray(value.expressions)) return value.expressions.flatMap((each: unknown) => members(each, at));
     if (value.type === "call" && nameOf(value.function) === "row" && Array.isArray(value.args)) return value.args.flatMap((each: unknown) => members(each, at));
@@ -1340,6 +1365,8 @@ export function equivalentItems(statement: Statement): number {
     if (leftMembers.length === 0 || rightMembers.length === 0) return;
     const a = leftMembers.map(([key, named]) => member(key, named));
     const b = rightMembers.map(([key, named]) => member(key, named));
+    const named = new Set([...leftMembers, ...rightMembers].flatMap(([, keys]) => keys));
+    if (named.size > 1) equalities += Math.max(...[leftMembers, rightMembers].map((side) => side.reduce((sum, [, , width]) => sum + (width ?? 1), 0)));
     if (a.length === b.length) a.forEach((key, index) => join(key, b[index]!));
     else for (const key of [...a, ...b]) join(a[0]!, key);
   };
@@ -1371,7 +1398,7 @@ export function equivalentItems(statement: Statement): number {
   walk(statement, []);
   let most = 0;
   for (const key of parent.keys()) if (find(key) === key) most = Math.max(most, items.get(key)!.size);
-  return most;
+  return { items: most, equalities };
 }
 
 /** The operands of AND in a condition, at any depth, and how many AND nodes join them. */
@@ -1529,7 +1556,15 @@ export function assertWithinShape(statement: Statement, tableColumns: ReadonlyMa
     throw new DataError("invalid", `the statement reads from ${count(shape.fromItems)} tables, subqueries and functions in all; sql_select allows ${count(MAX_FROM_ITEMS)} in one statement. Split it into several statements`);
   }
   // A chain of equalities over more items than the planner's equivalence classes handle in time (MAX_EQUIVALENT_ITEMS).
-  const equivalent = equivalentItems(statement);
+  const { items: equivalent, equalities } = equivalence(statement, tableColumns);
+  if (equalities > MAX_JOIN_EQUALITIES) {
+    throw new DataError(
+      "invalid",
+      `the statement is too large for sql_select: it compares about ${count(equalities)} columns for equality between its tables, subqueries and WITH queries ` +
+        `(ROW(a.*) = ROW(b.*) compares every column of a with b's), and ${count(MAX_JOIN_EQUALITIES)} are allowed, as the database weighs each for every join it tries. ` +
+        "Compare the columns that identify a row (a.id = b.id) instead of whole rows",
+    );
+  }
   if (equivalent > MAX_EQUIVALENT_ITEMS) {
     throw new DataError(
       "invalid",
