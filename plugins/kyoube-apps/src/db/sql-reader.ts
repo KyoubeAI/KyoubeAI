@@ -60,7 +60,7 @@ export type CallerKind = "tool" | "host";
  * statement (a review measured 10.5 s and 8.9 GB past it), nor while it plans it: what bounds both
  * is layer one's expanded size (src/data/sql-shape.ts), which refuses, before any session, a
  * statement whose analysis and planning it counts at more than MAX_EXPANDED_BYTES (1.5 MB), with
- * its bounds on the join search, and behind it the database's cap of 1 GiB a backend
+ * its bounds on the join search, and behind it the database's cap of 2 GiB a backend
  * (docker-compose.yml). A call whose deadline passes keeps its session slot and its company's turn
  * until Postgres has ended its backend (outlives(), CUT_BACKEND_WAIT_MS at most). The tree Postgres stores is read only within
  * MAX_TREE_BYTES, which the judge walks in 41 to 46 ms at most measured, holding the event loop.

@@ -151,11 +151,16 @@ tool could reach, who may delete a company, and what need-to-know hides.
     `tests/integration/sql-planner-measured.spec.ts`; admitted statements planned in 104 ms and
     26 MB at most. Each refusal says what to change, and the `kyoube-data` skill says how to
     shorten ([docs/operations.md](docs/operations.md#how-large-a-statement-may-be)).
-  - **A memory cap on the database.** The `db` service caps each Postgres process at 1 GiB of private
+  - **A memory cap on the database.** The `db` service caps each Postgres process at 2 GiB of private
     memory (`ulimits: data:`; the shared buffers are shared memory and not counted). A statement
     that would take its backend past it fails with `out of memory` and ends its own transaction; the
-    server, the postmaster and the other sessions carry on. The statements above, sent past the
-    count, each end that way on 16 and 17; ordinary work stays far below the cap (the Apps integration suite took no backend past 85 MB)
+    server, the postmaster and the other sessions carry on. Of the statements above, sent past the
+    count on 16 and 17, the 21-deep subqueries and `BETWEEN` nested 22 deep end that way, and the
+    20-deep subqueries (with the JIT compiler off, as the reader runs them) and the 200 constants
+    fit under the cap and finish in 1.7 to 2.5 seconds. It is 2 GiB, not 1, because the core's
+    company import writes a text value of up to about 537 MB into one row; Postgres needs about four
+    times a value to write it and six to restore it, so at 1 GiB nothing over 250 MB could be
+    written and nothing over 170 MB restored. Ordinary work stays far below the cap (the Apps integration suite took no backend past 85 MB)
     ([docs/operations.md](docs/operations.md#resource-limits)).
   - **A budget for what checking a company's statements may write.** Postgres writes the form it
     stores for a statement to its write-ahead log before the check rolls it back. Each check is now

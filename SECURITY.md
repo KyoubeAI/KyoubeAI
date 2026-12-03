@@ -562,10 +562,17 @@ the plugin's own SQL.
   planned it in 104 ms and 12 MB at most, and in the sweeps above every admitted statement planned in 27 ms and 26 MB at most.
 
   Because every review found a construct the count had missed, the database service also caps each
-  Postgres process at 1 GiB of private memory (`ulimits: data:` in `docker-compose.yml`). A statement
+  Postgres process at 2 GiB of private memory (`ulimits: data:` in `docker-compose.yml`). A statement
   past it fails with `out of memory` and ends its own transaction, and the call is answered `invalid`,
-  as too large; the server and the other sessions carry on, as measured on 16 and 17 with the four
-  statements above sent past the count. It bounds
+  as too large; the server and the other sessions carry on. Measured on 16 and 17 with the four
+  statements above sent past the count: at 1 GiB each ended that way; at 2 GiB the 21-deep
+  subqueries and `BETWEEN` nested 22 deep end that way in 1.6 to 3.1 seconds, while the 20-deep
+  subqueries, with the JIT compiler off as the reader runs every statement, and the 200 constants
+  fit under the cap and finish in 1.7 to 2.5 seconds. The cap is 2 GiB and not 1 because the
+  core's company import writes a text value of up to about 537 MB into one row: Postgres needs
+  about four times a value to write it and six to restore it, so at 1 GiB it wrote such a value up
+  to 250 MB and restored it up to 170 MB, at 2 GiB up to 530 MB and 350 MB
+  ([`docs/operations.md`](docs/operations.md#resource-limits)). It bounds
   memory, not time: the backend of a statement the count missed may plan for longer than its call,
   and the plugin keeps that call's session slot, and its company's turn, until the backend has
   ended, 60 seconds at most ([`docs/operations.md`](docs/operations.md#how-long-a-call-waits-for-a-session)).
@@ -705,7 +712,7 @@ the plugin's own SQL.
     random numbers. And one built-in operator, `text @@ text`, a text search match under the
     server's default text search configuration, so its answers depend on that setting.
   - **Time.** A statement may use CPU and temporary disk within its 5 seconds, and memory up to the
-    database's cap of 1 GiB a process, and can tell how long its own work took. Before it runs,
+    database's cap of 2 GiB a process, and can tell how long its own work took. Before it runs,
     Postgres analyses it in two steps, each with a statement timeout of a second, which Postgres
     checks only once it has built the tree, and plans it, which no timeout interrupts; both are
     bounded by the validator's counts (25 ms and 4.8 MB at most for the analysis of a statement it
@@ -756,7 +763,7 @@ the plugin's own SQL.
   out the 5-second statement timeout, take advisory locks the plugin's own provisioning waits on
   (released when the call ends), send a `NOTIFY`, write a WAL message, and cancel or end another
   `sql_select` session of the same company. Any statement may use CPU and temporary disk within its
-  5 seconds and up to 1 GiB of memory a process, and `sql_select` holds at most 4 sessions at a time
+  5 seconds and up to 2 GiB of memory a process, and `sql_select` holds at most 4 sessions at a time
   per server, at most 3 of them for one company, counting a call past its deadline until Postgres has
   ended its backend (60 seconds at most), and 8 per company at the database
   ([`docs/operations.md`](docs/operations.md#read-only-sqls-database-sessions)).

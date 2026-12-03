@@ -18,13 +18,13 @@ ROOT="$BATS_TEST_DIRNAME/../.."
   [ -n "$v" ] && [ "$v" -ge 15 ]
 }
 
-@test "the database caps each process's private memory at 1 GiB (RLIMIT_DATA), on the db service only" {
+@test "the database caps each process's private memory at 2 GiB (RLIMIT_DATA), on the db service only" {
   # The db service's block, from its name to the next service.
   db="$(sed -n '/^  db:$/,/^  [a-z]*:$/p' "$ROOT/docker-compose.yml")"
   printf '%s\n' "$db" | grep -Fx '    ulimits:'
   printf '%s\n' "$db" | grep -Fx '      data:'
-  printf '%s\n' "$db" | grep -Fx '        soft: 1073741824'
-  printf '%s\n' "$db" | grep -Fx '        hard: 1073741824'
+  printf '%s\n' "$db" | grep -Fx '        soft: 2147483648'
+  printf '%s\n' "$db" | grep -Fx '        hard: 2147483648'
   [ "$(grep -c '^    ulimits:$' "$ROOT/docker-compose.yml")" -eq 1 ]
 }
 

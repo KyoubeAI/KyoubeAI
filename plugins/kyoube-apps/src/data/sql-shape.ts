@@ -71,8 +71,8 @@ import { ALLOWED_SQL_FUNCTIONS, SQL_CALL_CONSTRUCTS } from "./sql-functions.js";
  * columns compared between items are refused, and the reader plans with merge joins off and the
  * genetic search from 8 items at effort 1 (src/db/sql-reader.ts). Every place the planner was found
  * to copy or grow a statement is a family of tests/sql-planner-forms.ts, measured on 16 and 17. What
- * the count still misses costs one statement an error: the database caps each backend at 1 GiB
- * (docker-compose.yml, `ulimits: data:`).
+ * the count still misses costs one statement at most 2 GiB of its backend and then an error: the
+ * database caps each backend at 2 GiB (docker-compose.yml, `ulimits: data:`).
  *
  * The listed columns, measured: a joined column is about 160 bytes of tree and a returned one about
  * 300, so MAX_LISTED_COLUMNS is about one megabyte of tree. Should a count still be short somewhere,

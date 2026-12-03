@@ -171,10 +171,11 @@ describe("the database's cap on each process's private memory (docker-compose.ym
     const cap = /^Max data size\s+(\S+)/m.exec(limits)?.[1];
     if (cap === undefined || cap === "unlimited") ctx.skip();
     const startedAt = (await admin.query<{ t: string }>("SELECT pg_postmaster_start_time()::text AS t")).rows[0]!.t;
-    // The pull-up 20 deep, sent past layer one as a construct the count missed would be: 8.5 to 9.0 GB uncapped.
+    // The pull-up 21 deep, sent past layer one as a construct the count missed would be: 17.3 GB uncapped. (20 deep,
+    // with the reader's JIT off, plans and runs within the 2 GiB cap in under 2 s, answered with its rows.)
     const built = async (session: { lockTables(names: string[]): Promise<unknown> }) => {
       await session.lockTables(["orders"]);
-      return { text: pullup(20, "sub"), expandedBytes: 50_000 };
+      return { text: pullup(21, "sub"), expandedBytes: 50_000 };
     };
     const started = performance.now();
     const answer = await reader.select(a, built, [], { timeoutMs: 5_000, caller: "tool" }).then(() => "accepted", (e: Error) => e.message);

@@ -331,13 +331,15 @@ to a `json` field is stored.
   core into its file storage in the home volume, in the background, checks them, and then empties
   them in the database. That emptying is what makes 1.19.0 a floor. `scripts/backup.sh` saves the
   storage with the home volume.
-- **The database is capped at 1 GiB of private memory per process, and restarts once for it.**
-  1.19's `docker-compose.yml` gives the `db` service `ulimits: data:` of 1 GiB (RLIMIT_DATA, soft and
-  hard). No Postgres process may then hold more than 1 GiB of its own memory; the shared buffers are
+- **The database is capped at 2 GiB of private memory per process, and restarts once for it.**
+  1.19's `docker-compose.yml` gives the `db` service `ulimits: data:` of 2 GiB (RLIMIT_DATA, soft and
+  hard). No Postgres process may then hold more than 2 GiB of its own memory; the shared buffers are
   shared memory and are not counted. A statement that would take its backend past the cap fails with
   `ERROR: out of memory` and ends its own transaction, while the server, the other sessions and the
   postmaster carry on. It is a second line of defence behind read-only SQL's count of what a
-  statement costs, measured far above ordinary work
+  statement costs, measured far above ordinary work. It is 2 GiB rather than 1 because the core's
+  company import can write a text value of up to about 537 MB into one row, and Postgres needs about
+  four times a value to write it and six to restore it
   ([Resource limits](operations.md#resource-limits)). The update brings it with the checkout: a
   changed limit makes Compose recreate the `db` container, so the `docker compose up -d` that starts
   1.19 stops Postgres and starts it again on the same `pgdata` volume, a few seconds, after the backup

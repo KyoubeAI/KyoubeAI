@@ -1219,8 +1219,8 @@ what follows, and `tests/integration/sql-judge-size.spec.ts`, `sql-shape-stored.
    | grouping sets (`GROUPING SETS`, `CUBE`, `ROLLUP`) and `OVERLAPS` | refused by the validator | none planned |
    | SQL functions the planner inlines | `pg_proc` read on 16 and 17: ten on the lists, each naming each argument once but `overlaps`, refused | as inlining above |
 
-   What the count still misses costs one statement an error, not the server:
-   the database caps each backend at 1 GiB ([Resource limits](#resource-limits)).
+   What the count still misses costs one statement at most 2 GiB of its backend and then an
+   error, not the server: the database caps each backend at 2 GiB ([Resource limits](#resource-limits)).
 
 What these leave, measured on Postgres 16.15 and 17.11 with tables of 15 and of 100 columns:
 
@@ -1242,8 +1242,10 @@ Postgres backend for 10.5 seconds and 8.9 GB (9.7 GB on 17), charged 8 kB; 21 de
 seconds, 20 deep 3.2. Now no backend sees it. Before the planner's copies were counted, the
 subqueries nested 20 deep planned for 15 to 19 seconds in 8.5 to 9.0 GB (21 deep: 36 seconds and
 17.3 GB), and one company sending them in a loop took the database to 45 GB; the 200 constants took a
-backend to 1.98 GB. Now no backend sees them either, and one that met them would stop at the
-database's 1 GiB cap with `out of memory`.
+backend to 1.98 GB. Now no backend sees them either. Sent past the count with psql at the
+database's 2 GiB cap, on 16 and 17, the subqueries nested 21 deep and `BETWEEN` nested 22 deep stop
+at the cap with `out of memory`, and the 20 deep, with the JIT compiler off as the reader runs every
+statement, and the 200 constants fit under it and finish in 1.7 to 2.5 seconds.
 
 Process memory: 1,000 calls of the largest admitted statement in a row moved the plugin's memory
 between 95 and 196 MB (148 to 180 MB before the first).
@@ -1309,8 +1311,8 @@ companies are not affected, and the window is kept per plugin process.
   at most four `sql_select` sessions at once, three for one company, and a call past its deadline
   keeps its place until Postgres has ended its backend ([sessions](#how-long-a-call-waits-for-a-session)):
   about 300 MB for one company and 400 MB for any number of them. Should the count be short, the
-  database's cap holds each backend to 1 GiB ([Resource limits](#resource-limits)): 3 GiB for one
-  company and 4 GiB in all, at most, after which the statement fails with `out of memory`.
+  database's cap holds each backend to 2 GiB ([Resource limits](#resource-limits)): 6 GiB for one
+  company and 8 GiB in all, at most, after which the statement fails with `out of memory`.
 
 ### What reaches the database's log
 
@@ -1353,22 +1355,44 @@ so a runaway agent would otherwise be able to fork until the host runs out of pr
 it only if you see `fork: Resource temporarily unavailable` in the app log with a genuinely busy
 instance.
 
-The `db` service ships with `ulimits: data:` of 1 GiB, soft and hard: no Postgres process may hold
-more than 1 GiB of private memory (RLIMIT_DATA, which Linux counts for private mappings since 4.7).
+The `db` service ships with `ulimits: data:` of 2 GiB, soft and hard: no Postgres process may hold
+more than 2 GiB of private memory (RLIMIT_DATA, which Linux counts for private mappings since 4.7).
 The shared buffers are shared memory and are not counted, so the cap does not limit `shared_buffers`.
 A statement that would take its backend past it fails with `ERROR: out of memory` and ends its own
 transaction; the server, the postmaster and every other session carry on, with no restart. It is the
 second line of defence behind read-only SQL's count of what a statement makes Postgres build
-([below](#how-large-a-statement-may-be)): whatever that count misses costs one statement an error,
-not the machine's memory. Measured on throwaway containers of `postgres:17-alpine` (17.11) and
-`postgres:16` (16.15) capped at 1 GiB, the four statements an earlier count missed (subqueries
-nested 20 and 21 deep that name a column twice a level, `BETWEEN` nested 22 deep sent past the
-count, and 200 constants of ten million characters each), which uncapped took 2 to 17 GB, each
-ended with `out of memory` within 0.8 to 1.9 seconds; the postmaster kept its process, a session
-beside them answered throughout and one held open survived, and the log had no `terminated by
-signal`. Ordinary work sits far below the cap: the whole Apps integration suite, run against capped containers of both versions, took no backend past 85 MB of private memory (VmData, sampled every 50 ms; 3 to 5 MB for the median backend), apart from the tests that send statements past the validator on purpose, which the cap stopped at 1 GiB, each answered `invalid: the statement is too large for sql_select: the database ran out of the memory one of its processes may hold …`. Raise it in `docker-compose.override.yml` if
-a query of your own needs more, for instance with a large `work_mem`; changing it recreates the `db`
-container on the next `docker compose up -d`, a restart of a few seconds:
+([below](#how-large-a-statement-may-be)): whatever that count misses costs one statement at most
+2 GiB of its backend and then an error, not the machine's memory. Measured on throwaway containers
+of `postgres:17-alpine` (17.11) and `postgres:16` (16.15), the four statements an earlier count
+missed (subqueries nested 20 and 21 deep that name a column twice a level, `BETWEEN` nested 22 deep
+sent past the count, and 200 constants of ten million characters each), which uncapped took 2 to
+17 GB, each ended with `out of memory` within 0.8 to 1.9 seconds with the cap at 1 GiB. At 2 GiB,
+sent with psql, the 21 deep and `BETWEEN` 22 deep end with `out of memory` in 1.6 to 3.1 seconds;
+the 20 deep, with the JIT compiler off as the reader runs every statement, finishes within the cap
+in 1.7 to 1.8 seconds (with JIT on it ends its own session with `FATAL: out of memory` inside the
+JIT compiler), and the 200 constants fit and finish in 1.7 to 2.5 seconds. In every run the
+postmaster kept its process and the log had no `terminated by signal`; at 1 GiB a session beside
+them answered throughout and one held open survived. Ordinary work sits far below the cap: the whole Apps integration suite, run against containers of both versions capped at 1 GiB, took no backend past 85 MB of private memory (VmData, sampled every 50 ms; 3 to 5 MB for the median backend), apart from the tests that send statements past the validator on purpose, which the cap stopped at 1 GiB, each answered `invalid: the statement is too large for sql_select: the database ran out of the memory one of its processes may hold …`.
+
+The cap is 2 GiB and not 1 because of single large values. What Postgres needs for one value grows
+with the value, not with the table: about four times the value to write it as a parameter, as the
+core does, and about six times to restore it with `pg_restore`, whose `COPY` reads it whole; dumping
+it needs less. The core's company import (a zip of up to 1 GiB, each file of it up to 512 MiB)
+writes a task document's text into one row with no size check of its own, up to about 537 MB, the
+longest string the server's Node holds. Every other write path found in the core and KyoubeAI's
+plugins holds far less: a request body is 10 MB, a JSON import 64 MB, a skill 100 MB in all, and a
+plugin's stored state goes in one worker message of at most 128 Mi characters, where KyoubeAI's
+plugins keep small values. Measured on 16.15 and 17.11, one value of ASCII text:
+
+| Cap | Written as a parameter | Restored by `pg_restore` | Dumped by `pg_dump` |
+|---|---|---|---|
+| 1 GiB | 250 MB (268 MB fails) | 170 MB (180 MB fails) | 300 MB, holding 836 MB |
+| 2 GiB | 530 MB (536 MB fails) | 350 MB (370 MB fails) | 536.87 MB, the largest an import can bring |
+
+A value the cap does not let Postgres write is refused with `out of memory`, and the import fails.
+Raise the cap in `docker-compose.override.yml` if a value of your own, or a query of your own,
+needs more, for instance with a large `work_mem`; changing it recreates the `db` container on the
+next `docker compose up -d`, a restart of a few seconds:
 
 ```yaml
 services:
