@@ -7,8 +7,8 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 ## 1.19.0 - 2026-11-26
 
 KyoubeAI moves to Paperclip core 2026.1117.0. Going back to 1.18 from here means restoring a backup
-from before the update. It closes three security gaps of earlier releases: what the read-only SQL
-tool could reach, who may delete a company, and what need-to-know hides.
+from before the update. It closes four security gaps of earlier releases: what the read-only SQL
+tool could reach, who may delete a company, where feedback votes went, and what need-to-know hides.
 
 ### Security
 
