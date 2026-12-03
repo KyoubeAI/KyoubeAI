@@ -355,7 +355,8 @@ the plugin's own SQL.
   harness that renames a field during calls got the function called in 194 of 225 tries before this,
   and in 0 of 225 since, on 16 and 17.
   That costs each call one more round trip (the lock), a catalog query and a second validation. A
-  schema change on a table that a running statement names waits for it to end (at most its 5
+  schema change on a table that a running statement names waits for it to end (usually within its 5
+  seconds, and for a call cut at its deadline until Postgres has ended its backend, up to 60
   seconds), and reads that queue behind that change wait with it. A call that waits more than 2
   seconds for a table being changed, or that Postgres cancels to end a deadlock with a schema change
   (after 1 second), answers `provider_unavailable`, to retry.
@@ -716,7 +717,10 @@ the plugin's own SQL.
     Postgres analyses it in two steps, each with a statement timeout of a second, which Postgres
     checks only once it has built the tree, and plans it, which no timeout interrupts; both are
     bounded by the validator's counts (25 ms and 4.8 MB at most for the analysis of a statement it
-    accepts, 104 ms and 26 MB for its planning, as measured). The
+    accepts; for its planning, 104 ms at most where the validator admits a form of the planner's
+    families and 26 MB at most in the sweeps, both measured with `EXPLAIN`, which does not start the
+    executor). Once it runs, nothing but the cap bounds its memory: `work_mem` limits sorts and
+    hashes, not `repeat` or `string_agg` ([known limits](#read-only-sql-known-limits)). The
     plugin's own process, which serves every company from one event loop, is kept from other
     calls by one statement for 3.8 ms at most while it reads the statement (single passes over
     its text, at most 2.1 ms on 20,000 characters) and up to 41 to 46 ms while it checks Postgres's
@@ -784,6 +788,9 @@ the plugin's own SQL.
   set from the catalog, and that none returns a type off the lists). The lists are the security
   boundary for what SQL may reach; requesting an addition to one is a code change and review, not a
   runtime setting.
+
+  What read-only SQL still allows, as measured, is listed under
+  [Read-only SQL: known limits](#read-only-sql-known-limits).
 - **Row and statement caps.** A call may target at most 500 row ids and bind at most 5,000 parameter
   values (one per column per row, plus two); both are enforced on every statement the records service
   assembles (`insert`, `update`, `delete`, `query`, `count`).
@@ -808,6 +815,66 @@ the plugin's own SQL.
   delete rows at their previous level. Nothing they do in that window is unaudited — every mutation is
   recorded in `kyoube_meta.audit` with their identity — and the window closes on its own. Revoking a
   company's data access entirely (rather than one member's) takes effect at once.
+
+### Read-only SQL: known limits
+
+What read-only SQL still allows, as measured on Postgres 16.15 and 17.11 with the database's cap at
+2 GiB a process (`docker-compose.yml`), and what was not measured:
+
+1. **One short statement can make a backend hold about 1 GB while it runs.**
+   `select length(repeat('x', g)) from generate_series(1000000000, 1000000000) g` (76 bytes) is
+   admitted and held one backend of `sql_select` at 977 MB for 2.3 to 2.9 seconds; one company
+   sending three at a time held 3.3 GB in the database container. `work_mem` does not bound it:
+   `repeat`, `lpad`, `array_agg` and `string_agg` do not follow it. What bounds it is the cap of
+   2 GiB a process, 4 sessions in all and 3 a company (6 and 8 GiB at most), and the statement's
+   5 seconds. A statement that makes one more copy of such a value (`upper(repeat('x', g))`) fails
+   at the cap with `out of memory` and is answered `invalid`, as too large.
+2. **The count before Postgres is not complete, and the cap is what covers the next construct it
+   misses.** A statement that makes Postgres plan or start executing for longer than its call can
+   hold its backend past the call's deadline, until Postgres next checks for a cancel; the plugin
+   keeps the call's session slot and its company's turn until the backend has ended, up to 60
+   seconds, and charges the company for that time at 32 MB a second. With the count switched off,
+   the pull-up statements of 836 and 880 bytes (subqueries nested 20 and 21 deep, each naming its
+   column twice) took one backend to 8.4 GB in 21 seconds (20 deep) and 15.9 GB (21 deep) uncapped,
+   at Postgres's defaults. At the 2 GiB cap the 21-deep one ends with `out of memory` in 1.6 to 1.7
+   seconds; the 20-deep one, with the JIT compiler off as the reader runs every statement, plans
+   and runs within the cap in 1.7 to 1.8 seconds. A bound of 2 GiB a process, 3 backends a company
+   and 4 in all (6 and 8 GiB at most) follows from the cap.
+3. **A backend still at work 60 seconds after its call was cut is no longer waited for**, and its
+   slot is given back. It is then held only by the cap (2 GiB) and by the reader role's
+   `CONNECTION LIMIT` of 8 per company. The 60-second give-up was tested by shortening the time,
+   with refused, silent and blackholed watch connections each returning at the limit; the real 60
+   seconds was not run. A cut call's tables stay locked (`ACCESS SHARE`) until its backend has
+   ended, so a schema change can wait longer than the statement's 5 seconds, up to 60 seconds.
+4. **Every statement that reaches the cap writes about 121 lines and 12 kB to the database's log**,
+   a dump of its memory with the statement's text.
+5. **The cap applies to every Postgres process, the operator's tools included.** `backup.sh` and
+   `restore.sh` run `pg_dump`, `pg_dumpall`, `pg_restore` and `psql` in the `db` container. Day-to-day
+   work at Postgres's defaults stayed below 70 MB a process: dump and restore of a 700 MB database
+   of 2,500 tables, index builds, vacuum, and sorts and hashes of 4 million rows at the default
+   `work_mem`. What grows is a single value: Postgres needs about four times a value to write it
+   as a parameter, about 2.7 times to dump it and about six times to restore it. At 2 GiB a value
+   of 530 MB is written and one of 536 MB is not; the 536.87 MB a company import can bring at most
+   is dumped; a value of 350 MB is restored and one of 370 MB is not. So a value from about
+   350 to 530 MB, such as a task document a company import brought, is backed up but cannot be restored
+   by `restore.sh` until the cap is raised in `docker-compose.override.yml`, which lifts all of
+   this. A `work_mem` or `maintenance_work_mem` set near the cap would meet it too.
+6. **The count refuses what it cannot bound, and some ordinary statements with it:** more than 8
+   tables, subqueries or WITH queries in one chain of equalities (a 9-table join on one key, even
+   with LEFT JOINs), more than 300 columns compared for equality between items, an expanded size
+   over 1.5 MB (`BETWEEN`, `IN` and subquery names nested more than about 10 deep), and constants
+   that would fold to more than 1.5 MB (`char(n)`, `repeat`, `lpad`, `format` widths).
+7. **The bounds on analysis and planning (about 100 MB a backend, 0.5 seconds) were measured with
+   `EXPLAIN`, which does not start the executor.** Starting it can cost far more than planning: the
+   20-deep pull-up planned in 918 MB and ran in 8.4 GB uncapped with the JIT compiler on. Near-bound
+   statements run through the plugin held at most 33 MB. A form whose executor start costs far
+   more than its planning would not be seen by the sweeps; the cap would stop it at 2 GiB.
+8. **Parallel workers are separate processes under the same per-process cap.** The "6 GiB for one
+   company, 8 GiB in all" figure counts one process a session and was not measured with parallel
+   plans on tables large enough to use them.
+9. **`jit` is set off for the reader's transaction.** With it on, the 20-deep pull-up ended its own
+   session with `FATAL: out of memory` inside the JIT compiler at 2 GiB (no restart). Whether the
+   core's own queries use JIT under the cap, and how much memory it takes, was not measured.
 
 ## Groups
 

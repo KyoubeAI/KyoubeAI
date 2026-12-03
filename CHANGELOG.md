@@ -160,8 +160,13 @@ tool could reach, who may delete a company, and what need-to-know hides.
     fit under the cap and finish in 1.7 to 2.5 seconds. It is 2 GiB, not 1, because the core's
     company import writes a text value of up to about 537 MB into one row; Postgres needs about four
     times a value to write it and six to restore it, so at 1 GiB nothing over 250 MB could be
-    written and nothing over 170 MB restored. Ordinary work stays far below the cap (the Apps integration suite took no backend past 85 MB)
-    ([docs/operations.md](docs/operations.md#resource-limits)).
+    written and nothing over 170 MB restored. Ordinary work stays far below the cap: the Apps
+    integration suite took no backend past 85 MB, and the operator's own work at Postgres's defaults
+    (dump and restore of 2,500 tables, index builds, vacuum, sorts and hashes) no process past 70 MB.
+    The cap holds `backup.sh`'s and `restore.sh`'s `pg_dump`, `pg_dumpall`, `pg_restore` and `psql`
+    too: at 2 GiB a single value over about 530 MB cannot be written, and one over about 350 MB,
+    such as a task document a company import brought, cannot be restored until the cap is raised in
+    `docker-compose.override.yml` ([docs/operations.md](docs/operations.md#resource-limits)).
   - **A budget for what checking a company's statements may write.** Postgres writes the form it
     stores for a statement to its write-ahead log before the check rolls it back. Each check is now
     reserved, before it runs, what its expanded size allows, and charged after to its company what
@@ -206,6 +211,7 @@ tool could reach, who may delete a company, and what need-to-know hides.
 
   [SECURITY.md](SECURITY.md#data) says what each layer rests on and what remains. `kyoube doctor`
   gains an **apps sql isolation** line, which fails until all of it is in place.
+  Read-only SQL's known limits, as measured, are listed in [SECURITY.md](SECURITY.md#read-only-sql-known-limits).
 
   **What to do:** update, and consider what may have been read or changed by any member, agent or
   assistant connection you do not fully trust: with one company too, a caller with read access could
@@ -405,7 +411,8 @@ tool could reach, who may delete a company, and what need-to-know hides.
   taken, the reader at its limit, the server starting or stopping), the call answers
   `provider_unavailable` (HTTP 503 on `POST /sql`), says which, and says to try again in a moment. The call also locks
   the tables it names against a schema change while it runs. Adding, renaming or removing a field
-  of such a table waits for it, at most its 5 seconds, and a call that waits more than 2 seconds
+  of such a table waits for it, usually within its 5 seconds, and for a call cut at its deadline
+  until Postgres has ended its backend, up to 60 seconds; a call that waits more than 2 seconds
   for a table being changed answers `provider_unavailable` the same way
   ([docs/operations.md](docs/operations.md#read-only-sqls-database-sessions)).
 - **Assistant connections stay at `/mcp/kyoubeai`.** Core 2026.1117.0 writes its endpoint into the

@@ -187,6 +187,12 @@ cd /srv/kyoubeai-backups/20260906T031700Z && sha256sum -c SHA256SUMS   # on macO
 `SHA256SUMS` uses relative names precisely so it still verifies after the directory has been moved.
 Encrypt at rest if the destination is not yours (`age`, `gpg`, or your object store's SSE).
 
+Since 1.19.0 the database runs under a memory cap of 2 GiB a process, and `backup.sh` and
+`restore.sh` run `pg_dump`, `pg_dumpall`, `pg_restore` and `psql` inside its container, under that
+cap. Ordinary data needs far less (70 MB a process at most, measured), but one value over about
+350 MB, such as a task document a company import brought, cannot be restored under the cap: raise it in
+`docker-compose.override.yml` first ([Resource limits](#resource-limits)).
+
 ## Restore
 
 ```bash
@@ -814,7 +820,9 @@ waiting: `64 sql_select calls of this company are already waiting for a database
 in a moment`.
 
 A session also locks the company tables its statement names (`ACCESS SHARE`, which conflicts only
-with a schema change) for as long as the call runs, at most its 5 seconds. So adding, renaming or
+with a schema change) for as long as its backend works on the call: usually within the statement's
+5 seconds, and for a call cut at its deadline until Postgres has ended its backend, which may still
+be planning, up to 60 seconds ([below](#how-long-a-call-waits-for-a-session)). So adding, renaming or
 removing a field, or moving a table to the trash, waits for the `sql_select` calls reading that
 table, and other reads of the table that queue behind the change wait with it. The other way
 round, a call that waits more than 2 seconds for a table being changed, or that Postgres cancels to
@@ -1306,13 +1314,20 @@ companies are not affected, and the window is kept per plugin process.
   statement of at most 1.5 MB of expanded size (4.8 MB at most in the sweeps, 13 MB at most by the
   per-byte measurement). Planning comes after the check, in the same session: 26 MB at most
   for an admitted statement as measured, and the tests hold each to 100 MB. So a backend of
-  `sql_select` holds about 100 MB at most for a statement the validator counts right, before it runs
-  (running, a statement uses `work_mem` for each sort and hash as any query does). The plugin holds
+  `sql_select` holds about 100 MB at most for a statement the validator counts right, before it runs.
+  Once it runs, only the cap bounds it. `work_mem` limits each sort and hash, but the functions that
+  build a value (`repeat`, `lpad`, `array_agg`, `string_agg`) do not follow it: the 76-byte
+  `select length(repeat('x', g)) from generate_series(1000000000, 1000000000) g` is admitted and held
+  one backend at 977 MB for 2.3 to 2.9 seconds on 16 and 17, and one company sending three at a time
+  held 3.3 GB ([known limits](../SECURITY.md#read-only-sql-known-limits)). The plugin holds
   at most four `sql_select` sessions at once, three for one company, and a call past its deadline
   keeps its place until Postgres has ended its backend ([sessions](#how-long-a-call-waits-for-a-session)):
-  about 300 MB for one company and 400 MB for any number of them. Should the count be short, the
+  about 300 MB for one company and 400 MB for any number of them before they run. Once they run,
+  or should the count be short, the
   database's cap holds each backend to 2 GiB ([Resource limits](#resource-limits)): 6 GiB for one
-  company and 8 GiB in all, at most, after which the statement fails with `out of memory`.
+  company and 8 GiB in all, at most, after which the statement fails with `out of memory`. Those
+  figures count one process a session: a parallel plan's workers are processes of their own, each
+  under the cap, and were not measured.
 
 ### What reaches the database's log
 
@@ -1373,6 +1388,15 @@ in 1.7 to 1.8 seconds (with JIT on it ends its own session with `FATAL: out of m
 JIT compiler), and the 200 constants fit and finish in 1.7 to 2.5 seconds. In every run the
 postmaster kept its process and the log had no `terminated by signal`; at 1 GiB a session beside
 them answered throughout and one held open survived. Ordinary work sits far below the cap: the whole Apps integration suite, run against containers of both versions capped at 1 GiB, took no backend past 85 MB of private memory (VmData, sampled every 50 ms; 3 to 5 MB for the median backend), apart from the tests that send statements past the validator on purpose, which the cap stopped at 1 GiB, each answered `invalid: the statement is too large for sql_select: the database ran out of the memory one of its processes may hold …`.
+That is the Apps workload. The operator's own work was measured too, at Postgres's defaults on 16
+and 17 capped at 1 GiB, with a 700 MB database of 2,500 tables and a table of 4 million rows: no
+process held more than 70 MB of private memory in `pg_dump` and `pg_restore` of the whole database
+(`-j4` too), `pg_dumpall --roles-only`, `CREATE INDEX`, `VACUUM`, `VACUUM FULL`, `REINDEX
+DATABASE`, or a sort, hash aggregate or hash join of 4 million rows at the default `work_mem`.
+
+The cap holds your own tools as well. `scripts/backup.sh` and `scripts/restore.sh` run `pg_dump`,
+`pg_dumpall`, `pg_restore` and `psql` inside the `db` container (`docker compose exec -T db …`), so
+each of them, and the backend serving it, has the same 2 GiB.
 
 The cap is 2 GiB and not 1 because of single large values. What Postgres needs for one value grows
 with the value, not with the table: about four times the value to write it as a parameter, as the
@@ -1390,6 +1414,9 @@ plugins keep small values. Measured on 16.15 and 17.11, one value of ASCII text:
 | 2 GiB | 530 MB (536 MB fails) | 350 MB (370 MB fails) | 536.87 MB, the largest an import can bring |
 
 A value the cap does not let Postgres write is refused with `out of memory`, and the import fails.
+A value from about 350 MB to 530 MB, such as a task document a company import brought, is backed up, but
+`restore.sh` cannot restore it under the cap: `pg_restore` stops with `out of memory` and the script
+leaves that database as it was. Raise the cap in the override before you restore such a backup.
 Raise the cap in `docker-compose.override.yml` if a value of your own, or a query of your own,
 needs more, for instance with a large `work_mem`; changing it recreates the `db` container on the
 next `docker compose up -d`, a restart of a few seconds:

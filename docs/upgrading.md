@@ -165,7 +165,8 @@ to a `json` field is stored.
   - **Transaction ids.** A call now uses two (it used none), which matters only where autovacuum is
     switched off ([docs/operations.md](operations.md#read-only-sqls-check-of-every-statement)).
   - **The table lock.** The call locks the tables it names against a schema change while it runs. A
-    field added, renamed or removed meanwhile waits for it (at most its 5 seconds). A call that
+    field added, renamed or removed meanwhile waits for it: usually within its 5 seconds, and for a
+    call cut at its deadline until Postgres has ended its backend, up to 60 seconds. A call that
     waits more than 2 seconds for a table being changed answers `provider_unavailable` too.
   - **The start step.** At every start the container revokes 72 built-in functions from PUBLIC in
     the Apps database, with the core's `DATABASE_URL`, which must be the cluster's superuser (it is
@@ -340,7 +341,11 @@ to a `json` field is stored.
   statement costs, measured far above ordinary work. It is 2 GiB rather than 1 because the core's
   company import can write a text value of up to about 537 MB into one row, and Postgres needs about
   four times a value to write it and six to restore it
-  ([Resource limits](operations.md#resource-limits)). The update brings it with the checkout: a
+  ([Resource limits](operations.md#resource-limits)). The cap holds every Postgres process, the
+  `pg_dump`, `pg_dumpall`, `pg_restore` and `psql` that `backup.sh` and `restore.sh` run in the `db`
+  container included. At Postgres's defaults those held 70 MB a process at most, measured; but a
+  single value over about 530 MB cannot be written, and one over about 350 MB, such as a task
+  document a company import brought, cannot be restored until you raise the cap. The update brings it with the checkout: a
   changed limit makes Compose recreate the `db` container, so the `docker compose up -d` that starts
   1.19 stops Postgres and starts it again on the same `pgdata` volume, a few seconds, after the backup
   and with the app restarting anyway. `./install.sh` starts a new instance with the cap from the same
