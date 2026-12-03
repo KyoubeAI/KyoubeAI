@@ -548,8 +548,8 @@ the plugin's own SQL.
   stopped by the statement's timeout, a cancel or `pg_terminate_backend`. The planner copies too: it
   pulls a subquery in FROM or a WITH query named once up into the level above, copying a computed
   column wherever that level names it (836 characters of subqueries nested 20 deep, each naming its
-  column twice, planned for 15 to 19 seconds in 8.5 to 9.0 GB on 16 and 17, which a fifth review
-  found); it copies a level's conditions into every subquery and `UNION ALL` branch below it; it
+  column twice, took 15 to 19 seconds and 8.5 to 9.0 GB on 16 and 17 at Postgres's defaults, most
+  of it in the JIT compiler, which the reader now turns off; a fifth review found it); it copies a level's conditions into every subquery and `UNION ALL` branch below it; it
   works out calls of constants and keeps each value until it is done (`length(''::char(10485760))`
   200 times, 7 kB of text, took a backend to 1.98 GB); and it tries the statement's joins in many
   orders. Since 1.19.0's last fixes the expanded size counts every subquery and WITH query as pulled

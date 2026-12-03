@@ -134,8 +134,8 @@ tool could reach, who may delete a company, where feedback votes went, and what 
     analysis, and no timeout, cancel or `pg_terminate_backend` interrupts planning either. The
     planner pulls a subquery in FROM or a WITH query named once up into the level above, copying a
     computed column wherever that level names it: 836 characters of subqueries nested 20 deep, each
-    naming its column twice, planned for 15 to 19 seconds in 8.5 to 9.0 GB on 16 and 17 (17.3 GB 21
-    deep). It copies a level's conditions into every subquery and `UNION ALL` branch below it, and
+    naming its column twice, took 15 to 19 seconds and 8.5 to 9.0 GB on 16 and 17 at Postgres's
+    defaults, most of it in the JIT compiler, which the reader now turns off (17.3 GB 21 deep). It copies a level's conditions into every subquery and `UNION ALL` branch below it, and
     works out calls of constants, keeping every value until it is done: `length(''::char(10485760))`
     200 times took a backend to 1.98 GB. The expanded size now counts every subquery and WITH query
     as pulled up (k names a level count k^n over n levels), each condition once for every copy, and

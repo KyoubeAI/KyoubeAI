@@ -1248,7 +1248,8 @@ seconds, took 2.8 GB of memory and wrote 46 MB of write-ahead log, and the 300 h
 1.9 seconds. Before the expanded size, `BETWEEN` nested 22 deep was admitted, and its probe held a
 Postgres backend for 10.5 seconds and 8.9 GB (9.7 GB on 17), charged 8 kB; 21 deep took 6.1
 seconds, 20 deep 3.2. Now no backend sees it. Before the planner's copies were counted, the
-subqueries nested 20 deep planned for 15 to 19 seconds in 8.5 to 9.0 GB (21 deep: 36 seconds and
+subqueries nested 20 deep took 15 to 19 seconds and 8.5 to 9.0 GB at Postgres's defaults, most of
+it in the JIT compiler, which the reader now turns off for every statement (21 deep: 36 seconds and
 17.3 GB), and one company sending them in a loop took the database to 45 GB; the 200 constants took a
 backend to 1.98 GB. Now no backend sees them either. Sent past the count with psql at the
 database's 2 GiB cap, on 16 and 17, the subqueries nested 21 deep and `BETWEEN` nested 22 deep stop
