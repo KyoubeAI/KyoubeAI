@@ -777,7 +777,7 @@ describe("sql_select's validator sees what Postgres sees (differential, real Pos
     expect(plain.names.sort()).toEqual(["count", "extract", "lower", "now"]);
     // 1. Relations, by the locks Postgres took to plan the statement: a catalog, another company's table, and what is behind a view.
     expect((await see("select relname from pg_class")).outside).toContain("opens relation pg_class");
-    expect((await see(`select v from "${other.schema}".t`)).outside).toEqual([`opens relation ${other.schema}.t_pkey`, `opens relation ${other.schema}.t`, `depends on pg_class ${other.schema}.t`]);
+    expect((await see(`select v from "${other.schema}".t`)).outside).toEqual([`opens relation ${other.schema}._kyoube_${(await new SchemaService(db.pool).tableId(other, "t")).replace(/-/g, "")}_created_at`, `opens relation ${other.schema}.t_pkey`, `opens relation ${other.schema}.t`, `depends on pg_class ${other.schema}.t`]);
     const roles = (await see("select rolname from pg_roles")).outside;
     expect(roles).toEqual(expect.arrayContaining(["opens relation pg_roles", "opens relation pg_authid", "depends on pg_class pg_roles"]));
     // A view is made and dropped outside the observation: the session that creates one holds its locks already.
