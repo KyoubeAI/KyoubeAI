@@ -106,14 +106,17 @@ The workspace is the private root and these build-time or deployable members:
 | `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion and feedback sharing entries (see "Never patch the core"). |
 | `docker/theme/` | `@kyoube/theme` | The build-time Studio theme: brand tokens, a gated skin and display-text renames (see `docs/theme.md`). |
 | `plugins/kyoube-terminal/` | `@kyoube/plugin-terminal` | The browser terminal plugin. |
-| `plugins/kyoube-apps/` | `@kyoube/plugin-apps` | The organisation database and Apps plugin (one worker, two modules). |
-| `plugins/kyoube-files/` | `@kyoube/plugin-files` | The project Files tab: a browser and editor for each project's working folder. |
-| `plugins/kyoube-studio/` | `@kyoube/plugin-studio` | The Studio layout: Home, the sidebar's Build group and Team roster, the Workspace page, agent characters. |
-| `plugins/kyoube-agent-rules/` | `@kyoube/plugin-agent-rules` | The agent working rules guardrail: protected manager agents and their own-team assign grants (no UI; `kyoube agent-rules` drives it, see `docs/agent-rules.md`). |
+| `plugins/kyoube-apps/` | `@kyoube/plugin-apps` | The organisation database (Data) and Apps in one worker, with typed decisions, groups and need-to-know settings, app connections, app tasks and the assistant connections' data tools: one module per domain under `src/` (`data/`, `apps/`, `decisions/`, `groups/`, `connections/`, `tasks/`, `mcp/` …). |
+| `plugins/kyoube-files/` | `@kyoube/plugin-files` | The project Files tab (also docked beside a task): a browser and editor for each project's working folder, and the assistant connections' file tools. |
+| `plugins/kyoube-studio/` | `@kyoube/plugin-studio` | The Studio layout: Home, the sidebar's Build group and Team roster, agent profiles, the team's org chart, the Workspace page, agent characters. |
+| `plugins/kyoube-agent-rules/` | `@kyoube/plugin-agent-rules` | The agent working rules guardrail: protected manager agents, their own-team assign grants, and which people may assign which agents (no UI; `kyoube agent-rules` drives it, see `docs/agent-rules.md`). |
 | `plugins/kyoube-license/` | `@kyoube/plugin-license` | The Licence settings page and the attention chip. It reads files on the home volume, never the core database (see `docs/licensing.md`). |
+| `plugins/kyoube-notify/` | `@kyoube/plugin-notify` | Web Push notifications to people's phones and computers when their work needs them, such as an agent's question, an approval or a review request (see `docs/mobile.md`). |
+| `packages/adapter-antigravity/` | `@kyoube/adapter-antigravity` | The Antigravity CLI (`agy`) agent adapter, which the image installs as an external adapter (see `docs/architecture.md`, "Bundled adapters"). |
 | `packages/kyoube-app-sdk/` | `@kyoube/app-sdk` | `window.kyoube`, injected into every app's iframe. |
 | `packages/license/` | `@kyoube/license` | Licence keys: the `KYB1` format, signing and verifying, the licence status, and `enforce.mjs`, the seat check the core's sign-up hook calls (see `docs/licensing.md`). |
 | `packages/plugin-kit/` | `@kyoube/plugin-kit` | The helpers the plugins share instead of copying (role reads, the rules token, action parameters, bridge errors, small UI hooks), and the project-folder rule the Files tab and `kyoube doctor` both apply. Two entries, `@kyoube/plugin-kit/worker` and `@kyoube/plugin-kit/ui`; it has no build: each plugin (and the `kyoube` CLI) lists it as a `devDependency` and bundles its source, so nothing loads it at run time and `pnpm deploy --prod` leaves it out. |
+| `packages/visibility/` | `@kyoube/visibility` | Need-to-know: the policy files, how they compile, and the decision the core (through a standing patch) and the plugins share (see `docs/groups.md`). |
 
 The `@kyoube/license` package is built first when you run `pnpm -r`. To run a dependent's script on its own (`docker/bootstrap`, `docker/core-patches`, `plugins/kyoube-license`), run `pnpm --filter @kyoube/license build` once first.
 

@@ -71,7 +71,9 @@ read through `ctx.secrets`; the notify plugin calls out only to browsers' push s
 own `fetch` (see "Core event → push"). Everything Kyoube adds
 is one of these plugins, the `@kyoube/app-sdk` package the apps plugin injects into apps
 (`packages/kyoube-app-sdk`), the Antigravity CLI adapter (`packages/adapter-antigravity`, see "Bundled
-adapters"), and the `kyoube` bootstrap CLI (`docker/bootstrap`) that installs them.
+adapters"), and the `kyoube` bootstrap CLI (`docker/bootstrap`) that installs them. The plugins and the
+CLI share their common helpers through `@kyoube/plugin-kit` (`packages/plugin-kit`), which each of them
+bundles at build time; nothing loads it at run time.
 
 `@kyoube/plugin-agent-rules` (`plugins/kyoube-agent-rules`) has no UI and no tools. It holds the one
 part of the agent working rules the core lets only a plugin do: setting a manager agent's assignment
@@ -243,7 +245,8 @@ See [`mcp.md`](mcp.md).
 ### App task → agent
 
 A running app sends `tasks.start` over the bridge (`apps.task_start`; `get`, `list` and `cancel` are
-`apps.task_get`, `apps.task_list` and `apps.task_cancel`, and the host page polls `get` for `watch`).
+`apps.task_get`, `apps.task_list` and `apps.task_cancel`, and the host page polls `get` for `watch`,
+not while the page is in a background tab; `docs/app-tasks.md`).
 There is no REST route: only a person using an app starts a task. `AppService` hands it to
 `TaskService.start` (`src/tasks/service.ts`) under the viewer's identity:
 
@@ -301,12 +304,19 @@ endpoint allowlist is the only gate. The manifest therefore does not declare `ht
 
 ### Terminal → PTY
 
-The Terminal page drives the `terminal.open` / `attach` / `input` / `resize` / `close` / `list` / `kill`
-actions (`plugins/kyoube-terminal/src/plugin.ts`), each re-deriving the caller's identity from the
-host-supplied actor and re-checking their company role against the plugin's configured `allowedRoles` on
-every call. Output streams back over the core's plugin SSE bridge on a per-session channel named
-`term-<24 random bytes, base64url>` (never listed, returned only to the session's own opener), driving a
-`node-pty` (`@lydell/node-pty`) process spawned with `HOME=/kyoubeai`.
+The Terminal page drives the `terminal.open` / `attach` / `wait` / `input` / `resize` / `close` /
+`list` / `kill` actions (`plugins/kyoube-terminal/src/plugin.ts`), each re-deriving the caller's
+identity from the host-supplied actor and re-checking their company role against the plugin's
+configured `allowedRoles` on every call. Each session drives a `node-pty` (`@lydell/node-pty`) process
+spawned with `HOME=/kyoubeai`, and its id is `term-<24 random bytes, base64url>`. The worker numbers the
+session's output and keeps it in a scrollback buffer, and the page polls for it: it sends back-to-back
+`terminal.wait` long-polls, one at a time, each from the highest number it has applied, and the worker
+answers as soon as there is output, or after 10 seconds (at most 20, inside the core's 30-second
+action timeout) with none (`src/ui/output-loop.ts`). The core's plugin SSE bridge is not used: upstream
+never wired it (`/bridge/stream` answers 501, and the host drops a worker's asynchronous emits). When the
+page falls behind what the buffer still holds, it shows that output was lost. `attach`, `wait`,
+`input`, `resize` and `close` act only for the person who opened the session, in its company; `list`
+shows every session of the company, and `kill` ends any of them.
 
 ### Files tab → project folder
 
@@ -324,7 +334,10 @@ answers with the project's *effective* local folder — the configured primary w
 project has one, otherwise the managed folder the core creates for it
 (`<instance>/projects/<companyId>/<projectId>/_default`) — the same resolution upstream's run scheduler
 uses to choose an agent's working directory, and `null` for a project outside the company scope. Further
-configured workspaces of the project are offered as well. `WorkspaceFiles` (`src/fs-service.ts`) then
+configured workspaces of the project are offered as well. The core's answers about a project's folders
+(`getPrimaryWorkspace`, and `listWorkspaces` for the others) are kept for 3 seconds, keyed by company and
+project and shared by every request about that project; the role, need-to-know and folder checks still run on
+every request (SECURITY.md, "Files"). `WorkspaceFiles` (`src/fs-service.ts`) then
 performs the operation under two invariants: nothing outside the folder's resolved location is ever
 touched (paths are normalised before the disk is consulted, and the resolved path is checked against the
 resolved root, so a symlink inside the folder cannot lead out of it), and symbolic links are never

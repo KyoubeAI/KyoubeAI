@@ -111,6 +111,45 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 - **For maintainers:** adding a major version is a code change with its own tests
   (`plugins/kyoube-apps/scripts/sql-node-inventory.mjs` says how).
 
+## Moving to 1.20
+
+1.20 keeps the core at 2026.1117.0, so the core runs no migrations, and `./update.sh --rollback`
+returns to 1.19 by restoring the backup the update took. There is nothing to change before you
+update.
+
+- **Company tables get indexes on the first start.** Apps gives every company table an index on
+  `created_at`, and each table with an AI column one on `(updated_at, id)`. After it starts it builds
+  those that existing tables lack, in the background, one table at a time with
+  `CREATE INDEX CONCURRENTLY`, so reads and writes go on; the log says `building data indexes` and
+  then `data indexes checked`. Both indexes of a table of two million rows took about 1.3 seconds in
+  a measurement. While a table's index is being built, a schema change on that table (from the Data
+  page, an app or an agent) waits up to 15 seconds, 5 in an agent's tool call, and is then refused
+  with `conflict`: `an index of table "<name>" is still being built; try the change again in a
+  minute`. An index that cannot be built is logged (`data index not built; it is tried again at the
+  next start`) and tried again at the next start. A table with an AI column writes about half as much
+  again to Postgres's WAL on each update, as measured.
+- **Backups and restores use the app's own image.** On 1.20, `scripts/backup.sh` and
+  `scripts/restore.sh` tar the home volume in a throwaway container of the app container's image
+  instead of `alpine:3.20`, so they download nothing
+  ([operations.md](operations.md#targeting-a-non-default-stack), at the end of that section). The
+  update itself still runs 1.19.0's scripts: its backup is taken before the checkout moves, and
+  `./update.sh --rollback` to 1.19 runs 1.19.0's `restore.sh`. Both use `alpine:3.20` unless
+  `KYOUBE_BACKUP_IMAGE` is set in the environment they run in, so a host that cannot reach Docker Hub
+  needs `alpine:3.20` on the machine, or that variable, for the update and a rollback, as on 1.19.
+- **A backup taken while the app runs ends with a notice.** When `tar` saw files change or disappear
+  while it read them, `backup.sh` ends, after its unchanged `backup written to` line, with
+  `backup: the home volume was archived while the app was running; files or folders that changed or
+  were removed while tar read them: N. Stop the app first (docker compose stop app) for a
+  point-in-time copy.` and exits 0; a script that reads the last line of its output sees that
+  notice. Anything else `tar` reports, such as a file that shrank, now fails the backup
+  ([Backups](operations.md#backups)).
+- **A Files download limit above 64 MiB is taken as 64 MiB.** The settings form says 64 is the most.
+- **Plugins.** The core loads the new plugin versions from the image itself, so `ensure-plugins`
+  usually logs `plugins ok (installed 0, upgraded 0, skipped 7)`, and `kyoube doctor` lists
+  `kyoube.apps` 0.17.0, `kyoube.files` 0.6.0, `kyoube.studio` 0.8.0, `kyoube.terminal` 0.3.0,
+  `kyoube.agent-rules` 0.3.4, `kyoube.license` 0.1.2 and `kyoube.notify` 0.3.1. None declares a new
+  capability.
+
 ## Moving to 1.19
 
 1.19 moves the core from 2026.1023.0 to 2026.1117.0, past 2026.1106.0. **1.19.0 is a rollback
