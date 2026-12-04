@@ -171,7 +171,7 @@ describe("SessionManager", () => {
     expect(parts.join("")).toBe(input);
   });
 
-  it("splits a 4 MiB burst of mixed text in under 50 ms", () => {
+  it("splits a 4 MiB burst of mixed text in under 250 ms", () => {
     // ASCII, two-, three- and four-byte characters, as a build log or `cat` of a source tree prints them.
     const line = "ls -la\r\n\u001b[32mdrwxr-xr-x\u001b[0m café 漢字 \u{1F600}\n";
     const input = line.repeat(Math.ceil((4 * 1024 * 1024) / Buffer.byteLength(line, "utf8")));
@@ -188,7 +188,10 @@ describe("SessionManager", () => {
       parts = manager.attach(session.id, "u1", "c1", 0).events.map((e) => (e as { data: string }).data);
     }
     expect(Buffer.byteLength(input, "utf8")).toBeGreaterThanOrEqual(4 * 1024 * 1024);
-    expect(Math.min(...timings)).toBeLessThan(50);
+    // The split takes about 8 ms on a fast workstation and about 60 ms on a GitHub runner; encoding each
+    // character on its own, as before, took about 150 ms on that workstation, so about a second on a runner.
+    // 250 ms leaves a slow runner room and should still catch the old way in CI, though not on a fast machine.
+    expect(Math.min(...timings)).toBeLessThan(250);
     expect(parts.every((part) => Buffer.byteLength(part, "utf8") <= MAX_EVENT_BYTES)).toBe(true);
     expect(parts.join("")).toBe(input);
   });
