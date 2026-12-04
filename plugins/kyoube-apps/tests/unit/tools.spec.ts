@@ -4,7 +4,7 @@ import { DataError, mapPgError } from "../../src/data/errors.js";
 import manifest from "../../src/manifest.js";
 import { z } from "zod";
 import { formatToolResult, runTool, toolErrorText, type ToolDefinition } from "../../src/tool-runtime.js";
-import { TOOL_DEFINITIONS, registerTools, toolDeclarations } from "../../src/tools.js";
+import { TOOL_DEFINITIONS, dataToolParams, registerTools, toolDeclarations } from "../../src/tools.js";
 import { createStubService } from "../stub-service.js";
 
 const RUN = { agentId: "agent-1", runId: "run-1", companyId: "11111111-1111-4111-8111-111111111111", projectId: "p1" };
@@ -29,6 +29,21 @@ describe("tool declarations", () => {
   it("formats results and truncates huge payloads", () => {
     expect(formatToolResult({ a: 1 })).toBe('{\n  "a": 1\n}');
     expect(formatToolResult("x".repeat(30_000))).toContain("truncated");
+  });
+  it("finds the count and SQL tools' own schemas by name, which the REST routes parse their bodies with", () => {
+    // data_count and data_sql_select keep their schemas in their entries; dataToolParams reads those
+    // very objects, so the routes refuse exactly what the tools refuse.
+    for (const name of ["data_count", "data_sql_select"]) {
+      expect(dataToolParams(name), name).toBe(TOOL_DEFINITIONS.find((tool) => tool.name === name)!.schema);
+    }
+    expect(() => dataToolParams("data_nope")).toThrow("no data tool data_nope with an object schema");
+    const sql = dataToolParams("data_sql_select");
+    expect(Object.keys(sql.shape)).toEqual(["sql", "params"]);
+    expect(sql.safeParse({ sql: "x".repeat(20_000), params: Array.from({ length: 50 }, () => 1) }).success).toBe(true);
+    expect(sql.safeParse({ sql: "" }).success).toBe(false);
+    expect(sql.safeParse({ sql: "x".repeat(20_001) }).success).toBe(false);
+    expect(sql.safeParse({ sql: "select 1", params: Array.from({ length: 51 }, () => 1) }).success).toBe(false);
+    expect(Object.keys(dataToolParams("data_count").shape)).toEqual(["table", "where"]);
   });
 });
 

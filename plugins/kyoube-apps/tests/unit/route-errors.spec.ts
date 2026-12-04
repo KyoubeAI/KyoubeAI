@@ -263,6 +263,9 @@ describe("every route, every error class (onApiRequest)", () => {
       ["rows.update", { companyId: COMPANY, ids: ["a"] }, { status: 400, body: { error: "invalid: patch Invalid input: expected record, received undefined", code: "invalid" } }],
       ["rows.delete", { companyId: COMPANY, ids: "a" }, { status: 400, body: { error: "invalid: ids Invalid input: expected array, received string", code: "invalid" } }],
       ["sql.select", { companyId: COMPANY, sql: "" }, { status: 400, body: { error: "invalid: sql Too small: expected string to have >=1 characters", code: "invalid" } }],
+      // The SQL body is data_sql_select's own schema, found by name (tools.ts dataToolParams): its bounds hold here too.
+      ["sql.select", { companyId: COMPANY, sql: "x".repeat(20_001) }, { status: 400, body: { error: "invalid: sql Too big: expected string to have <=20000 characters", code: "invalid" } }],
+      ["sql.select", { companyId: COMPANY, sql: "select 1", params: Array.from({ length: 51 }, () => 1) }, { status: 400, body: { error: "invalid: params Too big: expected array to have <=50 items", code: "invalid" } }],
       ["apps.create", { companyId: COMPANY, source: "" }, { status: 400, body: { error: expect.stringMatching(/^invalid: manifest Invalid input: expected object, received undefined; source Too small/), code: "invalid" } }],
       ["apps.publish", { companyId: COMPANY, version: "2" }, { status: 400, body: { error: "invalid: version Invalid input: expected number, received string", code: "invalid" } }],
       ["apps.rollback", { companyId: COMPANY }, { status: 400, body: { error: "invalid: version Invalid input: expected number, received undefined", code: "invalid" } }],
