@@ -257,10 +257,7 @@ the plugin's own SQL.
   exactly as every Terminal action does.
 - **Read-only SQL (`data_sql_select`, `POST /sql`).** A statement must be exactly one `SELECT` (CTEs
   and `UNION [ALL]` included) with no locking clause, at most 20,000 characters, with at most 50 bound
-  parameters, returning at most 1,000 rows and 4 MiB of rows within a
-  5-second statement timeout (the database cuts a longer result itself, so the rest is never sent: the
-  answer is the first rows in the statement's order and says `truncated: true`; rows past the cut are
-  not read, so an error only a later row would raise is not reported). It may name only that
+  parameters, returning at most 1,000 rows within a 5-second statement timeout. It may name only that
   company's own active tables, written as bare names — a schema-qualified name of any kind, a Postgres
   catalog relation, `information_schema`, `kyoube_meta`, and another company's schema are all rejected
   before the query runs. It may call only an allowlist of pure builtin functions (common aggregate,
@@ -500,11 +497,9 @@ the plugin's own SQL.
     nothing else, the catalog has no cast from it, and what turns one into another type is either
     Postgres while it analyses (which leaves a constant of that type, judged as one) or a
     conversion written into the tree, whose target must be on the cast list.
-  - **The wrapper.** The tree is the tool's wrapper (the row cap and the byte cap) and, inside it,
-    the statement. The judge knows which is which by position, not by anything the statement says,
-    and inside the statement nothing may refer to a query level above the statement's own top. The
-    wrapper's own levels may call two functions the caller may not, the byte cap's measures of a row
-    (`pg_column_size`, `octet_length`); inside the statement they are refused as anywhere else.
+  - **The wrapper.** The tree is the tool's wrapper (the row cap) and, inside it, the statement.
+    The judge knows which is which by position, not by anything the statement says, and inside the
+    statement nothing may refer to a query level above the statement's own top.
 
   "Built-in" means an object of `pg_catalog` that initdb made: one whose OID is below 16384, which
   Postgres gives to nothing made later. The judge relies on no OID's value (those from 12000 up
