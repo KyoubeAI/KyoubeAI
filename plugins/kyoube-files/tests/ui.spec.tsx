@@ -444,7 +444,10 @@ describe("the folder list", () => {
     await mount({ "files.list": () => ({ path: "", exists: true, entries: entries(2_000), cut: true }) });
     expect(rows()).toBe(2_000);
     expect(container.textContent).toContain("This folder has more than 2,000 entries; only the first 2,000 are listed here. Use the Terminal or ask an agent to work with the rest.");
-  });
+    // Drawing 2,000 rows twice in jsdom takes about 1.5 s alone on a fast workstation, but 6 s on two of its cores
+    // while the other packages' tests run, and over 5 s on a GitHub runner: past vitest's default 5 s, after which
+    // the timed-out run left its listing mounted and failed the tests after it.
+  }, 30_000);
 
   it("redraws nothing when a poll finds the folder unchanged, and shows a change at the next poll", async () => {
     let listing = { path: "", exists: true, entries: entries(3), cut: false };
