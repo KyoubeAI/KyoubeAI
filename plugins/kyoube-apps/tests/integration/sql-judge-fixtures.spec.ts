@@ -95,10 +95,14 @@ function verdict(recorded: Pick<RecordedTree, "tree" | "facts" | "locked">): "ac
   }
 }
 
-/** A tree with every number a database assigns for itself (16384 and above) replaced by its order of appearance. */
+/**
+ * A tree with every number a database assigns for itself (16384 and above) replaced by its order of appearance,
+ * and a constant's bytes written unsigned: Postgres prints them as C chars, so the byte 0xE9 is 233 on ARM (where
+ * the fixtures are recorded) and -23 on x86 (a GitHub runner). The judge only counts them (sql-node-text.ts).
+ */
 function normalised(tree: string): string {
   const seen = new Map<string, number>();
-  return tree.replace(/(?<=[\s(])\d{5,}(?=[\s)}])/g, (number) => {
+  return tree.replace(/(:constvalue \d+ \[)([-\d ]*)\]/g, (_, head: string, bytes: string) => `${head}${bytes.replace(/-\d+/g, (byte) => String(256 + Number(byte)))}]`).replace(/(?<=[\s(])\d{5,}(?=[\s)}])/g, (number) => {
     if (Number(number) < 16384) return number;
     if (!seen.has(number)) seen.set(number, seen.size);
     return `#${seen.get(number)}`;
