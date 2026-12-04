@@ -1,6 +1,6 @@
 {
   "name": "@kyoube/plugin-license",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "KyoubeAI's Licence page: the user limit, the licence key and who is counted (Paperclip plugin)",
   "license": "BUSL-1.1",
   "type": "module",
