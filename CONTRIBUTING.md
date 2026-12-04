@@ -293,7 +293,8 @@ follows the same shape:
 ## Release checklist
 
 1. `CHANGELOG.md` has the release's entry with its date, and the root `package.json` `version` matches.
-   A plugin whose code changed has its version bumped in both its `package.json` and `src/manifest.ts`.
+   A plugin whose code changed has its version bumped in both its `package.json` and the source its
+   manifest takes it from (`src/manifest.ts`, or the `PLUGIN_VERSION` module it imports).
    `.github/release-notes/vX.Y.Z.md` has the GitHub Release's notes: a one-line lead, `## What's in X.Y.Z`
    with a bold-led paragraph per change, then `## Update` with how to update and a link to `CHANGELOG.md`.
 2. `bash scripts/check-pins.sh`, `pnpm typecheck`, `pnpm test`, `pnpm test:sh` and `pnpm build` pass.

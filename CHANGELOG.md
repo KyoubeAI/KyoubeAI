@@ -156,7 +156,9 @@ the answer's bytes is planned ([SECURITY.md](SECURITY.md#read-only-sql-known-lim
   call hung until the SDK's 30-second timeout; the app now gets the error.
 - **The Data page refuses a malformed parameter** as `invalid`, naming it, where its actions and
   reads failed with an internal error. The REST data routes refuse a bad name with the schema's
-  wording, and `indexes.create` with an empty field name answers 400 instead of 404.
+  wording, and `indexes.create` with an empty field name answers 400 instead of 404. The page's
+  `data.rows` read now honours `fields`, and more than 500 ids answer `invalid` (400) instead of
+  `limit` (413); the page sends neither today.
 - **An interrupted backup cleans up.** Stopped (INT, TERM or HUP) while it archives the home volume,
   `backup.sh` stops its `tar` container, removes the partial `kyoubeai-home.tgz` and exits with 130,
   143 or 129; the container used to keep running and the partial file to stay.
