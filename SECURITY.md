@@ -655,7 +655,7 @@ the plugin's own SQL.
 
   **Before 1.19.0 this section said that a validator gap could not reach another company's data,
   and that was wrong; and the validator let statements through with no trick at all.** In every
-  release from 1.0.0 to 1.18.3, the statement ran on the plugin's shared pool as the login role
+  release from 1.0.0 to 1.18.2, the statement ran on the plugin's shared pool as the login role
   `kyoube`, under `SET LOCAL ROLE`. The validator was the only boundary: a statement it accepted
   could do, at worst, anything `kyoube` can do in the Apps database. The ways known reached most of
   it:
@@ -2255,7 +2255,7 @@ refuses to change it (`settings_operator_managed`). Voting itself works as befor
 instance had stored "allowed", or when the core's records show votes uploaded by an earlier version.
 
 **Before 1.19.0, one click by a member could send agent run logs and transcripts out of the
-instance.** In every release from 1.0.0 to 1.18.3 the preference started at "prompt". The first vote
+instance.** In every release from 1.0.0 to 1.18.2 the preference started at "prompt". The first vote
 anyone cast opened a dialog that, through the rebrand, said voted outputs would be "shared with
 KyoubeAI Labs". It linked "our terms of service" to KyoubeAI's licence. KyoubeAI never received
 anything. The first person to answer, any member but a viewer who could see the task, set the
@@ -2267,7 +2267,7 @@ hand, 1.2.0 to 1.18.2 except 1.7.0 and 1.17.0. In each: the preference's startin
 client and its address, the material it gathers, the vote's sharing decision and the first-answer
 rule, the dialog with its rebranded wording and the Conference Room's buttons, and the refusal of a
 viewer's vote. Each one's `feedback.js` and `feedback-share-client.js` are byte for byte those of
-the core it pins. 1.0.0, 1.1.0, 1.7.0, 1.17.0 and 1.18.3 were not checked in an image. Each pins a
+the core it pins. 1.0.0, 1.1.0, 1.7.0 and 1.17.0 were not checked in an image. Each pins a
 core read the same way (2026.916.1, 2026.1005.0 or 2026.1023.0, `KYOUBE_CORE_VERSION` in its
 `docker/Dockerfile`), with the brand rules of a release next to it that was read and no core patch
 that touches feedback.

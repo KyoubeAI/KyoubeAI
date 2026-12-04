@@ -4,7 +4,7 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
-## 1.19.0 - 2026-11-26
+## 1.19.0 - 2026-12-05
 
 KyoubeAI moves to Paperclip core 2026.1117.0. Going back to 1.18 from here means restoring a backup
 from before the update. It closes four security gaps of earlier releases: what the read-only SQL
@@ -12,7 +12,7 @@ tool could reach, who may delete a company, where feedback votes went, and what 
 
 ### Security
 
-- **Read-only SQL could leave its company.** In every release from 1.0.0 to 1.18.3, a statement
+- **Read-only SQL could leave its company.** In every release from 1.0.0 to 1.18.2, a statement
   sent to the read-only SQL tool (an agent's `data_sql_select`, the plugin's `POST /sql` route, and
   since 1.17.0 an assistant connection's `kyoubeai_data_sql_select`) ran on the plugin's shared pool
   as its login role `kyoube`, under `SET LOCAL ROLE`. The validator was the only boundary, so anyone
@@ -240,10 +240,10 @@ tool could reach, who may delete a company, where feedback votes went, and what 
   when the deletion is refused. Archiving a company and changing its settings are unchanged. The
   rule holds for the route only: an admin with the Terminal, or an operator acting through an agent,
   can still remove a company outside it ([SECURITY.md](SECURITY.md#who-can-delete-a-company)).
-- **Feedback votes stay on the instance.** In every release from 1.0.0 to 1.18.3, a Helpful or Needs
+- **Feedback votes stay on the instance.** In every release from 1.0.0 to 1.18.2, a Helpful or Needs
   work vote on an agent's output could be uploaded to the upstream core's vendor, at
   `telemetry.paperclip.ing/feedback-traces`. This was read in the released images of 1.2.0 to 1.18.2
-  except 1.7.0 and 1.17.0; 1.0.0, 1.1.0, 1.7.0, 1.17.0 and 1.18.3 were not checked in an image, and
+  except 1.7.0 and 1.17.0; 1.0.0, 1.1.0, 1.7.0 and 1.17.0 were not checked in an image, and
   each pins one of the cores read. The upload carried the task's title and context, the agent's
   name, instructions and skills, and the run's full log and harness session transcript; the core
   redacts only text shaped like a secret, an email address or a phone number. `DO_NOT_TRACK` did not
@@ -258,7 +258,7 @@ tool could reach, who may delete a company, where feedback votes went, and what 
   show votes uploaded (it gives the count as a floor: deleting a task deletes its record); then
   treat those runs as disclosed and rotate any secret that appeared in them
   ([SECURITY.md](SECURITY.md#feedback-votes-stay-on-the-instance)).
-- **Need-to-know reaches the rest of the core.** In 1.13.0 to 1.18.3, a person a need-to-know
+- **Need-to-know reaches the rest of the core.** In 1.13.0 to 1.18.2, a person a need-to-know
   company restricts (an operator or viewer in no group that sees everything) could read content of
   tasks hidden from them through core pages and routes that need-to-know did not reach, among them:
   the Inbox (items of hidden tasks, with their titles); agents' decisions (each one's text, options
@@ -487,7 +487,7 @@ tool could reach, who may delete a company, where feedback votes went, and what 
   case and a pipeline's cases) and their `pipeline` and `pipeline_case` kinds, since core 2026.1117.0
   serves none of those routes.
 
-## 1.18.3 - 2026-11-25
+## 1.18.3 - not released on its own; its changes ship in 1.19.0
 
 A patch release on core 2026.1023.0: defect fixes in Apps, Files, need-to-know, the terminal,
 notifications, Antigravity agents, backups and updates.
@@ -503,8 +503,8 @@ notifications, Antigravity agents, backups and updates.
 - **Backups are private to their user.** Backup directories are mode 700 and files 600. Run backup and
   restore as the same user. An off-site copy job that reads backups as another user needs access.
 - **The update after this one stops the app while it backs up.** From 1.18.3, `update.sh` stops the app
-  for the pre-update backup and starts it again, also when the update is interrupted. The 1.18.2 to
-  1.18.3 update still runs 1.18.2's script.
+  for the pre-update backup and starts it again, also when the update is interrupted. The update
+  from 1.18.2 still runs 1.18.2's script.
 - **Starts are given longer.** Install and update wait up to 600 seconds (was 300) and the
   healthcheck's start period is 600 seconds (was 180). Both follow `KYOUBE_START_TIMEOUT`, which the
   scripts read from `.env`; set it there, not only in the shell. A start that really fails is reported
