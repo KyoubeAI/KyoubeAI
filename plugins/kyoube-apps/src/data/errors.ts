@@ -52,12 +52,6 @@ export interface MapPgErrorOptions {
    * types, never a row's value. A refusal by the database (42501) stays `forbidden`.
    */
   authoredSql?: boolean;
-  /**
-   * With `authoredSql`, the most columns the statement may select, stated when it selects more
-   * (54011, which names Postgres' own limit of 1,664 entries, not the caller's): `sql_select`'s
-   * wrapper adds columns of its own after the caller's.
-   */
-  maxColumns?: number;
 }
 
 /**
@@ -83,10 +77,6 @@ export function mapPgError(error: unknown, opts: MapPgErrorOptions = {}): DataEr
   if (opts.authoredSql && code === "08P01") {
     const message = (error as { message?: unknown }).message;
     if (typeof message === "string" && /^bind message supplies \d+ parameters?, but prepared statement "" requires \d+$/.test(message)) return as("invalid", message);
-  }
-  if (opts.authoredSql && code === "54011") {
-    const most = opts.maxColumns === undefined ? "" : `; sql_select answers at most ${opts.maxColumns.toLocaleString("en-US")}`;
-    return as("invalid", `the statement selects too many columns${most}`);
   }
   // Class 22, data exception: a value the column or expression cannot take (22P02 text that is not
   // a uuid or number, an impossible date, an integer out of range, a division by zero). The

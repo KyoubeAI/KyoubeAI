@@ -229,46 +229,6 @@ export type ReaderStatement = string | ((session: ReaderSession) => Promise<stri
 /** A statement the caller built in the session, with its expanded size. */
 export interface BuiltStatement { text: string; expandedBytes: number }
 
-/** How the session runs the statement: its time limit and who waits for it, and what a caller may ask beyond them (sql_select's byte cap asks both, records-service.ts). */
-export interface ReaderSelectOptions {
-  /** The statement's own time limit (`SET LOCAL statement_timeout`). */
-  timeoutMs: number;
-  caller?: CallerKind;
-  startedAt?: number;
-  /**
-   * "array": the rows come back as arrays of their values in column order (node-pg's rowMode), so a
-   * caller can read a column by its position and a repeated name keeps each of its values. Without
-   * it, objects keyed by column name, as node-pg builds them.
-   */
-  rowMode?: "array";
-  /**
-   * The least work_mem the statement runs with, in bytes: raised to this for the statement's
-   * transaction alone (`SET LOCAL`), after the preamble and before the statement is built, and never
-   * lowered, so a server, database or role that gives the reader more keeps its own. `SET` is a
-   * command any role may run for a setting of this kind; `set_config`, the function, is one that
-   * kyoube harden-apps-db takes from PUBLIC.
-   */
-  minWorkMemBytes?: number;
-}
-
-/** A memory setting as SHOW gives it (`4MB`, `1536kB`, a bare number in work_mem's unit, kB), in bytes; 0 when it reads otherwise. */
-function settingBytes(shown: string): number {
-  const match = /^(\d+)\s*(B|kB|MB|GB|TB)?$/.exec(shown.trim());
-  if (!match) return 0;
-  const unit = { B: 1, kB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[match[2] ?? "kB"]!;
-  return Number(match[1]) * unit;
-}
-
-/** Raises the transaction's work_mem to `options.minWorkMemBytes` when the session has less (ReaderSelectOptions). */
-async function raiseWorkMem(client: pg.Client, options: ReaderSelectOptions): Promise<void> {
-  const least = options.minWorkMemBytes;
-  if (least === undefined) return;
-  if (!Number.isSafeInteger(least) || least <= 0) throw new Error(`minWorkMemBytes must be a positive whole number of bytes, not ${least}`);
-  const shown = (await client.query<{ work_mem: string }>("SHOW work_mem")).rows[0]?.work_mem ?? "";
-  if (settingBytes(shown) >= least) return;
-  await client.query(`SET LOCAL work_mem = '${Math.ceil(least / 1024)}kB'`);
-}
-
 const LOCKED_COLUMNS_SQL =
   "SELECT c.oid::int8 AS oid, c.relname::text AS name, a.attname::text AS column FROM pg_catalog.pg_class c " +
   "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = $1 " +
@@ -663,7 +623,7 @@ export class SqlReader {
    * (ReaderSlots), no connection, a lock waited for in vain (55P03) or a deadlock lost (40P01), or
    * the call's deadline passing in any step but the statement's own full allowance.
    */
-  async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: ReaderSelectOptions): Promise<QueryResult> {
+  async select(scope: CompanyScope, statement: ReaderStatement, params: unknown[], opts: { timeoutMs: number; caller?: CallerKind; startedAt?: number }): Promise<QueryResult> {
     if (scope.schema !== schemaNameFor(scope.companyId) || scope.role !== roleNameFor(scope.companyId)) {
       throw new DataError("invalid", `company scope for "${scope.companyId}" does not match its derived schema/role`);
     }
@@ -710,7 +670,7 @@ export class SqlReader {
         (client as unknown as { connection?: { stream?: { destroy(): void } } }).connection?.stream?.destroy();
       }, Math.max(1, Math.ceil(deadline.left())));
       try {
-        return await this.run(client, scope, major, statement, params, timeout, deadline, call, opts);
+        return await this.run(client, scope, major, statement, params, timeout, deadline, call);
       } catch (error) {
         const lost = isConnectionFailure(error);
         if ((expired || lost) && typeof pid === "number") held = this.outlives(scope.companyId, pid, call, cutAt || performance.now());
@@ -832,7 +792,7 @@ export class SqlReader {
     }
   }
 
-  private async run(client: pg.Client, scope: CompanyScope, major: number, statement: ReaderStatement, params: unknown[], timeout: number, deadline: Deadline, call: CallState, options: ReaderSelectOptions): Promise<QueryResult> {
+  private async run(client: pg.Client, scope: CompanyScope, major: number, statement: ReaderStatement, params: unknown[], timeout: number, deadline: Deadline, call: CallState): Promise<QueryResult> {
     /** Which step a Postgres error belongs to: the same SQLSTATE means different things in each. */
     const at = call;
     /** Whether the statement was given its whole allowance, so that running out of it is the statement's own slowness. */
@@ -863,7 +823,6 @@ export class SqlReader {
         `BEGIN READ WRITE; SET LOCAL statement_timeout = ${analysisLimit("starting the statement's transaction")}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; ` +
           `SET LOCAL standard_conforming_strings = on; SET LOCAL jit = off; SET LOCAL enable_mergejoin = off; SET LOCAL geqo_threshold = 8; SET LOCAL geqo_effort = 1; SET LOCAL search_path TO "${scope.schema}", pg_temp; SET LOCAL ROLE "${scope.role}"`,
       );
-      await raiseWorkMem(client, options);
       /** The OIDs of the company tables this transaction holds a lock on: the only relations the statement may read. */
       const locked = new Set<number>();
       const session: ReaderSession = {
@@ -959,7 +918,7 @@ export class SqlReader {
       // Postgres inferred when it analysed the statement are given back to it, so that it analyses
       // the same text with the same types now. node-pg takes them in `types`, the same option it
       // reads result parsers from, hence the array that is also one.
-      const result = await client.query({ text, values: params, queryMode: "extended", ...(types && types.length > 0 ? { types: parameterTypes(types) } : {}), ...(options.rowMode === "array" ? { rowMode: "array" } : {}) } as QueryConfig);
+      const result = await client.query({ text, values: params, queryMode: "extended", ...(types && types.length > 0 ? { types: parameterTypes(types) } : {}) } as QueryConfig);
       // Nothing to keep: the probe's catalog rows are rolled back already, and ending a transaction
       // that wrote them with ROLLBACK does not wait for the log to reach disk as COMMIT would.
       await client.query("ROLLBACK");

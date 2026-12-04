@@ -1,4 +1,4 @@
-import type { FieldDef, Pool, PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { withCompany, type CompanyScope, type ScopedClient, type WithCompanyOptions } from "../db/company-scope.js";
 import { SqlReader, type CallerKind } from "../db/sql-reader.js";
 import type { AuditPlan } from "./audit.js";
@@ -9,7 +9,7 @@ import { assertRowId, quoteIdent, SYSTEM_COLUMNS, UUID_RE } from "./identifiers.
 import type { FieldInfo, SchemaService, TableInfo } from "./schema-service.js";
 import { sharedSqlParsePool, type SqlParsePool } from "./sql-parse-pool.js";
 import { parameterBytesOf, validateOffLoop, type ValidatedSelect } from "./sql-select.js";
-import { SQL_SELECT_ROW_LIMIT, WRAPPER_COLUMNS } from "./sql-wrapper.js";
+import { SQL_SELECT_ROW_LIMIT } from "./sql-wrapper.js";
 
 export type Row = Record<string, unknown>;
 
@@ -21,19 +21,6 @@ export interface RowTarget {
 const MAX_INSERT = 500;
 const MAX_AFFECTED = 1000;
 const SQL_LIMIT = SQL_SELECT_ROW_LIMIT;
-/**
- * The least `work_mem` a `sql_select` runs with. Each of the wrapper's windows (sql-wrapper.ts
- * cappedSelect) holds the rows its frame still needs, two at a time, in memory while they fit in
- * `work_mem`; once they do not, it moves them to a temporary file and from then on reads the rest of
- * its input into that file in one go (Postgres' spool_tuples does so once a window's store is on
- * disk), so the scan no longer stops at the cut: on the default 4 MB, 1,001 rows of 2.1 MB wrote
- * 4 GB of temporary files in 12 s. No row over SQL_MAX_BYTES reaches a window with its data, so
- * 16 MB, twice two rows at the cap, keeps them in memory (measured: 4 MB holds rows up to 2 MiB,
- * 8 MB up to 3.9 MiB). It raises the caller's own sorts and hashes to the same for the call's 5 s; a
- * server set higher keeps its own value. `temp_file_limit`, which would bound the files instead,
- * only a superuser may set.
- */
-const SQL_WORK_MEM = 16 * 1024 * 1024;
 const MAX_TARGET_IDS = 500;
 const MAX_BIND_PARAMS = 5000;
 
@@ -88,16 +75,6 @@ function normalizeRow(row: Row): Row {
     out[key] = value instanceof Date ? value.toISOString() : value;
   }
   return out;
-}
-
-/** The most columns a statement may select: Postgres' 1,664 less the wrapper's own (sql-wrapper.ts cappedSelect). */
-export const SQL_MAX_COLUMNS = 1664 - WRAPPER_COLUMNS;
-
-/** A row read with `rowMode: "array"`, made into the object node-pg itself builds: one key per name, in first-seen order, the last value of a repeated name winning. */
-function rowObject(fields: readonly FieldDef[], template: Row, values: readonly unknown[]): Row {
-  const row: Row = { ...template };
-  fields.forEach((field, index) => { row[field.name] = values[index]; });
-  return row;
 }
 
 /** A row as the AI-column fill job reads it: its id, its exact `updated_at` text, and the source fields. */
@@ -348,23 +325,16 @@ export class RecordsService {
       result = await this.reader.select(scope, async (session) => {
         const columns = await session.lockTables(named);
         // The caller's statement as the validator accepted it. The reader puts it into the plugin's
-        // wrapper (sql-wrapper.ts: the row cap and the byte cap), has Postgres analyse that for the judge (layer
+        // wrapper (sql-wrapper.ts: the row cap), has Postgres analyse that for the judge (layer
         // three, src/db/sql-probe.ts), and runs it.
         return await validate(columns);
-      }, params, { timeoutMs: 5000, caller: opts.caller, startedAt, rowMode: "array", minWorkMemBytes: SQL_WORK_MEM });
+      }, params, { timeoutMs: 5000, caller: opts.caller, startedAt });
     } catch (error) {
-      throw mapPgError(error, { authoredSql: true, maxColumns: SQL_MAX_COLUMNS }) ?? error;
+      throw mapPgError(error, { authoredSql: true }) ?? error;
     }
-    // Rows come as arrays because the last columns are the wrapper's.
-    const rows = result.rows as unknown[][];
-    const fields = result.fields.slice(0, -WRAPPER_COLUMNS);
-    const template: Row = Object.fromEntries(fields.map((field) => [field.name, null]));
-    const kept = rows.filter((values) => values[fields.length] !== null);
-    // `truncated`: the rows are the statement's first ones, in its order, and there were more —
-    // past the row limit, or past the byte cap (the crossing row came back as a marker, its size null).
-    const truncated = kept.length < rows.length || kept.length > SQL_LIMIT;
-    const columns = fields.map((field) => field.name).filter((column) => !column.startsWith(TRASH_PREFIX));
-    return { columns, rows: kept.slice(0, SQL_LIMIT).map((values) => normalizeRow(rowObject(fields, template, values))), truncated };
+    const truncated = result.rows.length > SQL_LIMIT;
+    const columns = result.fields.map((field) => field.name).filter((column) => !column.startsWith(TRASH_PREFIX));
+    return { columns, rows: result.rows.slice(0, SQL_LIMIT).map(normalizeRow), truncated };
   }
 
   // ---- the AI-column fill job (plugin-internal; see DataService.scanForAi) -------------------
