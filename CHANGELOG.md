@@ -4,7 +4,7 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
-## 1.20.0 - unreleased
+## 1.20.0 - 2026-12-05
 
 KyoubeAI 1.20.0 makes 1.19.0 faster and steadier on the same core, Paperclip 2026.1117.0. Studio,
 Files, Apps and the Terminal read less and wait less, and say what they are still loading; backups
