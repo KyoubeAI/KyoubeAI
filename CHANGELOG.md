@@ -4,6 +4,167 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.20.0 - unreleased
+
+KyoubeAI 1.20.0 makes 1.19.0 faster and steadier on the same core, Paperclip 2026.1117.0. Studio,
+Files, Apps and the Terminal read less and wait less, and say what they are still loading; backups
+need no download; the image is 288 MB smaller; and the image build now classifies every host under
+upstream's domain. The 4 MiB cap on read-only SQL's answer is deferred to a later release:
+`sql_select` answers as on 1.19.0, at most 1,000 rows within the statement's 5 seconds, and a cap on
+the answer's bytes is planned ([SECURITY.md](SECURITY.md#read-only-sql-known-limits), known limit 10).
+
+### Upgrading
+
+- **Nothing to change before you update.** Run `./update.sh` and read
+  [Moving to 1.20](docs/upgrading.md#moving-to-120). The update's own backup, and
+  `./update.sh --rollback` to 1.19, still run 1.19.0's `backup.sh` and `restore.sh`, which tar the
+  home volume in `alpine:3.20` unless `KYOUBE_BACKUP_IMAGE` names another image. On the first start
+  Apps builds the new indexes of existing company tables in the background (below).
+
+### Changed
+
+- **Studio reads less and says what it is still loading.** Home reads the open work (up to 1,000
+  tasks) and the newest 50 tasks, where 1.19 read the newest 500, and reads the week's count beside
+  them: in a company of 603 tasks its first load took 60 ms instead of 113. A person the core
+  filters row by row still gets the newest 500, so their latest updates are as before. While a part
+  is loading Home says so ("counting what your team finished this week…", "Checking…" on the **See
+  it through** step, "Loading the latest updates…"), with a "Couldn't …, retrying…" line in its place
+  when its read failed. Past 1,000 open items it says "1,000+ things need you", and a count whose
+  read stopped at its limit shows a `+`. An agent's profile starts its tasks and permissions reads
+  together with the agent read, keeps the permissions panel's place with a placeholder while it
+  loads, and answers its 15-second poll with one host call instead of six; the permissions panel is
+  read when the profile opens and after a change, not on every poll. The org chart pans and zooms
+  without drawing its cards again. A hidden tab makes no requests and reads once when it is shown
+  again; while reads keep failing Studio polls a quarter as often, waits at most a minute for a
+  server's `Retry-After`, and starts again at once on another company.
+- **Files lists large folders and backs off.** The Files tab lists at most 2,000 entries of a folder
+  and says when there are more; an upload into such a folder still asks before replacing a file that
+  is there. A poll that finds the folder unchanged redraws nothing (about 1 ms instead of 140 for
+  2,000 entries). While listings keep failing it waits twice as long each time, up to a minute, until
+  one succeeds or another folder is opened; in a background tab it lists nothing, and it lists once
+  when the tab is shown again. A PNG or JPEG opens with one read instead of two. The core's answer
+  about which folders are a project's is kept for 3 seconds and shared by every request about that
+  project, so ten reads of one folder ask the core once instead of twenty times. The role,
+  need-to-know and folder checks still run on every request, and for up to 3 seconds after a
+  project's folder is pointed elsewhere its old folder still opens to people who pass them
+  ([SECURITY.md](SECURITY.md#files)). A download limit above 64 MiB is taken as 64 MiB, and the
+  settings form says 64 is the most.
+- **Apps answers with fewer reads.** A running app's data, decision, connection, task and outcome
+  calls read its published version without its page source; `apps.uses`, `connections.status` and
+  `tasks.overview` read every app's manifest in one statement; the table list reads every table's
+  fields in one statement; a decision over rows reads the call's rows in one statement; and the Data
+  access people table takes each person's levels from the groups it has just loaded. In an app's
+  task calls, a done task's result text is kept for up to five minutes (for the 200 read most
+  recently), keyed by the task's last change and used only once the reader may read the task: a list
+  of 20 done tasks read again asks the host for their comments 0 times instead of 20. So a reply
+  removed when the core permanently deletes its agent, or a change of the instance's **censor
+  username in logs** setting, can take up to five minutes to show there.
+- **Company tables are indexed.** Every company table gets an index on `created_at`, which the Data
+  page and `data_query` order by, and one on `(updated_at, id)` once it has an AI column, which the
+  fill job scans by: on a table of 200,000 rows the Data page's first page took 2 ms instead of 15,
+  and a page of the fill scan 3 ms instead of 20. A new table gets them when it is made, and a table's
+  first AI column gets its index right after the column is added, built without holding the table.
+  On the first start Apps builds those that older tables lack, in the background, one table at a time
+  and without blocking writers (`building data indexes`, then `data indexes checked`, in the log); an
+  index that cannot be built is tried again at the next start. A schema change on a table whose index
+  is being built waits for it, up to 15 seconds (5 in an agent's tool call), and is then refused with
+  `conflict` ("an index of table … is still being built; try the change again in a minute"); an
+  **Allow once** given for it is not spent, so the same change goes ahead when tried again. A change
+  whose table was replaced by another of that name while it waited is refused with `conflict` too,
+  and the trash purge leaves a table whose index is still being built after 15 seconds for the next
+  purge. A table with an AI column writes about half as much again to Postgres's WAL on each update,
+  as measured.
+- **Need-to-know decides without waiting.** A role's or a company's task snapshot is reloaded in the
+  background from 1.75 seconds while the one in hand still answers, so under steady use no decision
+  waits for the database (at the 99th percentile 0.1 ms instead of 23, with a 40 ms read). Nothing
+  older than 2 seconds from the start of its read is used, as before
+  ([SECURITY.md](SECURITY.md#visibility)).
+- **App task watches and downloads.** A watched task is not checked while the app's page is in a
+  background tab, and is checked once when the page is shown again. While checks keep failing the
+  host waits 10 seconds after two in a row, then 20 and 40, and at most a minute, so a 30-minute watch
+  of a failing worker checks 33 times instead of 360 ([docs/app-tasks.md](docs/app-tasks.md#limits)).
+  The App SDK moves `kyoube.ui.download`'s bytes to the host instead of copying them again, so a
+  32 MiB file reaches the host page in about 39 ms instead of 190, and the app's own buffer is left
+  as it was.
+- **The Terminal splits large output faster:** a 4 MiB burst becomes the same events in about 8 ms
+  instead of 150.
+- **Backups need no download.** `scripts/backup.sh` and `scripts/restore.sh` tar the home volume in a
+  throwaway container of the app container's own image instead of `alpine:3.20`, so a host with no
+  registry access needs nothing extra; `KYOUBE_BACKUP_IMAGE` still names another image, which must
+  have `tar` and `gzip`. Both check first that the image can run them, and stop before changing
+  anything when it cannot. The container runs as root through `/bin/sh` with only the system
+  directories on its `PATH`, so nothing in the home volume's `.local/bin` runs. A backup taken while
+  the app runs ends, after its `backup written to` line, with a notice that counts the files that
+  changed or were removed while `tar` read them; anything else `tar` reports, such as a file that
+  shrank, fails the backup ([docs/operations.md](docs/operations.md#backups)).
+- **The image is 288 MB smaller.** Every file copied into `/opt/kyoube` is given to `node` as it is
+  copied, instead of by a recursive `chown` that copied them all into a layer of its own; owners,
+  modes and contents are unchanged.
+- **`kyoube harness list` and `kyoube doctor` are quicker:** the harness probes run at once (about
+  0.9 s instead of 1.7 in the image), with the same output in the same order.
+- **An unclaimed instance logs its wait once.** `kyoube ensure-plugins --watch` logs "kyoube: no
+  board API key yet. …" once, not every minute, and again only after a pass that failed; failures are
+  still logged every time.
+- **For whoever bumps the core: the brand transform's verification is stricter.** It reads every
+  `paperclip.ing` host in the core image, and a host on neither its allowlist (upstream references no
+  user is shown) nor its known residuals fails the build, so each new one must be classified at the
+  bump. A text file that sniffs as binary now fails the build instead of being skipped, and
+  verification is the command line's default (`--no-verify` turns it off). The core's GitHub URL is
+  rewritten only up to a boundary, so upstream's other repositories keep their URLs, and in code
+  files `[paperclip]` is rewritten only inside strings and comments. Four brand leaks are left as
+  upstream ships them, pending the owner's decision, and the build lists each as a known residual:
+  agents' commits authored `KyoubeAI <noreply@paperclip.ing>` when the agent has no connected GitHub
+  identity and the repository sets none; the workspace sync's own commits, authored the same way; the
+  core skill's instruction to add a `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>` line to each
+  commit; and the core skill sending agents to `doc/CLI.md`, whose recommended installation runs
+  upstream's installer from `paperclip.ing`
+  ([docs/branding.md](docs/branding.md#brand-leaks-left-in-place-owner-decision-pending)).
+- **For whoever bumps the core: the build checks the core's database handles.** It fails with
+  `visibility handle check:` when the core's database, transaction or savepoint handles change shape,
+  which need-to-know's background reload tells apart
+  ([docs/upgrading.md](docs/upgrading.md#what-can-break)).
+- **For contributors: the smoke and the browser checks.** The smoke times every section and ends on
+  one line, `smoke passed in N s; skipped: …`, naming every part it skipped, and a failure names the
+  line and the section. With `KYOUBE_SMOKE_REQUIRE_LICENSE=1`, which CI sets except on pull requests
+  from forks and Dependabot and the weekly upstream run always sets, it fails where it would skip a
+  licensed part. A signal (SIGINT, SIGTERM, SIGHUP, SIGPIPE) takes the failure path with one teardown,
+  and `SMOKE_SKIP_LEGACY=1` skips the two 0.1.x rehearsals in a local run (refused on CI). The
+  Chrome-driven checks share `scripts/lib/check-kit.mjs`, fail within seconds when Chrome goes away,
+  and fail (exit 2) on CI without Chrome; their command lines and output are otherwise unchanged.
+- **For contributors: `packages/plugin-kit`.** The helpers the plugins had copied (role reads, the
+  rules token, action parameters, bridge errors, small UI hooks) and the project-folder rule the Files
+  tab and `kyoube doctor` both apply live once in `@kyoube/plugin-kit`, which each plugin and the
+  `kyoube` CLI bundle; nothing loads it at run time.
+- **For contributors: the Apps plugin's structure.** It registers its actions per domain
+  (`register*Actions` in `data/actions.ts`, `apps/actions.ts` and their siblings), answers every REST
+  route through one `handleRoute` and every app bridge call through one helper, and derives its REST
+  bodies and the Data page's parameters from the data tools' own schemas. Its UI bundle is minified,
+  about a fifth smaller. The Antigravity adapter is split into modules, with no change to the
+  environment it gives `agy`.
+- Plugin versions: `kyoube.apps` 0.17.0, `kyoube.files` 0.6.0, `kyoube.studio` 0.8.0 and
+  `kyoube.terminal` 0.3.0, and, with internal changes only, `kyoube.agent-rules` 0.3.4,
+  `kyoube.license` 0.1.2 and `kyoube.notify` 0.3.1. The Antigravity adapter is 0.1.3. The core is
+  unchanged.
+
+### Fixed
+
+- **Studio's Home missed old work in a busy company.** It read only the newest 500 tasks, so in a
+  company of more than 500 a task untouched for long, a blocked one among them, fell out of **Needs
+  you** and the counts (25 of Home's figures were wrong in a company of 603 tasks). It now reads every
+  open task, up to 1,000.
+- **An app's toast, `openApp` or task watch that failed in the host** got no answer, so the app's
+  call hung until the SDK's 30-second timeout; the app now gets the error.
+- **The Data page refuses a malformed parameter** as `invalid`, naming it, where its actions and
+  reads failed with an internal error. The REST data routes refuse a bad name with the schema's
+  wording, and `indexes.create` with an empty field name answers 400 instead of 404.
+- **An interrupted backup cleans up.** Stopped (INT, TERM or HUP) while it archives the home volume,
+  `backup.sh` stops its `tar` container, removes the partial `kyoubeai-home.tgz` and exits with 130,
+  143 or 129; the container used to keep running and the partial file to stay.
+- **A restore puts back the owners of symbolic links**, which the old default image's BusyBox `tar`
+  left to root.
+- **Antigravity's model list searches the same `PATH` as its runs:** with no server `PATH` it uses
+  the same long default, and with an empty one it no longer adds the current folder.
+
 ## 1.19.0 - 2026-12-05
 
 KyoubeAI moves to Paperclip core 2026.1117.0. Going back to 1.18 from here means restoring a backup
