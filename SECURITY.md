@@ -875,6 +875,27 @@ What read-only SQL still allows, as measured on Postgres 16.15 and 17.11 with th
 9. **`jit` is set off for the reader's transaction.** With it on, the 20-deep pull-up ended its own
    session with `FATAL: out of memory` inside the JIT compiler at 2 GiB (no restart). Whether the
    core's own queries use JIT under the cap, and how much memory it takes, was not measured.
+10. **One admitted statement can make the Apps plugin's process receive and hold several GB, and
+    can end it.** `sql_select` answers at most 1,000 rows but does not bound their size: the plugin
+    receives and holds every row before it answers, in the one process that serves every company on
+    the instance. Through the agent tool, within the statement's 5 seconds, `select body from notes`
+    (22 bytes), over a company's own 1,000 rows of 4 MB of text that compresses, had that process
+    receive 3.3 GB (16, cut at 5 seconds) and 3.8 GB (17), its heap at up to 3,840 MiB of the
+    4,144 MiB V8 gave it on a large server. With no stored data,
+    `select repeat('x', 4000000 + g) as s from generate_series(1, 1000) as g` (71 bytes) brought 1.8
+    to 2.4 GB. One value is bounded by the database's cap: 500 MB is answered, and 540 MB or more
+    ends with `out of memory` and is answered `invalid`. An answer whose JSON would pass about
+    512 MiB, V8's longest string, is not sent: the call answers `internal error` after its rows were
+    held. Three such statements from one company, or four from two, held 2.4 to 3.8 GiB of heap at
+    once, held the process's event loop, and so every company's calls, for up to 4.7 seconds, and
+    ran some calls past their 9 seconds (`provider_unavailable`); one was answered after 13.4
+    seconds. V8 sizes the heap from the server's memory, up to about 4 GiB: with a 2 GiB heap, one
+    such statement ended the process with `JavaScript heap out of memory`, and with it every
+    company's calls in flight. What bounds it is the 1,000 rows, the statement's 5 seconds, 4
+    sessions in all and 3 a company, and the database's cap on one value. Earlier releases did not
+    bound the answer's size either; a cap on its bytes is planned for a later release. Not measured:
+    the REST route's 25 seconds, servers with less memory, and what the core does when the process
+    ends.
 
 ## Groups
 
