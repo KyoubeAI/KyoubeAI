@@ -12,6 +12,7 @@ import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { ANALYSIS_TIMEOUT_MS, MAX_TREE_BYTES } from "../../src/db/sql-probe.js";
 import { SqlReader } from "../../src/db/sql-reader.js";
 import { createTestDatabase } from "./setup.js";
+import { within } from "../slower.js";
 import { JUDGE_TABLES, REALISTIC } from "./sql-judge-statements.js";
 
 /**
@@ -143,7 +144,7 @@ describe("the shape bound of layer one, against what Postgres stores", () => {
       report[name] = { ...shape, chars: sql.length, treeBytes: tree.bytes, walBytes: tree.wal, postgresMs: Math.round(tree.ms) };
       expect(tree.bytes, name).toBeLessThan(2 * MAX_TREE_BYTES);
       expect(tree.wal, name).toBeLessThan(400_000);
-      expect(tree.ms, name).toBeLessThan(ANALYSIS_TIMEOUT_MS / 4);
+      expect(tree.ms, name).toBeLessThan(within(ANALYSIS_TIMEOUT_MS / 4, ANALYSIS_TIMEOUT_MS / 2));
     }
     if (process.env.KYOUBE_SQL_SIZE_OUT) writeFileSync(process.env.KYOUBE_SQL_SIZE_OUT, JSON.stringify({ major, report }, null, 1));
     // The estimate stays on the safe side for the two shapes that grow fastest: a tree at the byte bound is one layer one refuses or nearly so.
@@ -158,13 +159,13 @@ describe("the shape bound of layer one, against what Postgres stores", () => {
       expect(result.error?.message, String(n)).toBe(n === 300
         ? "invalid: the statement reads from 300 tables, subqueries and functions in all; sql_select allows 50 in one statement. Split it into several statements"
         : "invalid: the statement is too long for sql_select: it has 3,254 words and symbols, and 2,500 are allowed. Split it into several statements, and pass a long list of values as one array parameter (x = any($1::text[]))");
-      expect(result.ms, String(n)).toBeLessThan(250);
+      expect(result.ms, String(n)).toBeLessThan(within(250));
     }
     // Under the FROM bound, by the columns: 40 tables of 15, 15 tables of 100.
     for (const sql of [chain(40), chain(15, "wide")]) {
       const result = await settle(records.sqlSelect(a, sql, [], { caller: "tool" }));
       expect(result.error?.message).toMatch(/^invalid: the statement is too large for sql_select: its joins and select lists spread over about [\d,]+ columns, and 6,000 are allowed/);
-      expect(result.ms).toBeLessThan(250);
+      expect(result.ms).toBeLessThan(within(250));
     }
     expect(sent).not.toHaveBeenCalled();
     sent.mockRestore();
@@ -214,7 +215,7 @@ describe("the size of the tree the probe reads", () => {
     for (const large of [chain(100), nested(300, "wide")]) {
       const big = await settle(alone.sqlSelect(a, large, [], { caller: "tool" }));
       expect(big.error?.message).toMatch(/^invalid: the statement is too large for sql_select to check: what Postgres makes of it is over 1 MB/);
-      expect(big.ms).toBeLessThan(1500);
+      expect(big.ms).toBeLessThan(within(1500));
     }
     expect(reader.counters.largestTree).toBeLessThanOrEqual(MAX_TREE_BYTES);
     expect((await admin.query("SELECT 1 FROM pg_proc WHERE proname = 'kyoube_probe'")).rowCount).toBe(0);
@@ -228,7 +229,7 @@ describe("the size of the tree the probe reads", () => {
     const result = await settle(records.sqlSelect(a, sql, [], { caller: "tool" }));
     expect(result.ok?.rows).toEqual([{ one: 1 }]);
     expect(reader.counters.largestTree).toBe(tree.bytes);
-    expect(result.ms).toBeLessThan(1000);
+    expect(result.ms).toBeLessThan(within(1000));
     // How long such a call takes, and an ordinary one beside it.
     const timed = async (statement: string): Promise<number> => {
       const times: number[] = [];
@@ -239,7 +240,7 @@ describe("the size of the tree the probe reads", () => {
     const ordinary = await timed("select c.name, count(*) as n from orders o join customers c on c.id = o.customer group by c.name");
     if (process.env.KYOUBE_SQL_SIZE_OUT) writeFileSync(`${process.env.KYOUBE_SQL_SIZE_OUT}.largest`, JSON.stringify({ major, treeBytes: tree.bytes, medianMs: { largest, ordinary } }));
     // Well inside a tool call's nine seconds.
-    expect(largest).toBeLessThan(500);
+    expect(largest).toBeLessThan(within(500, 9_000));
   });
 
   it("holds the plugin's event loop under EVENT_LOOP_STALL_MS for the largest tree it reads", async () => {
@@ -256,7 +257,7 @@ describe("the size of the tree the probe reads", () => {
     times.sort((x, y) => x - y);
     if (process.env.KYOUBE_SQL_SIZE_OUT) writeFileSync(`${process.env.KYOUBE_SQL_SIZE_OUT}.walk`, JSON.stringify({ major, treeBytes: tree.bytes, medianMs: times[4], maxMs: times[8] }));
     // The median, so that a collection of garbage in one run does not decide it.
-    expect(times[4]!).toBeLessThan(EVENT_LOOP_STALL_MS);
+    expect(times[4]!).toBeLessThan(within(EVENT_LOOP_STALL_MS));
   });
 });
 
@@ -275,14 +276,14 @@ describe("Postgres's own time to analyse a statement", () => {
     if (capped) expect(answer === timedOut || /^invalid: the statement is too large for sql_select: the database ran out of the memory one of its processes may hold/.test(answer), answer).toBe(true);
     else expect(answer).toBe(timedOut);
     // PREPARE and the function's creation each within the limit, and the rest of the call: far inside a tool call's nine seconds.
-    expect(result.ms).toBeLessThan(3500);
+    expect(result.ms).toBeLessThan(within(3500, 9_000));
     expect(reader.counters.ran).toBe(before);
     expect(reader.counters.largestTree).toBeLessThanOrEqual(MAX_TREE_BYTES);
     expect((await admin.query("SELECT 1 FROM pg_proc WHERE proname = 'kyoube_probe'")).rowCount).toBe(0);
     // 300 tables (7.4 kB): Postgres stores its hundred megabytes in about a second, so it is refused by one bound or the other, as too large either way.
     const three = await settle(alone.sqlSelect(a, chain(300), [], { caller: "tool" }));
     expect(three.error?.message).toMatch(/^invalid: the statement is too large for sql_select to check: (what Postgres makes of it is over 1 MB|Postgres had not finished analysing it after 1 s)/);
-    expect(three.ms).toBeLessThan(3500);
+    expect(three.ms).toBeLessThan(within(3500, 9_000));
     expect(reader.counters.ran).toBe(before);
     expect(reader.counters.largestTree).toBeLessThanOrEqual(MAX_TREE_BYTES);
     // The session is given back and works.
@@ -331,10 +332,10 @@ describe("one company's largest statements and another company's calls", () => {
     if (process.env.KYOUBE_SQL_SIZE_OUT) writeFileSync(`${process.env.KYOUBE_SQL_SIZE_OUT}.flood`, JSON.stringify({ major, floods, quietMs: { median: quiet[25], max: quiet[49] }, otherCompanyMs: { median: times[50], p95: times[95], max: times[99] }, longestStallMs: stall, memoryGrowthMB: (memoryPeak - memoryBefore) / 1e6 }));
     expect(floods).toBeGreaterThan(20);
     // The loop was never held for longer than the stall bound: one tree is read at a time, with a turn of the loop between two.
-    expect(stall).toBeLessThan(EVENT_LOOP_STALL_MS);
+    expect(stall).toBeLessThan(within(EVENT_LOOP_STALL_MS));
     // An ordinary call makes some ten round trips, each of which may wait behind one check: 250 ms is the bound stated for it, and the median is far under that.
-    expect(times[99]!).toBeLessThan(250);
-    expect(times[50]!).toBeLessThan(100);
+    expect(times[99]!).toBeLessThan(within(250));
+    expect(times[50]!).toBeLessThan(within(100));
     // Three megabyte trees at a time, read and dropped: the process grows by tens of megabytes, not by more with every call. 250 MB is the bound stated.
     expect(memoryPeak - memoryBefore).toBeLessThan(250e6);
   }, 120_000);

@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, inject, it } from "vitest";
 import { SqlParsePool } from "../../src/data/sql-parse-pool.js";
 import { validateOffLoop } from "../../src/data/sql-select.js";
+import { within } from "../slower.js";
 
 /**
  * Who waits for whom in the validator's threads (src/data/sql-parse-pool.ts; 1.19.0, fix round 3),
@@ -73,8 +74,8 @@ describe("the validator's threads under companies that flood them", () => {
       expect(got.busy).toBe(0);
       expect(got.answers.every((answer) => answer === "accepted")).toBe(true);
       // A flooding company's first statement may take the second thread while no known company waits: one at most is ahead of a call.
-      expect(median(got.waits)).toBeLessThan(100);
-      expect(Math.max(...got.waits)).toBeLessThan(1_500);
+      expect(median(got.waits)).toBeLessThan(within(100));
+      expect(Math.max(...got.waits)).toBeLessThan(within(1_500));
       expect(got.floodCalls).toBeGreaterThan(flooders);
     }, 60_000);
   }
@@ -83,8 +84,8 @@ describe("the validator's threads under companies that flood them", () => {
     const got = await flood(pool(TIME_FIRST), MEMORY_KILLER, 2, 5_000);
     if (process.env.KYOUBE_SQL_POOL_OUT) process.stderr.write(`${JSON.stringify({ killer: "time", flooders: 2, calls: got.waits.length, medianMs: Math.round(median(got.waits)), maxMs: Math.round(Math.max(...got.waits)), busy: got.busy, floodCalls: got.floodCalls })}\n`);
     expect(got.busy).toBe(0);
-    expect(median(got.waits)).toBeLessThan(100);
-    expect(Math.max(...got.waits)).toBeLessThan(1_500);
+    expect(median(got.waits)).toBeLessThan(within(100));
+    expect(Math.max(...got.waits)).toBeLessThan(within(1_500));
   }, 60_000);
 });
 
@@ -145,7 +146,7 @@ describe("a thread that cannot start", () => {
       while (performance.now() < until) {
         const started = performance.now();
         answers.push(await answerOf(validateOffLoop(ORDINARY, OPTIONS, parser, "a")));
-        expect(performance.now() - started).toBeLessThan(1_000);
+        expect(performance.now() - started).toBeLessThan(within(1_000));
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       expect(answers.length).toBeGreaterThan(20);

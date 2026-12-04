@@ -259,7 +259,9 @@ describe("a sql_select call's one deadline", () => {
   }, 40_000);
 
   it("never lets a call outlast its deadline, whatever is held: a hundred calls against a locked table, a slow statement and a small budget", async () => {
-    const reader = new SqlReader(db.pool, { connectionString: db.url, callBudgetMs: 1200, queueDeadlineMs: 10_000 });
+    // The probe budget is out of the way: it charges a slow probe for its time, and on a slow machine company a's
+    // probes against the locked table spent its minute, so the check below that the sessions are free was answered busy.
+    const reader = new SqlReader(db.pool, { connectionString: db.url, callBudgetMs: 1200, queueDeadlineMs: 10_000, probeBudget: { bytes: 1024 ** 4 } });
     const tool = new RecordsService(db.pool, schema, reader);
     const held = await holdTable("second", 2500);
     const calls = await Promise.all(Array.from({ length: 100 }, (_, index) => timed(

@@ -97,13 +97,14 @@ describe("sql_select and a schema change made during the call", () => {
       if (entered === 5) queued();
       return select.apply(this, args);
     });
-    const blockers = [0, 1, 2, 3].map(() => records.sqlSelect(a, SLOW, []));
+    // On a slow machine a blocker may run into the statement's 5 s; it held its session while the call queued either way.
+    const blockers = [0, 1, 2, 3].map(() => records.sqlSelect(a, SLOW, []).then(() => "ran", (error: Error) => error.message));
     await sleep(50);
     const call = outcome(records.sqlSelect(a, SQL, []));
     await reached;
     await removeTheField();
     expect(await call).toMatch(/^refused: invalid: "o\.quote_nullable" is not a column/);
-    await Promise.all(blockers);
+    for (const blocker of await Promise.all(blockers)) expect(blocker).toMatch(/^ran$|exceeded its time limit/);
   }, 30_000);
 
   it("does not call the function in any try of the second review's timing loop", async () => {
