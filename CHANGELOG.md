@@ -4,6 +4,38 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.20.1 - 2026-12-05
+
+KyoubeAI 1.20.1 closes one security gap on the same core, Paperclip 2026.1117.0: a person can no
+longer run an agent's tools as that agent.
+
+### Upgrading
+
+- **Nothing to change before you update.** Run `./update.sh`; `./update.sh --rollback` returns to
+  1.20.0. The core and the plugins are unchanged, so nothing migrates and `ensure-plugins` upgrades
+  nothing ([Moving to 1.20](docs/upgrading.md#moving-to-120)).
+
+### Security
+
+- **Only an agent's own run executes a plugin tool.** The core's `POST /api/plugins/tools/execute`
+  runs a plugin tool for the agent and run the request names, and the plugin acts as that agent. For
+  a person the core checked only that they were a member but not a viewer and that the agent and run
+  belonged to the company. So a member who is not a viewer, an operator whom a group keeps away from
+  an agent included, could write that agent's Data tables or call its connections with an API
+  request of their own, given the id of one of its runs; groups were not asked. Every release up to
+  1.20.0 has the route (read in the cores behind 1.2 to 1.5, 1.18 and 1.20). The new standing core
+  patch `tool-execute-agents-only` refuses every person on the route with a 403
+  (`plugin_tool_agent_only`), owners and instance admins included. Agents' own calls go on through
+  the core's tool gateway, which already refused a request naming another agent, company or run.
+  The core's UI never calls the route, so nothing a person does in the app changes; the image build
+  checks the patch is in place, and the smoke checks an operator and the owner are refused
+  ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
+
+### Fixed
+
+- **Links to the 1.19.0 changelog entry** in `SECURITY.md` and `docs/upgrading.md` follow its new
+  date, 2026-12-05.
+
 ## 1.20.0 - 2026-12-05
 
 KyoubeAI 1.20.0 makes 1.19.0 faster and steadier on the same core, Paperclip 2026.1117.0. Studio,
