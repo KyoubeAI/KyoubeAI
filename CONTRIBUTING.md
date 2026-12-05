@@ -103,7 +103,7 @@ The workspace is the private root and these build-time or deployable members:
 | `docker/bootstrap/` | `@kyoube/bootstrap` | The `kyoube` CLI (`setup`, `ensure-plugins`, `agent-rules`, `layout`, `license`, `users`, `doctor`, `harness`, `connect`). |
 | `docker/system/` | *(not a package)* | What the image adds for the Terminal: passwordless `sudo`, the apt hook that keeps installed system packages (`apt-record`, `apt-restore`), `/etc/profile.d` and npm's prefix. |
 | `docker/rebrand/` | `@kyoube/rebrand` | The build-time brand transform: names, logo and artwork (see `docs/branding.md`). |
-| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion and feedback sharing entries (see "Never patch the core"). |
+| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing and agent tool entries (see "Never patch the core"). |
 | `docker/theme/` | `@kyoube/theme` | The build-time Studio theme: brand tokens, a gated skin and display-text renames (see `docs/theme.md`). |
 | `plugins/kyoube-terminal/` | `@kyoube/plugin-terminal` | The browser terminal plugin. |
 | `plugins/kyoube-apps/` | `@kyoube/plugin-apps` | The organisation database (Data) and Apps in one worker, with typed decisions, groups and need-to-know settings, app connections, app tasks and the assistant connections' data tools: one module per domain under `src/` (`data/`, `apps/`, `decisions/`, `groups/`, `connections/`, `tasks/`, `mcp/` …). |
@@ -142,7 +142,7 @@ plugin. `docs/architecture.md`'s "Isolation from upstream" material and `docs/up
 this matters: it is what makes a core version bump a one-line change instead of a rebase. There are
 two standing exceptions that change presentation only, one standing exception that changes behaviour
 (licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task
-files, company deletion and feedback sharing, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
+files, company deletion, feedback sharing and who may run an agent's tools, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
 pristine core on every build, and all four fail the build when upstream moves what they rely on.
 The two presentation exceptions:
 
@@ -156,7 +156,7 @@ The two presentation exceptions:
   the stock layout. It may not change behaviour: anything that needs data or logic goes in
   `plugins/kyoube-studio`, on the public SDK. `docs/theme.md` has the details.
 
-The standing behaviour exception has eight parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
+The standing behaviour exception has nine parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
 marked `standing` register a Better Auth `user.create.before` hook in `server/dist/auth/better-auth.js`.
 The hook only calls KyoubeAI code (`packages/license`, shipped as `/opt/kyoube/license/enforce.mjs`),
 which enforces the user limit in `LICENSE` (`docs/licensing.md`). When a core release moves the code
@@ -234,8 +234,16 @@ decision in `server/dist/services/feedback.js` is no, the upload client in
 in the served UI never ask to share. Without them a vote can upload the agent's run log and session
 transcript to the core's vendor. They hold no KyoubeAI logic, and the same rule applies to them.
 
+The ninth is who may run an agent's tools (`SECURITY.md`, "Who can run an agent's tools"). Two
+`standing` entries add one check each: `tool-execute-agents-only` to the core's
+`POST /api/plugins/tools/execute` route in `server/dist/routes/plugins.js`, and
+`tool-session-agents-only` to its `POST /api/tool-gateway/sessions` route in
+`server/dist/routes/tool-gateway.js`. Without them a person can run a plugin tool, or open a tool
+session for a running run, as any agent of their company. The checks refuse every person, so only an
+agent's own run uses its tools. They hold no KyoubeAI logic, and the same rule applies to them.
+
 The one narrow, temporary way to change behaviour is `docker/core-patches/patches.mjs`, a list whose
-temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion and feedback sharing entries stay. The temporary
+temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing and agent tool entries stay. The temporary
 entries are fixes in the served UI and in the core's sources and compiled server, for example the
 first-run wizard's **Skip for now** and the Claude subscription sign-in reading the token from Claude's
 drawn screen. A

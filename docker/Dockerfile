@@ -210,6 +210,16 @@ RUN test "$(grep -c 'kyoube-visibility' /app/server/dist/services/authorization.
 RUN test "$(grep -c 'kyoube-company-delete' /app/server/dist/routes/companies.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/companies.js
 
+# An agent's tools (two standing core patches above) run only inside the agent's own run: the core's
+# plugin tool route and its tool gateway session route refuse every person before they read the
+# request. Check each marker is in its served routes file once and that the files still parse.
+# Without them any member but a viewer can run an agent's tools, such as the Apps Data and
+# connection tools and its connected MCP servers, as that agent.
+RUN test "$(grep -c 'kyoube-tool-execute' /app/server/dist/routes/plugins.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/plugins.js
+RUN test "$(grep -c 'kyoube-tool-session' /app/server/dist/routes/tool-gateway.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/tool-gateway.js
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),

@@ -117,6 +117,15 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 returns to 1.19 by restoring the backup the update took. There is nothing to change before you
 update.
 
+- **1.20.1: a person can no longer run an agent's tools (security).** Up to 1.20.0, any member who
+  is not a viewer could run an agent's tools, such as the Apps Data and connection tools, as any
+  agent of their company with an API request of their own, using that agent's data access and
+  connections whatever their groups said. 1.20.1 refuses every person on the two routes that allowed
+  it: `POST /api/plugins/tools/execute` answers a 403 `plugin_tool_agent_only` and
+  `POST /api/tool-gateway/sessions` a 403 `tool_session_agent_only`. Agents' own tool calls and
+  sessions, and everything a person does in the app, are unchanged. A script that called either
+  route with a person's session or a board API key now gets the 403
+  ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)).
 - **Company tables get indexes on the first start.** Apps gives every company table an index on
   `created_at`, and each table with an AI column one on `(updated_at, id)`. After it starts it builds
   those that existing tables lack, in the background, one table at a time with
@@ -177,7 +186,7 @@ to a `json` field is stored.
     recorded such a call: consider what any member, agent or assistant connection you do not fully
     trust may have read or changed (with one company too, a caller with read access could change
     its rows, grants and groups), against a backup from before
-    ([CHANGELOG.md](../CHANGELOG.md#1190---2026-11-26)).
+    ([CHANGELOG.md](../CHANGELOG.md#1190---2026-12-05)).
   - **What 1.19.0 changes.** The statement now runs as the company's own reader role (`kyoube_r_<hex>`,
     made at the company's first `sql_select`), which keeps rows and metadata in the company whatever
     the validator misses ([SECURITY.md](../SECURITY.md#data)). The validator is a tested definition,
@@ -329,7 +338,7 @@ to a `json` field is stored.
 - **Need-to-know refuses more (security).** On 1.13 to 1.18, a person a need-to-know company
   restricts (an operator or viewer in no group that sees everything) could still read the content of
   tasks hidden from them through core pages that need-to-know did not reach; the Security section of
-  the changelog's [1.19.0 entry](../CHANGELOG.md#1190---2026-11-26) lists the main ones. 1.19.0
+  the changelog's [1.19.0 entry](../CHANGELOG.md#1190---2026-12-05) lists the main ones. 1.19.0
   refuses most of those areas to them whole, their own work's included: Routines and every routine,
   approvals (by id too), status cards, summaries, an agent's task sessions, skill test runs,
   environment leases, member profile pages (their own too), decision training, the company's
