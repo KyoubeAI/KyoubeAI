@@ -925,10 +925,10 @@ echo "    data round-trip ok"
 # prefix, since Phase 3 added the Apps tools to the same plugin) are what an
 # agent actually calls, through the core's tool gateway. Executing one from
 # here is not possible without a live agent run: POST
-# /api/plugins/tools/execute validates runContext against the agents,
-# heartbeat_runs and projects tables (validateToolRunContextScope in
-# server/src/routes/plugins.ts) and heartbeat runs are only ever created by the
-# heartbeat service, never over HTTP. Discovery is board-callable, so assert
+# /api/plugins/tools/execute refuses every person (tool-execute-agents-only,
+# checked in the company deletion section below), and heartbeat runs, which an
+# agent's call must name, are only ever created by the heartbeat service, never
+# over HTTP. Discovery is board-callable, so assert
 # that the host registered the whole tool surface (Step 3 of the task brief
 # covers real agent execution manually).
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins/tools" >"$TMP/tools.json"
@@ -1751,6 +1751,24 @@ fi
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies" | jq -e --arg id "$DEL_COMPANY_ID" 'map(.id) | index($id) == null' >/dev/null \
   || { echo "Smoke Delete Co is still listed after the owner's DELETE" >&2; exit 1; }
 echo "    the operator's DELETE answers 403 company_delete_admin_required and the company stays; the owner's removes it"
+
+step "plugin tools: a person is refused, whatever agent and run they name"
+# The core's POST /api/plugins/tools/execute runs a plugin tool for the agent and run the request
+# names, and the plugin acts as that agent, so a person could run an agent's tools as the agent. The
+# standing core patch tool-execute-agents-only (docker/core-patches/patches.mjs, SECURITY.md) refuses
+# every person, the owner included, with a 403 plugin_tool_agent_only before the request is read. It
+# needs no licence. Without the patch the core refuses this request too, because no run has this id,
+# but with its own message and no code.
+TOOL_BODY="$(jq -cn --arg c "$COMPANY_ID" '{tool: "kyoube.apps:data_list_tables", parameters: {}, runContext: {agentId: "00000000-0000-4000-8000-000000000001", runId: "00000000-0000-4000-8000-000000000002", companyId: $c}}')"
+as_op POST /api/plugins/tools/execute "$TOOL_BODY"
+if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "plugin_tool_agent_only"' "$TMP/op.json" >/dev/null; then
+  echo "the operator's plugin tool call was not refused with plugin_tool_agent_only: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1
+fi
+STATUS="$(curl -sS -o "$TMP/tool-execute.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/plugins/tools/execute" --data "$TOOL_BODY")"
+if [[ "$STATUS" != 403 ]] || ! jq -e '.code == "plugin_tool_agent_only"' "$TMP/tool-execute.json" >/dev/null; then
+  echo "the owner's plugin tool call was not refused with plugin_tool_agent_only: $STATUS $(cat "$TMP/tool-execute.json")" >&2; exit 1
+fi
+echo "    an operator's and the owner's POST /api/plugins/tools/execute answer 403 plugin_tool_agent_only"
 
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null

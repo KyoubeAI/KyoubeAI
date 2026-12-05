@@ -57,12 +57,13 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other thirty-seven entries of `patches.mjs` are
+   one of these patches is in scope here. The other thirty-eight entries of `patches.mjs` are
    standing: licensing, user groups,
-   need-to-know visibility, agent questions, assistant connections, company deletion, feedback
-   sharing and the New task dialog's files message. They are described in their own sections
+   need-to-know visibility, agent questions, assistant connections, company deletion, plugin tools,
+   feedback sharing and the New task dialog's files message. They are described in their own sections
    ([Groups](#groups), [Visibility](#visibility), [Assistant connections](#assistant-connections),
    [Who can delete a company](#who-can-delete-a-company),
+   [Who can run an agent's tools](#who-can-run-an-agents-tools),
    [Feedback votes stay on the instance](#feedback-votes-stay-on-the-instance), `docs/licensing.md`
    for the user limit, and `docs/architecture.md` for the files message), and a flaw in any of them
    is in scope too.
@@ -109,6 +110,28 @@ and is full instance access; agents run as the same user, with root in the conta
 server's database URL and board key (same section); and operators can create agents and give them
 tasks ([Groups](#groups): the Operator role's `agents:create`). So an admin with the Terminal, or an
 operator acting through an agent, can still remove a company outside the route.
+
+## Who can run an agent's tools
+
+Agents use tools that plugins add, such as the Apps plugin's Data, app, decision and connection tools
+(`kyoube.apps:data_insert`, `kyoube.apps:connections_call` and the rest). The core runs one through
+`POST /api/plugins/tools/execute`, and the request names the agent, run and company the tool runs for.
+For an agent's call the core's tool gateway checks that the request names the agent's own company,
+the agent itself and its own run. For a person the core checks only that they may act in that company
+(any member but a viewer) and that the named agent and run belong to it. The plugin is then told the
+agent is calling: Apps applies that agent's data access, not the person's, and calls that agent's
+connections. Groups, which decide who may give an agent work, are not asked. So on the core alone a
+member who is not a viewer, an operator whom a group keeps away from an agent included, can write
+that agent's Data tables or call its connections with an API request of their own, given the id of
+one of that agent's runs. Nothing in the app makes such a request. The route is the same in every core
+KyoubeAI has shipped that was read for this (2026.916.1, 2026.1023.0 and 2026.1117.0).
+
+Since 1.20.1, KyoubeAI's standing core patch `tool-execute-agents-only` refuses every person on the
+route with a 403 (`plugin_tool_agent_only`) before the request is read: owners, instance admins and
+the local board included. An agent's own call is unchanged. The core's UI does not use the route, so
+nothing a person does in the app changes. A person still reaches the same tables, apps and connections
+through the Apps plugin's own routes (the Data page, apps and the assistant connections), as
+themselves and at their own data level.
 
 ## Terminal
 
@@ -689,7 +712,7 @@ the plugin's own SQL.
 
   Either of the first two let anyone allowed to read one company's data through the tool read every
   company's tables and all of `kyoube_meta`, and through a comment also change and drop them; the
-  [1.19.0 changelog](CHANGELOG.md#1190---2026-11-26) says what that covers. The core's database
+  [1.19.0 changelog](CHANGELOG.md#1190---2026-12-05) says what that covers. The core's database
   stayed out of reach.
 
   What remains. Layer two leaves the catalog to the other two, since Postgres lets every role read
@@ -1399,12 +1422,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   and notify before it tells a person about a task or an approval. Studio reads tasks through the
   core (see [Studio](#studio)).
 - **Plugin routes.** The core judges nothing in what a plugin's own routes answer. It hands a
-  plugin's UI data and actions, its streams, its API routes and its agent tools
-  (`/plugins/:pluginId/data/:key`, `/actions/:key`, `/bridge/…`, `/api/…` and
-  `/plugins/tools/execute`) to the plugin's worker, which reads tasks through the host as the plugin
-  (with the core's privacy actor, which hides core-private tasks), not as the person. So need-to-know
-  reaches a plugin's answer only where the plugin checks it itself. These routes carry every
-  plugin's UI, KyoubeAI's own included, and are not refused. KyoubeAI's seven plugins, for a
+  plugin's UI data and actions, its streams and its API routes (`/plugins/:pluginId/data/:key`,
+  `/actions/:key`, `/bridge/…` and `/api/…`) to the plugin's worker, which reads tasks through the
+  host as the plugin (with the core's privacy actor, which hides core-private tasks), not as the
+  person. So need-to-know reaches a plugin's answer only where the plugin checks it itself. These
+  routes carry every plugin's UI, KyoubeAI's own included, and are not refused. The agent tool route,
+  `/plugins/tools/execute`, refuses every person since 1.20.1
+  ([Who can run an agent's tools](#who-can-run-an-agents-tools)). KyoubeAI's seven plugins, for a
   restricted person:
 
   | Plugin | What its handlers can return | What keeps out a hidden task |

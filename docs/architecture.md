@@ -451,6 +451,10 @@ instance"): `feedback-share-off-vote`, `feedback-share-off-upload` and `feedback
 a vote's one sharing decision no, never build the core's upload client, and stop the vote buttons
 asking to share, where the core can upload a vote with the agent's run log and session transcript
 to its vendor.
+The sixth is who may run a plugin tool (`SECURITY.md`, "Who can run an agent's tools"):
+`tool-execute-agents-only` makes `POST /api/plugins/tools/execute` refuse every person, where the
+core lets any member but a viewer run a plugin tool as any agent of their company; an agent's own
+call goes on through the core's tool gateway.
 The `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai` (`docs/mcp.md`): they
 name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
 generic API tools, rewrite the setup page, and

@@ -234,8 +234,14 @@ decision in `server/dist/services/feedback.js` is no, the upload client in
 in the served UI never ask to share. Without them a vote can upload the agent's run log and session
 transcript to the core's vendor. They hold no KyoubeAI logic, and the same rule applies to them.
 
+The ninth is who may run a plugin tool (`SECURITY.md`, "Who can run an agent's tools"). One
+`standing` entry, `tool-execute-agents-only`, adds one check to the core's
+`POST /api/plugins/tools/execute` route in `server/dist/routes/plugins.js`, which lets a person run a
+plugin tool as any agent of their company. The check refuses every person, so only an agent's own
+run executes a tool. It holds no KyoubeAI logic, and the same rule applies to it.
+
 The one narrow, temporary way to change behaviour is `docker/core-patches/patches.mjs`, a list whose
-temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion and feedback sharing entries stay. The temporary
+temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing and plugin tool entries stay. The temporary
 entries are fixes in the served UI and in the core's sources and compiled server, for example the
 first-run wizard's **Skip for now** and the Claude subscription sign-in reading the token from Claude's
 drawn screen. A

@@ -9,7 +9,7 @@
  * that no longer has the bug — or that changed the code's shape — fails the
  * build with the patch's id, which is the cue to remove (or redo) it.
  *
- * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message and who may delete a company)
+ * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message, who may delete a company and who may run a plugin tool)
  * carries `standing: "<what it is for>"` in place of `upstream` and is never
  * deleted. When a core release moves the code it anchors on, the build fails
  * the same way, and the fix is to redo the entry for that core.
@@ -819,6 +819,32 @@ export const PATCHES = [
       'if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || await access.canUser(companyId, req.actor.userId, "users:manage_permissions"))) ' +
       'throw forbidden("Company deletion requires company administration authority", { code: "company_delete_admin_required", remediation: "Ask a company owner or an instance admin to delete the company." });\n' +
       "$4",
+    expect: 1,
+  },
+  // ── Plugin tools: only an agent's own run executes one (standing: never deleted) ──
+  // SECURITY.md, "Who can run an agent's tools". The core's POST /api/plugins/tools/execute
+  // (routes/plugins.js:753-844 in 2026.1117.0) admits a person (assertBoardOrAgent) and takes the
+  // agent, run and company the tool runs for from the request body. For a person it checks only that
+  // they may act in that company and that the agent and run belong to it
+  // (validateToolRunContextScope, :559-590), then hands the plugin that run context, so the plugin
+  // sees the named agent's call: the Apps tools write Data tables with that agent's data access and
+  // call that agent's connections. Groups, which decide who may give an agent work, are never asked.
+  // An agent's own call takes the core's tool gateway in the same route (:794-823), which refuses a
+  // run context naming another agent, company or run (services/tool-gateway.js:8355-8365). The
+  // core's UI never calls the route. This entry refuses every person on it, the local board and
+  // instance admins included, before anything is read; agents are unchanged. It calls no KyoubeAI
+  // code and holds without the licence. When the anchor stops matching, redo the entry.
+  {
+    id: "tool-execute-agents-only",
+    title: "plugin tools: only an agent's own run may execute a plugin tool; a person is refused",
+    standing: "KyoubeAI role boundaries: a person never runs a tool as an agent",
+    files: ["server/dist/routes/plugins.js"],
+    // The route's opening and its first check occur once in plugins.js (2026.1117.0). The refusal
+    // follows assertBoardOrAgent; once patched, the marker follows it, so a second apply matches nothing.
+    pattern: /(\n( *)router\.post\("\/plugins\/tools\/execute", async \(req, res\) => \{\n( *)assertBoardOrAgent\(req\);\n)(?! *\/\* kyoube-tool-execute)/g,
+    replacement:
+      "$1$3/* kyoube-tool-execute (SECURITY.md) */ " +
+      'if (req.actor.type !== "agent") { res.status(403).json({ error: "Plugin tools run only inside an agent\'s run", code: "plugin_tool_agent_only" }); return; }\n',
     expect: 1,
   },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
