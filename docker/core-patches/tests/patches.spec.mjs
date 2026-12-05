@@ -787,6 +787,8 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/routes/companies.js"), await readFile(path.join(HERE, "fixtures", "visibility-import-routes-2026.1117.0.js"), "utf8"));
   // The plugin tool route tool-execute-agents-only changes, verbatim (tests/tool-execute.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/plugins.js"), await readFile(path.join(HERE, "fixtures", "tool-execute-route-2026.1117.0.js"), "utf8"));
+  // The tool gateway session route tool-session-agents-only changes, verbatim (tests/tool-session.spec.mjs).
+  await writeFile(path.join(root, "server/dist/routes/tool-gateway.js"), await readFile(path.join(HERE, "fixtures", "tool-session-route-2026.1117.0.js"), "utf8"));
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });
   await writeFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), HERMES_QUIET_2026_916_1);
   // The Claude sign-in files the setup-token-* patches change, verbatim (tests/setup-token.spec.mjs).

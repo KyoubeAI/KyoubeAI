@@ -118,12 +118,13 @@ returns to 1.19 by restoring the backup the update took. There is nothing to cha
 update.
 
 - **1.20.1: a person can no longer run an agent's tools (security).** Up to 1.20.0, any member who
-  is not a viewer could run a plugin tool, such as the Apps Data and connection tools, as any agent
-  of their company with an API request of their own, using that agent's data access and connections
-  whatever their groups said. 1.20.1 refuses every person on that route
-  (`POST /api/plugins/tools/execute`) with a 403 `plugin_tool_agent_only`. Agents' own tool calls,
-  and everything a person does in the app, are unchanged. A script that called the route with a
-  person's session or board key now gets the 403
+  is not a viewer could run an agent's tools, such as the Apps Data and connection tools, as any
+  agent of their company with an API request of their own, using that agent's data access and
+  connections whatever their groups said. 1.20.1 refuses every person on the two routes that allowed
+  it: `POST /api/plugins/tools/execute` answers a 403 `plugin_tool_agent_only` and
+  `POST /api/tool-gateway/sessions` a 403 `tool_session_agent_only`. Agents' own tool calls and
+  sessions, and everything a person does in the app, are unchanged. A script that called either
+  route with a person's session or a board API key now gets the 403
   ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)).
 - **Company tables get indexes on the first start.** Apps gives every company table an index on
   `created_at`, and each table with an AI column one on `(updated_at, id)`. After it starts it builds

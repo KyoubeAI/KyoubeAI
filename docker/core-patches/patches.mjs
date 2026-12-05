@@ -9,7 +9,7 @@
  * that no longer has the bug — or that changed the code's shape — fails the
  * build with the patch's id, which is the cue to remove (or redo) it.
  *
- * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message, who may delete a company and who may run a plugin tool)
+ * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message, who may delete a company and who may run an agent's tools)
  * carries `standing: "<what it is for>"` in place of `upstream` and is never
  * deleted. When a core release moves the code it anchors on, the build fails
  * the same way, and the fix is to redo the entry for that core.
@@ -830,10 +830,11 @@ export const PATCHES = [
   // sees the named agent's call: the Apps tools write Data tables with that agent's data access and
   // call that agent's connections. Groups, which decide who may give an agent work, are never asked.
   // An agent's own call takes the core's tool gateway in the same route (:794-823), which refuses a
-  // run context naming another agent, company or run (services/tool-gateway.js:8355-8365). The
-  // core's UI never calls the route. This entry refuses every person on it, the local board and
-  // instance admins included, before anything is read; agents are unchanged. It calls no KyoubeAI
-  // code and holds without the licence. When the anchor stops matching, redo the entry.
+  // run context naming another company or agent, and another run when the agent's key carries one
+  // (services/tool-gateway.js:8355-8365). The core's UI never calls the route. This entry refuses
+  // every person on it, the local board and instance admins included, before anything is read;
+  // agents are unchanged. It calls no KyoubeAI code and holds without the licence. When the anchor
+  // stops matching, redo the entry.
   {
     id: "tool-execute-agents-only",
     title: "plugin tools: only an agent's own run may execute a plugin tool; a person is refused",
@@ -845,6 +846,31 @@ export const PATCHES = [
     replacement:
       "$1$3/* kyoube-tool-execute (SECURITY.md) */ " +
       'if (req.actor.type !== "agent") { res.status(403).json({ error: "Plugin tools run only inside an agent\'s run", code: "plugin_tool_agent_only" }); return; }\n',
+    expect: 1,
+  },
+  // The second door to the same tools. The core's POST /api/tool-gateway/sessions
+  // (routes/tool-gateway.js:444-478 in 2026.1117.0) opens a tool gateway session for an agent's run;
+  // for a person it takes the company, agent and run from the request body and checks only company
+  // access, and createSession (services/tool-gateway.js:6728) checks only that the agent and run
+  // belong to the company and the run is running (resolveRunContext, :1102-1123). The session's token
+  // then calls, through POST /api/tool-gateway/tools/call, every tool the agent may use, as that agent:
+  // plugin tools with the agent's run context (:8123-8129), connected MCP servers, and the GitHub and
+  // Slack tools. The core documents board callers on it (doc/MCP-ACCESS-GOVERNANCE.md, "Gateway
+  // sessions"), but its UI never calls it and nothing in KyoubeAI does. This entry refuses every
+  // person on it before anything is read; an agent's own session, which the core builds from its key,
+  // is unchanged. It calls no KyoubeAI code and holds without the licence. When the anchor stops
+  // matching, redo the entry.
+  {
+    id: "tool-session-agents-only",
+    title: "tool gateway: only an agent's own run may open a tool session; a person is refused",
+    standing: "KyoubeAI role boundaries: a person never runs a tool as an agent",
+    files: ["server/dist/routes/tool-gateway.js"],
+    // The route's opening, its try and its first check occur once in tool-gateway.js (2026.1117.0). The
+    // refusal follows assertBoardOrAgent; once patched, the marker follows it, so a second apply matches nothing.
+    pattern: /(\n( *)router\.post\("\/tool-gateway\/sessions", async \(req, res\) => \{\n( *)try \{\n( *)assertBoardOrAgent\(req\);\n)(?! *\/\* kyoube-tool-session)/g,
+    replacement:
+      "$1$4/* kyoube-tool-session (SECURITY.md) */ " +
+      'if (req.actor.type !== "agent") { res.status(403).json({ error: "Tool gateway sessions open only for an agent\'s own run", code: "tool_session_agent_only" }); return; }\n',
     expect: 1,
   },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──

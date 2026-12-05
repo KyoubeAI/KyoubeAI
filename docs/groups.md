@@ -351,9 +351,10 @@ know about:
   membership. A person who holds the id of a hidden task's request can act on it and read its
   arguments. Such an id still reaches a restricted person in the trust rules list, where a trust
   rule made from a request names it. `SECURITY.md` lists the other places checked.
-- A member who knows the id of an active agent run can mint a tool session for it through the API
-  (`POST /tool-gateway/sessions`, which the UI never calls) and call that run's tools, a run of a
-  hidden task included. Run ids reach a restricted person in live updates.
+- Up to 1.20.0, a member who knew the id of an active agent run could mint a tool session for it
+  through the API (`POST /tool-gateway/sessions`, which the UI never calls) and call that run's tools,
+  a run of a hidden task included. Since 1.20.1 the core refuses every person on that route, and on
+  the plugin tool route (`SECURITY.md`, "Who can run an agent's tools").
 - Task identifiers are sequential (`PREFIX-17`), and hidden task ids reach a restricted person in live
   updates and in a visible task's parent and ancestor links. They cannot be used to open anything: the
   task and project routes answer "not found".

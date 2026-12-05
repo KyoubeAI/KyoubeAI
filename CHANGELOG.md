@@ -17,19 +17,23 @@ longer run an agent's tools as that agent.
 
 ### Security
 
-- **Only an agent's own run executes a plugin tool.** The core's `POST /api/plugins/tools/execute`
-  runs a plugin tool for the agent and run the request names, and the plugin acts as that agent. For
-  a person the core checked only that they were a member but not a viewer and that the agent and run
-  belonged to the company. So a member who is not a viewer, an operator whom a group keeps away from
-  an agent included, could write that agent's Data tables or call its connections with an API
-  request of their own, given the id of one of its runs; groups were not asked. Every release up to
-  1.20.0 has the route (read in the cores behind 1.2 to 1.5, 1.18 and 1.20). The new standing core
-  patch `tool-execute-agents-only` refuses every person on the route with a 403
-  (`plugin_tool_agent_only`), owners and instance admins included. Agents' own calls go on through
-  the core's tool gateway, which already refused a request naming another agent, company or run.
-  The core's UI never calls the route, so nothing a person does in the app changes; the image build
-  checks the patch is in place, and the smoke checks an operator and the owner are refused
-  ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
+- **Only an agent's own run uses its tools.** Two core routes run tools for the agent and run the
+  request names: `POST /api/plugins/tools/execute` runs a plugin tool, and
+  `POST /api/tool-gateway/sessions` opens a tool session whose token calls every tool the agent may
+  use, its connected MCP servers and the GitHub and Slack tools included. For a person the core
+  checked only that they were a member but not a viewer and that the agent and run belonged to the
+  company (for a session, a run in progress), and the tool then ran as the agent, with its data
+  access and connections; groups were not asked. So a member who is not a viewer, an operator whom a
+  group keeps away from an agent included, could write that agent's Data tables or call its
+  connections with an API request of their own, given the id of one of its runs. Both routes are in
+  the cores read for this, those behind 1.2 to 1.5, 1.18 and 1.20. Two new standing core patches,
+  `tool-execute-agents-only` and `tool-session-agents-only`, refuse every person on them with a 403
+  (`plugin_tool_agent_only`, `tool_session_agent_only`), owners and instance admins included.
+  Agents' own calls and sessions are unchanged. The core's UI uses neither route, so nothing a person
+  does in the app changes; a script that opened tool sessions with a board API key now gets the 403.
+  The image build checks both patches are in place, and the smoke checks an operator and the owner
+  are refused on both ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)). This also closes the
+  residual that let a restricted member call the tools of a hidden task's run.
 
 ### Fixed
 

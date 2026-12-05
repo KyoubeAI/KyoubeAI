@@ -57,9 +57,9 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other thirty-eight entries of `patches.mjs` are
+   one of these patches is in scope here. The other thirty-nine entries of `patches.mjs` are
    standing: licensing, user groups,
-   need-to-know visibility, agent questions, assistant connections, company deletion, plugin tools,
+   need-to-know visibility, agent questions, assistant connections, company deletion, agent tools,
    feedback sharing and the New task dialog's files message. They are described in their own sections
    ([Groups](#groups), [Visibility](#visibility), [Assistant connections](#assistant-connections),
    [Who can delete a company](#who-can-delete-a-company),
@@ -113,25 +113,35 @@ operator acting through an agent, can still remove a company outside the route.
 
 ## Who can run an agent's tools
 
-Agents use tools that plugins add, such as the Apps plugin's Data, app, decision and connection tools
-(`kyoube.apps:data_insert`, `kyoube.apps:connections_call` and the rest). The core runs one through
-`POST /api/plugins/tools/execute`, and the request names the agent, run and company the tool runs for.
-For an agent's call the core's tool gateway checks that the request names the agent's own company,
-the agent itself and its own run. For a person the core checks only that they may act in that company
-(any member but a viewer) and that the named agent and run belong to it. The plugin is then told the
-agent is calling: Apps applies that agent's data access, not the person's, and calls that agent's
-connections. Groups, which decide who may give an agent work, are not asked. So on the core alone a
-member who is not a viewer, an operator whom a group keeps away from an agent included, can write
-that agent's Data tables or call its connections with an API request of their own, given the id of
-one of that agent's runs. Nothing in the app makes such a request. The route is the same in every core
-KyoubeAI has shipped that was read for this (2026.916.1, 2026.1023.0 and 2026.1117.0).
+Agents use tools: those plugins add, such as the Apps plugin's Data, app, decision and connection
+tools (`kyoube.apps:data_insert`, `kyoube.apps:connections_call` and the rest), and those the core's
+tool gateway serves, such as connected MCP servers and the GitHub and Slack tools. The core offers
+two routes that run them for an agent, and on both the request names the agent, run and company:
 
-Since 1.20.1, KyoubeAI's standing core patch `tool-execute-agents-only` refuses every person on the
-route with a 403 (`plugin_tool_agent_only`) before the request is read: owners, instance admins and
-the local board included. An agent's own call is unchanged. The core's UI does not use the route, so
-nothing a person does in the app changes. A person still reaches the same tables, apps and connections
-through the Apps plugin's own routes (the Data page, apps and the assistant connections), as
-themselves and at their own data level.
+- `POST /api/plugins/tools/execute` runs one plugin tool;
+- `POST /api/tool-gateway/sessions` opens a tool session for the run, whose token then lists and
+  calls every tool the agent may use (`GET /api/tool-gateway/tools`,
+  `POST /api/tool-gateway/tools/call`).
+
+For an agent the core takes the company and agent from its key, or refuses a request naming another,
+and the run too when its key carries one. For a person it checks only that they may act in that
+company (any member but a viewer) and that the named agent and run belong to it; a session also needs
+the run to be running. The tool then runs as the agent: Apps applies that agent's data access, not the
+person's, and the gateway calls that agent's connections. Groups, which decide who may give an agent
+work, are not asked. So on the core alone a member who is not a viewer, an operator whom a group keeps
+away from an agent included, can write that agent's Data tables or call its connections with an API
+request of their own, given the id of one of that agent's runs (for a session, a run in progress; run
+ids reach members in live updates). Nothing in the app makes such a request. Both routes are the same
+in every core KyoubeAI has shipped that was read for this (2026.916.1, 2026.1023.0 and 2026.1117.0).
+
+Since 1.20.1, two standing core patches refuse every person on these routes with a 403 before the
+request is read, owners, instance admins and the local board included: `tool-execute-agents-only`
+(`plugin_tool_agent_only`) and `tool-session-agents-only` (`tool_session_agent_only`). An agent's
+own calls and sessions are unchanged. The core's UI uses neither route, so nothing a person does in
+the app changes; a script that opened sessions with a board API key, as the core's own MCP guide
+shows for demos and debugging, now gets the 403. A person still reaches the same tables, apps and
+connections through the Apps plugin's own routes (the Data page, apps and the assistant
+connections), as themselves and at their own data level.
 
 ## Terminal
 
@@ -1482,17 +1492,15 @@ What is not covered:
     every other event type has no payload);
   - notifications (the core's delivery queues are internal, and KyoubeAI's notify plugin sends
     nothing about tool actions).
-- **Residual: a member can mint a tool session for an active run.** `POST /tool-gateway/sessions`
-  (`routes/tool-gateway.js`) takes a company, an agent and a run in its body and checks only that the
-  person is a member of the company; the core then checks that the run is the agent's, is in that
-  company and is still active (`services/tool-gateway.js`, `resolveRunContext`). The answer is a
-  session token with which the person can list and call that run's tools (`GET /tool-gateway/tools`,
-  `POST /tool-gateway/tools/call`) in the run's task context. The UI never calls it; the core's own
-  MCP guide has a board API key mint one for demos and debugging, and agents mint their own. Run ids
-  reach a restricted person through live events (a run's status event keeps its run, task and agent
-  ids). A restricted member who knows the id of an active run of a hidden task can mint a session for
-  it and call that run's tools. Closing it needs the body's run judged in the handler (a new patch),
-  or refusing the route to anyone restricted in any company; neither is in place.
+- **Closed in 1.20.1: a member could mint a tool session for an active run.**
+  `POST /tool-gateway/sessions` (`routes/tool-gateway.js`) took a company, an agent and a run in its
+  body and checked only that the person was a member of the company; the core then checked that the
+  run was the agent's, in that company and still active (`services/tool-gateway.js`,
+  `resolveRunContext`). The answer was a session token with which the person could list and call
+  that run's tools (`GET /tool-gateway/tools`, `POST /tool-gateway/tools/call`) in the run's task
+  context, a run of a hidden task included; run ids reach a restricted person through live events.
+  Since 1.20.1 the standing core patch `tool-session-agents-only` refuses every person on the route,
+  and agents still open their own ([Who can run an agent's tools](#who-can-run-an-agents-tools)).
 - **Residual: an email sent from a hidden task can be read by its publication id.**
   `GET /companies/:companyId/email/deliveries/:publicationId` is addressed by the publication, not
   the task, so the gate does not see it, and the core's own read check there only runs for agents; a
