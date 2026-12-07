@@ -52,10 +52,11 @@ and admins, and an operator cannot invite an admin or an owner. Existing operato
 on the first start. KyoubeAI follows the core here.
 
 Groups decide who may give an agent work, not who may change it. An operator can therefore open and
-change any agent's settings and instructions, including an agent in a group they are not in, can
-connect accounts (an email inbox among them), and can create an agent's API key and act as that agent
-with it (`agents:create`). If an operator should not do that, make them a viewer,
-or remove those grants on the core's member permissions page. KyoubeAI's rules loop changes only the
+change any agent's settings and instructions, including an agent in a group they are not in, and can
+connect accounts (an email inbox among them). If an operator should not do that, make them a viewer,
+or remove those grants on the core's member permissions page. Since 1.20.2 an operator can no longer
+create an agent's API key, with which they could act as the agent: only the company's owners and
+admins, and instance admins, can ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)). KyoubeAI's rules loop changes only the
 operator's `tasks:assign` grant (see [What KyoubeAI changes in the core](#what-kyoubeai-changes-in-the-core)).
 
 ## Data levels

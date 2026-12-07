@@ -57,10 +57,10 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other thirty-nine entries of `patches.mjs` are
+   one of these patches is in scope here. The other forty entries of `patches.mjs` are
    standing: licensing, user groups,
-   need-to-know visibility, agent questions, assistant connections, company deletion, agent tools,
-   feedback sharing and the New task dialog's files message. They are described in their own sections
+   need-to-know visibility, agent questions, assistant connections, company deletion, agent tools and
+   keys, feedback sharing and the New task dialog's files message. They are described in their own sections
    ([Groups](#groups), [Visibility](#visibility), [Assistant connections](#assistant-connections),
    [Who can delete a company](#who-can-delete-a-company),
    [Who can run an agent's tools](#who-can-run-an-agents-tools),
@@ -143,13 +143,23 @@ shows for demos and debugging, now gets the 403. A person still reaches the same
 connections through the Apps plugin's own routes (the Data page, apps and the assistant
 connections), as themselves and at their own data level.
 
-These patches close the two tool routes, not every way to act as an agent. A person who may manage
-agents (`agents:create`: owners, admins and, by default, operators) can create an API key for any
-agent of the company (`POST /api/agents/:id/keys`), and with that key they are the agent, on these
-routes too. That is part of the accepted residual under [Groups](#groups): operators can change an
-agent in a group they are not in. Make such a person a viewer, or take `agents:create` away on the
-core's member permissions page (`docs/groups.md`, "Operators"). A tool session opened before the
-update stays valid until it expires (15 minutes by default, an hour at most) or its run ends.
+A person could still become the agent with a key of its own. The core lets anyone who may manage
+agents (`agents:create`: owners, admins and, by default, operators) create an API key for any agent
+of the company (`POST /api/agents/:id/keys`, the agent page's **Create API Key**), and the key
+authenticates as the agent. The core takes the key's creator as its responsible user and limits some
+of what the key reads to what that person may see, but on the two tool routes the key is the agent:
+the Apps tools run with the agent's data access and the gateway calls the agent's connections,
+whatever the person's groups say. Since 1.20.2 the standing core patch `agent-key-admins-only`
+refuses to create one with a 403 (`agent_key_admin_required`) unless the person is an owner or admin
+of the agent's company, an instance admin who is a member of it, or the local board. It asks the
+person's role in that company, not a grant, because no grant tells an admin from an operator
+(`users:manage_permissions` is the owner's alone, and every other grant an admin holds an operator
+holds too); to let an operator create keys, make them an admin. Listing and revoking keys, and keys
+made before the update, are unchanged: the agent's key list (`GET /api/agents/:id/keys`) gives the
+user id of the person each key was made for, and anyone who may manage agents can revoke one. An operator can still
+change an agent's settings and instructions, in a group they are not in included, and so have it do
+what they want on its next run (the accepted residual under [Groups](#groups)). A tool session opened
+before 1.20.1 stays valid until it expires (15 minutes by default, an hour at most) or its run ends.
 
 ## Terminal
 
@@ -987,8 +997,9 @@ and what data level they hold. Group tables are in `kyoube_meta` (`groups`, `gro
   Accepted residual (1.15, core 2026.1023.0): the core's Operator role holds `agents:configure`,
   `agents:create` and `tools:manage_connections` among fourteen grants, and KyoubeAI follows it. Groups
   limit who may give an agent work, so an operator can still change the settings and instructions of
-  an agent in a group they are not in, connect an account to it, or create an API key for it and act
-  as that agent with it ([Who can run an agent's tools](#who-can-run-an-agents-tools)). Make such a person a viewer, or
+  an agent in a group they are not in, or connect an account to it. (Up to 1.20.1 they could also
+  create an API key for it and act as that agent with it; since 1.20.2 only owners and admins can, see
+  [Who can run an agent's tools](#who-can-run-an-agents-tools).) Make such a person a viewer, or
   remove those grants on the core's member permissions page (docs/groups.md, "Operators").
 - **Sync routes: the kyoube CLI, or owners and admins.** A plugin route declared `auth: "board"` is
   not limited to instance admins: the core's board check only asks whether the caller is a signed-in

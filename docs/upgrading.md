@@ -117,6 +117,15 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 returns to 1.19 by restoring the backup the update took. There is nothing to change before you
 update.
 
+- **1.20.2: only owners and admins create an agent's API key (security).** Up to 1.20.1, anyone
+  who may manage agents, operators by default, could create an API key for any agent of their
+  company and act as that agent with it, past their groups and past 1.20.1's refusals on the tool
+  routes. 1.20.2 lets only an owner or admin of the agent's company, or an instance admin, create
+  one: `POST /api/agents/:id/keys` (the agent page's **Create API Key**) answers anyone else a 403
+  `agent_key_admin_required`. Keys made before the update keep working until revoked; the agent's
+  key list gives the user id of the person each was made for, so you can revoke any you did not
+  expect. If an operator needs to create keys, make them an admin, or have an owner create them
+  ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)).
 - **1.20.1: a person can no longer run an agent's tools (security).** Up to 1.20.0, any member who
   is not a viewer could run an agent's tools, such as the Apps Data and connection tools, as any
   agent of their company with an API request of their own, using that agent's data access and
@@ -126,8 +135,7 @@ update.
   sessions, and everything a person does in the app, are unchanged. A script that called either
   route with a person's session or a board API key now gets the 403. A tool session opened before
   the update stays valid until it expires (an hour at most) or its run ends. An operator who may
-  manage agents can still create an agent's API key and act as the agent with it; take
-  `agents:create` away from people you do not trust that far
+  manage agents could still create an agent's API key and act as the agent with it, until 1.20.2
   ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)).
 - **Company tables get indexes on the first start.** Apps gives every company table an index on
   `created_at`, and each table with an AI column one on `(updated_at, id)`. After it starts it builds

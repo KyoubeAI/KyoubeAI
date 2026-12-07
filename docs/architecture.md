@@ -455,7 +455,9 @@ The sixth is who may run an agent's tools (`SECURITY.md`, "Who can run an agent'
 `tool-execute-agents-only` and `tool-session-agents-only` make `POST /api/plugins/tools/execute` and
 `POST /api/tool-gateway/sessions` refuse every person, where the core lets any member but a viewer
 run a plugin tool, or open a tool session for a running run, as any agent of their company; an
-agent's own calls and sessions are unchanged.
+agent's own calls and sessions are unchanged. `agent-key-admins-only` lets only an owner or admin of
+the agent's company, or an instance admin, create an agent's API key (`POST /api/agents/:id/keys`),
+where the core lets anyone who may manage agents create one.
 The `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai` (`docs/mcp.md`): they
 name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
 generic API tools, rewrite the setup page, and
