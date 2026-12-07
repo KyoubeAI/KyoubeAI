@@ -262,6 +262,12 @@ RUN test "$(grep -c 'kyoube-operator-setup:import' /app/server/dist/routes/compa
  && cd /app/server && node --check dist/routes/companies.js \
  && node --check dist/services/company-portability.js
 
+# A person's change to company skills needs skills:create (one standing core patch above): the
+# route's mutation check asks it after the core's platform decision. Check the marker is once and
+# the file still parses. Without it an operator installs or edits a skill an agent then runs.
+RUN test "$(grep -c 'kyoube-operator-setup:skills' /app/server/dist/routes/company-skills.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/company-skills.js
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),

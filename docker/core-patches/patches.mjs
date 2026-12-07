@@ -1123,6 +1123,31 @@ export const PATCHES = [
       "$2}\n",
     expect: 1,
   },
+  // Company skills. Every change to a company's skills goes through assertCanMutateCompanySkills
+  // (routes/company-skills.js:155-195 in 2026.1117.0): the core's platform decision (skill_config:update;
+  // a missing grant is not a refusal there), then the company's skill policy. A skill is what an agent
+  // runs, so changing one sets an agent up. The core asks skills:create for none of it. This entry asks
+  // it, after the platform decision and before the policy, for a person (a board actor who is neither
+  // the local board nor an instance admin) and every action the core passes except skills.test:
+  // skills.create, .edit, .import, .install, .remove, .reset and .update. Owners and admins hold
+  // skills:create; an operator does not (operator-defaults-no-agent-setup). hasPermission answers a
+  // boolean from the grant alone, so the instance admin and the local board pass here by name. Agents
+  // keep the core's path. When the anchor stops matching, redo the entry.
+  {
+    id: "skill-changes-need-skills-create",
+    title: "company skills: a person changes them only with permission to create skills",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/company-skills.js"],
+    // The resolvedResource line occurs once (2026.1117.0), after the platform decision's refusal. The
+    // insertion sits between the two, so a second apply matches nothing.
+    pattern: /(\n( *)\}\n)( *const resolvedResource = typeof resource === "function" \? await resource\(\) : await resource;\n)/g,
+    replacement:
+      "$1$2/* kyoube-operator-setup:skills (docs/groups.md) */\n" +
+      '$2if (req.actor.type === "board" && req.actor.source !== "local_implicit" && !req.actor.isInstanceAdmin && action !== "skills.test" && !(await accessService(database).hasPermission(companyId, "user", req.actor.userId, "skills:create")))\n' +
+      '$2    throw forbidden("Changing company skills requires permission to create skills", { code: "skill_change_skills_create_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3",
+    expect: 1,
+  },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
   // SECURITY.md, "Feedback votes stay on the instance". People can vote Helpful / Needs work on
   // what an agent wrote. In the core, once the instance's sharing preference is "allowed" (the first
