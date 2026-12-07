@@ -274,6 +274,15 @@ RUN test "$(grep -c 'kyoube-operator-setup:skills' /app/server/dist/routes/compa
 RUN test "$(grep -c 'kyoube-operator-setup:onboarding' /app/server/dist/routes/onboarding-seed.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/onboarding-seed.js
 
+# The one-time cleanup (one standing core patch above): the start-up backfill first calls
+# /opt/kyoube/core-patches/operator-setup.mjs, which takes the eight from people who were operators
+# before the update, once, and records that it ran in the core's database. Check the marker is once
+# in the served backfill, that the file still parses, and that the module loads for the runtime user
+# and exports the cleanup. If the cleanup fails or the module does not load, the server does not start.
+RUN test "$(grep -c 'kyoube-operator-setup:cleanup' /app/server/dist/services/principal-access-compatibility.js)" -eq 1 \
+ && cd /app/server && node --check dist/services/principal-access-compatibility.js \
+ && gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/core-patches/operator-setup.mjs"); if (typeof m.removeOperatorAgentSetupOnce !== "function") process.exit(1); console.log("operator-setup ok")'
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),

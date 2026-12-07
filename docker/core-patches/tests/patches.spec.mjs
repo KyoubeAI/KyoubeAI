@@ -781,6 +781,8 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/services/invite-grants.js"), await readFile(path.join(HERE, "fixtures", "operator-invite-grants-2026.1117.0.js"), "utf8"));
   // The member update operator-role-change-grants changes, verbatim (tests/operator-setup.spec.mjs).
   await writeFile(path.join(root, "server/dist/services/access.js"), await readFile(path.join(HERE, "fixtures", "operator-update-member-2026.1117.0.js"), "utf8"));
+  // The start-up backfill's first lines operator-setup-cleanup changes, verbatim (tests/operator-setup.spec.mjs).
+  await writeFile(path.join(root, "server/dist/services/principal-access-compatibility.js"), await readFile(path.join(HERE, "fixtures", "operator-cleanup-backfill-2026.1117.0.js"), "utf8"));
   // The hire and join approvals and the plugin host's decision the approval patches change, verbatim (tests/operator-approvals.spec.mjs).
   await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
   await writeFile(path.join(root, "server/dist/routes/approvals.js"), await readFile(path.join(HERE, "fixtures", "operator-approvals-routes-2026.1117.0.js"), "utf8"));
