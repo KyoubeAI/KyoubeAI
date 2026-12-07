@@ -459,7 +459,7 @@ agent's own calls and sessions are unchanged. `agent-key-admins-only` lets only 
 the agent's company, or an instance admin who is a member of it, create an agent's API key
 (`POST /api/agents/:id/keys`),
 where the core lets anyone who may manage agents create one.
-The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): twelve entries keep the
+The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): fourteen entries keep the
 eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
 `environments:manage` and four `tools:*`) from the core's Operator role, which holds them by default
 since core 2026.1023.0. `operator-defaults-no-agent-setup` and `operator-invite-no-agent-setup` take
@@ -468,13 +468,16 @@ them out of the operator's defaults and of what an invitation gives an operator;
 change to admin or owner give that role's permissions at once. Where the core asks for none of them,
 `hire-decision-agent-setup` and `plugin-hire-decision-agent-setup` make deciding an agent's hire,
 and `agent-join-approval-agent-setup` approving an agent's join request, need `agents:create`;
-`import-agent-setup`, `import-agent-update-hook` and `safe-import-agent-setup` make a person's
-company import, by either import route, need `agents:create` to create agents (and `agents:configure`
-to replace them, on the route that allows replacing) and, for a new company, an instance admin;
+`agent-join-grants-within-inviter` gives an agent joining through an invitation only the named
+permissions its sender could give; `import-agent-setup`, `import-agent-update-hook` and
+`safe-import-agent-setup` make a person's company import, by either import route, need
+`agents:create` to create agents (and `agents:configure` to replace them, on the route that allows
+replacing) and, for a new company, an instance admin, and with
+`import-skill-changes-need-skills-create` need `skills:create` to write company skills;
 `skill-changes-need-skills-create` makes creating or changing company skills need `skills:create`;
-and `onboarding-seed-agent-setup` makes the onboarding seed's agent need `agents:create`.
-`operator-setup-cleanup` calls `/opt/kyoube/core-patches/operator-setup.mjs` at start, which takes
-the eight from existing operators once, recorded in the core's database (table `kyoube_once`).
+and `onboarding-seed-agent-setup` makes the onboarding seed's agent need `agents:create`. `operator-setup-cleanup` calls
+`/opt/kyoube/core-patches/operator-setup.mjs` at start, which leaves existing operators only the
+operator role's six permissions, once, recorded in the core's database (table `kyoube_once`).
 The `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai` (`docs/mcp.md`): they
 name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
 generic API tools, rewrite the setup page, and

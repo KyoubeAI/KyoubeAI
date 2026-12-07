@@ -13,8 +13,9 @@ agents up.
 ### Upgrading
 
 - **Make admins of the operators who set up agents before you update.** The first start of 1.21.0
-  takes the eight agent-setup permissions from every operator, once; an owner can give them back to
-  one operator through the core's API after the update. Run `./update.sh`; `./update.sh --rollback`
+  removes every permission outside the operator role's six from every operator, the eight
+  agent-setup permissions among them, once; an owner can give them back to one operator through the
+  core's API after the update. Run `./update.sh`; `./update.sh --rollback`
   returns to 1.20.2 and restores the operators' permissions with the rest of the database. The core
   and the plugins are unchanged, so nothing else migrates and `ensure-plugins` upgrades nothing
   ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
@@ -25,35 +26,53 @@ agents up.
   has held eight permissions that set an agent up (`agents:create`, `agents:configure`,
   `skills:create`, `environments:manage`, `tools:admin`, `tools:manage_connections`,
   `tools:manage_profiles` and `tools:manage_runtime`), and the core lets a person set the command an
-  agent runs, which runs in the container as the server's user, with `sudo`. Twelve new standing core
-  patches keep the eight from operators, who hold six: `users:invite`, `tasks:assign`, `tools:use`,
-  `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`. The operator's defaults and
-  invitations, those sent before the update included, leave the eight out; a role change to operator
-  removes every permission operators lack, and one to admin or owner gives that role's permissions at
-  once. Without the eight the core refuses an operator creating, changing, pausing, resuming,
-  terminating or deleting an agent, and connecting accounts for the company or its agents (an email
-  inbox among them; their own personal connections stay). Where the core asked for none of them, a
-  403 refuses an operator deciding an agent's hire (`hire_decision_agent_setup_required`; a plugin
-  deciding one for a person gets a plain error), approving an agent's join request
+  agent runs, which runs in the container as the server's user, with `sudo`. Fourteen new standing
+  core patches keep the eight from operators, who hold six: `users:invite`, `tasks:assign`,
+  `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`. The operator's
+  defaults and invitations, those sent before the update included, leave the eight out; a role change
+  to operator removes every permission operators lack, and one to admin or owner gives that role's
+  permissions at once. Without the eight the core refuses an operator creating, changing, pausing,
+  resuming, terminating or deleting an agent (Studio's **On duty** switch says "Could not pause the
+  agent" or "Could not resume the agent"), and connecting accounts for the company or its agents (an
+  email inbox among them; their own personal connections stay). Core 2026.1117.0 never checks
+  `environments:manage`: environments are for instance admins only. Where the core asked for none of
+  them, a 403 refuses an operator deciding an agent's hire (`hire_decision_agent_setup_required`; a
+  plugin deciding one for a person gets a plain error), approving an agent's join request
   (`agent_join_agent_setup_required`), a company import that creates agents
   (`import_agent_create_required`, on the full import route and on the safe route
   `POST /api/companies/:companyId/imports/apply`, which a person reaches alike: an import into a new
-  company needs an instance admin on both) or replaces them (`import_agent_configure_required`), creating or
-  changing company skills (`skill_change_skills_create_required`), and an onboarding seed that
-  creates or renames an agent (`onboarding_agent_create_required`). Owners, admins, instance admins,
-  the local board, viewers and agents are unchanged, and a `member`, empty or unknown role counts as
-  operator, as in the core. The image build checks every patch is in place, and the smoke checks an
-  operator holds the six, is refused creating and changing an agent, can change one once an owner
-  gives `agents:configure` through the core's API, and loses it again when made an admin and then an
-  operator ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
-- **The first start takes the eight from existing operators, once.** It removes them from every
-  person whose membership role is operator, in every company and whatever the membership's status,
-  and records that it ran in the core's database (table `kyoube_once`) in the same transaction; the
-  log says `[kyoube] operators: removed <rows> agent-setup permissions from <people> people in
-  <companies> companies (once)`. Owners, admins and viewers keep theirs. A permission an owner gave an
-  operator before the update is removed too; one given after the first start lasts across restarts.
-  If the cleanup fails, nothing changes and the server does not start (`KyoubeAI server failed to
-  start` in the log, exit code 1); the next start tries again
+  company needs an instance admin on both), replaces them (`import_agent_configure_required`) or
+  writes company skills, creating or changing company skills, a skill's saved test inputs and
+  test-run templates included (both `skill_change_skills_create_required`), and an onboarding seed
+  that creates or renames an agent (`onboarding_agent_create_required`). An import sent to the full
+  route with `?async=1` is answered with a job at once, so a refusal there shows as a failed import
+  job, not a 403. Running a skill's test and reading skills are unchanged. Owners, admins, instance
+  admins, the local board and viewers are unchanged, and so are agents, except that an agent holding
+  `joins:approve` also needs `agents:create` to approve an agent's join request. A `member`, empty or
+  unknown role counts as operator, as in the core. The image build checks every patch is in place,
+  and the smoke checks an operator holds the six, is refused creating and changing an agent for the
+  missing permission, can change one once an owner gives `agents:configure` through the core's API,
+  can change it at once when made an admin, loses it again when made an operator, and holds the six
+  again after the agent-key check ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
+- **An agent invited by an operator gets only what the operator could give.** An agent invitation
+  needs only `users:invite` and carries any permissions its sender names, and the core gives the
+  joining agent all of them on approval. From 1.21.0, unless the sender is an owner or admin of the
+  company, an instance admin, the local board or no person (an agent or the system), the agent gets
+  only the named permissions the sender holds at approval, with the defaults every new agent gets;
+  the others are left out without a message and the join succeeds
+  ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
+- **The first start leaves existing operators the six, once.** It removes every permission outside
+  the operator role's six from every person whose membership role is operator, in every company and
+  whatever the membership's status, and keeps the six at any scope. Besides the eight, that removes
+  owner and admin permissions (`joins:approve`, `users:manage_permissions`) still held by people
+  made operators before 1.21. It records that it ran in the core's database (table `kyoube_once`) in
+  the same transaction; the log says `[kyoube] operators: removed <rows> permissions outside the
+  operator role from <people> people in <companies> companies (once)`. Owners, admins and viewers
+  keep theirs. A permission an owner gave an operator before the update is removed too, whichever it
+  is; one given after the first start lasts across restarts. If the cleanup fails, nothing changes
+  and the server does not start (`KyoubeAI server failed to start` in the log, exit code 1); the next
+  start tries again. Going back to an earlier image without `./update.sh --rollback` keeps the
+  cleanup's record, so updating again does not rerun it
   ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
 - **One operator can still be given agent setup.** Make them an admin, or have an owner give them
   any of the eight with `PATCH /api/companies/:companyId/members/:memberId/permissions`, which
@@ -64,9 +83,15 @@ agents up.
   an execution workspace's provision, teardown and runtime-service commands, which run on the
   server; anyone who may give an agent work can ask it to run commands; and operators can still
   propose agents (an agent invite needs only `users:invite`, and an agent can ask to be hired), which
-  owners and admins decide. The core's pages may still show operators **New agent** and agent
-  settings; the core refuses the request. Invite people you do not trust with the server as viewers
-  ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
+  owners and admins decide. An operator can file a `hire_agent` approval with any configuration, a
+  `process` command included, and request a revision and resubmit it, so approvers should read what
+  they approve. Owners and admins decide only while the company's `requireBoardApprovalForNewAgents`
+  setting is on, and any member but a viewer can change it (`PATCH /api/companies/:companyId`), so
+  owners should check it. With the experimental Dot binding on (`enableOpenAiDot` and
+  `enablePublicMcp`), any signed-in member but a viewer can pair a ChatGPT Dot with a Dot runner
+  agent (provider `openai_dot`) and revoke the pairing. The core's pages may still show operators
+  **New agent** and agent settings; the core refuses the request. Invite people you do not trust with
+  the server as viewers ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
 
 ## 1.20.2 - 2026-12-07
 

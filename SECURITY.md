@@ -57,7 +57,7 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other fifty-two entries of `patches.mjs` are
+   one of these patches is in scope here. The other fifty-four entries of `patches.mjs` are
    standing: licensing, user groups,
    need-to-know visibility, agent questions, assistant connections, company deletion, agent tools and
    keys, operators' agent setup, feedback sharing and the New task dialog's files message. They are described in their own sections
@@ -185,12 +185,13 @@ Setting up an agent sets the command it runs, so on KyoubeAI owners and admins s
 operators do not. Since core 2026.1023.0 (KyoubeAI 1.15) the core's Operator role holds eight
 permissions that set an agent up: `agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
-`tools:manage_runtime`. Since 1.21.0 twelve standing core patches keep them from operators, who hold
-six: `users:invite`, `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and
-`commentary:view`. As in the core, a membership role of `member`, an empty role or a role the core
+`tools:manage_runtime`. Since 1.21.0 fourteen standing core patches keep them from operators, who
+hold six: `users:invite`, `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions`
+and `commentary:view`. As in the core, a membership role of `member`, an empty role or a role the core
 does not know is an operator. Owners, admins, instance admins and the local board are never refused
-by these patches; viewers and agents get the core's own answers. The patches hold without the
-licence.
+by these patches. Viewers get the core's own answers, and so do agents except at one place: an agent
+holding `joins:approve` also needs `agents:create` to approve an agent's join request (below). The
+patches hold without the licence.
 
 - **Defaults and invitations.** `operator-defaults-no-agent-setup` takes the eight out of the
   operator's default list (`grantsForHumanRole`, `services/company-member-roles.js`), which the core
@@ -210,7 +211,9 @@ licence.
   agent"), terminating or deleting it, its runtime state and task sessions, and listing and revoking
   its keys. Connections for the company or its agents (an email inbox among them), tool profiles, the tool
   runtime and tool administration follow the four `tools:*` permissions; a person's own personal
-  connections (their AI account, their tool apps) stay open to any member but a viewer.
+  connections (their AI account, their tool apps) stay open to any member but a viewer. Core
+  2026.1117.0 never checks `environments:manage`: its environments are for instance admins only
+  (`routes/environments.js:298`).
 - **Where the core asks for none of them.** A patch adds the check in each of these places, and
   refuses with a 403 whose remediation is "Ask an owner or admin of the company.":
   - deciding an agent's hire (`POST /api/approvals/:id/approve` and `/reject` of a `hire_agent`
@@ -218,8 +221,8 @@ licence.
     A plugin deciding one for a person through the plugin host's approvals API gets a plain error
     (`plugin-hire-decision-agent-setup`). Other approval types are unchanged;
   - approving an agent's join request needs `agents:create` as well as `joins:approve`
-    (`agent-join-approval-agent-setup`, `agent_join_agent_setup_required`). A person's join request
-    is unchanged;
+    (`agent-join-approval-agent-setup`, `agent_join_agent_setup_required`), for a person and for an
+    agent holding `joins:approve` alike. A person's join request is unchanged;
   - a person's company import needs `agents:create` when it creates agents
     (`import_agent_create_required`) and `agents:configure` when it replaces them
     (`import_agent_configure_required`). Both import routes behave alike for a person: the full route
@@ -228,30 +231,56 @@ licence.
     through `safe-import-agent-setup`, which refuses the replace strategy, so only the create check
     applies there). Both ask an instance admin for an import into a new company (the core's 403
     "Instance admin access required", which an owner or admin who is not an instance admin gets too).
-    An import that touches no agent is unchanged, and so are agents on the safe route;
+    A person's import on either route that would write company skills needs `skills:create`
+    (`import-skill-changes-need-skills-create`, `skill_change_skills_create_required`): the core
+    writes every `SKILL.md` in a bundle that includes skills or agents as a company skill, creating
+    it, adding it beside an existing one or, with the replace strategy, replacing it, without asking
+    for a permission. The check runs before anything is written. It also asks when the skip strategy
+    would keep every skill of the bundle as it is, since telling that case apart needs the core's
+    private rules. An import that touches no agent and no skill is unchanged, and so are agents on
+    the safe route. On the full route an import sent with `?async=1` is answered with a job at once,
+    so a refusal there shows as a failed import job whose error is the refusal's message, not as a
+    403;
   - creating or changing a company skill (creating, editing, importing, installing, removing,
     resetting or updating one, its versions and its sources) needs `skills:create`, which the core
     does not enforce (`skill-changes-need-skills-create`, `skill_change_skills_create_required`).
-    Testing a skill and reading skills are unchanged, and agents keep the core's skill policy;
+    Saving a skill's test inputs and test-run templates is an edit to the core (`skills.edit`) and
+    needs it too. Running a skill's test, cancelling or deleting a test run, and reading skills are
+    unchanged, and agents keep the core's skill policy;
   - the onboarding seed (`POST /api/companies/:companyId/onboarding-seed`) creates or renames an
     agent only for someone who may create agents (`onboarding-seed-agent-setup`,
     `onboarding_agent_create_required`). A seed that names no agent is unchanged.
+- **Agents that join through an invitation.** An agent invitation needs only `users:invite`, and it
+  carries any permissions its sender names; on approval the core gives the new agent all of them,
+  with the defaults every new agent gets. `agent-join-grants-within-inviter` gives the agent only the
+  named permissions the sender holds in the company at approval, unless the sender is an active
+  owner or admin of the company, an instance admin, the local board or no person (an agent or the
+  system), whose invitations are unchanged. The core's defaults for a new agent stay, and the other
+  named permissions are left out without a message: the join still succeeds. So an operator cannot
+  give an agent `users:manage_permissions`, with which the agent's key could make any member an
+  owner, by naming it in an invitation that an owner or admin later approves.
 - **The one-time cleanup.** The core's start-up backfill only adds a member's missing defaults, so it
-  never takes the eight from people who were operators before the update. `operator-setup-cleanup`
+  never takes anything from people who were operators before the update. `operator-setup-cleanup`
   does, once: at the first start of 1.21.0 it calls `/opt/kyoube/core-patches/operator-setup.mjs`,
-  which removes them from every person whose membership role is operator, in every company and
-  whatever the membership's status, so a suspended or pending operator does not get them back when
-  reactivated. Owners', admins', viewers' and agents' permissions are untouched. In the same
-  transaction it records that it ran, in the core's database (table `kyoube_once`), and once that
-  commits it logs `[kyoube] operators: removed <rows> agent-setup permissions from <people> people in
-  <companies> companies (once)`. Later starts find the record and change nothing, so a permission an
-  owner gives an operator after the first start lasts across restarts. The cleanup cannot tell a
-  role default from a permission an owner gave an operator deliberately before the update: those are
-  removed too. If it fails, nothing is changed and the server does not start (`KyoubeAI server
-  failed to start` in the log, exit code 1), so it never serves with operators still holding the
-  eight; the next start tries again. `./update.sh --rollback` restores the pre-update backup, the
-  whole database, so the operators' permissions and the cleanup's record come back together, and
-  updating to 1.21.0 again runs the cleanup again.
+  which removes every permission outside the operator role's six from every person whose membership
+  role is operator, in every company and whatever the membership's status, so a suspended or pending
+  operator does not get them back when reactivated. The six stay as they are, at any scope. That is
+  the rule of a role change to operator, and it covers the eight and also owner and admin
+  permissions, such as `joins:approve` and `users:manage_permissions`, that people the core made
+  operators before 1.21 kept, since the core's role change kept every permission. Owners', admins',
+  viewers' and agents' permissions are untouched. In the same transaction it records that it ran, in
+  the core's database (table `kyoube_once`), and once that commits it logs `[kyoube] operators:
+  removed <rows> permissions outside the operator role from <people> people in <companies> companies
+  (once)`. Later starts find the record and change nothing, so a permission an owner gives an
+  operator after the first start lasts across restarts. The cleanup cannot tell a role default from
+  a permission an owner gave an operator deliberately before the update: those are removed too,
+  whichever permission they are. If it fails, nothing is changed and the server does not start
+  (`KyoubeAI server failed to start` in the log, exit code 1), so it never serves with operators
+  still holding a permission outside the six; the next start tries again. `./update.sh --rollback`
+  restores the pre-update backup, the whole database, so the operators' permissions and the
+  cleanup's record come back together, and updating to 1.21.0 again runs the cleanup again. Going
+  back to an earlier image without restoring the backup keeps the record, so updating again does
+  not run the cleanup again.
 - **Exceptions.** To let one person set up agents, make them an admin. An owner, or anyone holding
   `users:manage_permissions`, can instead give an operator any of the eight through the core's API,
   `PATCH /api/companies/:companyId/members/:memberId/permissions`, which replaces the person's whole
@@ -266,10 +295,20 @@ and runtime-service commands, which run on the server as its user: the core maps
 `project:write_workspace` to `tasks:assign` and refuses only agents
 (`routes/workspace-command-authz.js:61`). Anyone who may give an agent work can ask it to run
 commands. Operators can still propose agents: an agent invite needs only `users:invite`, and an agent
-can ask to be hired; owners and admins decide. The core's pages may still show operators **New
-agent** and agent settings; the core refuses the request, with its own message. So an operator is
-still trusted with the server. Invite people you do not trust that far as viewers: the core's company
-check refuses a viewer's writes, whatever permissions they hold.
+can ask to be hired; owners and admins decide. An operator can also file a `hire_agent` approval
+(`POST /api/companies/:companyId/approvals`) with any configuration, a `process` command included,
+and can request a revision of one and resubmit it, so whoever approves a hire should read the
+configuration they approve. That owners and admins decide holds only while the company's
+`requireBoardApprovalForNewAgents` setting is on: without it the core creates an agent's hire at
+once, and any member but a viewer can change it (`PATCH /api/companies/:companyId`), so owners should
+check it now and then. With the experimental Dot binding on (`enableOpenAiDot` and
+`enablePublicMcp`), pairing a ChatGPT Dot with a Dot runner agent (provider `openai_dot`), and
+revoking the pairing, are open to any signed-in member but a viewer
+(`/api/companies/:companyId/agents/:agentId/dot-binding`); creating a Dot's invitation needs
+`agents:create`. The core's pages may still show operators **New agent** and agent settings; the
+core refuses the request, with its own message. So an operator is still trusted with the server.
+Invite people you do not trust that far as viewers: the core's company check refuses a viewer's
+writes, whatever permissions they hold.
 
 ## Terminal
 
@@ -1482,11 +1521,12 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     with the same 403. `GET /companies/:companyId/export/fidelity` stays open: it answers company-wide
     counts only. No route downloads a finished export; the bundle is the answer to the POST. The
     fourth is the company import into the path's company (`POST /companies/:companyId/imports/preview`
-    and `/imports/apply`, `routes/companies.js`, which refuse the replace strategy; since 1.21 a person's apply there also asks the import-target rule
-    and permission to create agents, but the route checks no more than membership otherwise, and the
-    preview names what the import would update), refused to a
+    and `/imports/apply`, `routes/companies.js`, which refuse the replace strategy), refused to a
     restricted person with the same 403; the import that names its company in its body is checked in
-    its handler (above). The
+    its handler (above). Since 1.21 a person's apply there also asks the import-target rule,
+    permission to create agents for new agents and permission to create skills for company skills.
+    Otherwise the route checks no more than membership, and the preview names what the import would
+    update. The
     core's other writes under these paths keep the core's own checks: making a trust rule from an
     action request, and the writes to a case (its fields, documents, annotations, attachments, links
     and handoffs), which core 2026.1117.0 checks with its own case access. From core 2026.1117.0 linking a task to a case (`POST /cases/:caseId/links`)
@@ -1742,8 +1782,9 @@ What is not covered:
   - summaries (experimental, off by default): every project's and workspace's generated summary, a
     hidden project's included, with writing or generating one;
   - an agent's runtime state and task sessions on its page, the assigned agent's provider rate limits
-    on a task's page, and resetting an agent's session, for their own tasks too (operators held
-    these; viewers never did);
+    on a task's page, and resetting an agent's session, for their own tasks too. The core asks
+    `agents:create` for them, which an operator holds only when an owner gives it and a viewer does
+    not hold;
   - sending email from a task, their own tasks included;
   - on the Skills page, browsing project folders and scanning project workspaces for skills, their
     own projects included;
