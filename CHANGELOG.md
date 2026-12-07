@@ -4,6 +4,34 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.20.2 - 2026-12-07
+
+KyoubeAI 1.20.2 closes the way around 1.20.1 that its notes named, on the same core, Paperclip
+2026.1117.0: only an owner or admin of an agent's company, or an instance admin, can create the
+agent's API key.
+
+### Upgrading
+
+- **Nothing to change before you update**, unless an operator creates agent API keys for scripts of
+  their own: make them an admin, or have an owner create the keys. Run `./update.sh`;
+  `./update.sh --rollback` returns to 1.20.1. The core and the plugins are unchanged, so nothing
+  migrates and `ensure-plugins` upgrades nothing ([Moving to 1.20](docs/upgrading.md#moving-to-120)).
+
+### Security
+
+- **Only owners and admins create an agent's API key.** The core lets anyone who may manage agents
+  (`agents:create`: owners, admins and, by default, operators) create an API key for any agent of
+  the company (`POST /api/agents/:id/keys`, the agent page's **Create API Key**), and the key
+  authenticates as the agent: on the tool routes 1.20.1 closed to people it runs the agent's tools
+  with the agent's data access and connections, whatever the person's groups say. The route is the
+  same in the cores read for this, those behind 1.2 to 1.5, 1.18 and 1.20. A new standing core patch,
+  `agent-key-admins-only`, refuses a person with a 403 (`agent_key_admin_required`) unless they are
+  an owner or admin of the agent's company, an instance admin who is a member of it, or the local
+  board. It asks the person's role, since no grant tells an admin from an operator. Listing and
+  revoking keys are unchanged, and keys made before the update keep working until revoked. The image
+  build checks the patch is in place, and the smoke checks an operator is refused and left no key
+  while the owner's request makes one ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
+
 ## 1.20.1 - 2026-12-07
 
 KyoubeAI 1.20.1 closes one security gap on the same core, Paperclip 2026.1117.0: a person can no
