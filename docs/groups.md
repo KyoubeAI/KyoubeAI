@@ -57,8 +57,9 @@ are not in, and can connect accounts (an email inbox among them). An agent's com
 container as the server's user, so an operator is trusted with the whole instance, every company on
 it included, as owners and admins are
 ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)). If someone should not
-have that, invite them as a viewer, or remove `agents:create`, `agents:configure` and `tools:admin`
-on the core's member permissions page. Since 1.20.2 an operator can no longer create an agent's API
+have that, invite them as a viewer, or make them one. Removing `agents:create`, `agents:configure`
+and `tools:admin` on the core's member permissions page does not last: each time the server starts,
+the core gives every member their role's default permissions back. Since 1.20.2 an operator can no longer create an agent's API
 key; only the company's owners and admins, and instance admins who are members, can. KyoubeAI's rules loop changes only the
 operator's `tasks:assign` grant (see [What KyoubeAI changes in the core](#what-kyoubeai-changes-in-the-core)).
 

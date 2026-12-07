@@ -171,10 +171,13 @@ can read the server's environment and has `sudo` ([Terminal](#terminal)): the da
 the change on the agent (`agent.updated` in the activity log). Since core 2026.1023.0 (KyoubeAI 1.15)
 operators hold `agents:create` and `agents:configure` by default, so on a KyoubeAI instance an
 operator is trusted with the whole instance, as owners and admins are. Invite someone you do not
-trust that far as a viewer, or take `agents:create`, `agents:configure` and `tools:admin` away from
-them on the core's member permissions page. Anyone who may give an agent work can also ask it to run
-commands, since agents are not contained inside the container. A tool session opened before 1.20.1
-stays valid until it expires (15 minutes by default, an hour at most) or its run ends.
+trust that far as a viewer: the core's company check refuses a viewer's writes, whatever permissions
+they hold. Taking `agents:create`, `agents:configure` and `tools:admin` away on the core's member
+permissions page does not last: at every start the core gives each active member their role's
+default permissions back (`backfillPrincipalAccessCompatibility`, `server/dist/index.js:608`).
+Anyone who may give an agent work can also ask it to run commands, since agents are not contained
+inside the container. A tool session opened before 1.20.1 stays valid until it expires (15 minutes
+by default, an hour at most) or its run ends.
 
 ## Terminal
 
@@ -1017,7 +1020,8 @@ and what data level they hold. Group tables are in `kyoube_meta` (`groups`, `gro
   command of an agent in a group they are not in, or connect an account to it, and setting an agent's
   command reaches the whole instance ([Who can run an agent's tools](#who-can-run-an-agents-tools)).
   Since 1.20.2 they can no longer create an agent's API key. Make such a person a viewer, or
-  remove those grants on the core's member permissions page (docs/groups.md, "Operators").
+  remove those grants on the core's member permissions page, which lasts only until the server
+  restarts, when the core gives every member their role's defaults back (docs/groups.md, "Operators").
 - **Sync routes: the kyoube CLI, or owners and admins.** A plugin route declared `auth: "board"` is
   not limited to instance admins: the core's board check only asks whether the caller is a signed-in
   person rather than an agent, so every company member passes it. "Board-only" therefore means "no

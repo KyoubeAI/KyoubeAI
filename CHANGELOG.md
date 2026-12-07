@@ -38,8 +38,9 @@ it, can create the agent's API key. It also says plainly what an operator can re
   container as the server's user, with `sudo`, and so reaches the database credentials, the board key
   and every company on the instance; the agent's next run also hands it the agent's run token. 1.20.2
   does not change this. SECURITY.md, `docs/groups.md` and `docs/upgrading.md` now say so: invite
-  people you do not trust that far as viewers, or take `agents:create`, `agents:configure` and
-  `tools:admin` away on the core's member permissions page. SECURITY.md said that only
+  people you do not trust that far as viewers. The advice since 1.15 to take such permissions away on
+  the core's member permissions page instead does not last: each time the server starts, the core
+  gives every member their role's default permissions back. SECURITY.md said that only
   owners and admins hold `agents:configure` and `tools:admin`; that has not been true since 1.15
   ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
 
