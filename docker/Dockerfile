@@ -268,6 +268,12 @@ RUN test "$(grep -c 'kyoube-operator-setup:import' /app/server/dist/routes/compa
 RUN test "$(grep -c 'kyoube-operator-setup:skills' /app/server/dist/routes/company-skills.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/company-skills.js
 
+# The onboarding seed's agent needs permission to create agents (one standing core patch above): a
+# person's seed that names an agent is decided like creating one. Check the marker is once and the
+# file still parses. Without it an operator creates or renames an agent through the seed.
+RUN test "$(grep -c 'kyoube-operator-setup:onboarding' /app/server/dist/routes/onboarding-seed.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/onboarding-seed.js
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),

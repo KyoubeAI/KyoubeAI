@@ -805,6 +805,8 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/routes/tool-gateway.js"), await readFile(path.join(HERE, "fixtures", "tool-session-route-2026.1117.0.js"), "utf8"));
   // The skills mutation check skill-changes-need-skills-create changes, verbatim (tests/operator-skills.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/company-skills.js"), await readFile(path.join(HERE, "fixtures", "operator-skills-route-2026.1117.0.js"), "utf8"));
+  // The onboarding seed route onboarding-seed-agent-setup changes, verbatim (tests/operator-onboarding.spec.mjs).
+  await writeFile(path.join(root, "server/dist/routes/onboarding-seed.js"), await readFile(path.join(HERE, "fixtures", "operator-onboarding-route-2026.1117.0.js"), "utf8"));
   // The agent key route agent-key-admins-only changes, verbatim (tests/agent-key.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/agents.js"), await readFile(path.join(HERE, "fixtures", "agent-key-route-2026.1117.0.js"), "utf8"));
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });

@@ -1148,6 +1148,30 @@ export const PATCHES = [
       "$3",
     expect: 1,
   },
+  // The onboarding seed: Cloud (or an operator's own call) posts a seed that creates the company's
+  // first agent or renames it (routes/onboarding-seed.js:33, services/onboarding-seed.js:136-165).
+  // The route asks only for access to the company, so an operator could set up an agent through it.
+  // This entry makes a person's seed that names an agent (a name that is not blank) need the
+  // core's board decision for creating agents in the company: the local board and instance admins
+  // pass, an owner or admin passes, an operator without the grant is refused before the service runs.
+  // A seed without an agent name is unchanged, and agents keep the core's path. The route has neither
+  // the access service nor `forbidden` in scope, so the statement imports both when it needs them.
+  // When the anchor stops matching, redo the entry.
+  {
+    id: "onboarding-seed-agent-setup",
+    title: "onboarding seed: a person's seed creates or renames an agent only with permission to create agents",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/onboarding-seed.js"],
+    // The company access check occurs once in the route (2026.1117.0); the marker follows it once patched.
+    pattern: /(\n( *)assertCompanyAccess\(req, companyId\);\n)(?! *\/\* kyoube-operator-setup:onboarding)/g,
+    replacement:
+      "$1$2/* kyoube-operator-setup:onboarding (docs/groups.md) */\n" +
+      '$2if (req.actor.type === "board" && typeof req.body?.agent?.name === "string" && req.body.agent.name.trim() !== "" && !(await (await import("../services/index.js")).accessService(db).decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId } })).allowed) {\n' +
+      '$2    const { forbidden: seedForbidden } = await import("../errors.js");\n' +
+      '$2    throw seedForbidden("The onboarding seed\'s agent requires permission to create agents", { code: "onboarding_agent_create_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$2}\n",
+    expect: 1,
+  },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
   // SECURITY.md, "Feedback votes stay on the instance". People can vote Helpful / Needs work on
   // what an agent wrote. In the core, once the instance's sharing preference is "allowed" (the first
