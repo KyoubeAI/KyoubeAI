@@ -1781,6 +1781,28 @@ if [[ "$STATUS" != 403 ]] || ! jq -e '.code == "tool_session_agent_only"' "$TMP/
 fi
 echo "    an operator's and the owner's POST /api/plugins/tools/execute and /api/tool-gateway/sessions answer 403 plugin_tool_agent_only and tool_session_agent_only"
 
+step "an agent's API key: an operator is refused, the owner creates one"
+# The core's POST /api/agents/:id/keys creates a key that authenticates as the agent, for any person
+# who may manage the company's agents (agents:create: owners, admins and, by default, operators).
+# The standing core patch agent-key-admins-only (docker/core-patches/patches.mjs, SECURITY.md)
+# refuses a person who is not an owner or admin of the agent's company, or an instance admin, with a
+# 403 agent_key_admin_required before a key is made. It needs no licence. Without it the operator,
+# who holds agents:create here, gets a key.
+KEY_AGENT_ID="$(jq -r '.id' "$TMP/agent-claude_local.json")"
+agent_keys() { curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" | jq 'length'; }
+KEYS_BEFORE="$(agent_keys)"
+as_op POST "/api/agents/$KEY_AGENT_ID/keys" '{"name":"smoke-operator"}'
+if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "agent_key_admin_required"' "$TMP/op.json" >/dev/null; then
+  echo "the operator's agent key was not refused with agent_key_admin_required: $HTTP_STATUS $(jq -c 'del(.token)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
+fi
+[[ "$(agent_keys)" == "$KEYS_BEFORE" ]] || { echo "the operator's refused POST left a key on the agent" >&2; exit 1; }
+STATUS="$(curl -sS -o "$TMP/agent-key.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" --data '{"name":"smoke-owner"}')"
+if [[ "$STATUS" != 201 ]] || ! jq -e '(.token | type == "string") and (.id | type == "string")' "$TMP/agent-key.json" >/dev/null; then
+  echo "the owner could not create an agent key: $STATUS $(jq -c 'del(.token)' "$TMP/agent-key.json" 2>/dev/null || cat "$TMP/agent-key.json")" >&2; exit 1
+fi
+curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/agents/$KEY_AGENT_ID/keys/$(jq -r '.id' "$TMP/agent-key.json")" >/dev/null
+echo "    the operator's POST /api/agents/:id/keys answers 403 agent_key_admin_required and leaves no key; the owner's creates one"
+
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null
 
