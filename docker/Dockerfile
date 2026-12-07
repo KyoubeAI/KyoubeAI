@@ -253,11 +253,13 @@ RUN test "$(grep -c 'kyoube-operator-setup:hire' /app/server/dist/routes/approva
  && node --check dist/services/plugin-host-services.js
 
 # A person's company import creates or replaces agents only with permission to create or configure
-# them (two standing core patches above): the import route passes two checks and importBundle calls
+# them, and the safe import route asks the same of a person and an instance admin for a new company
+# (three standing core patches above): the import route passes two checks and importBundle calls
 # the second when the plan replaces an agent. Check the marker is once in each file and that both
 # still parse. Without them an operator imports a bundle that creates or replaces agents, and so
 # sets the command an agent runs.
 RUN test "$(grep -c 'kyoube-operator-setup:import' /app/server/dist/routes/companies.js)" -eq 1 \
+ && test "$(grep -c 'kyoube-operator-setup:safe-import' /app/server/dist/routes/companies.js)" -eq 1 \
  && test "$(grep -c 'kyoube-operator-setup:import-update' /app/server/dist/services/company-portability.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/companies.js \
  && node --check dist/services/company-portability.js

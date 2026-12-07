@@ -1124,6 +1124,39 @@ export const PATCHES = [
       "$2}\n",
     expect: 1,
   },
+  // The core's safe import route (POST /:companyId/imports/apply, routes/companies.js:1003-1049 in
+  // 2026.1117.0) is open to every person with company access but viewers (assertSameCompanyCeoAgentOrBoard
+  // returns for any board actor), and a person's import there neither checks the target the way the full
+  // route does (assertImportTargetAccess: a new company needs an instance admin) nor passes
+  // assertCanCreateAgents, so an operator creates agents through it, or imports into a new company and owns it.
+  // This entry, for a person only (an agent keeps its own hook and message), runs the core's own target rule
+  // before importBundle and passes the same agents:create hook, with the same message and code, as
+  // import-agent-setup. Replace is refused on this route, so there is no update plan to hook. `access`,
+  // `forbidden` and assertImportTargetAccess are in scope in the file. The call takes the target through a
+  // local so visibility-import-check's anchor (`assertImportTargetAccess(req, body.target);`) does not match it. When the anchor stops matching, redo
+  // the entry.
+  {
+    id: "safe-import-agent-setup",
+    title: "company import: a person's safe import needs an instance admin for a new company and permission to create agents for new agents",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/companies.js"],
+    // The replace refusal of the safe route and the importBundle call with `body` and mode agent_safe occur
+    // once; the insertions sit in front of the next statement and after the mode line, so a second apply
+    // matches nothing.
+    pattern: /(\n( *)if \(body\.collisionStrategy === "replace"\) \{\n *throw forbidden\("Safe import route does not allow replace collision strategy"\);\n *\}\n)(?! *\/\* kyoube-operator-setup:safe-import)( *const actor = getActorInfo\(req\);\n *const result = await portability\.importBundle\(body, req\.actor\.type === "board" \? req\.actor\.userId : null, \{\n( *)mode: "agent_safe",\n)/g,
+    replacement:
+      "$1$2/* kyoube-operator-setup:safe-import (docs/groups.md) */\n" +
+      '$2if (req.actor.type === "board") {\n' +
+      "$2    const kyoubeSafeTarget = body.target;\n" +
+      "$2    assertImportTargetAccess(req, kyoubeSafeTarget);\n" +
+      "$2}\n" +
+      "$3" +
+      '$4...(req.actor.type === "board" ? { assertCanCreateAgents: async () => {\n' +
+      '$4        if (!(await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId } })).allowed)\n' +
+      '$4            throw forbidden("Importing agents requires permission to create agents", { code: "import_agent_create_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$4    } } : {}),\n",
+    expect: 1,
+  },
   // Company skills. Every change to a company's skills goes through assertCanMutateCompanySkills
   // (routes/company-skills.js:155-195 in 2026.1117.0): the core's platform decision (skill_config:update;
   // a missing grant is not a refusal there), then the company's skill policy. A skill is what an agent
