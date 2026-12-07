@@ -240,6 +240,18 @@ RUN test "$(grep -c 'kyoube-operator-setup:defaults' /app/server/dist/services/c
  && node --check dist/services/invite-grants.js \
  && node --check dist/services/access.js
 
+# Deciding an agent's hire or join request needs permission to create agents (three standing core
+# patches above): both approval routes (approve and reject, two markers), the join request approval
+# and the plugin host's approvals.decide ask the core's decision for agents:create. Check the
+# markers and that the three files still parse. Without them an operator who may read an approval
+# can approve an agent's hire, or approve its join request, and so sets the agent up.
+RUN test "$(grep -c 'kyoube-operator-setup:hire' /app/server/dist/routes/approvals.js)" -eq 2 \
+ && test "$(grep -c 'kyoube-operator-setup:join' /app/server/dist/routes/access.js)" -eq 1 \
+ && test "$(grep -c 'kyoube-operator-setup:plugin-hire' /app/server/dist/services/plugin-host-services.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/approvals.js \
+ && node --check dist/routes/access.js \
+ && node --check dist/services/plugin-host-services.js
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),

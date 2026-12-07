@@ -997,6 +997,77 @@ export const PATCHES = [
       "$3$4",
     expect: 1,
   },
+  // Deciding an agent's hire. The core's approval routes (routes/approvals.js:254 and :361 in
+  // 2026.1117.0) let any board user who can read the approval approve or reject it, and approving a
+  // hire_agent approval creates the agent (approvalService.approve, applying the stored payload) with
+  // the command it runs. A company's hire request is made by an agent, so an operator who could
+  // decide it would set an agent up without agents:create. This entry makes both handlers ask the
+  // core's own decision for agents:create in the approval's company, the check
+  // assertBoardCanManageAgentsForCompany makes (routes/agents.js:1059-1077), right after the core's
+  // 404 for an approval the person cannot read; it lets owners, admins, instance admins and the local
+  // board through as the core decides, and an operator only where an owner gave them the grant. Other
+  // approval types are unchanged. routes/approvals.js does not import `forbidden`, so the refusal
+  // takes it from the core's errors module. When the anchor stops matching, redo the entry.
+  {
+    id: "hire-decision-agent-setup",
+    title: "approvals: deciding an agent's hire requires permission to create agents",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/approvals.js"],
+    // The approve and reject handlers' heads are the same four statements and the core's 404 block;
+    // once patched the marker follows the block, so a second apply matches nothing.
+    pattern: /( *)(router\.post\("\/approvals\/:id\/(?:approve|reject)", validate\(resolveApprovalSchema\), async \(req, res\) => \{\n *assertBoard\(req\);\n *const id = req\.params\.id;\n *if \(!\(await requireApprovalAccess\(req, id\)\)\) \{\n *res\.status\(404\)\.json\(\{ error: "Approval not found" \}\);\n *return;\n( *)\}\n)(?! *\/\* kyoube-operator-setup:hire)/g,
+    replacement:
+      "$1$2$3/* kyoube-operator-setup:hire (docs/groups.md) */\n" +
+      "$3const hireApproval = await svc.getById(id);\n" +
+      '$3if (hireApproval?.type === "hire_agent" && !(await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId: hireApproval.companyId } })).allowed) {\n' +
+      '$3    const { forbidden: hireForbidden } = await import("../errors.js");\n' +
+      '$3    throw hireForbidden("Deciding an agent\'s hire requires permission to create agents", { code: "hire_decision_agent_setup_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3}\n",
+    expect: 2,
+  },
+  // Approving an agent's join request. The core's POST /companies/:companyId/join-requests/:requestId/approve
+  // (routes/access.js:3274-3337) asks joins:approve, which an operator whose admin role was taken
+  // away may still hold, and for an agent's request creates the agent through requestHire and gives
+  // it the invitation's grants. This entry asks the core's decision for agents:create in that
+  // company before anything is created, as the hire decision does; a person's request is unchanged.
+  // When the anchor stops matching, redo the entry.
+  {
+    id: "agent-join-approval-agent-setup",
+    title: "join requests: approving an agent's request requires permission to create agents",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/access.js"],
+    // The agent branch's opening occurs once in access.js; once patched the marker sits between
+    // `else {` and the core's first statement, so a second apply matches nothing.
+    pattern: /(\n( *)else \{\n)( *)(assertLegacyAgentInviteAdapterType\(existing\.adapterType\);\n)/g,
+    replacement:
+      "$1$3/* kyoube-operator-setup:join (docs/groups.md) */\n" +
+      '$3if (!(await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId } })).allowed)\n' +
+      '$3    throw forbidden("Approving an agent\'s join request requires permission to create agents", { code: "agent_join_agent_setup_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3$4",
+    expect: 1,
+  },
+  // The plugin host's approvals.decide (services/plugin-host-services.js:2600-2620) lets a plugin
+  // decide an approval for a person it names, after checking only that the person is an active
+  // member of the company, so a plugin acting for an operator could approve a hire. This entry asks
+  // the core's decision for agents:create for that person (access.canUser: the board decision, which
+  // lets instance admins through) before it decides a hire_agent approval. Other types are
+  // unchanged. The file throws plain errors for this API. When the anchor stops matching, redo the entry.
+  {
+    id: "plugin-hire-decision-agent-setup",
+    title: "plugin host: deciding an agent's hire for a person requires their permission to create agents",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/services/plugin-host-services.js"],
+    // The member check followed by the decision statement occurs once; once patched the marker
+    // sits between them, so a second apply matches nothing.
+    pattern: /( *)(await requireActiveHumanMember\(companyId, params\.actorUserId\);\n)( *const \{ approval, applied \} = params\.action === "approve"\n)/g,
+    replacement:
+      "$1$2$1/* kyoube-operator-setup:plugin-hire (docs/groups.md) */\n" +
+      '$1if (existing.type === "hire_agent" && !(await access.canUser(companyId, params.actorUserId, "agents:create"))) {\n' +
+      "$1    throw new Error(\"Deciding an agent's hire requires permission to create agents\");\n" +
+      "$1}\n" +
+      "$3",
+    expect: 1,
+  },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
   // SECURITY.md, "Feedback votes stay on the instance". People can vote Helpful / Needs work on
   // what an agent wrote. In the core, once the instance's sharing preference is "allowed" (the first

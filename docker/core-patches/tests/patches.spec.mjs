@@ -781,6 +781,11 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/services/invite-grants.js"), await readFile(path.join(HERE, "fixtures", "operator-invite-grants-2026.1117.0.js"), "utf8"));
   // The member update operator-role-change-grants changes, verbatim (tests/operator-setup.spec.mjs).
   await writeFile(path.join(root, "server/dist/services/access.js"), await readFile(path.join(HERE, "fixtures", "operator-update-member-2026.1117.0.js"), "utf8"));
+  // The hire and join approvals and the plugin host's decision the approval patches change, verbatim (tests/operator-approvals.spec.mjs).
+  await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
+  await writeFile(path.join(root, "server/dist/routes/approvals.js"), await readFile(path.join(HERE, "fixtures", "operator-approvals-routes-2026.1117.0.js"), "utf8"));
+  await writeFile(path.join(root, "server/dist/routes/access.js"), await readFile(path.join(HERE, "fixtures", "operator-agent-join-approve-2026.1117.0.js"), "utf8"));
+  await writeFile(path.join(root, "server/dist/services/plugin-host-services.js"), await readFile(path.join(HERE, "fixtures", "operator-plugin-approvals-2026.1117.0.js"), "utf8"));
   await mkdir(path.join(root, "server", "dist", "realtime"), { recursive: true });
   await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1117_0);
   await mkdir(path.join(root, "server", "dist", "auth"), { recursive: true });
