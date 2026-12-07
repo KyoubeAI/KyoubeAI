@@ -963,6 +963,40 @@ export const PATCHES = [
       `$1$2.filter((grant) => ["owner", "admin", "viewer"].includes(membershipRole) || !${JSON.stringify(AGENT_SETUP_KEYS)}.includes(grant.permissionKey));`,
     expect: 1,
   },
+  // A role change on the members page (services/access.js:784-842, updateMember) writes the new role
+  // and nothing else: the member keeps the grants the old role gave (and an operator the core made an
+  // admin has none of the admin's until the next start, when backfillPrincipalAccessCompatibility
+  // fills in the missing defaults). This entry, before the update, takes a member's grants the
+  // operator role lacks away when the role becomes operator (member, null and unknown roles are
+  // operators, as normalizeHumanRole has them, so those are no change), and gives an admin or an
+  // owner that role's defaults at once, as the core's own helper does at start. The role is
+  // normalised inline: access.js does not import normalizeHumanRole. Agents' memberships and
+  // status-only changes are left alone. When the anchor stops matching, redo the entry.
+  {
+    id: "operator-role-change-grants",
+    title: "members: a role change to operator removes what operators lack; to admin or owner it gives that role's permissions at once",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/services/access.js"],
+    // updateMember's sweep call, its closing brace and `return tx` occur once in access.js. Once
+    // patched, the marker sits between the brace and `return tx`, so a second apply matches nothing.
+    pattern: /(await sweepMemberConnectionAccess\(tx, companyId, existing\.principalId, now\);\n( *)\}\n)( *)(return tx\n)/g,
+    replacement:
+      "$1$3/* kyoube-operator-setup:role (docs/groups.md) */\n" +
+      "$3if (existing.principalType === \"user\" && data.membershipRole !== undefined) {\n" +
+      "$3    const roleOf = (role) => [\"owner\", \"admin\", \"operator\", \"viewer\"].includes(role) ? role : \"operator\";\n" +
+      "$3    const fromRole = roleOf(existing.membershipRole);\n" +
+      "$3    const toRole = roleOf(nextMembershipRole);\n" +
+      "$3    if (fromRole !== toRole && toRole === \"operator\") {\n" +
+      "$3        await tx.delete(principalPermissionGrants).where(and(eq(principalPermissionGrants.companyId, companyId), eq(principalPermissionGrants.principalType, \"user\"), eq(principalPermissionGrants.principalId, existing.principalId), notInArray(principalPermissionGrants.permissionKey, " +
+      `${JSON.stringify(OPERATOR_KEYS)})));\n` +
+      "$3    }\n" +
+      "$3    else if (fromRole !== toRole && (toRole === \"admin\" || toRole === \"owner\")) {\n" +
+      "$3        await ensureHumanRoleDefaultGrants(tx, { companyId, principalId: existing.principalId, membershipRole: toRole, grantedByUserId: null });\n" +
+      "$3    }\n" +
+      "$3}\n" +
+      "$3$4",
+    expect: 1,
+  },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
   // SECURITY.md, "Feedback votes stay on the instance". People can vote Helpful / Needs work on
   // what an agent wrote. In the core, once the instance's sharing preference is "allowed" (the first

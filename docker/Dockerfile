@@ -228,13 +228,17 @@ RUN test "$(grep -c 'kyoube-agent-key' /app/server/dist/routes/agents.js)" -eq 1
  && cd /app/server && node --check dist/routes/agents.js
 
 # Operators do not set up agents (standing core patches above): the operator role's default grants
-# and an old invitation's grants leave out the eight agent-setup permissions. Check the marker is
-# in each served file once and that both still parse. Without them an operator holds agents:create,
-# agents:configure and the rest, and so sets the command an agent runs.
+# and an old invitation's grants leave out the eight agent-setup permissions, and a role change on
+# the members page takes them away (to operator) or gives the role's defaults at once (to admin or
+# owner). Check the marker is in each served file once and that all three still parse. Without
+# them an operator holds agents:create, agents:configure and the rest, and so sets the command an
+# agent runs.
 RUN test "$(grep -c 'kyoube-operator-setup:defaults' /app/server/dist/services/company-member-roles.js)" -eq 1 \
  && test "$(grep -c 'kyoube-operator-setup:invite' /app/server/dist/services/invite-grants.js)" -eq 1 \
+ && test "$(grep -c 'kyoube-operator-setup:role' /app/server/dist/services/access.js)" -eq 1 \
  && cd /app/server && node --check dist/services/company-member-roles.js \
- && node --check dist/services/invite-grants.js
+ && node --check dist/services/invite-grants.js \
+ && node --check dist/services/access.js
 
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the

@@ -19,13 +19,17 @@ const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 //           docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:2026.1117.0 -c 'dd if=/app/server/dist/services/company-member-roles.js bs=1 skip=318 count=2974 status=none'
 //   invite: services/invite-grants.js, humanJoinGrantsFromDefaults (:44-51), from `export function` to its closing brace and newline:
 //           docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:2026.1117.0 -c 'dd if=/app/server/dist/services/invite-grants.js bs=1 skip=1818 count=401 status=none' > tests/fixtures/operator-invite-grants-2026.1117.0.js
+//   role:   services/access.js, updateMember (:784-842), from `async function` to its closing brace and newline (the file imports `and`, `eq`, `notInArray`, `principalPermissionGrants` and `ensureHumanRoleDefaultGrants`, so the entry adds no import):
+//           docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:2026.1117.0 -c 'dd if=/app/server/dist/services/access.js bs=1 skip=44968 count=3237 status=none' > tests/fixtures/operator-update-member-2026.1117.0.js
 const FIXTURES = {
   roles: { name: "company-delete-member-roles-2026.1117.0.js", length: 2974, sha256: "dddcd6dc9bf5eb941069450577c11e156d03247482cae83217bf9072c8212aca" },
   invite: { name: "operator-invite-grants-2026.1117.0.js", length: 401, sha256: "88fc3e6b7ec01679d8f37c3eb8e6827079bbca93b1305ca8974f53ff1fb758dc" },
+  role: { name: "operator-update-member-2026.1117.0.js", length: 3237, sha256: "a78bbabf865d6969f0312bbbce93ac79f24f5dc6522cb7601f65734666bfeffb" },
 };
 const bytesOf = ({ name }) => readFile(path.join(HERE, "fixtures", name));
 const ROLES = (await bytesOf(FIXTURES.roles)).toString("utf8");
 const INVITE = (await bytesOf(FIXTURES.invite)).toString("utf8");
+const UPDATE_MEMBER = (await bytesOf(FIXTURES.role)).toString("utf8");
 
 const STANDING = "KyoubeAI role boundaries: operators don't set up agents";
 const entryOf = (id) => PATCHES.find((patch) => patch.id === id);
@@ -185,5 +189,157 @@ describe("operator-invite-no-agent-setup", () => {
     expect(dockerfile).toContain(`test "$(grep -c '${MARKER}' /app/server/dist/services/invite-grants.js)" -eq 1`);
     expect(dockerfile).toContain("node --check dist/services/invite-grants.js");
     expect(dockerfile).toMatch(/COPY [^\n]*docker\/core-patches\/operator-setup\.mjs [^\n]*\/opt\/kyoube\/core-patches\//);
+  });
+});
+
+describe("operator-role-change-grants", () => {
+  const entry = entryOf("operator-role-change-grants");
+  const MARKER = "kyoube-operator-setup:role";
+  const COMPANY = "company-1";
+  const PRINCIPAL = "user-7";
+
+  it("runs on the core 2026.1117.0 text recorded above, unedited", async () => {
+    const bytes = await bytesOf(FIXTURES.role);
+    expect(bytes.length).toBe(FIXTURES.role.length);
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(FIXTURES.role.sha256);
+  });
+
+  it("is a standing operator-setup patch, once, idempotent", () => {
+    expect(entry.standing).toBe(STANDING);
+    expect(entry.upstream).toBeUndefined();
+    expect(entry.upstreamFix).toBeUndefined();
+    expect(entry.expect).toBe(1);
+    expect(entry.files).toEqual(["server/dist/services/access.js"]);
+    expect(countMatches(UPDATE_MEMBER, entry.pattern)).toBe(1);
+    const { text: patched, count } = applyToText(UPDATE_MEMBER, entry);
+    expect(count).toBe(1);
+    expect(patched.split(MARKER).length - 1).toBe(1);
+    expect(patched).not.toContain("/opt/kyoube");
+    expect(countMatches(patched, entry.pattern)).toBe(0);
+    expect(applyToText(patched, entry)).toMatchObject({ text: patched, count: 0 });
+  });
+
+  /**
+   * Runs updateMember (core text or patched) for a membership `existing` and `data`, with a recording
+   * stand-in transaction. Conditions are recorded as plain trees: eq(column, value) is `{ eq: [column, value] }`.
+   */
+  async function run(text, existing, data) {
+    const calls = [];
+    const row = { id: "m1", companyId: COMPANY, principalType: "user", principalId: PRINCIPAL, status: "active", membershipRole: "operator", ...existing };
+    const thenable = (rows) => ({ then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject) });
+    const tx = {
+      execute: async () => {},
+      select: () => ({ from: () => ({ where: () => ({ for: () => thenable([row]), ...thenable([row, row]) }) }) }),
+      delete: (table) => ({ where: async (condition) => void calls.push({ delete: table, where: condition }) }),
+      update: () => ({
+        set: (values) => ({ where: () => ({ returning: () => thenable([{ ...row, ...values }]) }) }),
+      }),
+    };
+    const column = (table) => new Proxy({}, { get: (_, name) => `${table}.${String(name)}` });
+    const standIns = {
+      memberAccessTransaction: (operation) => operation(tx),
+      companyMemberships: column("companyMemberships"),
+      principalPermissionGrants: column("principalPermissionGrants"),
+      and: (...conditions) => ({ and: conditions }),
+      eq: (left, right) => ({ eq: [left, right] }),
+      notInArray: (left, values) => ({ notInArray: [left, values] }),
+      sql: () => "sql",
+      notifyMuseContactVerification: async () => {},
+      notifyChatCompanyAuthorityChange: async () => {},
+      sweepMemberConnectionAccess: async () => {},
+      conflict: (message) => new Error(message),
+      ensureHumanRoleDefaultGrants: async (db, input) => void calls.push({ ensure: input, db }),
+    };
+    const { updateMember } = load(text.replace(/^ {4}/gm, ""), ["updateMember"], standIns);
+    const result = await updateMember(COMPANY, "m1", data);
+    return { calls, result, tx, row };
+  }
+  const patchedText = () => applyToText(UPDATE_MEMBER, entry).text;
+  const deleteCondition = {
+    and: [
+      { eq: ["principalPermissionGrants.companyId", COMPANY] },
+      { eq: ["principalPermissionGrants.principalType", "user"] },
+      { eq: ["principalPermissionGrants.principalId", PRINCIPAL] },
+      { notInArray: ["principalPermissionGrants.permissionKey", [...OPERATOR_KEYS]] },
+    ],
+  };
+
+  it("an admin made an operator loses every permission the operator role lacks", async () => {
+    const { calls } = await run(patchedText(), { membershipRole: "admin" }, { membershipRole: "operator" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].delete.id).toBe("principalPermissionGrants.id");
+    expect(calls[0].where).toEqual(deleteCondition);
+  });
+
+  it("an owner, a member and a null role, made an operator or told apart from one, are handled as the core does", async () => {
+    const owner = await run(patchedText(), { membershipRole: "owner" }, { membershipRole: "operator" });
+    expect(owner.calls.map((call) => call.where)).toEqual([deleteCondition]);
+    // member and null are operators already: changing them to operator, or an operator to member, is no change
+    for (const [from, to] of [["member", "operator"], [null, "operator"], ["operator", "member"], ["operator", "operator"], ["unknown", "operator"]]) {
+      const { calls } = await run(patchedText(), { membershipRole: from }, { membershipRole: to });
+      expect(calls, `${from} -> ${to}`).toEqual([]);
+    }
+    // ...but an admin made a member is made an operator
+    const { calls } = await run(patchedText(), { membershipRole: "admin" }, { membershipRole: "member" });
+    expect(calls.map((call) => call.where)).toEqual([deleteCondition]);
+  });
+
+  it("an operator made an admin gets the admin's defaults now", async () => {
+    for (const role of ["admin", "owner"]) {
+      for (const from of ["operator", "member", null, "viewer"]) {
+        const { calls, tx } = await run(patchedText(), { membershipRole: from }, { membershipRole: role });
+        expect(calls, `${from} -> ${role}`).toEqual([{ ensure: { companyId: COMPANY, principalId: PRINCIPAL, membershipRole: role, grantedByUserId: null }, db: tx }]);
+      }
+    }
+  });
+
+  it("an admin made an owner, or an owner made an admin, is given that role's missing defaults and loses nothing; the same role changes nothing", async () => {
+    for (const [from, to] of [["admin", "owner"], ["owner", "admin"]]) {
+      const { calls } = await run(patchedText(), { membershipRole: from }, { membershipRole: to });
+      expect(calls, `${from} -> ${to}`).toMatchObject([{ ensure: { membershipRole: to } }]);
+    }
+    expect((await run(patchedText(), { membershipRole: "admin" }, { membershipRole: "admin" })).calls).toEqual([]);
+  });
+
+  it("a member made an operator, or a status-only change, or an agent's membership, changes no grants", async () => {
+    expect((await run(patchedText(), { membershipRole: "member" }, { membershipRole: "operator" })).calls).toEqual([]);
+    expect((await run(patchedText(), { membershipRole: "admin" }, { status: "suspended" })).calls).toEqual([]);
+    expect((await run(patchedText(), { membershipRole: "admin" }, { membershipRole: undefined, status: "active" })).calls).toEqual([]);
+    expect((await run(patchedText(), { principalType: "agent", membershipRole: "admin" }, { membershipRole: "operator" })).calls).toEqual([]);
+    expect((await run(patchedText(), { principalType: "agent", membershipRole: "operator" }, { membershipRole: "admin" })).calls).toEqual([]);
+  });
+
+  it("a viewer made an operator loses nothing beyond the operator's keys", async () => {
+    const { calls } = await run(patchedText(), { membershipRole: "viewer" }, { membershipRole: "operator" });
+    expect(calls.map((call) => call.where)).toEqual([deleteCondition]);
+  });
+
+  it("an operator made a viewer changes no grants here", async () => {
+    expect((await run(patchedText(), { membershipRole: "operator" }, { membershipRole: "viewer" })).calls).toEqual([]);
+  });
+
+  it("the update itself, role, status and returned row, is the core's in every case", async () => {
+    const cases = [
+      [{ membershipRole: "admin" }, { membershipRole: "operator" }],
+      [{ membershipRole: "operator" }, { membershipRole: "admin" }],
+      [{ membershipRole: "operator" }, { membershipRole: "owner", status: "active" }],
+      [{ membershipRole: "member" }, { membershipRole: "operator" }],
+      [{ membershipRole: "admin" }, { status: "suspended" }],
+      [{ principalType: "agent", membershipRole: "admin" }, { membershipRole: "operator" }],
+    ];
+    for (const [existing, data] of cases) {
+      const core = await run(UPDATE_MEMBER, existing, data);
+      const patched = await run(patchedText(), existing, data);
+      const { updatedAt: _a, ...patchedRow } = patched.result;
+      const { updatedAt: _b, ...coreRow } = core.result;
+      expect(patchedRow, JSON.stringify([existing, data])).toEqual(coreRow);
+    }
+    expect((await run(patchedText(), { membershipRole: "admin" }, { membershipRole: "operator" })).result).toMatchObject({ membershipRole: "operator", status: "active" });
+  });
+
+  it("is checked by the Dockerfile: its one marker in services/access.js, which still parses", async () => {
+    const dockerfile = await readFile(DOCKERFILE, "utf8");
+    expect(dockerfile).toContain(`test "$(grep -c '${MARKER}' /app/server/dist/services/access.js)" -eq 1`);
+    expect(dockerfile).toContain("node --check dist/services/access.js");
   });
 });
