@@ -8,7 +8,7 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 KyoubeAI 1.20.2 closes the way around 1.20.1 that its notes named, on the same core, Paperclip
 2026.1117.0: only an owner or admin of an agent's company, or an instance admin who is a member of
-it, can create the agent's API key. It also says plainly what an operator can reach since 1.15.
+it, can create the agent's API key.
 
 ### Upgrading
 
@@ -32,16 +32,14 @@ it, can create the agent's API key. It also says plainly what an operator can re
   revoking keys are unchanged, and keys made before the update keep working until revoked. The image
   build checks the patch is in place, and the smoke checks an operator is refused and left no key
   while the same person made an admin gets one ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
-- **Operators are trusted with the whole instance (documented).** Since core 2026.1023.0 (KyoubeAI
+- **Operators are trusted with the whole instance.** Since core 2026.1023.0 (KyoubeAI
   1.15) operators hold `agents:create` and `agents:configure` by default, and the core lets a person
   set the command an agent runs, or create a `process` agent with one. That command runs in the
   container as the server's user, with `sudo`, and so reaches the database credentials, the board key
   and every company on the instance; the agent's next run also hands it the agent's run token. 1.20.2
-  does not change this. SECURITY.md, `docs/groups.md` and `docs/upgrading.md` now say so: invite
-  people you do not trust that far as viewers. The advice since 1.15 to take such permissions away on
-  the core's member permissions page instead does not last: each time the server starts, the core
-  gives every member their role's default permissions back. SECURITY.md said that only
-  owners and admins hold `agents:configure` and `tools:admin`; that has not been true since 1.15
+  does not change this. Invite people you do not trust that far as viewers. Taking such permissions
+  away on the core's member permissions page does not last: each time the server starts, the core
+  gives every member their role's default permissions back
   ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
 
 ## 1.20.1 - 2026-12-07
