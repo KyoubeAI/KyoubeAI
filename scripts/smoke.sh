@@ -1781,24 +1781,62 @@ if [[ "$STATUS" != 403 ]] || ! jq -e '.code == "tool_session_agent_only"' "$TMP/
 fi
 echo "    an operator's and the owner's POST /api/plugins/tools/execute and /api/tool-gateway/sessions answer 403 plugin_tool_agent_only and tool_session_agent_only"
 
-step "an agent's API key: an operator is refused, the same person as an admin creates one"
-# The core's POST /api/agents/:id/keys creates a key that authenticates as the agent, for any person
-# who may manage the company's agents (agents:create: owners, admins and, by default, operators).
-# The standing core patch agent-key-admins-only (docker/core-patches/patches.mjs, SECURITY.md)
-# refuses a person who is not an owner or admin of the agent's company, an instance admin who is a
-# member of it, or the local board, with a 403 agent_key_admin_required before a key is made. It
-# needs no licence. Without it the operator, who holds agents:create here, gets a key. The admin case
-# runs as the operator made an admin, since the board key's owner is an instance admin too and would
-# pass the check whatever role it asked.
+step "operators don't set up agents: refused until an owner gives the permission, and a role change takes it back"
+# The core's Operator role used to hold the eight agent-setup permissions (agents:create,
+# agents:configure, skills:create, environments:manage and the four tools:* ones), so an operator
+# could create and reconfigure agents. The standing core patches operator-setup-* in
+# docker/core-patches/patches.mjs (SECURITY.md) give an operator only users:invite, tasks:assign,
+# tools:use, tools:view_audit, audit:view_agent_actions and commentary:view, refuse the operator's
+# agent create and profile change with 403, and make a role change take back or give the role's
+# defaults at once. An owner can still give an operator an exception through the core's
+# PATCH .../members/:memberId/permissions, which replaces the whole grant list. The operator is
+# the one who joined in the visibility step.
+OP_SIX='["audit:view_agent_actions","commentary:view","tasks:assign","tools:use","tools:view_audit","users:invite"]'
 KEY_AGENT_ID="$(jq -r '.id' "$TMP/agent-claude_local.json")"
-agent_keys() { curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" | jq 'length'; }
 op_role() { # role: the operator's membership in Smoke Co becomes this role
   curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X PATCH \
     "$BASE_URL/api/companies/$COMPANY_ID/members/$OP_MEMBER_ID" --data "{\"membershipRole\":\"$1\"}" >/dev/null
 }
+op_grants() { # the operator's permission keys as a sorted JSON array
+  curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/members" \
+    | jq -c --arg op "$OP_ID" '[(.members // .)[] | select(.principalType == "user" and .principalId == $op)][0].grants | map(.permissionKey) | sort'
+}
+op_give() { # permission keys (JSON array) -> the owner replaces the operator's whole grant list with these
+  curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X PATCH \
+    "$BASE_URL/api/companies/$COMPANY_ID/members/$OP_MEMBER_ID/permissions" \
+    --data "$(jq -cn --argjson keys "$1" '{grants: ($keys | map({permissionKey: .}))}')" >/dev/null
+}
 OP_MEMBER_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/members" \
   | jq -r --arg op "$OP_ID" '[(.members // .)[] | select(.principalType == "user" and .principalId == $op)][0].id')"
 [[ -n "$OP_MEMBER_ID" && "$OP_MEMBER_ID" != "null" ]] || { echo "the operator has no membership in Smoke Co" >&2; exit 1; }
+[[ "$(op_grants)" == "$OP_SIX" ]] || { echo "the operator's permissions are not the six: $(op_grants)" >&2; exit 1; }
+as_op POST "/api/companies/$COMPANY_ID/agents" \
+  "{\"name\":\"smoke-operator-agent\",\"adapterType\":\"claude_local\",\"adapterConfig\":{\"cwd\":\"/kyoubeai/workspaces/smoke\"}}"
+[[ "$HTTP_STATUS" == 403 ]] || { echo "the operator's agent create answered $HTTP_STATUS, not 403: $(cat "$TMP/op.json")" >&2; exit 1; }
+as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
+[[ "$HTTP_STATUS" == 403 ]] || { echo "the operator's agent change answered $HTTP_STATUS, not 403: $(cat "$TMP/op.json")" >&2; exit 1; }
+op_give "$(jq -cn --argjson six "$OP_SIX" '$six + ["agents:configure"]')"
+as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
+[[ "$HTTP_STATUS" == 200 ]] || { echo "the operator given agents:configure got $HTTP_STATUS, not 200: $(cat "$TMP/op.json")" >&2; exit 1; }
+op_role admin
+op_role operator
+[[ "$(op_grants)" == "$OP_SIX" ]] || { echo "after admin and back to operator the permissions are not the six: $(op_grants)" >&2; exit 1; }
+as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
+[[ "$HTTP_STATUS" == 403 ]] || { echo "the operator after the role change answered $HTTP_STATUS, not 403: $(cat "$TMP/op.json")" >&2; exit 1; }
+echo "    an operator holds the six permissions; agent create and change answer 403; with agents:configure from an owner the change answers 200; admin and back to operator takes it away"
+
+step "an agent's API key: an operator is refused, the same person as an admin creates one"
+# The core's POST /api/agents/:id/keys creates a key that authenticates as the agent, for any person
+# who may manage the company's agents (agents:create: owners, admins and any operator an owner gave it).
+# The standing core patch agent-key-admins-only (docker/core-patches/patches.mjs, SECURITY.md)
+# refuses a person who is not an owner or admin of the agent's company, an instance admin who is a
+# member of it, or the local board, with a 403 agent_key_admin_required before a key is made. It
+# needs no licence. Operators no longer hold agents:create by default, so the owner first gives it
+# to the operator; without the patch that operator would get a key. The admin case runs as the
+# operator made an admin, since the board key's owner is an instance admin too and would pass the
+# check whatever role it asked.
+agent_keys() { curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" | jq 'length'; }
+op_give "$(jq -cn --argjson six "$OP_SIX" '$six + ["agents:create"]')"
 KEYS_BEFORE="$(agent_keys)"
 as_op POST "/api/agents/$KEY_AGENT_ID/keys" '{"name":"smoke-operator"}'
 if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "agent_key_admin_required"' "$TMP/op.json" >/dev/null; then
@@ -1812,6 +1850,7 @@ if [[ "$HTTP_STATUS" != 201 ]] || ! jq -e '(.token | type == "string") and (.id 
 fi
 curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/agents/$KEY_AGENT_ID/keys/$(jq -r '.id' "$TMP/op.json")" >/dev/null
 op_role operator
+op_give "$OP_SIX"
 echo "    the operator's POST /api/agents/:id/keys answers 403 agent_key_admin_required and leaves no key; made an admin, the same person creates one"
 
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
