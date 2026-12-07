@@ -459,6 +459,21 @@ agent's own calls and sessions are unchanged. `agent-key-admins-only` lets only 
 the agent's company, or an instance admin who is a member of it, create an agent's API key
 (`POST /api/agents/:id/keys`),
 where the core lets anyone who may manage agents create one.
+The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): eleven entries keep the
+eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
+`environments:manage` and four `tools:*`) from the core's Operator role, which holds them by default
+since core 2026.1023.0. `operator-defaults-no-agent-setup` and `operator-invite-no-agent-setup` take
+them out of the operator's defaults and of what an invitation gives an operator;
+`operator-role-change-grants` makes a role change to operator remove what operators lack and a
+change to admin or owner give that role's permissions at once. Where the core asks for none of them,
+`hire-decision-agent-setup` and `plugin-hire-decision-agent-setup` make deciding an agent's hire,
+and `agent-join-approval-agent-setup` approving an agent's join request, need `agents:create`;
+`import-agent-setup` and `import-agent-update-hook` make a person's company import need
+`agents:create` to create agents and `agents:configure` to replace them;
+`skill-changes-need-skills-create` makes creating or changing company skills need `skills:create`;
+and `onboarding-seed-agent-setup` makes the onboarding seed's agent need `agents:create`.
+`operator-setup-cleanup` calls `/opt/kyoube/core-patches/operator-setup.mjs` at start, which takes
+the eight from existing operators once, recorded in the core's database (table `kyoube_once`).
 The `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai` (`docs/mcp.md`): they
 name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
 generic API tools, rewrite the setup page, and
@@ -492,7 +507,7 @@ that code or already carries the fix fails the build with the patch's id — the
 entry. The one exception: an entry may also declare the shape of the upstream fix (`upstreamFix`), and
 on a core that carries it exactly once the entry is skipped with `<id>: already fixed upstream` in the
 build log, so the weekly build against the core's pre-releases keeps working; the entry is still deleted
-at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, work-object visibility, company deletion, feedback sharing, the MCP connector and `new-task-files-message`) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
+at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, work-object visibility, company deletion, feedback sharing, agent tools and keys, operators' agent setup, the MCP connector and `new-task-files-message`) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
 `docs/upgrading.md` what to do when the step fails at a bump.
 
 **Where the server starts.** The container starts the server from `server/dist/index.js` through tsx

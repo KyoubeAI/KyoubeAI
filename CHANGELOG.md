@@ -4,6 +4,67 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.21.0 - unreleased
+
+KyoubeAI 1.21.0 takes agent setup away from the Operator role, on the same core, Paperclip
+2026.1117.0: operators give agents work, invite people and use tools, and owners and admins set
+agents up.
+
+### Upgrading
+
+- **Make admins of the operators who set up agents before you update.** The first start of 1.21.0
+  takes the eight agent-setup permissions from every operator, once; an owner can give them back to
+  one operator through the core's API after the update. Run `./update.sh`; `./update.sh --rollback`
+  returns to 1.20.2 and restores the operators' permissions with the rest of the database. The core
+  and the plugins are unchanged, so nothing else migrates and `ensure-plugins` upgrades nothing
+  ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
+
+### Security
+
+- **Operators don't set up agents.** Since core 2026.1023.0 (KyoubeAI 1.15) the core's Operator role
+  has held eight permissions that set an agent up (`agents:create`, `agents:configure`,
+  `skills:create`, `environments:manage`, `tools:admin`, `tools:manage_connections`,
+  `tools:manage_profiles` and `tools:manage_runtime`), and the core lets a person set the command an
+  agent runs, which runs in the container as the server's user, with `sudo`. Eleven new standing core
+  patches keep the eight from operators, who hold six: `users:invite`, `tasks:assign`, `tools:use`,
+  `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`. The operator's defaults and
+  invitations, those sent before the update included, leave the eight out; a role change to operator
+  removes every permission operators lack, and one to admin or owner gives that role's permissions at
+  once. Without the eight the core refuses an operator creating, changing, pausing, resuming,
+  terminating or deleting an agent, and connecting accounts. Where the core asked for none of them, a
+  403 refuses an operator deciding an agent's hire (`hire_decision_agent_setup_required`; a plugin
+  deciding one for a person gets a plain error), approving an agent's join request
+  (`agent_join_agent_setup_required`), a company import that creates agents
+  (`import_agent_create_required`) or replaces them (`import_agent_configure_required`), creating or
+  changing company skills (`skill_change_skills_create_required`), and an onboarding seed that
+  creates or renames an agent (`onboarding_agent_create_required`). Owners, admins, instance admins,
+  the local board, viewers and agents are unchanged, and a `member`, empty or unknown role counts as
+  operator, as in the core. The image build checks every patch is in place, and the smoke checks an
+  operator holds the six, is refused creating and changing an agent, can change one once an owner
+  gives `agents:configure` through the core's API, and loses it again when made an admin and then an
+  operator ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
+- **The first start takes the eight from existing operators, once.** It removes them from every
+  person whose membership role is operator, in every company and whatever the membership's status,
+  and records that it ran in the core's database (table `kyoube_once`) in the same transaction; the
+  log says `[kyoube] operators: removed <rows> agent-setup permissions from <people> people in
+  <companies> companies (once)`. Owners, admins and viewers keep theirs. A permission an owner gave an
+  operator before the update is removed too; one given after the first start lasts across restarts.
+  If the cleanup fails, nothing changes and the server does not start (`Paperclip server failed to
+  start` in the log, exit code 1); the next start tries again
+  ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
+- **One operator can still be given agent setup.** Make them an admin, or have an owner give them
+  any of the eight with `PATCH /api/companies/:companyId/members/:memberId/permissions`, which
+  replaces the person's whole list; the core has no page for one person's permissions. Such a
+  permission lasts across restarts, and a later role change to operator removes it
+  ([docs/groups.md](docs/groups.md#operators)).
+- **What stays.** Anyone who may assign tasks, operators included, can set a project's, a task's or
+  an execution workspace's provision, teardown and runtime-service commands, which run on the
+  server; anyone who may give an agent work can ask it to run commands; and operators can still
+  propose agents (an agent invite needs only `users:invite`, and an agent can ask to be hired), which
+  owners and admins decide. The core's pages may still show operators **New agent** and agent
+  settings; the core refuses the request. Invite people you do not trust with the server as viewers
+  ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
+
 ## 1.20.2 - 2026-12-07
 
 KyoubeAI 1.20.2 closes the way around 1.20.1 that its notes named, on the same core, Paperclip
@@ -38,9 +99,8 @@ it, can create the agent's API key.
   container as the server's user, with `sudo`, and so reaches the database credentials, the board key
   and every company on the instance; the agent's next run also hands it the agent's run token. 1.20.2
   does not change this. Invite people you do not trust that far as viewers. Taking such permissions
-  away on the core's member permissions page does not last: each time the server starts, the core
-  gives every member their role's default permissions back
-  ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
+  away does not last: each time the server starts, the core gives every member their role's default
+  permissions back ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
 
 ## 1.20.1 - 2026-12-07
 

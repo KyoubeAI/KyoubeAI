@@ -57,13 +57,13 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other forty entries of `patches.mjs` are
+   one of these patches is in scope here. The other fifty-one entries of `patches.mjs` are
    standing: licensing, user groups,
    need-to-know visibility, agent questions, assistant connections, company deletion, agent tools and
-   keys, feedback sharing and the New task dialog's files message. They are described in their own sections
+   keys, operators' agent setup, feedback sharing and the New task dialog's files message. They are described in their own sections
    ([Groups](#groups), [Visibility](#visibility), [Assistant connections](#assistant-connections),
    [Who can delete a company](#who-can-delete-a-company),
-   [Who can run an agent's tools](#who-can-run-an-agents-tools),
+   [Who can run an agent's tools](#who-can-run-an-agents-tools), [Who sets up agents](#who-sets-up-agents),
    [Feedback votes stay on the instance](#feedback-votes-stay-on-the-instance), `docs/licensing.md`
    for the user limit, and `docs/architecture.md` for the files message), and a flaw in any of them
    is in scope too.
@@ -107,9 +107,10 @@ stay open to any member but a viewer, as in the core; an archived company can be
 
 This rule holds for the route only. The [Terminal](#terminal) is open to owners and admins by default
 and is full instance access; agents run as the same user, with root in the container, and can read the
-server's database URL and board key (same section); and operators can create agents and give them
-tasks ([Groups](#groups): the Operator role's `agents:create`). So an admin with the Terminal, or an
-operator acting through an agent, can still remove a company outside the route.
+server's database URL and board key (same section); and anyone who may give an agent work,
+operators included, can ask it to run commands ([Who sets up agents](#who-sets-up-agents)). So an
+admin with the Terminal, or an operator acting through an agent, can still remove a company outside
+the route.
 
 ## Who can run an agent's tools
 
@@ -144,7 +145,7 @@ connections through the Apps plugin's own routes (the Data page, apps and the as
 connections), as themselves and at their own data level.
 
 A person could still become the agent with a key of its own. The core lets anyone who may manage
-agents (`agents:create`: owners, admins and, by default, operators) create an API key for any agent
+agents (`agents:create`: owners and admins, and on the core alone operators by default) create an API key for any agent
 of the company (`POST /api/agents/:id/keys`, the agent page's **Create API Key**), and the key
 authenticates as the agent. The core takes the key's creator as its responsible user and limits some
 of what the key reads to what that person may see, but on the two tool routes the key is the agent:
@@ -168,16 +169,100 @@ command an agent runs, or create a `process` agent with one. The agent's next ru
 the agent's run token (`PAPERCLIP_API_KEY`, valid for 48 hours) and runs it as the server's user, who
 can read the server's environment and has `sudo` ([Terminal](#terminal)): the database credentials,
 `BETTER_AUTH_SECRET` and the board key, and with them every company on the instance. The core logs
-the change on the agent (`agent.updated` in the activity log). Since core 2026.1023.0 (KyoubeAI 1.15)
-operators hold `agents:create` and `agents:configure` by default, so on a KyoubeAI instance an
-operator is trusted with the whole instance, as owners and admins are. Invite someone you do not
-trust that far as a viewer: the core's company check refuses a viewer's writes, whatever permissions
-they hold. Taking `agents:create`, `agents:configure` and `tools:admin` away on the core's member
-permissions page does not last: at every start the core gives each active member their role's
-default permissions back (`backfillPrincipalAccessCompatibility`, `server/dist/index.js:608`).
-Anyone who may give an agent work can also ask it to run commands, since agents are not contained
+the change on the agent (`agent.updated` in the activity log). So whoever may set up agents is
+trusted with the whole instance: on KyoubeAI, owners and admins, and an operator only where an owner
+has given them the permission ([Who sets up agents](#who-sets-up-agents)). Anyone who may give an
+agent work, operators included, can also ask it to run commands, since agents are not contained
 inside the container. A tool session opened before 1.20.1 stays valid until it expires (15 minutes
 by default, an hour at most) or its run ends.
+
+### Who sets up agents
+
+Setting up an agent sets the command it runs, so on KyoubeAI owners and admins set agents up, and
+operators do not. Since core 2026.1023.0 (KyoubeAI 1.15) the core's Operator role holds eight
+permissions that set an agent up: `agents:create`, `agents:configure`, `skills:create`,
+`environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
+`tools:manage_runtime`. Since 1.21.0 eleven standing core patches keep them from operators, who hold
+six: `users:invite`, `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and
+`commentary:view`. As in the core, a membership role of `member`, an empty role or a role the core
+does not know is an operator. Owners, admins, instance admins and the local board are never refused
+by these patches; viewers and agents get the core's own answers. The patches hold without the
+licence.
+
+- **Defaults and invitations.** `operator-defaults-no-agent-setup` takes the eight out of the
+  operator's default list (`grantsForHumanRole`, `services/company-member-roles.js`), which the core
+  reads for new invitations, company copies and its start-up backfill.
+  `operator-invite-no-agent-setup` drops them from what an invitation gives a person who joins as an
+  operator, so an invitation sent before 1.21.0, which carries fourteen permissions, gives the six.
+- **Role changes.** A role change to operator (`PATCH /api/companies/:companyId/members/:memberId`,
+  which the core's members page sends) removes every permission the operator role does not hold,
+  `joins:approve` and `users:manage_permissions` included, and keeps the six as they are (a
+  `tasks:assign` grant that groups scoped stays scoped). A change to admin or owner gives that role's
+  default permissions at once, where the core gives them at the next start
+  (`operator-role-change-grants`). The core's `PATCH …/members/:memberId/role-and-grants`, which sets
+  a role and a list together, is unchanged.
+- **The core's own checks.** Without the eight, the core refuses an operator creating an agent or
+  changing its configuration, and what it ties to `agents:create`: pausing and resuming an agent
+  (Studio's **On duty** switch then says "Could not pause the agent" or "Could not resume the
+  agent"), terminating or deleting it, its runtime state and task sessions, and listing and revoking
+  its keys. Connections (an email inbox among them), tool profiles, the tool runtime and tool
+  administration follow the four `tools:*` permissions.
+- **Where the core asks for none of them.** A patch adds the check in each of these places, and
+  refuses with a 403 whose remediation is "Ask an owner or admin of the company.":
+  - deciding an agent's hire (`POST /api/approvals/:id/approve` and `/reject` of a `hire_agent`
+    approval) needs `agents:create` (`hire-decision-agent-setup`, `hire_decision_agent_setup_required`).
+    A plugin deciding one for a person through the plugin host's approvals API gets a plain error
+    (`plugin-hire-decision-agent-setup`). Other approval types are unchanged;
+  - approving an agent's join request needs `agents:create` as well as `joins:approve`
+    (`agent-join-approval-agent-setup`, `agent_join_agent_setup_required`). A person's join request
+    is unchanged;
+  - a person's company import into an existing company (`POST /api/companies/import`, and the
+    chunked transfer's apply) needs `agents:create` when it creates agents
+    (`import_agent_create_required`) and `agents:configure` when it replaces them
+    (`import_agent_configure_required`), through `import-agent-setup` and `import-agent-update-hook`.
+    An import that touches no agent, an import into a new company (instance admins only) and the
+    agents' own import route are unchanged;
+  - creating or changing a company skill (creating, editing, importing, installing, removing,
+    resetting or updating one, its versions and its sources) needs `skills:create`, which the core
+    does not enforce (`skill-changes-need-skills-create`, `skill_change_skills_create_required`).
+    Testing a skill and reading skills are unchanged, and agents keep the core's skill policy;
+  - the onboarding seed (`POST /api/companies/:companyId/onboarding-seed`) creates or renames an
+    agent only for someone who may create agents (`onboarding-seed-agent-setup`,
+    `onboarding_agent_create_required`). A seed that names no agent is unchanged.
+- **The one-time cleanup.** The core's start-up backfill only adds a member's missing defaults, so it
+  never takes the eight from people who were operators before the update. `operator-setup-cleanup`
+  does, once: at the first start of 1.21.0 it calls `/opt/kyoube/core-patches/operator-setup.mjs`,
+  which removes them from every person whose membership role is operator, in every company and
+  whatever the membership's status, so a suspended or pending operator does not get them back when
+  reactivated. Owners', admins', viewers' and agents' permissions are untouched. In the same
+  transaction it records that it ran, in the core's database (table `kyoube_once`), and once that
+  commits it logs `[kyoube] operators: removed <rows> agent-setup permissions from <people> people in
+  <companies> companies (once)`. Later starts find the record and change nothing, so a permission an
+  owner gives an operator after the first start lasts across restarts. The cleanup cannot tell a
+  role default from a permission an owner gave an operator deliberately before the update: those are
+  removed too. If it fails, nothing is changed and the server does not start (`Paperclip server
+  failed to start` in the log, exit code 1), so it never serves with operators still holding the
+  eight; the next start tries again. `./update.sh --rollback` restores the pre-update backup, the
+  whole database, so the operators' permissions and the cleanup's record come back together, and
+  updating to 1.21.0 again runs the cleanup again.
+- **Exceptions.** To let one person set up agents, make them an admin. An owner, or anyone holding
+  `users:manage_permissions`, can instead give an operator any of the eight through the core's API,
+  `PATCH /api/companies/:companyId/members/:memberId/permissions`, which replaces the person's whole
+  list (`docs/groups.md`, "Operators", has the request); the core has no page for one person's
+  permissions. Such a permission lasts across restarts, and a later role change to operator removes
+  it again. An operator given `agents:create` this way still cannot create an agent's API key
+  ([above](#who-can-run-an-agents-tools)).
+
+This keeps operators from setting agents up, not from the server. Anyone who may assign tasks,
+operators included, can set a project's, a task's or an execution workspace's provision, teardown
+and runtime-service commands, which run on the server as its user: the core maps
+`project:write_workspace` to `tasks:assign` and refuses only agents
+(`routes/workspace-command-authz.js:61`). Anyone who may give an agent work can ask it to run
+commands. Operators can still propose agents: an agent invite needs only `users:invite`, and an agent
+can ask to be hired; owners and admins decide. The core's pages may still show operators **New
+agent** and agent settings; the core refuses the request, with its own message. So an operator is
+still trusted with the server. Invite people you do not trust that far as viewers: the core's company
+check refuses a viewer's writes, whatever permissions they hold.
 
 ## Terminal
 
@@ -190,8 +275,10 @@ deployment, and keep `allowedRoles` tight.
 
 Since 1.1 the `node` user has passwordless `sudo` inside the container. The server, its agents and every
 Terminal shell run as `node`, so agents have root in the container too, and so does whoever may set the
-command an agent runs (`agents:configure` or `agents:create`: owners, admins and, since 1.15, operators
-by default; see [Who can run an agent's tools](#who-can-run-an-agents-tools)). This is a small step from the
+command an agent runs (`agents:configure` or `agents:create`: owners and admins, and an operator only
+where an owner has given it; see [Who can run an agent's tools](#who-can-run-an-agents-tools) and
+[Who sets up agents](#who-sets-up-agents)) or a workspace's commands (anyone who may assign tasks,
+operators included), or may ask an agent to run one. This is a small step from the
 trust that already existed: `node` owns the core's code in `/app` and can read the server's environment,
 including the database credentials and `BETTER_AUTH_SECRET`. The boundary is the container itself: it is
 not privileged, keeps Docker's default seccomp and AppArmor profiles and a `pids_limit`, and the compose
@@ -236,10 +323,11 @@ they may run (`POST /api/companies/:id/tools/stdio-templates`) is not gated by i
 `tools:admin`, checked by the core's `assertToolsAdmin`, which an instance admin and the core's local
 implicit actor pass as well, with or without a trusted host. The second is the server-host sign-in for
 subscription connections (Claude, Codex, Grok) in Connections, with its command run in the container's
-Terminal. By default the owner and admin roles hold `tools:admin`, and since core 2026.1023.0
-(KyoubeAI 1.15) the operator role does too (the core's `company-member-roles`). Because `node` has passwordless `sudo`, those commands run as a
+Terminal. By default the owner and admin roles hold `tools:admin`. The core gives it to the operator
+role too since core 2026.1023.0 (its `company-member-roles`), and KyoubeAI keeps it from operators
+since 1.21.0 ([Who sets up agents](#who-sets-up-agents)). Because `node` has passwordless `sudo`, those commands run as a
 user that can become root in the container. That is the same trust as the Terminal, whose `allowedRoles`
-default to owner and admin, and as `agents:configure`, which the same three roles hold and which can
+default to owner and admin, and as `agents:configure`, which the same two roles hold and which can
 already set the command an agent runs.
 
 To turn it off, set `KYOUBE_TRUSTED_RUNTIME_HOST=` (empty) in `.env` and run `docker compose up -d`. On
@@ -1013,15 +1101,17 @@ and what data level they hold. Group tables are in `kyoube_meta` (`groups`, `gro
   experimental Chat connectors setting, and the core creates a task assigned to that agent for every
   new email thread with no assignment check. A restricted agent with an inbox therefore takes work
   from anyone who can email it. Only someone with `tools:manage_connections` can set up an inbox:
-  owners and admins and, from core 2026.1023.0, operators.
-  Accepted residual (1.15, core 2026.1023.0): the core's Operator role holds `agents:configure`,
-  `agents:create` and `tools:manage_connections` among fourteen grants, and KyoubeAI follows it. Groups
-  limit who may give an agent work, so an operator can still change the settings, instructions and
-  command of an agent in a group they are not in, or connect an account to it, and setting an agent's
-  command reaches the whole instance ([Who can run an agent's tools](#who-can-run-an-agents-tools)).
-  Since 1.20.2 they can no longer create an agent's API key. Make such a person a viewer, or
-  remove those grants on the core's member permissions page, which lasts only until the server
-  restarts, when the core gives every member their role's defaults back (docs/groups.md, "Operators").
+  owners and admins, and since 1.21.0 an operator only where an owner has given it to them
+  ([Who sets up agents](#who-sets-up-agents)).
+  Accepted residual: groups limit who may give an agent work, not who may change it. Whoever may set
+  up agents (owners and admins, and an operator an owner has given `agents:configure`,
+  `agents:create` or `tools:manage_connections`) can change the settings, instructions and command of
+  an agent in a group they are not in, or connect an account to it, and setting an agent's command
+  reaches the whole instance ([Who can run an agent's tools](#who-can-run-an-agents-tools)). Since
+  1.20.2 an operator cannot create an agent's API key, whatever permissions they hold. An operator
+  can still set a workspace's commands, which run on the server, and give an agent work that asks it
+  to run commands ([Who sets up agents](#who-sets-up-agents)); make anyone you do not trust that far
+  a viewer (docs/groups.md, "Operators").
 - **Sync routes: the kyoube CLI, or owners and admins.** A plugin route declared `auth: "board"` is
   not limited to instance admins: the core's board check only asks whether the caller is a signed-in
   person rather than an agent, so every company member passes it. "Board-only" therefore means "no
@@ -1320,7 +1410,7 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       (`GET /agents/:agentId/task-sessions`, `GET /agents/:agentId/runtime-state` and
       `POST /agents/:agentId/runtime-state/reset-session`, `routes/agents.js`): the agent's session
       for each task it has worked on, hidden ones included, and its runtime state, which the core
-      allows to anyone who may create agents (operators by default). The gate reads the agent ref as
+      allows to anyone who may create agents (owners and admins by default). The gate reads the agent ref as
       the core does: an id, or a shortname in the company the `companyId` query names ("Agent runtime
       state is outside this actor's authorization boundary"). The rest of an agent's routes is not
       gated: agents are visible to every member (below);

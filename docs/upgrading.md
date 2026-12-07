@@ -111,6 +111,65 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 - **For maintainers:** adding a major version is a code change with its own tests
   (`plugins/kyoube-apps/scripts/sql-node-inventory.mjs` says how).
 
+## Moving to 1.21
+
+**Before you update, make admins of the operators who set up agents.** From 1.21 operators do not
+set agents up, and the first start of 1.21 takes the eight agent-setup permissions from every
+operator. An operator you make an admin first keeps setting agents up; otherwise an owner can give
+one operator the permissions back through the API after the update ([groups.md](groups.md#operators)).
+
+1.21 keeps the core at 2026.1117.0 and the plugins as they are, so nothing migrates besides the
+one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run `./update.sh`;
+`./update.sh --rollback` returns to 1.20.2. From an earlier release, read
+[Moving to 1.20](#moving-to-120) too.
+
+- **What an operator does from 1.21.** An operator holds six permissions: `users:invite`,
+  `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`.
+  They give agents work, invite people (as operators or viewers), use tools and read the tool and
+  agent-action audit and agents' commentary. They no longer hold `agents:create`,
+  `agents:configure`, `skills:create`, `environments:manage`, `tools:admin`,
+  `tools:manage_connections`, `tools:manage_profiles` or `tools:manage_runtime`, so they cannot
+  create an agent or change one, pause, resume, terminate or delete one (Studio's **On duty** switch
+  says "Could not pause the agent"), or connect accounts. Where the core asked for none of these, a
+  403 now refuses an operator: approving or rejecting an agent's hire
+  (`hire_decision_agent_setup_required`; through a plugin, a plain error), approving an agent's join
+  request (`agent_join_agent_setup_required`), a company import that creates agents
+  (`import_agent_create_required`) or replaces them (`import_agent_configure_required`), creating or
+  changing company skills (`skill_change_skills_create_required`), and an onboarding seed that
+  creates or renames an agent (`onboarding_agent_create_required`). Imports that touch no agent,
+  testing and reading skills, a person's join request and a seed without an agent are unchanged.
+  The core's pages may still show operators **New agent** and agent settings; the core refuses the
+  request. Owners, admins, instance admins, viewers and agents are unchanged. A membership role of
+  `member`, an empty role or a role the core does not know counts as operator, as in the core
+  ([SECURITY.md](../SECURITY.md#who-sets-up-agents)).
+- **The first start removes the eight from existing operators, once.** It removes them from every
+  person whose membership role is operator, in every company and whatever the membership's status
+  (suspended and pending included); owners, admins and viewers keep theirs. It records that it ran
+  in the core's database (table `kyoube_once`), in the same transaction, and logs
+  `[kyoube] operators: removed <rows> agent-setup permissions from <people> people in <companies>
+  companies (once)`. Later starts change nothing and log nothing. It cannot tell a role default from
+  a permission an owner gave an operator deliberately before the update: those are removed too.
+  Permissions given after the first start last across restarts. If the cleanup fails, nothing is
+  changed and the server does not start: the log says `Paperclip server failed to start`, the server
+  exits with code 1, and the container keeps restarting and trying again, so `./update.sh` reports
+  that KyoubeAI did not come back healthy. Read `docker compose logs -f app` for the error; if you
+  cannot fix it, `./update.sh --rollback` returns to 1.20.2.
+- **Exceptions.** To let one operator set up agents, make them an admin. An owner, or anyone with
+  `users:manage_permissions`, can instead give an operator any of the eight through the core's API:
+  `PATCH /api/companies/:companyId/members/:memberId/permissions` with the person's whole list, as
+  `{"grants":[{"permissionKey":"…"}, …]}`, since it replaces the list (the member's id and current
+  permissions come from `GET /api/companies/:companyId/members`; [groups.md](groups.md#operators)
+  has the commands). It lasts across restarts, and a later role change to operator removes it
+  again. A role change to admin or owner gives that role's permissions at once, without a restart.
+- **What stays.** Anyone who may assign tasks, operators included, can set a project's, a task's or
+  an execution workspace's provision, teardown and runtime-service commands, which run on the
+  server; anyone who may give an agent work can ask it to run commands; and operators can still
+  propose agents (an agent invite needs only `users:invite`, and an agent can ask to be hired), which
+  owners and admins decide. So invite people you do not trust with the server as viewers.
+- **Rolling back.** `./update.sh --rollback` restores the backup the update took, the whole
+  database, so the operators' permissions and the cleanup's record come back together. Updating to
+  1.21 again runs the cleanup again.
+
 ## Moving to 1.20
 
 1.20 keeps the core at 2026.1117.0, so the core runs no migrations, and `./update.sh --rollback`
@@ -907,12 +966,18 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   (delete the entry — that is the intended outcome) or changed the code's shape (check the upstream
   file the entry names; redo the pattern only if the bug is still there). The `standing` entries
   (licensing, user groups, agent questions, work-object visibility, company deletion, feedback
-  sharing, the MCP connector and `new-task-files-message`, which posts the files added in the New
+  sharing, agent tools and keys, operators' agent setup, the MCP connector and
+  `new-task-files-message`, which posts the files added in the New
   task dialog as the task's first message) are never deleted: when one fails, redo it for the new
   core, as `CONTRIBUTING.md` ("Never patch the core") describes. Never loosen a pattern to make the
   build pass. An entry that declares its upstream fix (`upstreamFix`) does not stop the build
   on a core that carries that fix: the log says `<id>: already fixed upstream`, and the entry is
   deleted at the bump all the same.
+- **A new core gives operators agent-setup permissions, and the build does not stop.** 1.21's
+  one-time cleanup does not run again, so a migration or a start-up backfill of a newer core that
+  gives operators any of the eight agent-setup permissions would give them back for good. Read each
+  new core's migrations and start-up backfills for grants to operators before the bump, as
+  `CONTRIBUTING.md` ("Never patch the core", the tenth part) describes.
 - **The image build stops at the `theme` step** with a line naming a text rule, an anchor, a sidebar
   section or a token (for example `text rule "home-sidebar-label" matched 0 time(s)` or
   `sidebar section "organization" changed: added [/reports]`). The core moved something the Studio

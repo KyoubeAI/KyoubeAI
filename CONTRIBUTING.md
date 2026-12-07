@@ -103,7 +103,7 @@ The workspace is the private root and these build-time or deployable members:
 | `docker/bootstrap/` | `@kyoube/bootstrap` | The `kyoube` CLI (`setup`, `ensure-plugins`, `agent-rules`, `layout`, `license`, `users`, `doctor`, `harness`, `connect`). |
 | `docker/system/` | *(not a package)* | What the image adds for the Terminal: passwordless `sudo`, the apt hook that keeps installed system packages (`apt-record`, `apt-restore`), `/etc/profile.d` and npm's prefix. |
 | `docker/rebrand/` | `@kyoube/rebrand` | The build-time brand transform: names, logo and artwork (see `docs/branding.md`). |
-| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing and agent tool and key entries (see "Never patch the core"). |
+| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing, agent tool and key, and operator agent-setup entries (see "Never patch the core"). |
 | `docker/theme/` | `@kyoube/theme` | The build-time Studio theme: brand tokens, a gated skin and display-text renames (see `docs/theme.md`). |
 | `plugins/kyoube-terminal/` | `@kyoube/plugin-terminal` | The browser terminal plugin. |
 | `plugins/kyoube-apps/` | `@kyoube/plugin-apps` | The organisation database (Data) and Apps in one worker, with typed decisions, groups and need-to-know settings, app connections, app tasks and the assistant connections' data tools: one module per domain under `src/` (`data/`, `apps/`, `decisions/`, `groups/`, `connections/`, `tasks/`, `mcp/` …). |
@@ -142,7 +142,7 @@ plugin. `docs/architecture.md`'s "Isolation from upstream" material and `docs/up
 this matters: it is what makes a core version bump a one-line change instead of a rebase. There are
 two standing exceptions that change presentation only, one standing exception that changes behaviour
 (licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task
-files, company deletion, feedback sharing and who may run an agent's tools or create its key, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
+files, company deletion, feedback sharing, who may run an agent's tools or create its key, and who sets up agents, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
 pristine core on every build, and all four fail the build when upstream moves what they rely on.
 The two presentation exceptions:
 
@@ -156,7 +156,7 @@ The two presentation exceptions:
   the stock layout. It may not change behaviour: anything that needs data or logic goes in
   `plugins/kyoube-studio`, on the public SDK. `docs/theme.md` has the details.
 
-The standing behaviour exception has nine parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
+The standing behaviour exception has ten parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
 marked `standing` register a Better Auth `user.create.before` hook in `server/dist/auth/better-auth.js`.
 The hook only calls KyoubeAI code (`packages/license`, shipped as `/opt/kyoube/license/enforce.mjs`),
 which enforces the user limit in `LICENSE` (`docs/licensing.md`). When a core release moves the code
@@ -245,8 +245,39 @@ may manage agents can create a key that is the agent. The first two refuse every
 agent's own run uses its tools; the third lets only the company's owners and admins, and instance
 admins, create an agent's key. They hold no KyoubeAI logic, and the same rule applies to them.
 
+The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Eleven `standing` entries
+keep the eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
+`environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
+`tools:manage_runtime`) from the core's Operator role, which holds them by default since core
+2026.1023.0, so an operator holds six. `operator-defaults-no-agent-setup` removes them from the
+operator's case of `grantsForHumanRole` in `server/dist/services/company-member-roles.js`;
+`operator-invite-no-agent-setup` from what an invitation gives an operator who joins
+(`server/dist/services/invite-grants.js`); `operator-role-change-grants` makes a role change to
+operator remove what operators lack, and one to admin or owner give that role's defaults at once
+(`server/dist/services/access.js`). `hire-decision-agent-setup` (`server/dist/routes/approvals.js`),
+`agent-join-approval-agent-setup` (`server/dist/routes/access.js`) and
+`plugin-hire-decision-agent-setup` (`server/dist/services/plugin-host-services.js`) make deciding an
+agent's hire, or approving an agent's join request, need `agents:create`; `import-agent-setup`
+(`server/dist/routes/companies.js`) and `import-agent-update-hook`
+(`server/dist/services/company-portability.js`) make a person's company import need `agents:create`
+to create agents and `agents:configure` to replace them; `skill-changes-need-skills-create`
+(`server/dist/routes/company-skills.js`) makes creating or changing company skills need
+`skills:create`; and `onboarding-seed-agent-setup` (`server/dist/routes/onboarding-seed.js`) makes
+the onboarding seed's agent need `agents:create`. These hold no KyoubeAI logic. The eleventh,
+`operator-setup-cleanup`, makes the core's start-up backfill
+(`server/dist/services/principal-access-compatibility.js`) first call KyoubeAI code
+(`docker/core-patches/operator-setup.mjs`, shipped as `/opt/kyoube/core-patches/operator-setup.mjs`),
+which takes the eight from every operator once per database, recorded in the core's database (table
+`kyoube_once`) in the same transaction. `scripts/smoke.sh` checks an operator holds the six, is
+refused creating and changing an agent, can change one once an owner gives the permission through
+the core's API, and loses it again on a role change. The same rule applies to them. Because the
+cleanup runs once, a core bump also needs a read the build cannot do for it: check each new core's
+migrations and start-up backfills for grants they give operators, since one that gave operators any
+of the eight would give them back for good, and check the operator list in `grantsForHumanRole` (the
+defaults entry's `expect: 1` fails the build if that list's text changes).
+
 The one narrow, temporary way to change behaviour is `docker/core-patches/patches.mjs`, a list whose
-temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing and agent tool and key entries stay. The temporary
+temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing, agent tool and key, and operator agent-setup entries stay. The temporary
 entries are fixes in the served UI and in the core's sources and compiled server, for example the
 first-run wizard's **Skip for now** and the Claude subscription sign-in reading the token from Claude's
 drawn screen. A
