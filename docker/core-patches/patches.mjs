@@ -1080,12 +1080,17 @@ export const PATCHES = [
   // core's decision in the target company: assertCanCreateAgents asks agents:create and
   // assertCanUpdateAgents (import-agent-update-hook) asks agents:configure, and each refuses with 403.
   // importBundle calls them only when the plan has an agent entry of that action, so imports of
-  // projects, tasks and skills are unchanged. A new company (instance admins only, no existing agents)
-  // and an agent caller get no hook here. `access` and `forbidden` are in scope in the file. When the
-  // anchor stops matching, redo the entry.
+  // projects and tasks are unchanged. The same import also writes the bundle's company skills
+  // (creating, renaming or, with collisionStrategy "replace", replacing them) without asking
+  // skills:create, so the entry passes a third option, assertCanChangeSkills, which
+  // import-skill-changes-need-skills-create has importBundle call before an import that writes one:
+  // the rule of skill-changes-need-skills-create (the local board and instance admins by name,
+  // anyone else by the grant in the target company), with its message and code. A new company
+  // (instance admins only, no existing agents) and an agent caller get no hook here. `access` and
+  // `forbidden` are in scope in the file. When the anchor stops matching, redo the entry.
   {
     id: "import-agent-setup",
-    title: "company import: a person's import creates agents only with permission to create them, and replaces them only with permission to configure them",
+    title: "company import: a person's import creates agents only with permission to create them, replaces them only with permission to configure them, and writes company skills only with permission to create skills",
     standing: "KyoubeAI role boundaries: operators don't set up agents",
     files: ["server/dist/routes/companies.js"],
     // The importBundle call with `importBody` occurs once (the agents' route passes `body`); once patched
@@ -1101,6 +1106,10 @@ export const PATCHES = [
       "$3    assertCanUpdateAgents: async () => {\n" +
       '$3        if (!(await access.decide({ actor: req.actor, action: "agents:configure", resource: { type: "company", companyId: importBody.target.companyId } })).allowed)\n' +
       '$3            throw forbidden("Replacing agents by import requires permission to configure agents", { code: "import_agent_configure_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3    },\n" +
+      "$3    assertCanChangeSkills: async () => {\n" +
+      '$3        if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || await access.hasPermission(importBody.target.companyId, "user", req.actor.userId, "skills:create")))\n' +
+      '$3            throw forbidden("Changing company skills requires permission to create skills", { code: "skill_change_skills_create_required", remediation: "Ask an owner or admin of the company." });\n' +
       "$3    },\n" +
       "$3} : {}),\n",
     expect: 1,
@@ -1131,13 +1140,15 @@ export const PATCHES = [
   // assertCanCreateAgents, so an operator creates agents through it, or imports into a new company and owns it.
   // This entry, for a person only (an agent keeps its own hook and message), runs the core's own target rule
   // before importBundle and passes the same agents:create hook, with the same message and code, as
-  // import-agent-setup. Replace is refused on this route, so there is no update plan to hook. `access`,
+  // import-agent-setup. Replace is refused on this route, so there is no update plan to hook. The route's
+  // import still creates the bundle's company skills (renamed where one exists), so the entry also passes
+  // import-agent-setup's skills hook, asking skills:create in the route's company. `access`,
   // `forbidden` and assertImportTargetAccess are in scope in the file. The call takes the target through a
   // local so visibility-import-check's anchor (`assertImportTargetAccess(req, body.target);`) does not match it. When the anchor stops matching, redo
   // the entry.
   {
     id: "safe-import-agent-setup",
-    title: "company import: a person's safe import needs an instance admin for a new company and permission to create agents for new agents",
+    title: "company import: a person's safe import needs an instance admin for a new company, permission to create agents for new agents and permission to create skills for company skills",
     standing: "KyoubeAI role boundaries: operators don't set up agents",
     files: ["server/dist/routes/companies.js"],
     // The replace refusal of the safe route and the importBundle call with `body` and mode agent_safe occur
@@ -1154,6 +1165,9 @@ export const PATCHES = [
       '$4...(req.actor.type === "board" ? { assertCanCreateAgents: async () => {\n' +
       '$4        if (!(await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId } })).allowed)\n' +
       '$4            throw forbidden("Importing agents requires permission to create agents", { code: "import_agent_create_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$4    }, assertCanChangeSkills: async () => {\n" +
+      '$4        if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || await access.hasPermission(companyId, "user", req.actor.userId, "skills:create")))\n' +
+      '$4            throw forbidden("Changing company skills requires permission to create skills", { code: "skill_change_skills_create_required", remediation: "Ask an owner or admin of the company." });\n' +
       "$4    } } : {}),\n",
     expect: 1,
   },
@@ -1179,6 +1193,36 @@ export const PATCHES = [
       "$1$2/* kyoube-operator-setup:skills (docs/groups.md) */\n" +
       '$2if (req.actor.type === "board" && req.actor.source !== "local_implicit" && !req.actor.isInstanceAdmin && action !== "skills.test" && !(await accessService(database).hasPermission(companyId, "user", req.actor.userId, "skills:create")))\n' +
       '$2    throw forbidden("Changing company skills requires permission to create skills", { code: "skill_change_skills_create_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3",
+    expect: 1,
+  },
+  // Company skills through import. importBundle (services/company-portability.js:4867-4871 in
+  // 2026.1117.0) writes a bundle's company skills, whenever the plan includes skills or agents,
+  // through companySkills.importPackageFiles(pickTextFiles(plan.source.files)) with no grant check:
+  // every text file named SKILL.md (any case, any folder, its path normalised) becomes a skill that is
+  // created, renamed beside an existing one, or (a full import with collisionStrategy "replace")
+  // replaces it, so a person's import changes what agents run without skills:create. This entry calls
+  // the caller's assertCanChangeSkills (passed for a person by import-agent-setup and
+  // safe-import-agent-setup) when the import would write one, before anything is written: right after
+  // the agent hooks, before the core's agent_safe refusal. It asks under the condition the core's own
+  // search uses (the plan's include and a SKILL.md among the text files, with the core's
+  // normalizePortablePath and pickTextFiles), so a bundle with no skill file asks nothing. It asks
+  // too when every skill in the bundle matches an existing one and the strategy is "skip" (the core
+  // then keeps them and writes none): telling that apart needs the skills service's private key and
+  // slug rules. No hook passed, no change. When the anchor stops matching, redo the entry.
+  {
+    id: "import-skill-changes-need-skills-create",
+    title: "company import: the service asks assertCanChangeSkills before an import that writes company skills",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/services/company-portability.js"],
+    // The closing brace before the agent_safe refusal (the create hook's, or import-agent-update-hook's once
+    // that has run) occurs once; once patched the hook's call sits between them, so a second apply matches
+    // nothing.
+    pattern: /(\n( *)\}\n)(\2if \(mode === "agent_safe"\n)/g,
+    replacement:
+      "$1$2/* kyoube-operator-setup:import-skills (docs/groups.md) */\n" +
+      '$2if (options?.assertCanChangeSkills && (plan.include.skills || plan.include.agents) && Object.keys(pickTextFiles(plan.source.files)).some((filePath) => path.posix.basename(normalizePortablePath(filePath)).toLowerCase() === "skill.md"))\n' +
+      "$2    await options.assertCanChangeSkills();\n" +
       "$3",
     expect: 1,
   },
