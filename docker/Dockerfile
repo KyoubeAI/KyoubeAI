@@ -220,6 +220,13 @@ RUN test "$(grep -c 'kyoube-tool-execute' /app/server/dist/routes/plugins.js)" -
 RUN test "$(grep -c 'kyoube-tool-session' /app/server/dist/routes/tool-gateway.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/tool-gateway.js
 
+# An agent's API key authenticates as the agent, so only an owner or admin of its company, or an
+# instance admin, may create one (standing core patch above). Check the marker is in the served
+# agent routes once and that the file still parses. Without it any person who may manage agents,
+# operators by default, can create a key and act as the agent.
+RUN test "$(grep -c 'kyoube-agent-key' /app/server/dist/routes/agents.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/agents.js
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),

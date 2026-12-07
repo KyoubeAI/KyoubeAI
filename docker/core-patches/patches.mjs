@@ -9,7 +9,7 @@
  * that no longer has the bug — or that changed the code's shape — fails the
  * build with the patch's id, which is the cue to remove (or redo) it.
  *
- * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message, who may delete a company and who may run an agent's tools)
+ * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message, who may delete a company, who may run an agent's tools and who may create an agent's API key)
  * carries `standing: "<what it is for>"` in place of `upstream` and is never
  * deleted. When a core release moves the code it anchors on, the build fails
  * the same way, and the fix is to redo the entry for that core.
@@ -871,6 +871,37 @@ export const PATCHES = [
     replacement:
       "$1$4/* kyoube-tool-session (SECURITY.md) */ " +
       'if (req.actor.type !== "agent") { res.status(403).json({ error: "Tool gateway sessions open only for an agent\'s own run", code: "tool_session_agent_only" }); return; }\n',
+    expect: 1,
+  },
+  // ── Agent API keys: only a company owner or admin creates one (standing: never deleted) ──
+  // SECURITY.md, "Who can run an agent's tools". The core's POST /api/agents/:id/keys
+  // (routes/agents.js:5074-5099 in 2026.1117.0) creates an API key for the agent and answers its
+  // token to any person who may manage the company's agents: getAccessibleAgent (:1278-1286) asks
+  // agents:create (assertBoardCanManageAgentsForCompany, :1059), which owners, admins and, by default,
+  // operators hold. The key authenticates as the agent (middleware/auth.js:428, source agent_key), so
+  // whoever holds it acts as that agent wherever an agent may: its tools, its Data access and its
+  // connections, past the two tool routes above, and past groups, which decide only who may give an
+  // agent work. This entry lets a person create one only as an owner or admin of the agent's company
+  // (the role of their active membership, which the core loads with every session and board key,
+  // middleware/auth.js:200-218 and :245, and asks itself to tell a viewer apart, routes/authz.js:158),
+  // as an instance admin, or as the local board. It asks the role rather than a grant because no grant
+  // tells an admin from an operator: users:manage_permissions is the owner's alone, and the rest an
+  // admin holds an operator holds too (services/company-member-roles.js). Listing and revoking keys are
+  // unchanged. It calls no KyoubeAI code and holds without the licence. When the anchor stops
+  // matching, redo the entry.
+  {
+    id: "agent-key-admins-only",
+    title: "agent API keys: only an owner or admin of the agent's company, or an instance admin, may create one",
+    standing: "KyoubeAI role boundaries: a person never runs a tool as an agent",
+    files: ["server/dist/routes/agents.js"],
+    // The route's opening and its statements up to the agent's lookup occur once in agents.js
+    // (2026.916.1, 2026.1023.0 and 2026.1117.0). The check follows the lookup, so the core's own 404 and
+    // 403 come first; once patched, the marker follows it, so a second apply matches nothing.
+    pattern: /(\n( *)router\.post\("\/agents\/:id\/keys", validate\(createAgentKeySchema\), async \(req, res\) => \{\n *assertBoard\(req\);\n *const id = req\.params\.id;\n *const agent = await getAccessibleAgent\(req, res, id\);\n *if \(!agent\) \{\n *return;\n( *)\}\n)(?! *\/\* kyoube-agent-key)/g,
+    replacement:
+      "$1$3/* kyoube-agent-key (SECURITY.md) */ " +
+      'if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || (req.actor.memberships ?? []).some((m) => m.companyId === agent.companyId && m.status === "active" && (m.membershipRole === "owner" || m.membershipRole === "admin")))) ' +
+      'throw forbidden("Creating an agent\'s API key requires an owner or admin of its company", { code: "agent_key_admin_required", remediation: "Ask an owner or admin of the company, or an instance admin, to create the key." });\n',
     expect: 1,
   },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
