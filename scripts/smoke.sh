@@ -1781,27 +1781,38 @@ if [[ "$STATUS" != 403 ]] || ! jq -e '.code == "tool_session_agent_only"' "$TMP/
 fi
 echo "    an operator's and the owner's POST /api/plugins/tools/execute and /api/tool-gateway/sessions answer 403 plugin_tool_agent_only and tool_session_agent_only"
 
-step "an agent's API key: an operator is refused, the owner creates one"
+step "an agent's API key: an operator is refused, the same person as an admin creates one"
 # The core's POST /api/agents/:id/keys creates a key that authenticates as the agent, for any person
 # who may manage the company's agents (agents:create: owners, admins and, by default, operators).
 # The standing core patch agent-key-admins-only (docker/core-patches/patches.mjs, SECURITY.md)
-# refuses a person who is not an owner or admin of the agent's company, or an instance admin, with a
-# 403 agent_key_admin_required before a key is made. It needs no licence. Without it the operator,
-# who holds agents:create here, gets a key.
+# refuses a person who is not an owner or admin of the agent's company, an instance admin who is a
+# member of it, or the local board, with a 403 agent_key_admin_required before a key is made. It
+# needs no licence. Without it the operator, who holds agents:create here, gets a key. The admin case
+# runs as the operator made an admin, since the board key's owner is an instance admin too and would
+# pass the check whatever role it asked.
 KEY_AGENT_ID="$(jq -r '.id' "$TMP/agent-claude_local.json")"
 agent_keys() { curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" | jq 'length'; }
+op_role() { # role: the operator's membership in Smoke Co becomes this role
+  curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X PATCH \
+    "$BASE_URL/api/companies/$COMPANY_ID/members/$OP_MEMBER_ID" --data "{\"membershipRole\":\"$1\"}" >/dev/null
+}
+OP_MEMBER_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/members" \
+  | jq -r --arg op "$OP_ID" '[(.members // .)[] | select(.principalType == "user" and .principalId == $op)][0].id')"
+[[ -n "$OP_MEMBER_ID" && "$OP_MEMBER_ID" != "null" ]] || { echo "the operator has no membership in Smoke Co" >&2; exit 1; }
 KEYS_BEFORE="$(agent_keys)"
 as_op POST "/api/agents/$KEY_AGENT_ID/keys" '{"name":"smoke-operator"}'
 if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "agent_key_admin_required"' "$TMP/op.json" >/dev/null; then
   echo "the operator's agent key was not refused with agent_key_admin_required: $HTTP_STATUS $(jq -c 'del(.token)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
 fi
 [[ "$(agent_keys)" == "$KEYS_BEFORE" ]] || { echo "the operator's refused POST left a key on the agent" >&2; exit 1; }
-STATUS="$(curl -sS -o "$TMP/agent-key.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" --data '{"name":"smoke-owner"}')"
-if [[ "$STATUS" != 201 ]] || ! jq -e '(.token | type == "string") and (.id | type == "string")' "$TMP/agent-key.json" >/dev/null; then
-  echo "the owner could not create an agent key: $STATUS $(jq -c 'del(.token)' "$TMP/agent-key.json" 2>/dev/null || cat "$TMP/agent-key.json")" >&2; exit 1
+op_role admin
+as_op POST "/api/agents/$KEY_AGENT_ID/keys" '{"name":"smoke-admin"}'
+if [[ "$HTTP_STATUS" != 201 ]] || ! jq -e '(.token | type == "string") and (.id | type == "string")' "$TMP/op.json" >/dev/null; then
+  echo "the operator made an admin could not create an agent key: $HTTP_STATUS $(jq -c 'del(.token)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
 fi
-curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/agents/$KEY_AGENT_ID/keys/$(jq -r '.id' "$TMP/agent-key.json")" >/dev/null
-echo "    the operator's POST /api/agents/:id/keys answers 403 agent_key_admin_required and leaves no key; the owner's creates one"
+curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/agents/$KEY_AGENT_ID/keys/$(jq -r '.id' "$TMP/op.json")" >/dev/null
+op_role operator
+echo "    the operator's POST /api/agents/:id/keys answers 403 agent_key_admin_required and leaves no key; made an admin, the same person creates one"
 
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null
