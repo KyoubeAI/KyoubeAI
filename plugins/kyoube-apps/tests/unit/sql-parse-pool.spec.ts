@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { PARSE_THREADS, SqlParsePool } from "../../src/data/sql-parse-pool.js";
 import { validateOffLoop } from "../../src/data/sql-select.js";
+import { within } from "../slower.js";
 
 /**
  * The thread sql_select's validator runs in, and its limits (src/data/sql-parse-pool.ts). The
@@ -130,9 +131,11 @@ parentPort.postMessage({ ready: true });`) });
     const started = performance.now();
     const others = await Promise.all(["b", "c"].map((turn) => settle(read(parser, "select 3 as three", turn)).then((answer) => { order.push(turn); return { answer, ms: performance.now() - started }; })));
     expect(others.map((each) => each.answer)).toEqual(["parsed", "parsed"]);
-    // Neither waited for any of a's statements, which take half a second each: the second thread had only to start.
+    // Neither waited for any of a's statements, which take half a second each: the order shows it, since
+    // a0 is noted as it ends. The second thread had only to start, which took 481 ms on a CI runner, so
+    // that bound is three times as long there (tests/slower.ts).
     expect(order).toEqual(["b", "c"]);
-    for (const each of others) expect(each.ms).toBeLessThan(450);
+    for (const each of others) expect(each.ms).toBeLessThan(within(450));
     await Promise.all(flood);
     // a's own went one at a time, in order, each to its limit.
     expect(order).toEqual(["b", "c", "a0", "a1", "a2", "a3"]);
@@ -142,7 +145,8 @@ parentPort.postMessage({ ready: true });`) });
     const again = performance.now();
     expect(await settle(read(parser, "select 4 as four", "c"))).toBe("parsed");
     // Behind one statement's limit and one new thread at most, not behind the six.
-    expect(performance.now() - again).toBeLessThan(1200);
+    // Behind all six would be three limits on two threads, 1.5 s, so on a CI runner this grows only to 1,450 ms.
+    expect(performance.now() - again).toBeLessThan(within(1200, 1450));
     await Promise.all(two);
   }, 30_000);
 
