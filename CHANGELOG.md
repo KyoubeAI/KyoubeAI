@@ -4,7 +4,7 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
-## 1.20.1 - 2026-12-05
+## 1.20.1 - 2026-12-07
 
 KyoubeAI 1.20.1 closes one security gap on the same core, Paperclip 2026.1117.0: a person can no
 longer run an agent's tools as that agent.
