@@ -57,7 +57,7 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other fifty-one entries of `patches.mjs` are
+   one of these patches is in scope here. The other fifty-two entries of `patches.mjs` are
    standing: licensing, user groups,
    need-to-know visibility, agent questions, assistant connections, company deletion, agent tools and
    keys, operators' agent setup, feedback sharing and the New task dialog's files message. They are described in their own sections
@@ -153,8 +153,11 @@ the Apps tools run with the agent's data access and the gateway calls the agent'
 whatever the person's groups say. Since 1.20.2 the standing core patch `agent-key-admins-only`
 refuses to create one with a 403 (`agent_key_admin_required`) unless the person is an owner or admin
 of the agent's company, an instance admin who is a member of it, or the local board. It asks the
-person's role in that company rather than a grant: of an admin's default grants only `joins:approve`
-is not an operator's too, and it governs join requests, while `users:manage_permissions` is the
+person's role in that company rather than a grant: since 1.21 an admin's default grants differ
+from an operator's: an admin holds `agents:create`, `agents:configure`, `skills:create`,
+`environments:manage`, `tools:manage_connections`, `tools:manage_runtime`, `tools:admin` and
+`joins:approve`, which an operator no longer does, and an operator holds `tools:view_audit` and
+`audit:view_agent_actions`, which an admin's defaults leave out. `users:manage_permissions` is the
 owner's alone. To let an operator create keys, make them an admin. Listing and revoking keys, and keys
 made before the update, are unchanged: the agent's key list (`GET /api/agents/:id/keys`) gives the
 user id of the person each key was made for, and anyone who may manage agents can revoke one. The
@@ -182,7 +185,7 @@ Setting up an agent sets the command it runs, so on KyoubeAI owners and admins s
 operators do not. Since core 2026.1023.0 (KyoubeAI 1.15) the core's Operator role holds eight
 permissions that set an agent up: `agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
-`tools:manage_runtime`. Since 1.21.0 eleven standing core patches keep them from operators, who hold
+`tools:manage_runtime`. Since 1.21.0 twelve standing core patches keep them from operators, who hold
 six: `users:invite`, `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and
 `commentary:view`. As in the core, a membership role of `member`, an empty role or a role the core
 does not know is an operator. Owners, admins, instance admins and the local board are never refused
@@ -205,8 +208,9 @@ licence.
   changing its configuration, and what it ties to `agents:create`: pausing and resuming an agent
   (Studio's **On duty** switch then says "Could not pause the agent" or "Could not resume the
   agent"), terminating or deleting it, its runtime state and task sessions, and listing and revoking
-  its keys. Connections (an email inbox among them), tool profiles, the tool runtime and tool
-  administration follow the four `tools:*` permissions.
+  its keys. Connections for the company or its agents (an email inbox among them), tool profiles, the tool
+  runtime and tool administration follow the four `tools:*` permissions; a person's own personal
+  connections (their AI account, their tool apps) stay open to any member but a viewer.
 - **Where the core asks for none of them.** A patch adds the check in each of these places, and
   refuses with a 403 whose remediation is "Ask an owner or admin of the company.":
   - deciding an agent's hire (`POST /api/approvals/:id/approve` and `/reject` of a `hire_agent`
@@ -216,12 +220,15 @@ licence.
   - approving an agent's join request needs `agents:create` as well as `joins:approve`
     (`agent-join-approval-agent-setup`, `agent_join_agent_setup_required`). A person's join request
     is unchanged;
-  - a person's company import into an existing company (`POST /api/companies/import`, and the
-    chunked transfer's apply) needs `agents:create` when it creates agents
+  - a person's company import needs `agents:create` when it creates agents
     (`import_agent_create_required`) and `agents:configure` when it replaces them
-    (`import_agent_configure_required`), through `import-agent-setup` and `import-agent-update-hook`.
-    An import that touches no agent, an import into a new company (instance admins only) and the
-    agents' own import route are unchanged;
+    (`import_agent_configure_required`). Both import routes behave alike for a person: the full route
+    (`POST /api/companies/import` and the chunked transfer's apply, through `import-agent-setup` and
+    `import-agent-update-hook`) and the safe route (`POST /api/companies/:companyId/imports/apply`,
+    through `safe-import-agent-setup`, which refuses the replace strategy, so only the create check
+    applies there). Both ask an instance admin for an import into a new company (the core's 403
+    "Instance admin access required", which an owner or admin who is not an instance admin gets too).
+    An import that touches no agent is unchanged, and so are agents on the safe route;
   - creating or changing a company skill (creating, editing, importing, installing, removing,
     resetting or updating one, its versions and its sources) needs `skills:create`, which the core
     does not enforce (`skill-changes-need-skills-create`, `skill_change_skills_create_required`).
@@ -240,7 +247,7 @@ licence.
   <companies> companies (once)`. Later starts find the record and change nothing, so a permission an
   owner gives an operator after the first start lasts across restarts. The cleanup cannot tell a
   role default from a permission an owner gave an operator deliberately before the update: those are
-  removed too. If it fails, nothing is changed and the server does not start (`Paperclip server
+  removed too. If it fails, nothing is changed and the server does not start (`KyoubeAI server
   failed to start` in the log, exit code 1), so it never serves with operators still holding the
   eight; the next start tries again. `./update.sh --rollback` restores the pre-update backup, the
   whole database, so the operators' permissions and the cleanup's record come back together, and
@@ -1475,8 +1482,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     with the same 403. `GET /companies/:companyId/export/fidelity` stays open: it answers company-wide
     counts only. No route downloads a finished export; the bundle is the answer to the POST. The
     fourth is the company import into the path's company (`POST /companies/:companyId/imports/preview`
-    and `/imports/apply`, `routes/companies.js`, which refuse the replace strategy but check only
-    membership for a person and preview by name what the import would update), refused to a
+    and `/imports/apply`, `routes/companies.js`, which refuse the replace strategy; since 1.21 a person's apply there also asks the import-target rule
+    and permission to create agents, but the route checks no more than membership otherwise, and the
+    preview names what the import would update), refused to a
     restricted person with the same 403; the import that names its company in its body is checked in
     its handler (above). The
     core's other writes under these paths keep the core's own checks: making a trust rule from an

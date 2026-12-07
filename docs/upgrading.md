@@ -130,11 +130,14 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   `agents:configure`, `skills:create`, `environments:manage`, `tools:admin`,
   `tools:manage_connections`, `tools:manage_profiles` or `tools:manage_runtime`, so they cannot
   create an agent or change one, pause, resume, terminate or delete one (Studio's **On duty** switch
-  says "Could not pause the agent"), or connect accounts. Where the core asked for none of these, a
+  says "Could not pause the agent"), or connect accounts for the company or its agents (an email
+  inbox among them); their own personal connections stay. Where the core asked for none of these, a
   403 now refuses an operator: approving or rejecting an agent's hire
   (`hire_decision_agent_setup_required`; through a plugin, a plain error), approving an agent's join
   request (`agent_join_agent_setup_required`), a company import that creates agents
-  (`import_agent_create_required`) or replaces them (`import_agent_configure_required`), creating or
+  (`import_agent_create_required`; the full import route and the safe route
+  `POST /api/companies/:companyId/imports/apply` alike, which also ask an instance admin for an import
+  into a new company) or replaces them (`import_agent_configure_required`), creating or
   changing company skills (`skill_change_skills_create_required`), and an onboarding seed that
   creates or renames an agent (`onboarding_agent_create_required`). Imports that touch no agent,
   testing and reading skills, a person's join request and a seed without an agent are unchanged.
@@ -150,7 +153,7 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   companies (once)`. Later starts change nothing and log nothing. It cannot tell a role default from
   a permission an owner gave an operator deliberately before the update: those are removed too.
   Permissions given after the first start last across restarts. If the cleanup fails, nothing is
-  changed and the server does not start: the log says `Paperclip server failed to start`, the server
+  changed and the server does not start: the log says `KyoubeAI server failed to start`, the server
   exits with code 1, and the container keeps restarting and trying again, so `./update.sh` reports
   that KyoubeAI did not come back healthy. Read `docker compose logs -f app` for the error; if you
   cannot fix it, `./update.sh --rollback` returns to 1.20.2.

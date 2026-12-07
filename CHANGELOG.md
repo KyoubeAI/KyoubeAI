@@ -25,17 +25,20 @@ agents up.
   has held eight permissions that set an agent up (`agents:create`, `agents:configure`,
   `skills:create`, `environments:manage`, `tools:admin`, `tools:manage_connections`,
   `tools:manage_profiles` and `tools:manage_runtime`), and the core lets a person set the command an
-  agent runs, which runs in the container as the server's user, with `sudo`. Eleven new standing core
+  agent runs, which runs in the container as the server's user, with `sudo`. Twelve new standing core
   patches keep the eight from operators, who hold six: `users:invite`, `tasks:assign`, `tools:use`,
   `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`. The operator's defaults and
   invitations, those sent before the update included, leave the eight out; a role change to operator
   removes every permission operators lack, and one to admin or owner gives that role's permissions at
   once. Without the eight the core refuses an operator creating, changing, pausing, resuming,
-  terminating or deleting an agent, and connecting accounts. Where the core asked for none of them, a
+  terminating or deleting an agent, and connecting accounts for the company or its agents (an email
+  inbox among them; their own personal connections stay). Where the core asked for none of them, a
   403 refuses an operator deciding an agent's hire (`hire_decision_agent_setup_required`; a plugin
   deciding one for a person gets a plain error), approving an agent's join request
   (`agent_join_agent_setup_required`), a company import that creates agents
-  (`import_agent_create_required`) or replaces them (`import_agent_configure_required`), creating or
+  (`import_agent_create_required`, on the full import route and on the safe route
+  `POST /api/companies/:companyId/imports/apply`, which a person reaches alike: an import into a new
+  company needs an instance admin on both) or replaces them (`import_agent_configure_required`), creating or
   changing company skills (`skill_change_skills_create_required`), and an onboarding seed that
   creates or renames an agent (`onboarding_agent_create_required`). Owners, admins, instance admins,
   the local board, viewers and agents are unchanged, and a `member`, empty or unknown role counts as
@@ -49,7 +52,7 @@ agents up.
   log says `[kyoube] operators: removed <rows> agent-setup permissions from <people> people in
   <companies> companies (once)`. Owners, admins and viewers keep theirs. A permission an owner gave an
   operator before the update is removed too; one given after the first start lasts across restarts.
-  If the cleanup fails, nothing changes and the server does not start (`Paperclip server failed to
+  If the cleanup fails, nothing changes and the server does not start (`KyoubeAI server failed to
   start` in the log, exit code 1); the next start tries again
   ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
 - **One operator can still be given agent setup.** Make them an admin, or have an owner give them

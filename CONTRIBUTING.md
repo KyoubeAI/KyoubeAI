@@ -245,7 +245,7 @@ may manage agents can create a key that is the agent. The first two refuse every
 agent's own run uses its tools; the third lets only the company's owners and admins, and instance
 admins, create an agent's key. They hold no KyoubeAI logic, and the same rule applies to them.
 
-The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Eleven `standing` entries
+The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Twelve `standing` entries
 keep the eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
 `tools:manage_runtime`) from the core's Operator role, which holds them by default since core
@@ -260,10 +260,12 @@ operator remove what operators lack, and one to admin or owner give that role's 
 agent's hire, or approving an agent's join request, need `agents:create`; `import-agent-setup`
 (`server/dist/routes/companies.js`) and `import-agent-update-hook`
 (`server/dist/services/company-portability.js`) make a person's company import need `agents:create`
-to create agents and `agents:configure` to replace them; `skill-changes-need-skills-create`
+to create agents and `agents:configure` to replace them, and `safe-import-agent-setup`
+(`server/dist/routes/companies.js`) gives the safe import route the same rule for new agents and the
+core's own import-target rule for a new company; `skill-changes-need-skills-create`
 (`server/dist/routes/company-skills.js`) makes creating or changing company skills need
 `skills:create`; and `onboarding-seed-agent-setup` (`server/dist/routes/onboarding-seed.js`) makes
-the onboarding seed's agent need `agents:create`. These hold no KyoubeAI logic. The eleventh,
+the onboarding seed's agent need `agents:create`. These hold no KyoubeAI logic. The twelfth,
 `operator-setup-cleanup`, makes the core's start-up backfill
 (`server/dist/services/principal-access-compatibility.js`) first call KyoubeAI code
 (`docker/core-patches/operator-setup.mjs`, shipped as `/opt/kyoube/core-patches/operator-setup.mjs`),

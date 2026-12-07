@@ -58,8 +58,10 @@ through standing core patches ([Who sets up agents](../SECURITY.md#who-sets-up-a
 cannot create an agent or change its settings, instructions or command; pause, resume, terminate or
 delete one (Studio's **On duty** switch says "Could not pause the agent"); approve or reject an
 agent's hire, or approve an agent's join request; import a company bundle that creates or replaces
-agents; create or change company skills; create or rename an agent through the onboarding seed; or
-connect accounts (an email inbox among them). The core's pages may still show operators **New agent**
+agents (the full import route and the safe route `POST /api/companies/:companyId/imports/apply`
+alike; an import into a new company needs an instance admin on both); create or change company
+skills; create or rename an agent through the onboarding seed; or connect accounts for the company
+or its agents (an email inbox among them). Their own personal connections stay. The core's pages may still show operators **New agent**
 and agent settings; the core refuses the request. Since 1.20.2 an operator cannot create an agent's
 API key either, whatever permissions they hold; only the company's owners and admins, and instance
 admins who are members, can.
