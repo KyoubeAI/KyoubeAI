@@ -120,11 +120,14 @@ update.
 - **1.20.2: only owners and admins create an agent's API key (security).** Up to 1.20.1, anyone
   who may manage agents, operators by default, could create an API key for any agent of their
   company and act as that agent with it, past their groups and past 1.20.1's refusals on the tool
-  routes. 1.20.2 lets only an owner or admin of the agent's company, or an instance admin, create
-  one: `POST /api/agents/:id/keys` (the agent page's **Create API Key**) answers anyone else a 403
-  `agent_key_admin_required`. Keys made before the update keep working until revoked; the agent's
-  key list gives the user id of the person each was made for, so you can revoke any you did not
-  expect. If an operator needs to create keys, make them an admin, or have an owner create them
+  routes. 1.20.2 lets only an owner or admin of the agent's company, or an instance admin who is a
+  member of it, create one: `POST /api/agents/:id/keys` (the agent page's **Create API Key**)
+  answers anyone else a 403 `agent_key_admin_required`. Keys made before the update keep working
+  until revoked; the agent's key list gives the user id of the person each was made for, so you can
+  revoke any you did not expect. If an operator needs to create keys, make them an admin, or have an
+  owner create them. This closes the quiet way only: an operator may still set the command an agent
+  runs, which runs in the container as the server's user and so reaches the whole instance. Invite
+  people you do not trust that far as viewers
   ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)).
 - **1.20.1: a person can no longer run an agent's tools (security).** Up to 1.20.0, any member who
   is not a viewer could run an agent's tools, such as the Apps Data and connection tools, as any

@@ -152,14 +152,29 @@ the Apps tools run with the agent's data access and the gateway calls the agent'
 whatever the person's groups say. Since 1.20.2 the standing core patch `agent-key-admins-only`
 refuses to create one with a 403 (`agent_key_admin_required`) unless the person is an owner or admin
 of the agent's company, an instance admin who is a member of it, or the local board. It asks the
-person's role in that company, not a grant, because no grant tells an admin from an operator
-(`users:manage_permissions` is the owner's alone, and every other grant an admin holds an operator
-holds too); to let an operator create keys, make them an admin. Listing and revoking keys, and keys
+person's role in that company rather than a grant: of an admin's default grants only `joins:approve`
+is not an operator's too, and it governs join requests, while `users:manage_permissions` is the
+owner's alone. To let an operator create keys, make them an admin. Listing and revoking keys, and keys
 made before the update, are unchanged: the agent's key list (`GET /api/agents/:id/keys`) gives the
-user id of the person each key was made for, and anyone who may manage agents can revoke one. An operator can still
-change an agent's settings and instructions, in a group they are not in included, and so have it do
-what they want on its next run (the accepted residual under [Groups](#groups)). A tool session opened
-before 1.20.1 stays valid until it expires (15 minutes by default, an hour at most) or its run ends.
+user id of the person each key was made for, and anyone who may manage agents can revoke one. The
+agent page still offers **Create API Key** to operators, and its code shows no message when the
+route refuses them.
+
+That closes the quiet way: a key works until it is revoked and changes nothing on the agent. It does
+not stop a person who may configure or create agents from getting an agent's credentials. The core
+refuses a change to an agent's command, its environment or a `process` adapter only when an agent
+asks, not a person (`routes/agents.js:2106-2110` and `:2145-2147`), so such a person can set the
+command an agent runs, or create a `process` agent with one. The agent's next run hands that command
+the agent's run token (`PAPERCLIP_API_KEY`, valid for 48 hours) and runs it as the server's user, who
+can read the server's environment and has `sudo` ([Terminal](#terminal)): the database credentials,
+`BETTER_AUTH_SECRET` and the board key, and with them every company on the instance. The core logs
+the change on the agent (`agent.updated` in the activity log). Since core 2026.1023.0 (KyoubeAI 1.15)
+operators hold `agents:create` and `agents:configure` by default, so on a KyoubeAI instance an
+operator is trusted with the whole instance, as owners and admins are. Invite someone you do not
+trust that far as a viewer, or take `agents:create`, `agents:configure` and `tools:admin` away from
+them on the core's member permissions page. Anyone who may give an agent work can also ask it to run
+commands, since agents are not contained inside the container. A tool session opened before 1.20.1
+stays valid until it expires (15 minutes by default, an hour at most) or its run ends.
 
 ## Terminal
 
@@ -171,7 +186,9 @@ scoped surface, and it is not intended to be one; treat it exactly like shell ac
 deployment, and keep `allowedRoles` tight.
 
 Since 1.1 the `node` user has passwordless `sudo` inside the container. The server, its agents and every
-Terminal shell run as `node`, so agents have root in the container too. This is a small step from the
+Terminal shell run as `node`, so agents have root in the container too, and so does whoever may set the
+command an agent runs (`agents:configure` or `agents:create`: owners, admins and, since 1.15, operators
+by default; see [Who can run an agent's tools](#who-can-run-an-agents-tools)). This is a small step from the
 trust that already existed: `node` owns the core's code in `/app` and can read the server's environment,
 including the database credentials and `BETTER_AUTH_SECRET`. The boundary is the container itself: it is
 not privileged, keeps Docker's default seccomp and AppArmor profiles and a `pids_limit`, and the compose
@@ -216,10 +233,10 @@ they may run (`POST /api/companies/:id/tools/stdio-templates`) is not gated by i
 `tools:admin`, checked by the core's `assertToolsAdmin`, which an instance admin and the core's local
 implicit actor pass as well, with or without a trusted host. The second is the server-host sign-in for
 subscription connections (Claude, Codex, Grok) in Connections, with its command run in the container's
-Terminal. By default only the owner and admin roles hold `tools:admin` (the core's
-`company-member-roles`). Because `node` has passwordless `sudo`, those commands run as a
+Terminal. By default the owner and admin roles hold `tools:admin`, and since core 2026.1023.0
+(KyoubeAI 1.15) the operator role does too (the core's `company-member-roles`). Because `node` has passwordless `sudo`, those commands run as a
 user that can become root in the container. That is the same trust as the Terminal, whose `allowedRoles`
-default to owner and admin, and as `agents:configure`, which the same two roles hold and which can
+default to owner and admin, and as `agents:configure`, which the same three roles hold and which can
 already set the command an agent runs.
 
 To turn it off, set `KYOUBE_TRUSTED_RUNTIME_HOST=` (empty) in `.env` and run `docker compose up -d`. On
@@ -996,10 +1013,10 @@ and what data level they hold. Group tables are in `kyoube_meta` (`groups`, `gro
   owners and admins and, from core 2026.1023.0, operators.
   Accepted residual (1.15, core 2026.1023.0): the core's Operator role holds `agents:configure`,
   `agents:create` and `tools:manage_connections` among fourteen grants, and KyoubeAI follows it. Groups
-  limit who may give an agent work, so an operator can still change the settings and instructions of
-  an agent in a group they are not in, or connect an account to it. (Up to 1.20.1 they could also
-  create an API key for it and act as that agent with it; since 1.20.2 only owners and admins can, see
-  [Who can run an agent's tools](#who-can-run-an-agents-tools).) Make such a person a viewer, or
+  limit who may give an agent work, so an operator can still change the settings, instructions and
+  command of an agent in a group they are not in, or connect an account to it, and setting an agent's
+  command reaches the whole instance ([Who can run an agent's tools](#who-can-run-an-agents-tools)).
+  Since 1.20.2 they can no longer create an agent's API key. Make such a person a viewer, or
   remove those grants on the core's member permissions page (docs/groups.md, "Operators").
 - **Sync routes: the kyoube CLI, or owners and admins.** A plugin route declared `auth: "board"` is
   not limited to instance admins: the core's board check only asks whether the caller is a signed-in

@@ -7,8 +7,8 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 ## 1.20.2 - 2026-12-07
 
 KyoubeAI 1.20.2 closes the way around 1.20.1 that its notes named, on the same core, Paperclip
-2026.1117.0: only an owner or admin of an agent's company, or an instance admin, can create the
-agent's API key.
+2026.1117.0: only an owner or admin of an agent's company, or an instance admin who is a member of
+it, can create the agent's API key. It also says plainly what an operator can reach since 1.15.
 
 ### Upgrading
 
@@ -24,13 +24,24 @@ agent's API key.
   the company (`POST /api/agents/:id/keys`, the agent page's **Create API Key**), and the key
   authenticates as the agent: on the tool routes 1.20.1 closed to people it runs the agent's tools
   with the agent's data access and connections, whatever the person's groups say. The route is the
-  same in the cores read for this, those behind 1.2 to 1.5, 1.18 and 1.20. A new standing core patch,
+  same in cores 2026.916.1, 2026.1023.0 and 2026.1117.0. A new standing core patch,
   `agent-key-admins-only`, refuses a person with a 403 (`agent_key_admin_required`) unless they are
   an owner or admin of the agent's company, an instance admin who is a member of it, or the local
-  board. It asks the person's role, since no grant tells an admin from an operator. Listing and
+  board. It asks the person's role, since the grants that set an admin apart by default
+  (`joins:approve`, and the owner's `users:manage_permissions`) govern other things. Listing and
   revoking keys are unchanged, and keys made before the update keep working until revoked. The image
   build checks the patch is in place, and the smoke checks an operator is refused and left no key
-  while the owner's request makes one ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
+  while the same person made an admin gets one ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
+- **Operators are trusted with the whole instance (documented).** Since core 2026.1023.0 (KyoubeAI
+  1.15) operators hold `agents:create` and `agents:configure` by default, and the core lets a person
+  set the command an agent runs, or create a `process` agent with one. That command runs in the
+  container as the server's user, with `sudo`, and so reaches the database credentials, the board key
+  and every company on the instance; the agent's next run also hands it the agent's run token. 1.20.2
+  does not change this. SECURITY.md, `docs/groups.md` and `docs/upgrading.md` now say so: invite
+  people you do not trust that far as viewers, or take `agents:create`, `agents:configure` and
+  `tools:admin` away on the core's member permissions page. SECURITY.md said that only
+  owners and admins hold `agents:configure` and `tools:admin`; that has not been true since 1.15
+  ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)).
 
 ## 1.20.1 - 2026-12-07
 
