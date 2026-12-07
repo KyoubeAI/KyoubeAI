@@ -46,6 +46,7 @@ export const SKIP_HARNESS_LABEL = "Skip for now and connect the harness later fr
 
 import { MESSAGES as ASK_MESSAGES } from "./ask-level.mjs";
 import { renderTerminalScreen } from "./setup-token-screen.mjs";
+import { AGENT_SETUP_KEYS, OPERATOR_KEYS } from "./operator-setup.mjs";
 
 /**
  * What the `visibility-create-*` entries add after a create route's own assignment check: when the
@@ -902,6 +903,64 @@ export const PATCHES = [
       "$1$3/* kyoube-agent-key (SECURITY.md) */ " +
       'if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || (req.actor.memberships ?? []).some((m) => m.companyId === agent.companyId && m.status === "active" && (m.membershipRole === "owner" || m.membershipRole === "admin")))) ' +
       'throw forbidden("Creating an agent\'s API key requires an owner or admin of its company", { code: "agent_key_admin_required", remediation: "Ask an owner or admin of the company, or an instance admin, to create the key." });\n',
+    expect: 1,
+  },
+  // ── Operators do not set up agents (standing: never deleted) ──
+  // docs/groups.md, SECURITY.md. The core's Operator role holds eight permissions that set an agent
+  // up: agents:create, agents:configure, skills:create, environments:manage, tools:admin,
+  // tools:manage_connections, tools:manage_profiles and tools:manage_runtime. Setting up an agent
+  // sets the command it runs, which runs as the server's user, so on KyoubeAI only owners and
+  // admins do it; an operator keeps users:invite, tasks:assign, tools:use, tools:view_audit,
+  // audit:view_agent_actions and commentary:view. The entries of this section carry that boundary
+  // into each place the core hands the eight out or lets a person use them; they call no KyoubeAI
+  // code and hold without the licence. Markers: kyoube-operator-setup:<part>.
+  //
+  // The core gives each role its default grants in grantsForHumanRole
+  // (services/company-member-roles.js:14-67 in 2026.1117.0), at every start (the compatibility
+  // backfill), on every invite and on every role change. This entry removes the eight from the
+  // operator's list; owners, admins and viewers are unchanged. When the anchor stops matching, redo
+  // the entry.
+  {
+    id: "operator-defaults-no-agent-setup",
+    title: "operator role: the default grants leave out the eight agent-setup permissions",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/services/company-member-roles.js"],
+    // The operator case lists fourteen grants, one per line, and no other role's list has this
+    // order; once patched the case holds the marker and six lines, so a second apply matches nothing.
+    pattern: new RegExp(
+      '( *)case "operator":\n( *)return \\[\n( *)' +
+        [
+          "agents:create", "agents:configure", "skills:create", "environments:manage", "users:invite", "tasks:assign",
+          "tools:manage_connections", "tools:manage_profiles", "tools:manage_runtime", "tools:use", "tools:admin",
+          "tools:view_audit", "audit:view_agent_actions", "commentary:view",
+        ].map((key) => `\\{ permissionKey: "${key}", scope: null \\},\n`).join("\\3") +
+        "\\2\\];",
+      "g",
+    ),
+    replacement:
+      '$1case "operator":\n$2/* kyoube-operator-setup:defaults (docs/groups.md) */\n$2return [\n' +
+      OPERATOR_KEYS.map((key) => `$3{ permissionKey: ${JSON.stringify(key)}, scope: null },\n`).join("") +
+      "$2];",
+    expect: 1,
+  },
+  // An invitation stores the grants its sender's page offered (services/invite-grants.js:44-51,
+  // humanJoinGrantsFromDefaults), and accepting it gives the new member exactly those, not the role's
+  // current defaults, unless the stored list is empty. An invitation sent before the update carries
+  // the operator's fourteen. This entry drops the eight from the list for any role but owner, admin
+  // and viewer (member, null and unknown roles are operators, as normalizeHumanRole has them); an
+  // invitation left with no grants gets the role's defaults, as the core does for an empty one.
+  // When the anchor stops matching, redo the entry.
+  {
+    id: "operator-invite-no-agent-setup",
+    title: "invitations: an operator who joins gets no agent-setup permissions, whatever the invitation lists",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/services/invite-grants.js"],
+    // humanJoinGrantsFromDefaults' first statement occurs once in invite-grants.js; once patched it
+    // continues with `.filter`, so a second apply matches nothing.
+    pattern: /( *)(const grants = grantsFromDefaults\(defaultsPayload, "human"\));/g,
+    replacement:
+      "$1/* kyoube-operator-setup:invite (docs/groups.md) */\n" +
+      `$1$2.filter((grant) => ["owner", "admin", "viewer"].includes(membershipRole) || !${JSON.stringify(AGENT_SETUP_KEYS)}.includes(grant.permissionKey));`,
     expect: 1,
   },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──

@@ -143,7 +143,7 @@ RUN test -x /usr/bin/curl && test -x /usr/bin/tini && test -x /usr/sbin/gosu && 
 # earlier release), a failure says so before naming the patch.
 # ---------------------------------------------------------------------------
 ARG KYOUBE_CORE_VERSION
-COPY --chown=node:node docker/core-patches/apply.mjs docker/core-patches/lib.mjs docker/core-patches/patches.mjs docker/core-patches/ask-level.mjs docker/core-patches/setup-token-screen.mjs docker/core-patches/mcp-bridge.mjs /opt/kyoube/core-patches/
+COPY --chown=node:node docker/core-patches/apply.mjs docker/core-patches/lib.mjs docker/core-patches/patches.mjs docker/core-patches/ask-level.mjs docker/core-patches/setup-token-screen.mjs docker/core-patches/mcp-bridge.mjs docker/core-patches/operator-setup.mjs /opt/kyoube/core-patches/
 RUN gosu node node /opt/kyoube/core-patches/apply.mjs --root /app --report --core-version "${KYOUBE_CORE_VERSION}"
 # The licensing hook (a standing core patch above) imports Better Auth's APIError.
 # Check the hook marker is in the served auth module, that the module has exactly
@@ -226,6 +226,15 @@ RUN test "$(grep -c 'kyoube-tool-session' /app/server/dist/routes/tool-gateway.j
 # operators by default, can create a key and act as the agent.
 RUN test "$(grep -c 'kyoube-agent-key' /app/server/dist/routes/agents.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/agents.js
+
+# Operators do not set up agents (standing core patches above): the operator role's default grants
+# and an old invitation's grants leave out the eight agent-setup permissions. Check the marker is
+# in each served file once and that both still parse. Without them an operator holds agents:create,
+# agents:configure and the rest, and so sets the command an agent runs.
+RUN test "$(grep -c 'kyoube-operator-setup:defaults' /app/server/dist/services/company-member-roles.js)" -eq 1 \
+ && test "$(grep -c 'kyoube-operator-setup:invite' /app/server/dist/services/invite-grants.js)" -eq 1 \
+ && cd /app/server && node --check dist/services/company-member-roles.js \
+ && node --check dist/services/invite-grants.js
 
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the

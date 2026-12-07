@@ -775,6 +775,10 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/services/issue-thread-interactions.js"), INTERACTION_CREATE_2026_1012_0);
   await writeFile(path.join(root, "server/dist/services/authorization.js"), AUTHZ_BOARD_2026_1117_0);
   await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1117_0);
+  // The role defaults and the invitation grants the operator-*-no-agent-setup patches change, verbatim
+  // (tests/operator-setup.spec.mjs); the defaults fixture is the one company-delete.spec.mjs records.
+  await writeFile(path.join(root, "server/dist/services/company-member-roles.js"), await readFile(path.join(HERE, "fixtures", "company-delete-member-roles-2026.1117.0.js"), "utf8"));
+  await writeFile(path.join(root, "server/dist/services/invite-grants.js"), await readFile(path.join(HERE, "fixtures", "operator-invite-grants-2026.1117.0.js"), "utf8"));
   await mkdir(path.join(root, "server", "dist", "realtime"), { recursive: true });
   await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1117_0);
   await mkdir(path.join(root, "server", "dist", "auth"), { recursive: true });
@@ -1306,7 +1310,7 @@ describe("agent-questions-ask-level", () => {
 
   it("is shipped and checked by the Dockerfile", async () => {
     const dockerfile = await readFile(DOCKERFILE, "utf8");
-    expect(dockerfile).toMatch(/^COPY --chown=node:node docker\/core-patches\/apply\.mjs docker\/core-patches\/lib\.mjs docker\/core-patches\/patches\.mjs docker\/core-patches\/ask-level\.mjs docker\/core-patches\/setup-token-screen\.mjs docker\/core-patches\/mcp-bridge\.mjs \/opt\/kyoube\/core-patches\/$/m);
+    expect(dockerfile).toMatch(/^COPY --chown=node:node docker\/core-patches\/apply\.mjs docker\/core-patches\/lib\.mjs docker\/core-patches\/patches\.mjs docker\/core-patches\/ask-level\.mjs docker\/core-patches\/setup-token-screen\.mjs docker\/core-patches\/mcp-bridge\.mjs docker\/core-patches\/operator-setup\.mjs \/opt\/kyoube\/core-patches\/$/m);
     expect(dockerfile).toContain("grep -q 'kyoube-ask-level' /app/server/dist/services/issue-thread-interactions.js");
     expect(dockerfile).toContain('import("/opt/kyoube/core-patches/ask-level.mjs")');
   });
