@@ -883,11 +883,11 @@ export const PATCHES = [
   // connections, past the two tool routes above, and past groups, which decide only who may give an
   // agent work. This entry lets a person create one only as an owner or admin of the agent's company
   // (the role of their active membership, which the core loads with every session and board key,
-  // middleware/auth.js:200-218 and :245, and asks itself to tell a viewer apart, routes/authz.js:158),
-  // as an instance admin, or as the local board. It asks the role rather than a grant because no grant
-  // tells an admin from an operator: users:manage_permissions is the owner's alone, and the rest an
-  // admin holds an operator holds too (services/company-member-roles.js). Listing and revoking keys are
-  // unchanged. It calls no KyoubeAI code and holds without the licence. When the anchor stops
+  // middleware/auth.js:200-218 and :245, and asks itself to tell a viewer apart, routes/authz.js:174),
+  // as an instance admin, or as the local board. It asks the role rather than a grant: of an admin's
+  // default grants only joins:approve is not an operator's too, and it governs join requests, while
+  // users:manage_permissions is the owner's alone (services/company-member-roles.js). Listing and
+  // revoking keys are unchanged. It calls no KyoubeAI code and holds without the licence. When the anchor stops
   // matching, redo the entry.
   {
     id: "agent-key-admins-only",

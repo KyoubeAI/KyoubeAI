@@ -53,13 +53,28 @@ const assertBoard = (req) => { if (req.actor.type !== "board") throw forbidden("
 /** The core's hasCompanyAccess (routes/authz.js:214-222), for a person. */
 const hasCompanyAccess = (req, companyId) => req.actor.source === "local_implicit" || (req.actor.companyIds ?? []).includes(companyId);
 
+/**
+ * The core's assertCompanyAccess (routes/authz.js:145-179) for a person's POST: a member of the
+ * company, and for a write not a viewer, unless an instance admin; the local board passes.
+ */
+function assertCompanyAccess(req, companyId) {
+  if (req.actor.source === "local_implicit") return;
+  if (!(req.actor.companyIds ?? []).includes(companyId)) throw forbidden("User does not have access to this company");
+  if (!req.actor.isInstanceAdmin && Array.isArray(req.actor.memberships)) {
+    const membership = req.actor.memberships.find((item) => item.companyId === companyId);
+    if (!membership || membership.status !== "active") throw forbidden("User does not have active company access");
+    if (membership.membershipRole === "viewer") throw forbidden("Viewer access is read-only");
+  }
+}
+
 /** The grants a role holds by default (services/company-member-roles.js): who holds agents:create. */
 const MANAGES_AGENTS = new Set(["owner", "admin", "operator"]);
 
 /**
- * The core's getAccessibleAgent (routes/agents.js:1278-1286) for a person: a 404 outside the agent's
- * company, then assertBoardCanManageAgentsForCompany (:1059-1077), which refuses whoever lacks
- * agents:create. An instance admin and the local board hold every grant.
+ * The core's getAccessibleAgent (routes/agents.js:1278-1286) for a person: getAccessibleResource
+ * (routes/authz.js:241-248), a 404 outside the agent's company and then the company check above, and
+ * assertBoardCanManageAgentsForCompany (:1059-1077), which asks the company check again and refuses
+ * whoever lacks agents:create. An instance admin and the local board hold every grant.
  */
 async function getAccessibleAgent(req, res, id) {
   const agent = { id, companyId: C, name: "smoke-agent" };
@@ -67,6 +82,7 @@ async function getAccessibleAgent(req, res, id) {
     res.status(404).json({ error: "Agent not found" });
     return null;
   }
+  assertCompanyAccess(req, agent.companyId);
   const role = (req.actor.memberships ?? []).find((m) => m.companyId === C && m.status === "active")?.membershipRole;
   if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || MANAGES_AGENTS.has(role))) {
     throw forbidden("Missing permission: agents:create", { code: "authorization_denied" });
@@ -82,7 +98,7 @@ async function getAccessibleAgent(req, res, id) {
 async function create(route, actor) {
   const answered = [];
   const scope = {
-    req: { actor, params: { id: AGENT }, body: { name: "script" } },
+    req: { actor, method: "POST", params: { id: AGENT }, body: { name: "script" } },
     res: { json: (value) => answered.push([200, value]), status: (code) => ({ json: (value) => answered.push([code, value]) }) },
     assertBoard,
     getAccessibleAgent,
@@ -162,6 +178,8 @@ describe("agent-key-admins-only", () => {
       person("admin"),
       person("operator", { userId: "u-instance-admin", isInstanceAdmin: true }),
       { type: "board", source: "local_implicit", userId: "local-board", userName: "Local Board", userEmail: null, isInstanceAdmin: true },
+      // The core always makes the local board an instance admin (middleware/auth.js:154); here its own branch of the check alone admits it.
+      { type: "board", source: "local_implicit", userId: "local-board-alone", userName: "Local Board", userEmail: null, isInstanceAdmin: false },
     ]) {
       const before = await create(ROUTE, actor);
       const after = await create(PATCHED(), actor);
@@ -170,11 +188,11 @@ describe("agent-key-admins-only", () => {
     }
   });
 
-  it("answers a viewer, a person outside the company and an agent exactly as the core does, before the patch", async () => {
+  it("answers a viewer, a person outside the company and an agent as the core does before the patch: the patch is never reached", async () => {
     const outsider = { type: "board", source: "session", userId: "u-outsider", isInstanceAdmin: false, companyIds: [], memberships: [] };
     const agent = { type: "agent", source: "agent_key", agentId: AGENT, companyId: C };
     const expected = [
-      [person("viewer"), [], { status: 403, message: "Missing permission: agents:create", details: { code: "authorization_denied" } }],
+      [person("viewer"), [], { status: 403, message: "Viewer access is read-only", details: undefined }],
       [outsider, [[404, { error: "Agent not found" }]], null],
       [agent, [], { status: 403, message: "Board access required", details: undefined }],
     ];
