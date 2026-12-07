@@ -1789,8 +1789,11 @@ step "operators don't set up agents: refused until an owner gives the permission
 # tools:use, tools:view_audit, audit:view_agent_actions and commentary:view, refuse the operator's
 # agent create and profile change with 403, and make a role change take back or give the role's
 # defaults at once. An owner can still give an operator an exception through the core's
-# PATCH .../members/:memberId/permissions, which replaces the whole grant list. The operator is
-# the one who joined in the visibility step.
+# PATCH .../members/:memberId/permissions, which replaces the whole grant list. The core answers the
+# refusals itself, with the reason its decision gives (forbidden(decision.explanation,
+# authorizationDeniedDetails(decision)), routes/agents.js): deny_missing_grant for creating an agent
+# without agents:create, deny_no_grant for changing one without agents:configure or
+# agents:suggest-changes. The operator is the one who joined in the visibility step.
 OP_SIX='["audit:view_agent_actions","commentary:view","tasks:assign","tools:use","tools:view_audit","users:invite"]'
 KEY_AGENT_ID="$(jq -r '.id' "$TMP/agent-claude_local.json")"
 op_role() { # role: the operator's membership in Smoke Co becomes this role
@@ -1810,20 +1813,27 @@ OP_MEMBER_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/compa
   | jq -r --arg op "$OP_ID" '[(.members // .)[] | select(.principalType == "user" and .principalId == $op)][0].id')"
 [[ -n "$OP_MEMBER_ID" && "$OP_MEMBER_ID" != "null" ]] || { echo "the operator has no membership in Smoke Co" >&2; exit 1; }
 [[ "$(op_grants)" == "$OP_SIX" ]] || { echo "the operator's permissions are not the six: $(op_grants)" >&2; exit 1; }
+refused() { # reason: the operator's last request answered 403 with this reason in the body's details
+  [[ "$HTTP_STATUS" == 403 ]] && jq -e --arg reason "$1" '.details.reason == $reason' "$TMP/op.json" >/dev/null
+}
 as_op POST "/api/companies/$COMPANY_ID/agents" \
   "{\"name\":\"smoke-operator-agent\",\"adapterType\":\"claude_local\",\"adapterConfig\":{\"cwd\":\"/kyoubeai/workspaces/smoke\"}}"
-[[ "$HTTP_STATUS" == 403 ]] || { echo "the operator's agent create answered $HTTP_STATUS, not 403: $(cat "$TMP/op.json")" >&2; exit 1; }
+refused deny_missing_grant || { echo "the operator's agent create was not refused with deny_missing_grant: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
-[[ "$HTTP_STATUS" == 403 ]] || { echo "the operator's agent change answered $HTTP_STATUS, not 403: $(cat "$TMP/op.json")" >&2; exit 1; }
+refused deny_no_grant || { echo "the operator's agent change was not refused with deny_no_grant: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 op_give "$(jq -cn --argjson six "$OP_SIX" '$six + ["agents:configure"]')"
 as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
 [[ "$HTTP_STATUS" == 200 ]] || { echo "the operator given agents:configure got $HTTP_STATUS, not 200: $(cat "$TMP/op.json")" >&2; exit 1; }
+# The exception goes again, so what the admin can do next comes from the role change alone.
+op_give "$OP_SIX"
 op_role admin
+as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
+[[ "$HTTP_STATUS" == 200 ]] || { echo "the operator made an admin could not change the agent at once: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 op_role operator
 [[ "$(op_grants)" == "$OP_SIX" ]] || { echo "after admin and back to operator the permissions are not the six: $(op_grants)" >&2; exit 1; }
 as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
-[[ "$HTTP_STATUS" == 403 ]] || { echo "the operator after the role change answered $HTTP_STATUS, not 403: $(cat "$TMP/op.json")" >&2; exit 1; }
-echo "    an operator holds the six permissions; agent create and change answer 403; with agents:configure from an owner the change answers 200; admin and back to operator takes it away"
+refused deny_no_grant || { echo "the operator after the role change was not refused with deny_no_grant: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
+echo "    an operator holds the six permissions; agent create and change answer 403 (deny_missing_grant, deny_no_grant); with agents:configure from an owner the change answers 200; made an admin the same person changes it at once; back to operator takes it away"
 
 step "an agent's API key: an operator is refused, the same person as an admin creates one"
 # The core's POST /api/agents/:id/keys creates a key that authenticates as the agent, for any person
@@ -1851,7 +1861,8 @@ fi
 curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/agents/$KEY_AGENT_ID/keys/$(jq -r '.id' "$TMP/op.json")" >/dev/null
 op_role operator
 op_give "$OP_SIX"
-echo "    the operator's POST /api/agents/:id/keys answers 403 agent_key_admin_required and leaves no key; made an admin, the same person creates one"
+[[ "$(op_grants)" == "$OP_SIX" ]] || { echo "after the agent-key step the operator's permissions are not the six: $(op_grants)" >&2; exit 1; }
+echo "    the operator's POST /api/agents/:id/keys answers 403 agent_key_admin_required and leaves no key; made an admin, the same person creates one; back to operator, the six"
 
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null
