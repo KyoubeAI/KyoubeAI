@@ -124,7 +124,10 @@ update.
   it: `POST /api/plugins/tools/execute` answers a 403 `plugin_tool_agent_only` and
   `POST /api/tool-gateway/sessions` a 403 `tool_session_agent_only`. Agents' own tool calls and
   sessions, and everything a person does in the app, are unchanged. A script that called either
-  route with a person's session or a board API key now gets the 403
+  route with a person's session or a board API key now gets the 403. A tool session opened before
+  the update stays valid until it expires (an hour at most) or its run ends. An operator who may
+  manage agents can still create an agent's API key and act as the agent with it; take
+  `agents:create` away from people you do not trust that far
   ([Who can run an agent's tools](../SECURITY.md#who-can-run-an-agents-tools)).
 - **Company tables get indexes on the first start.** Apps gives every company table an index on
   `created_at`, and each table with an AI column one on `(updated_at, id)`. After it starts it builds

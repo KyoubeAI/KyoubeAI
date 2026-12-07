@@ -33,7 +33,10 @@ longer run an agent's tools as that agent.
   does in the app changes; a script that opened tool sessions with a board API key now gets the 403.
   The image build checks both patches are in place, and the smoke checks an operator and the owner
   are refused on both ([SECURITY.md](SECURITY.md#who-can-run-an-agents-tools)). This also closes the
-  residual that let a restricted member call the tools of a hidden task's run.
+  residual that let a restricted member call the tools of a hidden task's run. It does not stop a
+  person who may manage agents (`agents:create`, which operators hold by default) from creating an
+  agent's API key and acting as the agent with it; that stays part of the accepted operator residual
+  ([SECURITY.md](SECURITY.md#groups)).
 
 ### Fixed
 

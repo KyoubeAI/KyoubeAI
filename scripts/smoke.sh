@@ -1759,8 +1759,8 @@ step "an agent's tools: a person is refused, whatever agent and run they name"
 # The standing core patches tool-execute-agents-only and tool-session-agents-only
 # (docker/core-patches/patches.mjs, SECURITY.md) refuse every person, the owner included, with a 403
 # plugin_tool_agent_only and tool_session_agent_only before the request is read. They need no
-# licence. Without them the core refuses these requests too, because no agent has this id, but with
-# its own message and no code.
+# licence. Without them the core answers these requests otherwise, because no agent has this id: a
+# 403 for the tool and a 404 agent_not_found for the session, neither with a code.
 TOOL_BODY="$(jq -cn --arg c "$COMPANY_ID" '{tool: "kyoube.apps:data_list_tables", parameters: {}, runContext: {agentId: "00000000-0000-4000-8000-000000000001", runId: "00000000-0000-4000-8000-000000000002", companyId: $c}}')"
 as_op POST /api/plugins/tools/execute "$TOOL_BODY"
 if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "plugin_tool_agent_only"' "$TMP/op.json" >/dev/null; then

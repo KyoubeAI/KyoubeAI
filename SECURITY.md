@@ -143,6 +143,14 @@ shows for demos and debugging, now gets the 403. A person still reaches the same
 connections through the Apps plugin's own routes (the Data page, apps and the assistant
 connections), as themselves and at their own data level.
 
+These patches close the two tool routes, not every way to act as an agent. A person who may manage
+agents (`agents:create`: owners, admins and, by default, operators) can create an API key for any
+agent of the company (`POST /api/agents/:id/keys`), and with that key they are the agent, on these
+routes too. That is part of the accepted residual under [Groups](#groups): operators can change an
+agent in a group they are not in. Make such a person a viewer, or take `agents:create` away on the
+core's member permissions page (`docs/groups.md`, "Operators"). A tool session opened before the
+update stays valid until it expires (15 minutes by default, an hour at most) or its run ends.
+
 ## Terminal
 
 Company **owners and admins** (the roles are configurable under **Settings → Plugins → Kyoube
@@ -979,7 +987,8 @@ and what data level they hold. Group tables are in `kyoube_meta` (`groups`, `gro
   Accepted residual (1.15, core 2026.1023.0): the core's Operator role holds `agents:configure`,
   `agents:create` and `tools:manage_connections` among fourteen grants, and KyoubeAI follows it. Groups
   limit who may give an agent work, so an operator can still change the settings and instructions of
-  an agent in a group they are not in, or connect an account to it. Make such a person a viewer, or
+  an agent in a group they are not in, connect an account to it, or create an API key for it and act
+  as that agent with it ([Who can run an agent's tools](#who-can-run-an-agents-tools)). Make such a person a viewer, or
   remove those grants on the core's member permissions page (docs/groups.md, "Operators").
 - **Sync routes: the kyoube CLI, or owners and admins.** A plugin route declared `auth: "board"` is
   not limited to instance admins: the core's board check only asks whether the caller is a signed-in
