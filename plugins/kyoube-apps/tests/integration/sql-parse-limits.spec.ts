@@ -5,6 +5,7 @@ import { SchemaService } from "../../src/data/schema-service.js";
 import { ensureCompany, resetCompanyCache, type CompanyScope } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { SqlReader } from "../../src/db/sql-reader.js";
+import { within } from "../slower.js";
 import { createTestDatabase } from "./setup.js";
 import { JUDGE_TABLES } from "./sql-judge-statements.js";
 
@@ -22,8 +23,12 @@ import { JUDGE_TABLES } from "./sql-judge-statements.js";
  */
 const A = "8a8a8a8a-8a8a-4a8a-8a8a-8a8a8a8a8a8a";
 const B = "8b8b8b8b-8b8b-4b8b-8b8b-8b8b8b8b8b8b";
-/** The longest layer one may hold the event loop for one statement. */
-const LOOP_MS = 50;
+/**
+ * The longest layer one may hold the event loop for one statement: 50 ms, three times as long on a CI
+ * runner (tests/slower.ts), as sql-judge-size.spec.ts allows its own 50 ms. A parse on the loop would
+ * hold it for the parser's whole second, so 150 ms still tells the two apart.
+ */
+const LOOP_MS = within(50);
 /** The longest another company's ordinary call may take while such statements arrive. */
 const OTHER_COMPANY_MS = 250;
 

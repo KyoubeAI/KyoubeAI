@@ -205,8 +205,11 @@ describe("one probe of a company at a time (fix round 4)", () => {
     expect(reader.counters.cutProbes).toBe(1);
     // Postgres went on after the call had answered, and the next call ran after it. Since fix round 5 the
     // deadline also sends a cancel, which ends the backend at Postgres's next check for one: 54 to 87 ms
-    // after the answer here, where it ran on for 108 to 164 ms before.
-    expect(backendGoneAt).toBeGreaterThan(answeredAt);
+    // after the answer here, where it ran on for 108 to 164 ms before. On a CI runner the cancel can end the
+    // backend before the answer reaches this test (it did once, 2026-12-07), so there the backend is only
+    // held to have gone by the time the next call ran (tests/slower.ts).
+    if (SLOWER > 1) expect(backendGoneAt).toBeGreaterThanOrEqual(answeredAt);
+    else expect(backendGoneAt).toBeGreaterThan(answeredAt);
     expect(nextDoneAt).toBeGreaterThanOrEqual(backendGoneAt);
     // Charged for all the time it ran at the unknown rate, the 150 ms before the cut and the rest after. On a slow
     // machine part of those 150 ms goes on the call's own steps before the probe starts, so a CI runner holds it
