@@ -31,13 +31,17 @@ export const OPERATOR_KEYS = Object.freeze([
 /** The name the one-time cleanup records in the core's database once it has run. */
 export const ONCE_NAME = "operator-agent-setup-1.21";
 
-/** What a permission key looks like; each of the eight is checked before it is written into the delete. */
+/** What a permission key looks like; each of the six is checked before it is written into the delete. */
 const KEY_SHAPE = /^[a-z_]+:[a-z_-]+$/;
 
 /**
- * Takes the eight agent-setup permissions from every person who is an operator in a company (any
- * role but owner, admin or viewer, as the core's normalizeHumanRole has them, so a legacy `member`
- * or no role too), whatever the membership's status, once per database. The patched core
+ * Leaves every person who is an operator in a company (any role but owner, admin or viewer, as the
+ * core's normalizeHumanRole has them, so a legacy `member`, no role or an unknown role too) only the
+ * operator role's six permissions (OPERATOR_KEYS, whatever their scope), whatever the membership's
+ * status, once per database: the same rule as a role change to operator (operator-role-change-grants).
+ * So the eight agent-setup permissions go, and so do joins:approve and users:manage_permissions kept
+ * by an owner or admin the core made an operator before the update (a role change kept every grant),
+ * and any other exception an owner gave an operator before it. The patched core
  * (operator-setup-cleanup) calls it at every start, first thing in its compatibility backfill, with
  * its drizzle database and drizzle's `sql`.
  *
@@ -49,7 +53,7 @@ const KEY_SHAPE = /^[a-z_]+:[a-z_-]+$/;
  * rolls back and the core does not start.
  */
 export async function removeOperatorAgentSetupOnce({ db, sql }) {
-  const keys = AGENT_SETUP_KEYS.map((key) => {
+  const keep = OPERATOR_KEYS.map((key) => {
     if (!KEY_SHAPE.test(key)) throw new Error(`[kyoube] operators: unexpected permission key ${JSON.stringify(key)}`);
     return `'${key}'`;
   }).join(", ");
@@ -63,7 +67,7 @@ export async function removeOperatorAgentSetupOnce({ db, sql }) {
     const removed = await tx.execute(
       sql.raw(
         "DELETE FROM principal_permission_grants g USING company_memberships m " +
-          `WHERE g.principal_type = 'user' AND g.permission_key IN (${keys}) ` +
+          `WHERE g.principal_type = 'user' AND g.permission_key NOT IN (${keep}) ` +
           "AND m.company_id = g.company_id AND m.principal_type = 'user' AND m.principal_id = g.principal_id " +
           "AND coalesce(m.membership_role, '') NOT IN ('owner', 'admin', 'viewer') " +
           "RETURNING g.company_id, g.principal_id",
@@ -77,6 +81,6 @@ export async function removeOperatorAgentSetupOnce({ db, sql }) {
     };
   });
   // Logged once the transaction has committed, so the line never reports a deletion that was rolled back.
-  if (counts.ran) console.info(`[kyoube] operators: removed ${counts.rows} agent-setup permissions from ${counts.people} people in ${counts.companies} companies (once)`);
+  if (counts.ran) console.info(`[kyoube] operators: removed ${counts.rows} permissions outside the operator role from ${counts.people} people in ${counts.companies} companies (once)`);
   return counts;
 }

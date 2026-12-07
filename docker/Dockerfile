@@ -283,10 +283,11 @@ RUN test "$(grep -c 'kyoube-operator-setup:onboarding' /app/server/dist/routes/o
  && cd /app/server && node --check dist/routes/onboarding-seed.js
 
 # The one-time cleanup (one standing core patch above): the start-up backfill first calls
-# /opt/kyoube/core-patches/operator-setup.mjs, which takes the eight from people who were operators
-# before the update, once, and records that it ran in the core's database. Check the marker is once
-# in the served backfill, that the file still parses, and that the module loads for the runtime user
-# and exports the cleanup. If the cleanup fails or the module does not load, the server does not start.
+# /opt/kyoube/core-patches/operator-setup.mjs, which leaves people who were operators before the
+# update only the operator role's six permissions, once, and records that it ran in the core's
+# database. Check the marker is once in the served backfill, that the file still parses, and that the
+# module loads for the runtime user and exports the cleanup. If the cleanup fails or the module does
+# not load, the server does not start.
 RUN test "$(grep -c 'kyoube-operator-setup:cleanup' /app/server/dist/services/principal-access-compatibility.js)" -eq 1 \
  && cd /app/server && node --check dist/services/principal-access-compatibility.js \
  && gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/core-patches/operator-setup.mjs"); if (typeof m.removeOperatorAgentSetupOnce !== "function") process.exit(1); console.log("operator-setup ok")'

@@ -349,12 +349,13 @@ describe("operator-role-change-grants", () => {
 });
 
 // The one-time cleanup's statements: notices off for the transaction, then the spec's three; every value a constant.
+// The delete keeps the operator role's six and removes every other key, as a role change to operator does.
 const QUIET = "SET LOCAL client_min_messages = warning";
 const CREATE_ONCE = "CREATE TABLE IF NOT EXISTS kyoube_once (name text PRIMARY KEY, done_at timestamptz NOT NULL DEFAULT now())";
 const CLAIM_ONCE = "INSERT INTO kyoube_once (name) VALUES ('operator-agent-setup-1.21') ON CONFLICT (name) DO NOTHING RETURNING name";
-const REMOVE_EIGHT =
+const REMOVE_OUTSIDE_SIX =
   "DELETE FROM principal_permission_grants g USING company_memberships m WHERE g.principal_type = 'user' AND " +
-  "g.permission_key IN ('agents:create', 'agents:configure', 'skills:create', 'environments:manage', 'tools:admin', 'tools:manage_connections', 'tools:manage_profiles', 'tools:manage_runtime') " +
+  "g.permission_key NOT IN ('users:invite', 'tasks:assign', 'tools:use', 'tools:view_audit', 'audit:view_agent_actions', 'commentary:view') " +
   "AND m.company_id = g.company_id AND m.principal_type = 'user' AND m.principal_id = g.principal_id AND coalesce(m.membership_role, '') NOT IN ('owner', 'admin', 'viewer') " +
   "RETURNING g.company_id, g.principal_id";
 
@@ -403,19 +404,19 @@ describe("removeOperatorAgentSetupOnce", () => {
     expect(ONCE_NAME).toBe("operator-agent-setup-1.21");
   });
 
-  it("quiets notices, creates the record table, claims the name and removes the eight, in one transaction, then logs the counts", async () => {
+  it("quiets notices, creates the record table, claims the name and removes every permission outside the six, in one transaction, then logs the counts", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const { db, sql, log } = recordingDb({ removed });
     expect(await removeOperatorAgentSetupOnce({ db, sql })).toEqual({ ran: true, rows: 4, people: 2, companies: 2 });
-    expect(log).toEqual(["BEGIN", QUIET, CREATE_ONCE, CLAIM_ONCE, REMOVE_EIGHT, "COMMIT"]);
-    expect(info.mock.calls).toEqual([["[kyoube] operators: removed 4 agent-setup permissions from 2 people in 2 companies (once)"]]);
+    expect(log).toEqual(["BEGIN", QUIET, CREATE_ONCE, CLAIM_ONCE, REMOVE_OUTSIDE_SIX, "COMMIT"]);
+    expect(info.mock.calls).toEqual([["[kyoube] operators: removed 4 permissions outside the operator role from 2 people in 2 companies (once)"]]);
   });
 
-  it("logs zero counts when no operator held any of the eight", async () => {
+  it("logs zero counts when no operator held a permission outside the six", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const { db, sql } = recordingDb();
     expect(await removeOperatorAgentSetupOnce({ db, sql })).toEqual({ ran: true, rows: 0, people: 0, companies: 0 });
-    expect(info.mock.calls).toEqual([["[kyoube] operators: removed 0 agent-setup permissions from 0 people in 0 companies (once)"]]);
+    expect(info.mock.calls).toEqual([["[kyoube] operators: removed 0 permissions outside the operator role from 0 people in 0 companies (once)"]]);
   });
 
   it("a later call, whose claim returns no row, deletes nothing and logs nothing", async () => {
@@ -426,14 +427,15 @@ describe("removeOperatorAgentSetupOnce", () => {
     expect(info).not.toHaveBeenCalled();
   });
 
-  it("the delete names exactly the eight keys, only for people, and leaves out owners, admins and viewers", async () => {
+  it("the delete keeps exactly the six keys, removes every other, only for people, and leaves out owners, admins and viewers", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     const { db, sql, log } = recordingDb();
     await removeOperatorAgentSetupOnce({ db, sql });
     const remove = log.find((statement) => statement.startsWith("DELETE"));
-    const named = remove.match(/g\.permission_key IN \(([^)]*)\)/)[1].split(", ").map((literal) => literal.replace(/^'(.*)'$/, "$1"));
-    expect(named).toEqual([...AGENT_SETUP_KEYS]);
-    for (const key of OPERATOR_KEYS) expect(remove).not.toContain(key);
+    const kept = remove.match(/g\.permission_key NOT IN \(([^)]*)\)/)[1].split(", ").map((literal) => literal.replace(/^'(.*)'$/, "$1"));
+    expect(kept).toEqual([...OPERATOR_KEYS]);
+    expect(remove.match(/permission_key/g)).toHaveLength(1);
+    for (const key of [...AGENT_SETUP_KEYS, "joins:approve", "users:manage_permissions"]) expect(remove).not.toContain(key);
     expect(remove).toContain("coalesce(m.membership_role, '') NOT IN ('owner', 'admin', 'viewer')");
     expect(remove.match(/principal_type = 'user'/g)).toHaveLength(2);
   });
@@ -522,7 +524,7 @@ describe("operator-setup-cleanup", () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     const { db, sql, log } = recordingDb();
     await patchedStatement({ [MODULE]: { removeOperatorAgentSetupOnce }, "drizzle-orm": { sql } })(db);
-    expect(log).toEqual(["BEGIN", QUIET, CREATE_ONCE, CLAIM_ONCE, REMOVE_EIGHT, "COMMIT"]);
+    expect(log).toEqual(["BEGIN", QUIET, CREATE_ONCE, CLAIM_ONCE, REMOVE_OUTSIDE_SIX, "COMMIT"]);
   });
 
   it("a cleanup that fails, or a module that does not load, fails the backfill, and so the start", async () => {

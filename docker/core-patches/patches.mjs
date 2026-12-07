@@ -912,9 +912,9 @@ export const PATCHES = [
   // sets the command it runs, which runs as the server's user, so on KyoubeAI only owners and
   // admins do it; an operator keeps users:invite, tasks:assign, tools:use, tools:view_audit,
   // audit:view_agent_actions and commentary:view. The entries of this section carry that boundary
-  // into each place the core hands the eight out or lets a person use them, and the last takes them
-  // from existing operators once. They hold without the licence, and only that last one calls
-  // KyoubeAI code (operator-setup.mjs). Markers: kyoube-operator-setup:<part>.
+  // into each place the core hands the eight out or lets a person use them, and the last leaves
+  // existing operators only the six, once. They hold without the licence, and only that last one
+  // calls KyoubeAI code (operator-setup.mjs). Markers: kyoube-operator-setup:<part>.
   //
   // The core gives each role its default grants in grantsForHumanRole
   // (services/company-member-roles.js:14-67 in 2026.1117.0), at every start (the compatibility
@@ -1290,19 +1290,21 @@ export const PATCHES = [
   // The defaults entry above stops the core handing the eight to operators, but the start-up backfill
   // (services/principal-access-compatibility.js:54-106 in 2026.1117.0, backfillPrincipalAccessCompatibility,
   // called once per start from index.js:608) only inserts, so people who were operators before the
-  // update keep what they hold. This entry makes the backfill's first statement a call to KyoubeAI
-  // code (operator-setup.mjs, shipped as /opt/kyoube/core-patches/operator-setup.mjs):
-  // removeOperatorAgentSetupOnce takes the eight from every operator (any role but owner, admin or
-  // viewer, in any status) once per database, in one transaction with a record that it ran (table
-  // kyoube_once, name operator-agent-setup-1.21), and logs one line with the counts; later starts
-  // find the record and change nothing. It is given the core's db and drizzle's `sql`, imported
-  // where it is used because the file imports no `sql`. A failure, or a module that does not load,
-  // is thrown: startServer's catch (index.js:1888) logs "Paperclip server failed to start" and exits
-  // with code 1, so the core never starts with operators still holding the eight. When the anchor
-  // stops matching, redo the entry.
+  // update keep what they hold: the eight, and for an owner or admin the core made an operator (a role
+  // change kept every grant) joins:approve and users:manage_permissions too. This entry makes the
+  // backfill's first statement a call to KyoubeAI code (operator-setup.mjs, shipped as
+  // /opt/kyoube/core-patches/operator-setup.mjs): removeOperatorAgentSetupOnce deletes every
+  // permission outside the operator role's six from every operator (any role but owner, admin or
+  // viewer, in any status), the rule of a role change to operator, once per database, in one
+  // transaction with a record that it ran (table kyoube_once, name operator-agent-setup-1.21), and
+  // logs one line with the counts; later starts find the record and change nothing. It is given the
+  // core's db and drizzle's `sql`, imported where it is used because the file imports no `sql`. A
+  // failure, or a module that does not load, is thrown: startServer's catch (index.js:1888) logs
+  // "Paperclip server failed to start" and exits with code 1, so the core never starts with operators
+  // still holding what the operator role lacks. When the anchor stops matching, redo the entry.
   {
     id: "operator-setup-cleanup",
-    title: "start-up: people who were operators before the update lose the eight agent-setup permissions, once",
+    title: "start-up: people who were operators before the update keep only the operator role's six permissions, once",
     standing: "KyoubeAI role boundaries: operators don't set up agents",
     files: ["server/dist/services/principal-access-compatibility.js"],
     // The backfill's signature followed by `const now = new Date();` occurs once (2026.1117.0). Once
