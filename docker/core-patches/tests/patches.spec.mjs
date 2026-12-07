@@ -796,6 +796,9 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/routes/attention.js"), await readFile(path.join(HERE, "fixtures", "visibility-attention-routes-2026.1117.0.js"), "utf8"));
   // The company routes visibility-import-check changes, verbatim (tests/visibility-import.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/companies.js"), await readFile(path.join(HERE, "fixtures", "visibility-import-routes-2026.1117.0.js"), "utf8"));
+  // The import service importBundle the import-agent-update-hook entry changes, verbatim (tests/operator-import.spec.mjs).
+  await mkdir(path.join(root, "server", "dist", "services"), { recursive: true });
+  await writeFile(path.join(root, "server/dist/services/company-portability.js"), await readFile(path.join(HERE, "fixtures", "operator-import-portability-2026.1117.0.js"), "utf8"));
   // The plugin tool route tool-execute-agents-only changes, verbatim (tests/tool-execute.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/plugins.js"), await readFile(path.join(HERE, "fixtures", "tool-execute-route-2026.1117.0.js"), "utf8"));
   // The tool gateway session route tool-session-agents-only changes, verbatim (tests/tool-session.spec.mjs).

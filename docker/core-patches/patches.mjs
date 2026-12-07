@@ -1068,6 +1068,61 @@ export const PATCHES = [
       "$3",
     expect: 1,
   },
+  // Company import. Both imports of a bundle into a company, the direct one (POST /companies/import,
+  // routes/companies.js:588) and the chunked transfer's apply (:906), end in executeImportRequest
+  // (:505), which calls portability.importBundle for a person with only pauseAutomations (:513-515).
+  // Into an existing company the core checks only membership there (assertImportTargetAccess, :269-275)
+  // and the visibility of the company, so an operator can import a bundle that creates agents, with
+  // their adapter command, or replaces existing ones ("replace"), which sets agents up without
+  // agents:create or agents:configure. The agents' own import route (:1014-1024) already passes
+  // assertCanCreateAgents for an agent. This entry gives a person's import two options, both asking the
+  // core's decision in the target company: assertCanCreateAgents asks agents:create and
+  // assertCanUpdateAgents (import-agent-update-hook) asks agents:configure, and each refuses with 403.
+  // importBundle calls them only when the plan has an agent entry of that action, so imports of
+  // projects, tasks and skills are unchanged. A new company (instance admins only, no existing agents)
+  // and an agent caller get no hook here. `access` and `forbidden` are in scope in the file. When the
+  // anchor stops matching, redo the entry.
+  {
+    id: "import-agent-setup",
+    title: "company import: a person's import creates agents only with permission to create them, and replaces them only with permission to configure them",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/companies.js"],
+    // The importBundle call with `importBody` occurs once (the agents' route passes `body`); once patched
+    // the marker follows the pauseAutomations line, so a second apply matches nothing.
+    pattern: /(\n( *)const result = await portability\.importBundle\(importBody, boardUserId, \{\n( *)pauseAutomations: importBody\.pauseAutomations === true,\n)(?! *\/\* kyoube-operator-setup:import)/g,
+    replacement:
+      "$1$3/* kyoube-operator-setup:import (docs/groups.md) */\n" +
+      '$3...(req.actor.type === "board" && importBody.target.mode !== "new_company" ? {\n' +
+      "$3    assertCanCreateAgents: async () => {\n" +
+      '$3        if (!(await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId: importBody.target.companyId } })).allowed)\n' +
+      '$3            throw forbidden("Importing agents requires permission to create agents", { code: "import_agent_create_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3    },\n" +
+      "$3    assertCanUpdateAgents: async () => {\n" +
+      '$3        if (!(await access.decide({ actor: req.actor, action: "agents:configure", resource: { type: "company", companyId: importBody.target.companyId } })).allowed)\n' +
+      '$3            throw forbidden("Replacing agents by import requires permission to configure agents", { code: "import_agent_configure_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3    },\n" +
+      "$3} : {}),\n",
+    expect: 1,
+  },
+  // The service half of import-agent-setup. importBundle (services/company-portability.js:4594-4607)
+  // builds the plan and, when the caller passed assertCanCreateAgents and the plan creates an agent,
+  // awaits it before the agent_safe refusal of updates. The core has no counterpart for updates, so
+  // this entry calls assertCanUpdateAgents the same way, right after the create hook, when an agent
+  // plan entry is an update. No hook passed, no change. When the anchor stops matching, redo the entry.
+  {
+    id: "import-agent-update-hook",
+    title: "company import: the service asks assertCanUpdateAgents when the plan replaces an agent",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/services/company-portability.js"],
+    // The create hook's call occurs once; once patched the marker follows it, so a second apply matches nothing.
+    pattern: /(\n( *)if \(options\?\.assertCanCreateAgents && plan\.preview\.plan\.agentPlans\.some\(\(entry\) => entry\.action === "create"\)\) \{\n *await options\.assertCanCreateAgents\(\);\n *\}\n)(?! *\/\* kyoube-operator-setup:import-update)/g,
+    replacement:
+      "$1$2/* kyoube-operator-setup:import-update (docs/groups.md) */\n" +
+      '$2if (options?.assertCanUpdateAgents && plan.preview.plan.agentPlans.some((entry) => entry.action === "update")) {\n' +
+      "$2    await options.assertCanUpdateAgents();\n" +
+      "$2}\n",
+    expect: 1,
+  },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──
   // SECURITY.md, "Feedback votes stay on the instance". People can vote Helpful / Needs work on
   // what an agent wrote. In the core, once the instance's sharing preference is "allowed" (the first
