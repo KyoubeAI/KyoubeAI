@@ -1047,6 +1047,43 @@ export const PATCHES = [
       "$3$4",
     expect: 1,
   },
+  // The grants of an agent that joins through an invitation. Creating an agent invitation needs only
+  // users:invite (routes/access.js:2376-2391 in 2026.1117.0; agent invitations skip the role check), and
+  // the invitation stores any grants its sender names (defaultsPayload.agent.grants). At approval
+  // (:3336-3337) the core gives the new agent all of them, plus the core's new-agent defaults
+  // (agentJoinGrantsFromDefaults, services/invite-grants.js:34-44), so an operator could name
+  // users:manage_permissions and, once an owner or admin approves the join, use the agent's key to make
+  // any member an owner. This entry, after that statement, keeps the core's list when the invitation's
+  // sender (invitedByUserId) is no person (an agent or the system), the local board ("local-board"), an
+  // instance admin, or an active owner or admin of the company at approval; otherwise it keeps of the
+  // named grants only those the sender holds in the company then (access.hasPermission: an active
+  // member's own grant) and rebuilds the list with the core's helper, so the new-agent defaults are the
+  // ones every new agent gets. Dropping is silent: the join still succeeds. A person's join request is
+  // unchanged. When the anchor stops matching, redo the entry.
+  {
+    id: "agent-join-grants-within-inviter",
+    title: "join requests: an agent joining through an invitation gets only the grants its sender could give",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/access.js"],
+    // The agent's grant list at join approval occurs once in access.js; once patched the marker follows it,
+    // so a second apply matches nothing.
+    pattern: /(\n( *)const grants = agentJoinGrantsFromDefaults\(invite\.defaultsPayload, created\.id\);\n)(?! *\/\* kyoube-operator-setup:agent-join-grants)/g,
+    replacement:
+      "$1$2/* kyoube-operator-setup:agent-join-grants (docs/groups.md) */\n" +
+      "$2const kyoubeInviter = invite.invitedByUserId ?? null;\n" +
+      '$2if (kyoubeInviter !== null && kyoubeInviter !== "local-board") {\n' +
+      '$2    const kyoubeInviterMember = await access.getMembership(companyId, "user", kyoubeInviter);\n' +
+      '$2    if (!(kyoubeInviterMember?.status === "active" && (kyoubeInviterMember.membershipRole === "owner" || kyoubeInviterMember.membershipRole === "admin")) && !(await access.isInstanceAdmin(kyoubeInviter))) {\n' +
+      "$2        const kyoubeGivable = [];\n" +
+      "$2        for (const kyoubeGrant of Array.isArray(invite.defaultsPayload?.agent?.grants) ? invite.defaultsPayload.agent.grants : []) {\n" +
+      '$2            if (typeof kyoubeGrant?.permissionKey === "string" && await access.hasPermission(companyId, "user", kyoubeInviter, kyoubeGrant.permissionKey))\n' +
+      "$2                kyoubeGivable.push(kyoubeGrant);\n" +
+      "$2        }\n" +
+      "$2        grants.splice(0, grants.length, ...agentJoinGrantsFromDefaults({ agent: { grants: kyoubeGivable } }, created.id));\n" +
+      "$2    }\n" +
+      "$2}\n",
+    expect: 1,
+  },
   // The plugin host's approvals.decide (services/plugin-host-services.js:2600-2620) lets a plugin
   // decide an approval for a person it names, after checking only that the person is an active
   // member of the company, so a plugin acting for an operator could approve a hire. This entry asks

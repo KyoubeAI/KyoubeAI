@@ -240,13 +240,17 @@ RUN test "$(grep -c 'kyoube-operator-setup:defaults' /app/server/dist/services/c
  && node --check dist/services/invite-grants.js \
  && node --check dist/services/access.js
 
-# Deciding an agent's hire or join request needs permission to create agents (three standing core
-# patches above): both approval routes (approve and reject, two markers), the join request approval
-# and the plugin host's approvals.decide ask the core's decision for agents:create. Check the
-# markers and that the three files still parse. Without them an operator who may read an approval
-# can approve an agent's hire, or approve its join request, and so sets the agent up.
+# Deciding an agent's hire or join request needs permission to create agents, and an agent that
+# joins through an invitation gets only the grants its sender could give (four standing core patches
+# above): both approval routes (approve and reject, two markers), the join request approval and the
+# plugin host's approvals.decide ask the core's decision for agents:create, and the join approval
+# keeps of an operator's invitation only the grants the operator holds. Check the markers and that
+# the three files still parse. Without them an operator who may read an approval can approve an
+# agent's hire, or approve its join request, and so sets the agent up, and an operator's agent
+# invitation can give its agent users:manage_permissions.
 RUN test "$(grep -c 'kyoube-operator-setup:hire' /app/server/dist/routes/approvals.js)" -eq 2 \
  && test "$(grep -c 'kyoube-operator-setup:join' /app/server/dist/routes/access.js)" -eq 1 \
+ && test "$(grep -c 'kyoube-operator-setup:agent-join-grants' /app/server/dist/routes/access.js)" -eq 1 \
  && test "$(grep -c 'kyoube-operator-setup:plugin-hire' /app/server/dist/services/plugin-host-services.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/approvals.js \
  && node --check dist/routes/access.js \
