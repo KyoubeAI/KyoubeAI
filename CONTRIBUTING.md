@@ -156,7 +156,9 @@ The two presentation exceptions:
   the stock layout. It may not change behaviour: anything that needs data or logic goes in
   `plugins/kyoube-studio`, on the public SDK. `docs/theme.md` has the details.
 
-The standing behaviour exception has ten parts. The first is licensing. Two entries in `docker/core-patches/patches.mjs`
+The standing behaviour exception has ten parts. [`docs/core-patches.md`](docs/core-patches.md) lists every
+entry with its files, tests and smoke steps, and `docker/core-patches/standing-lock.json` locks them (see
+"Updating the core" below). The first is licensing. Two entries in `docker/core-patches/patches.mjs`
 marked `standing` register a Better Auth `user.create.before` hook in `server/dist/auth/better-auth.js`.
 The hook only calls KyoubeAI code (`packages/license`, shipped as `/opt/kyoube/license/enforce.mjs`),
 which enforces the user limit in `LICENSE` (`docs/licensing.md`). When a core release moves the code
@@ -311,6 +313,38 @@ shape (`upstreamFix`): on a core where its pattern matches nothing and that mark
 the entry is skipped with `<id>: already fixed upstream` in the build log, so the weekly build against
 the core's pre-releases does not fail on a fix that has landed upstream. The marker must match only the
 upstream code, never the entry's own output, and the tests pin it to an excerpt of that code.
+
+## Updating the core
+
+A core update keeps every KyoubeAI feature. [`docs/core-patches.md`](docs/core-patches.md) lists them:
+each standing feature's entries, the files they change, the specs that test them and its smoke steps,
+the temporary fixes, the theme, the rebrand and the installable app. `docker/core-patches/standing-lock.json`
+is the list the tests hold the code to: `docker/core-patches/tests/standing-lock.spec.mjs` fails when a
+locked entry is missing from `patches.mjs` or changes other files, when a standing entry is not locked,
+when a locked smoke step is not in `scripts/smoke.sh`, when the Dockerfile stops running one of the four
+build transforms, or when the theme loses a rule, anchor or section. Follow these steps for every core
+update:
+
+1. Run `scripts/bump-core.sh <version>`.
+2. Run the four build transforms against the pristine new core in a throwaway container, in the
+   Dockerfile's order and with its flags: `docker/core-patches/apply.mjs`, `docker/theme/theme.mjs`,
+   `docker/rebrand/rebrand.mjs` (it verifies by default) and `docker/pwa/pwa.mjs`, each with `--report`.
+   Each names every anchor that moved.
+3. Redo a standing entry that fails on the new core; never delete it, and never loosen its pattern or
+   its count to make the build pass. A temporary entry goes only when the new core carries its fix, or
+   its `upstreamFix` marker matches. The theme's, the rebrand's and the installable app's own steps are
+   in `docs/theme.md` and `docs/branding.md` ("After a core bump") and `docs/mobile.md` ("How it
+   survives core updates").
+4. Change the lock's `files` only where the new core moved the code. Anything else in the lock changes
+   only with the owner's OK: a feature or entry that goes moves to `retired` with the reason and the date.
+5. Run `pnpm --filter ./docker/core-patches register` to regenerate the register, then `pnpm -r test`.
+6. Do the reads the build cannot do: the new core's migrations and start-up backfills, for permissions
+   they give operators (see the tenth part above); the operator list in `grantsForHumanRole`; the MCP
+   connector's `requestId` contract (still `z.uuid()`, and `mcp_mutation_receipts.request_id` still a
+   uuid); and whatever the theme, branding and mobile sections in step 3 ask.
+7. Run `scripts/smoke.sh` with `KYOUBE_SMOKE_LICENSE` set: it must end `skipped: none`, and every smoke
+   step the lock names must pass.
+8. Where a feature behaves differently on the new core, the release notes say so.
 
 ## How to add a tool
 
