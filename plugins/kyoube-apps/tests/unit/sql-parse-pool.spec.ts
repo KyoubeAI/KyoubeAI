@@ -99,7 +99,8 @@ parentPort.postMessage({ ready: true });`) });
       // The limit and the end of the thread, not the parser's seconds; and this thread never stood still for it.
       expect(ms).toBeGreaterThanOrEqual(140);
       expect(parser.counters.overMemory).toBe(0);
-      expect(ms).toBeLessThan(600);
+      // 600 ms locally; a CI runner took 628 ms for the 150 ms limit and the thread's end, so three times as long there, and never near the parser's seconds.
+      expect(ms).toBeLessThan(within(600, 2000));
       expect(stall).toBeLessThan(50);
     }
     expect(await settle(read(parser, "select 2 as two", "a"))).toBe("parsed");
@@ -122,7 +123,10 @@ parentPort.postMessage({ ready: true });`) });
   }, 60_000);
 
   it("reads one caller's statements one at a time and has a second thread for the others, so that a caller whose statements all run into the limit holds up nobody else", async () => {
-    const parser = pool({ timeLimitMs: 500 });
+    // The limit is three times as long on a CI runner, where the second thread took 481 ms to start: a0 must not end before it.
+    const limit = within(500);
+    // The wait limit (2 s) is as much longer, or a's later statements would be answered busy while they wait their turns.
+    const parser = pool({ timeLimitMs: limit, waitLimitMs: within(2000) });
     await read(parser, "select 1 as one", "warm");
     const order: string[] = [];
     const note = (name: string) => (): void => { order.push(name); };
@@ -131,9 +135,9 @@ parentPort.postMessage({ ready: true });`) });
     const started = performance.now();
     const others = await Promise.all(["b", "c"].map((turn) => settle(read(parser, "select 3 as three", turn)).then((answer) => { order.push(turn); return { answer, ms: performance.now() - started }; })));
     expect(others.map((each) => each.answer)).toEqual(["parsed", "parsed"]);
-    // Neither waited for any of a's statements, which take half a second each: the order shows it, since
-    // a0 is noted as it ends. The second thread had only to start, which took 481 ms on a CI runner, so
-    // that bound is three times as long there (tests/slower.ts).
+    // Neither waited for any of a's statements, which take the limit each (half a second, 1.5 s on a CI
+    // runner): the order shows it, since a0 is noted as it ends. The second thread had only to start, which
+    // took 481 ms on a CI runner, so the limit and this bound are three times as long there (tests/slower.ts).
     expect(order).toEqual(["b", "c"]);
     for (const each of others) expect(each.ms).toBeLessThan(within(450));
     await Promise.all(flood);
@@ -145,8 +149,8 @@ parentPort.postMessage({ ready: true });`) });
     const again = performance.now();
     expect(await settle(read(parser, "select 4 as four", "c"))).toBe("parsed");
     // Behind one statement's limit and one new thread at most, not behind the six.
-    // Behind all six would be three limits on two threads, 1.5 s, so on a CI runner this grows only to 1,450 ms.
-    expect(performance.now() - again).toBeLessThan(within(1200, 1450));
+    // Behind all six would be three limits on two threads: 3 x the limit, which this bound stays under on a CI runner too.
+    expect(performance.now() - again).toBeLessThan(within(1200, 3 * limit - 50));
     await Promise.all(two);
   }, 30_000);
 
