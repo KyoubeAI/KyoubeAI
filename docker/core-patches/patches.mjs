@@ -912,9 +912,10 @@ export const PATCHES = [
   // sets the command it runs, which runs as the server's user, so on KyoubeAI only owners and
   // admins do it; an operator keeps users:invite, tasks:assign, tools:use, tools:view_audit,
   // audit:view_agent_actions and commentary:view. The entries of this section carry that boundary
-  // into each place the core hands the eight out or lets a person use them, and the last leaves
-  // existing operators only the six, once. They hold without the licence, and only that last one
-  // calls KyoubeAI code (operator-setup.mjs). Markers: kyoube-operator-setup:<part>.
+  // into each place the core hands the eight out or lets a person use them, and one,
+  // operator-setup-cleanup, leaves existing operators only the six, once. They hold without the
+  // licence, and only operator-setup-cleanup calls KyoubeAI code (operator-setup.mjs). Markers:
+  // kyoube-operator-setup:<part>.
   //
   // The core gives each role its default grants in grantsForHumanRole
   // (services/company-member-roles.js:14-67 in 2026.1117.0), at every start (the compatibility
@@ -1314,6 +1315,36 @@ export const PATCHES = [
       "$1$2/* kyoube-operator-setup:cleanup (docs/groups.md) */ " +
       'await import("/opt/kyoube/core-patches/operator-setup.mjs").then(async (kyoubeOperatorSetup) => kyoubeOperatorSetup.removeOperatorAgentSetupOnce({ db, sql: (await import("drizzle-orm")).sql }));\n' +
       "$2$3",
+    expect: 1,
+  },
+  // Inviting agents. The core's two invitation routes create a company invitation for a person or an
+  // agent in createCompanyInviteForCompany (routes/access.js:2369-2420 in 2026.1117.0), called by
+  // POST /companies/:companyId/invites (:2566, after users:invite) and by
+  // POST /companies/:companyId/openclaw/invite-prompt (:2607, with allowedJoinTypes "agent", after
+  // assertCanGenerateOpenClawInvitePrompt, which asks a person only users:invite). An invitation whose
+  // allowedJoinTypes is "agent" or "both" (the request schema's default) lets an agent join, and whoever
+  // files the agent's join request claims its API key once an owner or admin approves it, so an operator
+  // (users:invite) could invite an agent, file its request themselves and act as that agent. This entry,
+  // first in the function, asks a person (a board actor) creating an invitation that is not "human" the
+  // core's decision for agents:create in the company, and refuses with 403 when it is not allowed: the
+  // local board, instance admins, owners and admins pass as the core decides, an operator only where an
+  // owner gave them the grant. It refuses rather than narrowing "both" to "human". An invitation of people
+  // ("human", which the core's invite page sends for people) and an agent's invitation are unchanged, as
+  // is the plugin host's invites.create. `access` and `forbidden` are in scope in the file. When the
+  // anchor stops matching, redo the entry.
+  {
+    id: "agent-invite-needs-agents-create",
+    title: "invitations: a person's invitation that lets an agent join requires permission to create agents",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/access.js"],
+    // createCompanyInviteForCompany's opening and first statement occur once in access.js; once patched the
+    // marker sits between them, so a second apply matches nothing.
+    pattern: /(\n( *)async function createCompanyInviteForCompany\(input\) \{\n)(?! *\/\* kyoube-operator-setup:agent-invite)( *)(const normalizedAgentMessage = )/g,
+    replacement:
+      "$1$3/* kyoube-operator-setup:agent-invite (docs/groups.md) */\n" +
+      '$3if (input.allowedJoinTypes !== "human" && input.req.actor.type === "board" && !(await access.decide({ actor: input.req.actor, action: "agents:create", resource: { type: "company", companyId: input.companyId } })).allowed)\n' +
+      '$3    throw forbidden("Inviting agents requires permission to create agents", { code: "agent_invite_agent_create_required", remediation: "Invite people with allowedJoinTypes \\"human\\", and ask an owner or admin of the company to invite agents." });\n' +
+      "$3$4",
     expect: 1,
   },
   // ── Feedback sharing: votes stay on the instance (standing: never deleted) ──

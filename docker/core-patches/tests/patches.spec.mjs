@@ -784,10 +784,15 @@ async function writeFullCore(root) {
   // The start-up backfill's first lines operator-setup-cleanup changes, verbatim (tests/operator-setup.spec.mjs).
   await writeFile(path.join(root, "server/dist/services/principal-access-compatibility.js"), await readFile(path.join(HERE, "fixtures", "operator-cleanup-backfill-2026.1117.0.js"), "utf8"));
   // The hire and join approvals (with the agent's grants at join) and the plugin host's decision the approval patches
-  // change, verbatim (tests/operator-approvals.spec.mjs).
+  // change, verbatim (tests/operator-approvals.spec.mjs); routes/access.js begins with the invitation's creation
+  // agent-invite-needs-agents-create changes, verbatim (tests/operator-invites.spec.mjs), in the file's order.
   await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
   await writeFile(path.join(root, "server/dist/routes/approvals.js"), await readFile(path.join(HERE, "fixtures", "operator-approvals-routes-2026.1117.0.js"), "utf8"));
-  await writeFile(path.join(root, "server/dist/routes/access.js"), await readFile(path.join(HERE, "fixtures", "operator-agent-join-approve-2026.1117.0.js"), "utf8"));
+  await writeFile(
+    path.join(root, "server/dist/routes/access.js"),
+    (await readFile(path.join(HERE, "fixtures", "operator-invite-create-2026.1117.0.js"), "utf8")) +
+      (await readFile(path.join(HERE, "fixtures", "operator-agent-join-approve-2026.1117.0.js"), "utf8")),
+  );
   await writeFile(path.join(root, "server/dist/services/plugin-host-services.js"), await readFile(path.join(HERE, "fixtures", "operator-plugin-approvals-2026.1117.0.js"), "utf8"));
   await mkdir(path.join(root, "server", "dist", "realtime"), { recursive: true });
   await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1117_0);

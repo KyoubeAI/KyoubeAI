@@ -292,6 +292,14 @@ RUN test "$(grep -c 'kyoube-operator-setup:cleanup' /app/server/dist/services/pr
  && cd /app/server && node --check dist/services/principal-access-compatibility.js \
  && gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/core-patches/operator-setup.mjs"); if (typeof m.removeOperatorAgentSetupOnce !== "function") process.exit(1); console.log("operator-setup ok")'
 
+# Inviting an agent needs permission to create agents (one standing core patch above): a person's
+# invitation that lets an agent join ("agent", or "both", the API's default) is decided like
+# creating an agent, on both routes that create one. Check the marker is once in routes/access.js
+# and that the file still parses. Without it an operator invites an agent, files its join request
+# and, once an owner or admin approves it, holds the agent's API key.
+RUN test "$(grep -c 'kyoube-operator-setup:agent-invite' /app/server/dist/routes/access.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/access.js
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),
