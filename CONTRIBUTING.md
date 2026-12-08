@@ -329,7 +329,11 @@ update:
 2. Run the four build transforms against the pristine new core in a throwaway container, in the
    Dockerfile's order and with its flags: `docker/core-patches/apply.mjs`, `docker/theme/theme.mjs`,
    `docker/rebrand/rebrand.mjs` (it verifies by default) and `docker/pwa/pwa.mjs`, each with `--report`.
-   Each names every anchor that moved.
+   The theme, rebrand and pwa steps check everything before they write and name every problem.
+   `apply.mjs` stops at the first entry that fails, after writing the entries before it, so run it with
+   `--dry-run` (it writes nothing) and fix one entry at a time until it passes; then run it without
+   `--dry-run`, and the other three after it. Rerunning it on a tree it has already written fails every
+   entry it wrote, which says nothing about the new core.
 3. Redo a standing entry that fails on the new core; never delete it, and never loosen its pattern or
    its count to make the build pass. A temporary entry goes only when the new core carries its fix, or
    its `upstreamFix` marker matches. The theme's, the rebrand's and the installable app's own steps are

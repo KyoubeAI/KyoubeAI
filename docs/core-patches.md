@@ -114,7 +114,7 @@ Docs: [docs/mcp.md](../docs/mcp.md). Smoke: `assistant connections (MCP): sign i
 | `mcp-path-shared` | MCP connector: the public MCP endpoint is /mcp/kyoubeai | `packages/shared/src/public-mcp.ts`<br>`packages/shared/dist/public-mcp.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
 | `mcp-path-events` | MCP connector: the cloud event check calls /mcp/kyoubeai | `server/dist/services/public-mcp/events.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
 | `mcp-path-discovery` | MCP connector: the OAuth discovery documents name /mcp/kyoubeai | `server/dist/services/public-mcp/discovery.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
-| `mcp-tool-names` | MCP connector: every public tool is named kyoubeai_<name> | `server/dist/services/public-mcp/*.js`<br>`packages/shared/src/mcp-setup.ts`<br>`packages/shared/dist/mcp-setup.js`<br>`ui/dist/assets/AssistantConnection-*.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
+| `mcp-tool-names` | MCP connector: every public tool is named kyoubeai_&lt;name> | `server/dist/services/public-mcp/*.js`<br>`packages/shared/src/mcp-setup.ts`<br>`packages/shared/dist/mcp-setup.js`<br>`ui/dist/assets/AssistantConnection-*.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
 | `mcp-setup-server-name` | MCP connector: the setup steps name the server kyoubeai | `packages/shared/src/mcp-setup.ts`<br>`packages/shared/dist/mcp-setup.js`<br>`ui/dist/assets/AssistantConnection-*.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
 | `mcp-setup-client-names` | MCP connector: the setup page lists Claude (web, Desktop, mobile) and ChatGPT, and no Headless | `packages/shared/src/mcp-setup.ts`<br>`packages/shared/dist/mcp-setup.js`<br>`ui/dist/assets/AssistantConnection-*.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
 | `mcp-setup-claude-web` | MCP connector: the Claude (web, Desktop, mobile) setup steps, with an Add to Claude link | `packages/shared/src/mcp-setup.ts`<br>`packages/shared/dist/mcp-setup.js`<br>`ui/dist/assets/AssistantConnection-*.js` | [mcp-endpoint.spec.mjs](../docker/core-patches/tests/mcp-endpoint.spec.mjs) |
@@ -177,7 +177,7 @@ Anchors are the core's hooks the theme's stylesheet relies on; each must be foun
 | `nav-home-link` | 1 | the Home icon swap targets the /dashboard nav link |
 | `nav-new-task` | 1 | the New task button restyle targets the sidebar's compose button |
 | `icon-square-pen` | 1 | the New task button is found by its lucide-square-pen icon class |
-| `icon-class-names` | 1 | icons must keep their per-name lucide-<name> class |
+| `icon-class-names` | 1 | icons must keep their per-name lucide-&lt;name> class |
 | `nav-work-section` | 1 | the Work header row is hidden so Tasks and Projects join the top group |
 | `nav-org-section` | 1 | the Org section (Agents, Skills, Connectors, Audit) moves to the Workspace page |
 | `nav-agents-section-menu` | 1 | the core's own agent list (streamlined shell) is hidden by its section menu, as the Studio Team roster replaces it |
@@ -188,8 +188,8 @@ Anchors are the core's hooks the theme's stylesheet relies on; each must be foun
 | `dashboard-live-runs-heading` | 1 | the stock live-runs panel is found by its heading |
 | `plugin-page-back-link` | 1 | KyoubeAI's plugin pages drop the host's Back link (a link to /dashboard above the page) |
 | `agent-page-content` | 1 | the core agent page is recognised by its agent-settings-content wrapper, whose header holds the name and avatar |
-| `agent-page-view-class` | 1 | the wrapper also carries agent-settings-<view>; the overview's sections are found by agent-settings-overview |
-| `agent-avatar-label` | 1 | the agent's character is painted over the header avatar, found by its aria-label "<name> avatar" |
+| `agent-page-view-class` | 1 | the wrapper also carries agent-settings-&lt;view>; the overview's sections are found by agent-settings-overview |
+| `agent-avatar-label` | 1 | the agent's character is painted over the header avatar, found by its aria-label "&lt;name> avatar" |
 | `live-ping-dot` | 1 | the Live chips and N live counts are recoloured by the pulsing blue dot they all hold (the core colours them with Tailwind blue classes, not --liveness-blue) |
 | `agent-header-title` | 1 | the core agent page's h1 is the agent's title (its role); the theme sets it as a small label |
 | `agent-header-name` | 1 | the agent's name is the last child of the line under the h1; the theme sets it in the display face |

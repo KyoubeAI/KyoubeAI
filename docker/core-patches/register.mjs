@@ -4,6 +4,7 @@
 // anchors, and the specs that name each entry. `node docker/core-patches/register.mjs --write` writes
 // the file; with no flag it prints it. tests/register.spec.mjs fails when the committed file is stale.
 // The output holds no dates, so it is the same on every run.
+import { realpathSync } from "node:fs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,9 +14,13 @@ const SPECS_DIR = "docker/core-patches/tests";
 // The specs about the lock and the register name no entry of their own.
 const OWN_SPECS = new Set(["standing-lock.spec.mjs", "register.spec.mjs"]);
 
-/** Text fit for one table cell: a `|` would end the cell and a newline the row. */
+/**
+ * Text fit for one table cell: a `|` would end the cell and a newline the row, and outside code spans
+ * a `<` would open raw HTML, so a placeholder such as `kyoubeai_<name>` would vanish when rendered.
+ */
 export function cell(text) {
-  return String(text).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
+  return String(text).replace(/\s*\n\s*/g, " ").split(/(`[^`]*`)/)
+    .map((part, index) => (index % 2 ? part : part.replace(/</g, "&lt;")).replace(/\|/g, "\\|")).join("");
 }
 
 /** The specs that name `id` as a string literal ("…", '…' or `…`), by file name, sorted. */
@@ -84,7 +89,8 @@ export function renderRegister({ patches, coreVersion, lock, theme, specTexts })
   return `${out.join("\n")}\n`;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compared by real path: run through a symlinked folder, argv[1] keeps the link and import.meta.url does not.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = path.resolve(HERE, "../..");
   const text = renderRegister(await loadSources(root));
   if (process.argv.includes("--write")) {

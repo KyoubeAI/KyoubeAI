@@ -31,6 +31,44 @@ const specTexts = await Promise.all(
 const lockedEntries = lock.features.flatMap(({ feature, entries }) => Object.entries(entries).map(([id, files]) => ({ id, feature, files })));
 const standing = PATCHES.filter((entry) => entry.standing);
 
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Whether scripts/smoke.sh runs `title` as a step: a `step "<title>"` line of its own, not commented out. */
+function hasStep(smoke, title) {
+  return new RegExp(`^[ \\t]*step "${escape(title)}"[ \\t]*$`, "m").test(smoke);
+}
+/**
+ * Whether docker/Dockerfile runs the transform at `source` (docker/<dir>/<file>, shipped under /opt/kyoube)
+ * as the first command of a RUN instruction, for real: not `--dry-run`, not `--no-verify`, and with no
+ * `||` or `;` in the instruction, so its failure still stops the build.
+ */
+function runsTransform(dockerfile, source) {
+  const first = new RegExp(`^RUN (?:gosu node )?node ${escape(`/opt/kyoube/${source.replace(/^docker\//, "")}`)}\\b(.*)$`);
+  return dockerfile.replace(/\\\n/g, " ").split("\n").some((line) => {
+    const rest = first.exec(line)?.[1];
+    return rest !== undefined && !/\|\||;|--dry-run|--no-verify/.test(rest);
+  });
+}
+
+describe("the lock's text checks", () => {
+  const RUN = 'RUN gosu node node /opt/kyoube/core-patches/apply.mjs --root /app --report --core-version "${KYOUBE_CORE_VERSION}"';
+  it("find a step only on a line of its own that runs it", () => {
+    expect(hasStep('step "x"\n', "x")).toBe(true);
+    expect(hasStep('if true; then\n  step "x"\nfi\n', "x")).toBe(true);
+    expect(hasStep('# step "x"\n', "x")).toBe(false);
+    expect(hasStep("echo 'step \"x\"'\n", "x")).toBe(false);
+    expect(hasStep('step "x y"\n', "x")).toBe(false);
+  });
+  it("find a transform only where a RUN instruction runs it first, for real, and lets its failure stop the build", () => {
+    expect(runsTransform(`${RUN}\n`, "docker/core-patches/apply.mjs")).toBe(true);
+    expect(runsTransform(`${RUN} \\\n && grep -q x /app/a.js \\\n && node --check /app/a.js\n`, "docker/core-patches/apply.mjs")).toBe(true);
+    for (const off of [`${RUN} || true`, `${RUN}; true`, `${RUN} --dry-run`, `# ${RUN}`, `RUN echo skip node /opt/kyoube/core-patches/apply.mjs --root /app`,
+      `RUN true || gosu node node /opt/kyoube/core-patches/apply.mjs --root /app`, `${RUN} \\\n && grep -q x /app/a.js \\\n || echo failed`]) {
+      expect(runsTransform(`${off}\n`, "docker/core-patches/apply.mjs"), off).toBe(false);
+    }
+    expect(runsTransform("RUN gosu node node /opt/kyoube/rebrand/rebrand.mjs --root /app --no-verify --report\n", "docker/rebrand/rebrand.mjs")).toBe(false);
+  });
+});
+
 describe("the standing lock", () => {
   it("every locked entry is in patches.mjs, standing for the same feature, on the same files", () => {
     const problems = [];
@@ -65,7 +103,7 @@ describe("the standing lock", () => {
     const smoke = await readFile(path.join(ROOT, "scripts/smoke.sh"), "utf8");
     const problems = [];
     const check = (owner, titles) => {
-      for (const title of titles) if (!smoke.includes(`step "${title}"`)) problems.push(`${owner}: smoke step "${title}" is not a step in scripts/smoke.sh`);
+      for (const title of titles) if (!hasStep(smoke, title)) problems.push(`${owner}: smoke step "${title}" is not a step in scripts/smoke.sh`);
     };
     for (const { feature, smoke: titles, noSmoke } of lock.features) {
       check(feature, titles);
@@ -88,8 +126,7 @@ describe("the standing lock", () => {
     const problems = [];
     for (const [name, source] of Object.entries(lock.transforms)) {
       if (!existsSync(path.join(ROOT, source))) problems.push(`${name}: ${source} does not exist`);
-      const shipped = `/opt/kyoube/${source.replace(/^docker\//, "")}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (!new RegExp(`^RUN .*node ${shipped}\\b`, "m").test(dockerfile)) problems.push(`${name}: docker/Dockerfile no longer runs ${source}: ${KEEP}`);
+      if (!runsTransform(dockerfile, source)) problems.push(`${name}: docker/Dockerfile no longer runs ${source}: ${KEEP}`);
     }
     expect(Object.keys(lock.transforms)).toHaveLength(4);
     expect(problems).toEqual([]);
