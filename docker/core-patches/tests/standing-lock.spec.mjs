@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { PATCHES } from "../patches.mjs";
 import { TEXT_RULES } from "../../theme/rules.mjs";
 import { ANCHORS, SECTIONS } from "../../theme/anchors.mjs";
+import { specsNaming } from "../register.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../../..");
@@ -26,10 +27,6 @@ const specTexts = await Promise.all(
   (await readdir(HERE)).filter((name) => name.endsWith(".spec.mjs") && !OWN_SPECS.has(name)).sort()
     .map(async (name) => [name, await readFile(path.join(HERE, name), "utf8")]),
 );
-/** The specs that name `id` as a string literal ("…", '…' or `…`). */
-function specsNaming(id) {
-  return specTexts.filter(([, text]) => [`"${id}"`, `'${id}'`, `\`${id}\``].some((literal) => text.includes(literal))).map(([name]) => name);
-}
 
 const lockedEntries = lock.features.flatMap(({ feature, entries }) => Object.entries(entries).map(([id, files]) => ({ id, feature, files })));
 const standing = PATCHES.filter((entry) => entry.standing);
@@ -61,7 +58,7 @@ describe("the standing lock", () => {
   });
 
   it("every standing entry is named by at least one spec in tests/", () => {
-    expect(standing.filter(({ id }) => specsNaming(id).length === 0).map(({ id }) => `${id} is named by no spec in docker/core-patches/tests`)).toEqual([]);
+    expect(standing.filter(({ id }) => specsNaming(id, specTexts).length === 0).map(({ id }) => `${id} is named by no spec in docker/core-patches/tests`)).toEqual([]);
   });
 
   it("every locked smoke step is a step in scripts/smoke.sh", async () => {

@@ -5,7 +5,7 @@
       "feature": "KyoubeAI task files: files added in the New task dialog are the task's first message",
       "docs": "docs/architecture.md",
       "smoke": [],
-      "noSmoke": "No smoke step: tests/task-files.spec.mjs runs the patched dialog code on slices of the core's bundle.",
+      "noSmoke": "tests/task-files.spec.mjs runs the patched dialog code on slices of the core's bundle.",
       "entries": {
         "new-task-files-message": [
           "ui/dist/assets/*.js"
@@ -31,7 +31,7 @@
       "feature": "KyoubeAI user groups: agent chat honours assignment rules",
       "docs": "docs/groups.md",
       "smoke": [],
-      "noSmoke": "No smoke step: tests/patches.spec.mjs checks the patch applies once to the Agent Chat routes and adds the core's own assignment check before a chat or message with a protected agent.",
+      "noSmoke": "tests/patches.spec.mjs checks each entry applies once to the Agent Chat routes and adds the core's own assignment check before a chat or a message with a protected agent.",
       "entries": {
         "groups-chat-open-assign-check": [
           "server/dist/routes/issues.js"
