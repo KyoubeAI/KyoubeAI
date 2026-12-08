@@ -1793,7 +1793,10 @@ step "operators don't set up agents: refused until an owner gives the permission
 # refusals itself, with the reason its decision gives (forbidden(decision.explanation,
 # authorizationDeniedDetails(decision)), routes/agents.js): deny_missing_grant for creating an agent
 # without agents:create, deny_no_grant for changing one without agents:configure or
-# agents:suggest-changes. The operator is the one who joined in the visibility step.
+# agents:suggest-changes. An invitation that lets an agent join ("agent", or "both", the API's
+# default) needs agents:create too (agent-invite-needs-agents-create): the operator's answers 403
+# agent_invite_agent_create_required and no invitation is made. The operator is the one who joined
+# in the visibility step.
 OP_SIX='["audit:view_agent_actions","commentary:view","tasks:assign","tools:use","tools:view_audit","users:invite"]'
 KEY_AGENT_ID="$(jq -r '.id' "$TMP/agent-claude_local.json")"
 op_role() { # role: the operator's membership in Smoke Co becomes this role
@@ -1821,6 +1824,15 @@ as_op POST "/api/companies/$COMPANY_ID/agents" \
 refused deny_missing_grant || { echo "the operator's agent create was not refused with deny_missing_grant: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
 refused deny_no_grant || { echo "the operator's agent change was not refused with deny_no_grant: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
+active_invites() { # the number of Smoke Co's active invitations, as the owner lists them
+  curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/invites?state=active&limit=100" | jq '.invites | length'
+}
+INVITES_BEFORE="$(active_invites)"
+as_op POST "/api/companies/$COMPANY_ID/invites" '{"allowedJoinTypes":"agent"}'
+if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "agent_invite_agent_create_required"' "$TMP/op.json" >/dev/null; then
+  echo "the operator's agent invitation was not refused with agent_invite_agent_create_required: $HTTP_STATUS $(jq -c 'del(.token)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
+fi
+[[ "$(active_invites)" == "$INVITES_BEFORE" ]] || { echo "the operator's refused agent invitation left an invitation: $INVITES_BEFORE active before, $(active_invites) after" >&2; exit 1; }
 op_give "$(jq -cn --argjson six "$OP_SIX" '$six + ["agents:configure"]')"
 as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
 [[ "$HTTP_STATUS" == 200 ]] || { echo "the operator given agents:configure got $HTTP_STATUS, not 200: $(cat "$TMP/op.json")" >&2; exit 1; }
@@ -1833,7 +1845,7 @@ op_role operator
 [[ "$(op_grants)" == "$OP_SIX" ]] || { echo "after admin and back to operator the permissions are not the six: $(op_grants)" >&2; exit 1; }
 as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
 refused deny_no_grant || { echo "the operator after the role change was not refused with deny_no_grant: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
-echo "    an operator holds the six permissions; agent create and change answer 403 (deny_missing_grant, deny_no_grant); with agents:configure from an owner the change answers 200; made an admin the same person changes it at once; back to operator takes it away"
+echo "    an operator holds the six permissions; agent create and change answer 403 (deny_missing_grant, deny_no_grant); an agent invitation answers 403 agent_invite_agent_create_required and makes none; with agents:configure from an owner the change answers 200; made an admin the same person changes it at once; back to operator takes it away"
 
 step "an agent's API key: an operator is refused, the same person as an admin creates one"
 # The core's POST /api/agents/:id/keys creates a key that authenticates as the agent, for any person
