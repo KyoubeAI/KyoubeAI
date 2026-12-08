@@ -4,7 +4,7 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
-## 1.21.0 - unreleased
+## 1.21.0 - 2026-12-08
 
 KyoubeAI 1.21.0 takes agent setup away from the Operator role, on the same core, Paperclip
 2026.1117.0: operators give agents work, invite people and use tools, and owners and admins set
