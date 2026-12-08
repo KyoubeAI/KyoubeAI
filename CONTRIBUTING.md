@@ -245,7 +245,7 @@ may manage agents can create a key that is the agent. The first two refuse every
 agent's own run uses its tools; the third lets only the company's owners and admins, and instance
 admins, create an agent's key. They hold no KyoubeAI logic, and the same rule applies to them.
 
-The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Fourteen `standing` entries
+The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Fifteen `standing` entries
 keep the eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
 `tools:manage_runtime`) from the core's Operator role, which holds them by default since core
@@ -260,27 +260,31 @@ operator remove what operators lack, and one to admin or owner give that role's 
 agent's hire, or approving an agent's join request, need `agents:create`;
 `agent-join-grants-within-inviter` (`server/dist/routes/access.js`) gives an agent that joins through
 an invitation only the permissions the invitation names that its sender could give, unless the
-sender is an owner or admin, an instance admin, the local board or no person; `import-agent-setup`
-(`server/dist/routes/companies.js`) and `import-agent-update-hook`
-(`server/dist/services/company-portability.js`) make a person's company import need `agents:create`
-to create agents and `agents:configure` to replace them, and `safe-import-agent-setup`
-(`server/dist/routes/companies.js`) gives the safe import route the same rule for new agents and the
-core's own import-target rule for a new company; `import-skill-changes-need-skills-create`
+sender is an owner or admin, an instance admin, the local board or no person;
+`agent-invite-needs-agents-create` (`server/dist/routes/access.js`) makes a person's invitation that
+lets an agent join (`allowedJoinTypes` `"agent"` or `"both"`, on both routes that create one) need
+`agents:create`; `import-agent-setup` (`server/dist/routes/companies.js`) and
+`import-agent-update-hook` (`server/dist/services/company-portability.js`) make a person's company
+import need `agents:create` to create agents and `agents:configure` to replace them, and
+`safe-import-agent-setup` (`server/dist/routes/companies.js`) gives the safe import route the same
+rule for new agents and the core's own import-target rule for a new company;
+`import-skill-changes-need-skills-create`
 (`server/dist/services/company-portability.js`) makes the import service ask, before it writes
 company skills, an `assertCanChangeSkills` hook that those two route entries pass for a person and
 that asks `skills:create`; `skill-changes-need-skills-create` (`server/dist/routes/company-skills.js`)
 makes creating or changing company skills need `skills:create`; and `onboarding-seed-agent-setup`
 (`server/dist/routes/onboarding-seed.js`) makes the onboarding seed's agent need `agents:create`.
-These hold no KyoubeAI logic. The fourteenth, `operator-setup-cleanup`, makes the core's start-up
+These hold no KyoubeAI logic. The remaining one, `operator-setup-cleanup`, makes the core's start-up
 backfill (`server/dist/services/principal-access-compatibility.js`) first call KyoubeAI code
 (`docker/core-patches/operator-setup.mjs`, shipped as `/opt/kyoube/core-patches/operator-setup.mjs`),
 which removes every permission outside the operator role's six from every operator once per database,
 recorded in the core's database (table `kyoube_once`) in the same transaction.
 `docker/core-patches/tests/operator-setup-db.spec.mjs` runs it against a real Postgres when
 `KYOUBE_TEST_DATABASE_URL` is set. `scripts/smoke.sh` checks an operator holds the six, is refused
-creating and changing an agent for the missing permission, can change one once an owner gives the
-permission through the core's API, can change it at once when made an admin, loses it again when made
-an operator, and holds the six again after the agent-key check. The same rule applies to them.
+creating and changing an agent for the missing permission, is refused an agent invitation, which
+creates none, can change an agent once an owner gives the permission through the core's API, can
+change it at once when made an admin, loses it again when made an operator, and holds the six again
+after the agent-key check. The same rule applies to them.
 Because the cleanup runs once, a core bump also needs a read the build cannot do for it: check each
 new core's migrations and start-up backfills for grants they give operators, since one that gave
 operators any permission outside the six would give it back for good, and check the operator list

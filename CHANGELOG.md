@@ -19,6 +19,11 @@ agents up.
   returns to 1.20.2 and restores the operators' permissions with the rest of the database. The core
   and the plugins are unchanged, so nothing else migrates and `ensure-plugins` upgrades nothing
   ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
+- **Revoke the pending agent invitations operators made, before you update or right after.** They
+  stay valid until they expire or are revoked; `GET /api/companies/:companyId/invites?state=active`
+  lists pending invitations with their `allowedJoinTypes` and sender, and
+  `POST /api/invites/:inviteId/revoke` revokes one. Approve an agent's join request only when you
+  know who filed it ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
 
 ### Security
 
@@ -26,7 +31,7 @@ agents up.
   has held eight permissions that set an agent up (`agents:create`, `agents:configure`,
   `skills:create`, `environments:manage`, `tools:admin`, `tools:manage_connections`,
   `tools:manage_profiles` and `tools:manage_runtime`), and the core lets a person set the command an
-  agent runs, which runs in the container as the server's user, with `sudo`. Fourteen new standing
+  agent runs, which runs in the container as the server's user, with `sudo`. Fifteen new standing
   core patches keep the eight from operators, who hold six: `users:invite`, `tasks:assign`,
   `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`. The operator's
   defaults and invitations, those sent before the update included, leave the eight out; a role change
@@ -38,7 +43,8 @@ agents up.
   `environments:manage`: environments are for instance admins only. Where the core asked for none of
   them, a 403 refuses an operator deciding an agent's hire (`hire_decision_agent_setup_required`; a
   plugin deciding one for a person gets a plain error), approving an agent's join request
-  (`agent_join_agent_setup_required`), a company import that creates agents
+  (`agent_join_agent_setup_required`), creating an invitation that lets an agent join
+  (`agent_invite_agent_create_required`, below), a company import that creates agents
   (`import_agent_create_required`, on the full import route and on the safe route
   `POST /api/companies/:companyId/imports/apply`, which a person reaches alike: an import into a new
   company needs an instance admin on both), replaces them (`import_agent_configure_required`) or
@@ -51,15 +57,26 @@ agents up.
   `joins:approve` also needs `agents:create` to approve an agent's join request. A `member`, empty or
   unknown role counts as operator, as in the core. The image build checks every patch is in place,
   and the smoke checks an operator holds the six, is refused creating and changing an agent for the
-  missing permission, can change one once an owner gives `agents:configure` through the core's API,
-  can change it at once when made an admin, loses it again when made an operator, and holds the six
-  again after the agent-key check ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
-- **An agent invited by an operator gets only what the operator could give.** An agent invitation
-  needs only `users:invite` and carries any permissions its sender names, and the core gives the
-  joining agent all of them on approval. From 1.21.0, unless the sender is an owner or admin of the
-  company, an instance admin, the local board or no person (an agent or the system), the agent gets
-  only the named permissions the sender holds at approval, with the defaults every new agent gets;
-  the others are left out without a message and the join succeeds
+  missing permission, is refused an agent invitation, which creates none, can change an agent once an
+  owner gives `agents:configure` through the core's API, can change it at once when made an admin,
+  loses it again when made an operator, and holds the six again after the agent-key check
+  ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
+- **Operators invite people only.** The core lets anyone holding `users:invite`, operators included,
+  create an invitation that lets an agent join, and whoever files the agent's join request through it
+  can claim the agent's API key once an owner or admin approves it. From 1.21.0 a person's invitation
+  whose `allowedJoinTypes` is `"agent"`, or `"both"`, which the API uses when a request names none,
+  needs `agents:create`, on `POST /api/companies/:companyId/invites` and on the OpenClaw invite
+  prompt; an operator gets a 403 `agent_invite_agent_create_required` and nothing is created. The
+  core's invite page sends `"human"` for people, so inviting people there is unchanged; through the
+  API, send `"allowedJoinTypes":"human"`. Owners, admins, instance admins, the local board and agents
+  invite agents as before ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
+- **An agent that joins through an invitation gets only what its sender could give.** An agent
+  invitation carries any permissions its sender names, and the core gives the joining agent all of
+  them on approval. From 1.21.0, unless the sender is an owner or admin of the company, an instance
+  admin, the local board or no person, the agent gets only the named permissions the sender holds at
+  approval, with the defaults every new agent gets; the others are left out without a message and
+  the join succeeds. This covers agent invitations operators made before 1.21.0. An invitation an
+  agent or a plugin made names no person as its sender, so it gives every permission it names
   ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
 - **The first start leaves existing operators the six, once.** It removes every permission outside
   the operator role's six from every person whose membership role is operator, in every company and
@@ -82,14 +99,21 @@ agents up.
 - **What stays.** Anyone who may assign tasks, operators included, can set a project's, a task's or
   an execution workspace's provision, teardown and runtime-service commands, which run on the
   server; anyone who may give an agent work can ask it to run commands; and operators can still
-  propose agents (an agent invite needs only `users:invite`, and an agent can ask to be hired), which
-  owners and admins decide. An operator can file a `hire_agent` approval with any configuration, a
-  `process` command included, and request a revision and resubmit it, so approvers should read what
+  propose agents (they can file a `hire_agent` approval, and an agent can ask to be hired), which
+  owners and admins decide. A `hire_agent` approval can carry any configuration, a `process` command
+  included, and an operator can request a revision and resubmit it, so approvers should read what
   they approve. Owners and admins decide only while the company's `requireBoardApprovalForNewAgents`
   setting is on, and any member but a viewer can change it (`PATCH /api/companies/:companyId`), so
-  owners should check it. With the experimental Dot binding on (`enableOpenAiDot` and
-  `enablePublicMcp`), any signed-in member but a viewer can pair a ChatGPT Dot with a Dot runner
-  agent (provider `openai_dot`) and revoke the pairing. The core's pages may still show operators
+  owners should check it. Whoever files an agent's join request can claim the agent's API key once it
+  is approved, and a new agent holds the core's defaults for new agents (`agents:configure`,
+  `skills:create` and the `tools:manage_*` permissions among them, company-wide) and what its
+  invitation names, so approvers should read the permissions an invitation names and know who filed
+  the request. Someone an owner gave `agents:create` alone can add company skills by installing a
+  team from the core's teams catalogue
+  (`POST /api/companies/:companyId/teams/catalog/:catalogId/install`), which asks only
+  `agents:create`. With the experimental Dot binding on (`enableOpenAiDot` and `enablePublicMcp`),
+  any signed-in member but a viewer can pair a ChatGPT Dot with a Dot runner agent (provider
+  `openai_dot`) and revoke the pairing. The core's pages may still show operators
   **New agent** and agent settings; the core refuses the request. Invite people you do not trust with
   the server as viewers ([SECURITY.md](SECURITY.md#who-sets-up-agents)).
 

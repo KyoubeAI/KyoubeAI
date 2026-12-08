@@ -136,7 +136,10 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   2026.1117.0 never checks `environments:manage`: environments are for instance admins only. Where
   the core asked for none of these, a 403 now refuses an operator: approving or rejecting an agent's
   hire (`hire_decision_agent_setup_required`; through a plugin, a plain error), approving an agent's
-  join request (`agent_join_agent_setup_required`), a company import that creates agents
+  join request (`agent_join_agent_setup_required`), creating an invitation that lets an agent join
+  (`agent_invite_agent_create_required`: `allowedJoinTypes` `"agent"`, or `"both"`, which the API
+  uses when a request names none; the core's invite page sends `"human"` for people, and through the
+  API an operator sends `"allowedJoinTypes":"human"`), a company import that creates agents
   (`import_agent_create_required`; the full import route and the safe route
   `POST /api/companies/:companyId/imports/apply` alike, which also ask an instance admin for an import
   into a new company), replaces them (`import_agent_configure_required`) or writes company skills,
@@ -148,11 +151,11 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   and a seed without an agent are unchanged. The core's pages may still show operators **New agent**
   and agent settings; the core refuses the request. Owners, admins, instance admins and viewers are
   unchanged, and so are agents, except that an agent holding `joins:approve` now also needs
-  `agents:create` to approve an agent's join request. An agent that joins through an operator's
-  invitation gets, of the permissions the invitation names, only those the operator holds at
-  approval, with every new agent's defaults; the others are left out without a message. A membership
-  role of `member`, an empty role or a role the core does not know counts as operator, as in the core
-  ([SECURITY.md](../SECURITY.md#who-sets-up-agents)).
+  `agents:create` to approve an agent's join request. An agent that joins through an invitation an
+  operator made before 1.21 gets, of the permissions the invitation names, only those the operator
+  holds at approval, with every new agent's defaults; the others are left out without a message. A
+  membership role of `member`, an empty role or a role the core does not know counts as operator, as
+  in the core ([SECURITY.md](../SECURITY.md#who-sets-up-agents)).
 - **The first start leaves existing operators the six, once.** It removes every permission outside
   the operator role's six from every person whose membership role is operator, in every company and
   whatever the membership's status (suspended and pending included), and keeps the six as they are,
@@ -176,15 +179,39 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   permissions come from `GET /api/companies/:companyId/members`; [groups.md](groups.md#operators)
   has the commands). It lasts across restarts, and a later role change to operator removes it
   again. A role change to admin or owner gives that role's permissions at once, without a restart.
+- **Agent invitations operators made before the update.** They stay valid until they expire or are
+  revoked, and whoever files an agent's join request through one can claim the agent's API key once
+  an owner or admin approves it. Revoke the pending ones an operator made, before you update or
+  right after; with `$KYOUBE_URL`, `$BOARD_API_KEY` (a board API key of an owner of the company) and
+  `$COMPANY_ID`:
+
+  ```sh
+  # Pending invitations that let an agent join, with who made each
+  curl -fsS -H "Authorization: Bearer $BOARD_API_KEY" "$KYOUBE_URL/api/companies/$COMPANY_ID/invites?state=active&limit=100" \
+    | jq '.invites[] | select(.allowedJoinTypes != "human") | {id, allowedJoinTypes, invitedBy: (.invitedByUser.email // .invitedByUserId), expiresAt}'
+
+  # Revoke one, by its id from the list
+  curl -fsS -X POST -H "Authorization: Bearer $BOARD_API_KEY" "$KYOUBE_URL/api/invites/$INVITE_ID/revoke"
+  ```
+
+  A join request already filed through such an invitation waits for an owner or admin: approve it
+  only when you know who filed it, and reject it otherwise.
 - **What stays.** Anyone who may assign tasks, operators included, can set a project's, a task's or
   an execution workspace's provision, teardown and runtime-service commands, which run on the
   server; anyone who may give an agent work can ask it to run commands; and operators can still
-  propose agents (an agent invite needs only `users:invite`, and an agent can ask to be hired), which
-  owners and admins decide. An operator can file a `hire_agent` approval with any configuration, a
-  `process` command included, and request a revision and resubmit it, so read what you approve.
+  propose agents (they can file a `hire_agent` approval, and an agent can ask to be hired), which
+  owners and admins decide. A `hire_agent` approval can carry any configuration, a `process` command
+  included, and an operator can request a revision and resubmit it, so read what you approve.
   Owners and admins decide only while the company's `requireBoardApprovalForNewAgents` setting is
   on, and any member but a viewer can change it (`PATCH /api/companies/:companyId`): check it after
-  the update. With the experimental Dot binding on (`enableOpenAiDot` and `enablePublicMcp`), any
+  the update. Whoever files an agent's join request can claim the agent's API key once it is
+  approved, and a new agent holds the core's defaults for new agents (`agents:configure`,
+  `skills:create` and the `tools:manage_*` permissions among them, company-wide) and what its
+  invitation names, so read the permissions an invitation names and approve an agent's join request
+  only when you know who filed it. Someone an owner gave `agents:create` alone can add company skills
+  by installing a team from the core's teams catalogue
+  (`POST /api/companies/:companyId/teams/catalog/:catalogId/install`), which asks only
+  `agents:create`. With the experimental Dot binding on (`enableOpenAiDot` and `enablePublicMcp`), any
   signed-in member but a viewer can pair a ChatGPT Dot with a Dot runner agent (provider
   `openai_dot`) and revoke the pairing. So invite people you do not trust with the server as viewers.
 - **Rolling back.** `./update.sh --rollback` restores the backup the update took, the whole

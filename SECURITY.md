@@ -57,7 +57,7 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other fifty-four entries of `patches.mjs` are
+   one of these patches is in scope here. The other fifty-five entries of `patches.mjs` are
    standing: licensing, user groups,
    need-to-know visibility, agent questions, assistant connections, company deletion, agent tools and
    keys, operators' agent setup, feedback sharing and the New task dialog's files message. They are described in their own sections
@@ -185,7 +185,7 @@ Setting up an agent sets the command it runs, so on KyoubeAI owners and admins s
 operators do not. Since core 2026.1023.0 (KyoubeAI 1.15) the core's Operator role holds eight
 permissions that set an agent up: `agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
-`tools:manage_runtime`. Since 1.21.0 fourteen standing core patches keep them from operators, who
+`tools:manage_runtime`. Since 1.21.0 fifteen standing core patches keep them from operators, who
 hold six: `users:invite`, `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions`
 and `commentary:view`. As in the core, a membership role of `member`, an empty role or a role the core
 does not know is an operator. Owners, admins, instance admins and the local board are never refused
@@ -244,21 +244,38 @@ patches hold without the licence.
   - creating or changing a company skill (creating, editing, importing, installing, removing,
     resetting or updating one, its versions and its sources) needs `skills:create`, which the core
     does not enforce (`skill-changes-need-skills-create`, `skill_change_skills_create_required`).
-    Saving a skill's test inputs and test-run templates is an edit to the core (`skills.edit`) and
-    needs it too. Running a skill's test, cancelling or deleting a test run, and reading skills are
-    unchanged, and agents keep the core's skill policy;
+    The core treats saving a skill's test inputs and test-run templates as an edit (`skills.edit`),
+    so that needs it too. Running a skill's test, cancelling or deleting a test run, and reading
+    skills are unchanged, and agents keep the core's skill policy;
   - the onboarding seed (`POST /api/companies/:companyId/onboarding-seed`) creates or renames an
     agent only for someone who may create agents (`onboarding-seed-agent-setup`,
     `onboarding_agent_create_required`). A seed that names no agent is unchanged.
-- **Agents that join through an invitation.** An agent invitation needs only `users:invite`, and it
-  carries any permissions its sender names; on approval the core gives the new agent all of them,
-  with the defaults every new agent gets. `agent-join-grants-within-inviter` gives the agent only the
-  named permissions the sender holds in the company at approval, unless the sender is an active
-  owner or admin of the company, an instance admin, the local board or no person (an agent or the
-  system), whose invitations are unchanged. The core's defaults for a new agent stay, and the other
-  named permissions are left out without a message: the join still succeeds. So an operator cannot
-  give an agent `users:manage_permissions`, with which the agent's key could make any member an
-  owner, by naming it in an invitation that an owner or admin later approves.
+- **Inviting agents.** Creating an invitation that lets an agent join needs `agents:create`
+  (`agent-invite-needs-agents-create`), where the core asks only `users:invite`: an invitation whose
+  `allowedJoinTypes` is `"agent"`, or `"both"`, which the API uses when a request names none, made
+  through `POST /api/companies/:companyId/invites` or the OpenClaw invite prompt
+  (`POST /api/companies/:companyId/openclaw/invite-prompt`). Whoever files an agent's join request
+  through an invitation gets a one-time secret that claims the agent's API key once the request is
+  approved, so with an agent invitation an operator could file the request, wait for an owner or
+  admin to approve it and act as the agent. An operator gets a 403
+  `agent_invite_agent_create_required`, whose remediation is to invite people with `"human"` (the
+  core's invite page already sends it for people) and to ask an owner or admin to invite agents, and
+  nothing is created. Owners, admins, instance admins, the local board and an operator an owner gave
+  `agents:create` invite agents as before. Invitations of people, agents' own invitations and the
+  plugin host's invitation API are unchanged. Invitations made before 1.21.0 stay valid until they
+  expire or are revoked: `GET /api/companies/:companyId/invites?state=active&limit=100` lists a
+  company's pending invitations with their `allowedJoinTypes` and their sender (`invitedByUserId`,
+  `invitedByUser`), and `POST /api/invites/:inviteId/revoke` revokes one.
+- **Agents that join through an invitation.** An agent invitation carries any permissions its sender
+  names; on approval the core gives the new agent all of them, with the defaults every new agent
+  gets. `agent-join-grants-within-inviter` gives the agent only the named permissions the sender
+  holds in the company at approval, unless the sender is an active owner or admin of the company, an
+  instance admin, the local board or no person, whose invitations are unchanged. The core's defaults
+  for a new agent stay, and the other named permissions are left out without a message: the join
+  still succeeds. This covers agent invitations operators made before 1.21.0. An invitation an
+  agent or a plugin made names no person as its sender, so an agent that joins through it gets every
+  permission it names, `users:manage_permissions` included, with which the agent's key could make any
+  member an owner.
 - **The one-time cleanup.** The core's start-up backfill only adds a member's missing defaults, so it
   never takes anything from people who were operators before the update. `operator-setup-cleanup`
   does, once: at the first start of 1.21.0 it calls `/opt/kyoube/core-patches/operator-setup.mjs`,
@@ -294,18 +311,27 @@ operators included, can set a project's, a task's or an execution workspace's pr
 and runtime-service commands, which run on the server as its user: the core maps
 `project:write_workspace` to `tasks:assign` and refuses only agents
 (`routes/workspace-command-authz.js:61`). Anyone who may give an agent work can ask it to run
-commands. Operators can still propose agents: an agent invite needs only `users:invite`, and an agent
-can ask to be hired; owners and admins decide. An operator can also file a `hire_agent` approval
-(`POST /api/companies/:companyId/approvals`) with any configuration, a `process` command included,
-and can request a revision of one and resubmit it, so whoever approves a hire should read the
-configuration they approve. That owners and admins decide holds only while the company's
+commands. Operators can still propose agents: they can file a `hire_agent` approval
+(`POST /api/companies/:companyId/approvals`), and an agent can still ask to be hired; owners and
+admins decide. A `hire_agent` approval can carry any configuration, a `process` command included, and
+an operator can request a revision of one and resubmit it, so whoever approves a hire should read
+the configuration they approve. That owners and admins decide holds only while the company's
 `requireBoardApprovalForNewAgents` setting is on: without it the core creates an agent's hire at
 once, and any member but a viewer can change it (`PATCH /api/companies/:companyId`), so owners should
-check it now and then. With the experimental Dot binding on (`enableOpenAiDot` and
-`enablePublicMcp`), pairing a ChatGPT Dot with a Dot runner agent (provider `openai_dot`), and
-revoking the pairing, are open to any signed-in member but a viewer
-(`/api/companies/:companyId/agents/:agentId/dot-binding`); creating a Dot's invitation needs
-`agents:create`. The core's pages may still show operators **New agent** and agent settings; the
+check it now and then. Whoever files an agent's join request can claim the agent's API key once an
+owner or admin approves it, and the new agent holds the core's defaults for new agents, among them
+`agents:configure`, `skills:create`, `tools:manage_connections`, `tools:manage_profiles` and
+`tools:manage_runtime` company-wide (`lib/agent-permissions.js`), and what its invitation names, as
+far as the sender could give it (above). So whoever approves an agent's join request should read the
+permissions its invitation names and know who filed the request. A person an owner gave
+`agents:create` alone can add company skills through a teams-catalogue install
+(`POST /api/companies/:companyId/teams/catalog/:catalogId/install`): the core asks only
+`agents:create` there and imports the catalogue team's bundle, its company skills included, without
+asking for `skills:create` (`routes/teams-catalog.js`, `services/teams-catalog.js`). With the
+experimental Dot binding on (`enableOpenAiDot` and `enablePublicMcp`), pairing a ChatGPT Dot with a
+Dot runner agent (provider `openai_dot`), and revoking the pairing, are open to any signed-in member
+but a viewer (`/api/companies/:companyId/agents/:agentId/dot-binding`); creating a Dot's invitation
+needs `agents:create`. The core's pages may still show operators **New agent** and agent settings; the
 core refuses the request, with its own message. So an operator is still trusted with the server.
 Invite people you do not trust that far as viewers: the core's company check refuses a viewer's
 writes, whatever permissions they hold.

@@ -57,21 +57,27 @@ gives operators eight more permissions, which set an agent up: `agents:create`, 
 through standing core patches ([Who sets up agents](../SECURITY.md#who-sets-up-agents)). An operator
 cannot create an agent or change its settings, instructions or command; pause, resume, terminate or
 delete one (Studio's **On duty** switch says "Could not pause the agent" or "Could not resume the
-agent"); approve or reject an agent's hire, or approve an agent's join request; import a company
-bundle that creates or replaces agents or writes company skills (the full import route and the safe
-route `POST /api/companies/:companyId/imports/apply` alike; an import into a new company needs an
-instance admin on both); create or change company skills, a skill's saved test inputs and test-run
-templates included (running a skill's test stays); create or rename an agent through the onboarding
-seed; or connect accounts for the company or its agents (an email inbox among them). Their own
-personal connections stay. The core's pages may still show operators **New agent** and agent
-settings; the core refuses the request. Since 1.20.2 an operator cannot create an agent's API key
-either, whatever permissions they hold; only the company's owners and admins, and instance admins who
-are members, can.
+agent"); approve or reject an agent's hire, or approve an agent's join request; invite an agent;
+import a company bundle that creates or replaces agents or writes company skills (the full import
+route and the safe route `POST /api/companies/:companyId/imports/apply` alike; an import into a new
+company needs an instance admin on both); create or change company skills, a skill's saved test
+inputs and test-run templates included (running a skill's test stays); create or rename an agent
+through the onboarding seed; or connect accounts for the company or its agents (an email inbox among
+them). Their own personal connections stay. The core's pages may still show operators **New
+agent** and agent settings; the core refuses the request. Since 1.20.2 an operator cannot create an
+agent's API key either, whatever permissions they hold; only the company's owners and admins, and
+instance admins who are members, can.
 
-An agent that joins through an operator's invitation gets only the permissions the invitation names
-that the operator holds when the join is approved, with the defaults every new agent gets; the
-others are left out without a message. Invitations from owners, admins and instance admins are
-unchanged.
+Operators invite people only. An invitation that lets an agent join, one whose `allowedJoinTypes`
+is `"agent"` or `"both"` (what the API uses when a request names none), needs `agents:create`, so an
+operator's answers 403 `agent_invite_agent_create_required` and nothing is created. The core's invite
+page sends `"human"` for people, so inviting people there works as before; through the API, send
+`"allowedJoinTypes":"human"`. Agent invitations an operator made before 1.21 stay valid until they
+expire or are revoked ([Moving to 1.21](upgrading.md#moving-to-121) has the commands to find and
+revoke them). An agent that joins through one gets only the permissions the invitation names that
+the operator holds when the join is approved, with the defaults every new agent gets; the others are
+left out without a message. Invitations from owners, admins and instance admins are unchanged, and
+an invitation an agent made keeps every permission it names.
 
 The first start of 1.21 removes every permission outside the six from every existing operator, once
 ([Moving to 1.21](upgrading.md#moving-to-121)): the eight, and owner or admin permissions kept by
@@ -109,15 +115,21 @@ removes it again.
 Anyone who may give an agent work, operators included, can ask it to run commands, and an agent runs
 in the container as the server's user. Anyone who may assign tasks can set a project's, a task's or
 an execution workspace's provision, teardown and runtime-service commands, which run on the server:
-the core asks `tasks:assign` for them. Operators can still propose agents: an agent invite needs
-only `users:invite`, and an agent can ask to be hired; owners and admins decide. An operator can also
-file a `hire_agent` approval with any configuration, a `process` command included, and request a
+the core asks `tasks:assign` for them. Operators can still propose agents: they can file a
+`hire_agent` approval, and an agent can ask to be hired; owners and admins decide. A `hire_agent`
+approval can carry any configuration, a `process` command included, and an operator can request a
 revision of one and resubmit it, so read the configuration of a hire before you approve it. Owners
 and admins decide only while the company's `requireBoardApprovalForNewAgents` setting is on, and any
-member but a viewer can change it (`PATCH /api/companies/:companyId`), so check it now and then. With
-the experimental Dot binding on (`enableOpenAiDot` and `enablePublicMcp`), any signed-in member but a
-viewer can pair a ChatGPT Dot with a Dot runner agent (provider `openai_dot`), and revoke the
-pairing. So an operator is still trusted with the server, every company on it included
+member but a viewer can change it (`PATCH /api/companies/:companyId`), so check it now and then.
+Whoever files an agent's join request can claim the agent's API key once it is approved, and a new
+agent holds the core's defaults for new agents (`agents:configure`, `skills:create` and the
+`tools:manage_*` permissions among them, company-wide) and what its invitation names, so read the
+permissions an invitation names and approve an agent's join request only when you know who filed
+it. Someone an owner gave `agents:create` alone can add company skills by installing a team from the
+core's teams catalogue, which asks only `agents:create`. With the experimental Dot binding on
+(`enableOpenAiDot` and `enablePublicMcp`), any signed-in member but a viewer can pair a ChatGPT Dot
+with a Dot runner agent (provider `openai_dot`), and revoke the pairing. So an operator is still
+trusted with the server, every company on it included
 ([Who sets up agents](../SECURITY.md#who-sets-up-agents)). If someone should not have that, invite
 them as a viewer, or make them one. KyoubeAI's rules loop changes only the operator's `tasks:assign`
 grant (see [What KyoubeAI changes in the core](#what-kyoubeai-changes-in-the-core)).
@@ -525,13 +537,14 @@ Agent restrictions use the core's own mechanism, written by the agent rules loop
   inbox takes work from anyone who emails it. Setting up an inbox needs `tools:manage_connections`,
   which owners and admins hold, and from KyoubeAI 1.21 an operator only where an owner has given it
   ([Operators](#operators)).
-- **Operators' role.** The loop does not change what operators may set up. Fourteen standing core
+- **Operators' role.** The loop does not change what operators may set up. Fifteen standing core
   patches in `docker/core-patches/patches.mjs` (their code is marked `kyoube-operator-setup`) keep
   the eight agent-setup permissions from operators: in the core's role defaults and invitations, in role
   changes, where the core decides an agent's hire or join request, imports a company bundle (its
-  agents and its company skills), changes company skills or applies the onboarding seed without
-  asking for them, in the permissions an agent joining through an operator's invitation gets, and
-  once at the first start of 1.21 for existing operators, who keep only the six
+  agents and its company skills), changes company skills, applies the onboarding seed or creates an
+  invitation that lets an agent join without asking for them, in the permissions an agent joining
+  through an operator's invitation gets, and once at the first start of 1.21 for existing operators,
+  who keep only the six
   ([Who sets up agents](../SECURITY.md#who-sets-up-agents)). The build fails if a core release moves
   the code one of them anchors on.
 

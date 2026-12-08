@@ -459,7 +459,7 @@ agent's own calls and sessions are unchanged. `agent-key-admins-only` lets only 
 the agent's company, or an instance admin who is a member of it, create an agent's API key
 (`POST /api/agents/:id/keys`),
 where the core lets anyone who may manage agents create one.
-The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): fourteen entries keep the
+The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): fifteen entries keep the
 eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
 `environments:manage` and four `tools:*`) from the core's Operator role, which holds them by default
 since core 2026.1023.0. `operator-defaults-no-agent-setup` and `operator-invite-no-agent-setup` take
@@ -469,7 +469,8 @@ change to admin or owner give that role's permissions at once. Where the core as
 `hire-decision-agent-setup` and `plugin-hire-decision-agent-setup` make deciding an agent's hire,
 and `agent-join-approval-agent-setup` approving an agent's join request, need `agents:create`;
 `agent-join-grants-within-inviter` gives an agent joining through an invitation only the named
-permissions its sender could give; `import-agent-setup`, `import-agent-update-hook` and
+permissions its sender could give; `agent-invite-needs-agents-create` makes a person's invitation
+that lets an agent join need `agents:create`; `import-agent-setup`, `import-agent-update-hook` and
 `safe-import-agent-setup` make a person's company import, by either import route, need
 `agents:create` to create agents (and `agents:configure` to replace them, on the route that allows
 replacing) and, for a new company, an instance admin, and with
