@@ -438,6 +438,7 @@ each plugin's own dependency:
 ### Core patches
 
 The image is the pinned core, rebranded and themed, with a short, bounded list of behaviour fixes.
+The register, [`core-patches.md`](core-patches.md), lists every entry.
 Besides the work-object visibility entries described above, the standing behaviour changes in the
 core are these. The first is the licensing hook
 (`docs/licensing.md`): a Better Auth `user.create.before` hook that calls `/opt/kyoube/license/enforce.mjs`.
@@ -646,5 +647,6 @@ beside the core's. Like the theme, it checks every anchor first. See [`mobile.md
 - [`branding.md`](branding.md) — the build-time branding transform: what it changes and what it leaves alone.
 - [`theme.md`](theme.md) — the Studio design: the build-time theme, the Studio plugin, and what to do after a core bump.
 - [`mobile.md`](mobile.md) — installing KyoubeAI as a phone app, push notifications, and what to do after a core bump.
+- [`core-patches.md`](core-patches.md) — the register of every change to the core: each feature's patches, files, tests and smoke steps.
 - [`../SECURITY.md`](../SECURITY.md) — the full security model built on the trust zones above.
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — local setup, conventions, and how to add a tool.
