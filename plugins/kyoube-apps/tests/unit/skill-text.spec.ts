@@ -43,18 +43,19 @@ describe("SHIPPED_SKILL_TEXTS", () => {
 const OLD = "---\nname: kyoube-data\ndescription: Old.\n---\n\nThe September text.\n";
 const NOW = "---\nname: kyoube-data\ndescription: New.\n---\n\nThe December text.\n";
 
-function fakeManaged(markdownByKey: Record<string, string | null>, failReset: string[] = []) {
+function fakeManaged(markdownByKey: Record<string, string | null>, failReset: string[] = [], unsaved: string[] = []) {
   const resets: string[] = [];
   const managed: ManagedSkills = {
     async get(skillKey) {
       const markdown = markdownByKey[skillKey];
-      return { skill: markdown === null || markdown === undefined ? null : { markdown } };
+      const currentVersionId = unsaved.includes(skillKey) ? null : "v1";
+      return { skill: markdown === null || markdown === undefined ? null : { markdown, currentVersionId } };
     },
     async reset(skillKey) {
       if (failReset.includes(skillKey)) throw new Error("company context required");
       resets.push(skillKey);
       markdownByKey[skillKey] = NOW;
-      return { skill: { markdown: NOW } };
+      return { skill: { markdown: NOW, currentVersionId: "v2" } };
     },
   };
   return { managed, resets };
@@ -79,6 +80,12 @@ describe("refreshSkillTexts", () => {
   it("never resets a text that matches nothing this plugin shipped: someone here edited it", async () => {
     const { managed, resets } = fakeManaged({ "kyoube-data": OLD.replace("The September text.", "Our own rules for the tables.") });
     expect(await refreshSkillTexts(managed, "c1", options)).toEqual({ "kyoube-data": "edited" });
+    expect(resets).toEqual([]);
+  });
+
+  it("leaves an older text that has no saved version yet, so the old text is never lost from the skill's versions", async () => {
+    const { managed, resets } = fakeManaged({ "kyoube-data": OLD }, [], ["kyoube-data"]);
+    expect(await refreshSkillTexts(managed, "c1", options)).toEqual({ "kyoube-data": "unsaved" });
     expect(resets).toEqual([]);
   });
 

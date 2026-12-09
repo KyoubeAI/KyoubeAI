@@ -82,7 +82,7 @@ export interface SkillInstallResult {
   apps: { status: string };
   /**
    * Per Kyoube skill, what the install did to the company's copy of its text (kyoube.apps 0.17.2+):
-   * `current`, `refreshed`, `edited` (left as it is), `missing` or `failed`. Empty from an older worker.
+   * `current`, `refreshed`, `edited` (left as it is), `unsaved` (an old text with no saved version yet), `missing` or `failed`. Empty from an older worker.
    */
   texts: Record<string, string>;
 }

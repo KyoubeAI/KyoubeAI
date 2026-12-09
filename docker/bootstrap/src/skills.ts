@@ -80,7 +80,9 @@ export async function ensureKyoubeSkills(
       try {
         const result = await client.installPluginSkills(company.id);
         for (const [slug, status] of Object.entries(result.texts)) {
-          if (status === "refreshed" || status === "edited" || status === "failed") texts[status].push({ company, slug });
+          // `unsaved`: an old text without a saved version yet, which the next start saves first.
+          if (status === "refreshed" || status === "edited") texts[status].push({ company, slug });
+          else if (status === "failed" || status === "unsaved") texts.failed.push({ company, slug });
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

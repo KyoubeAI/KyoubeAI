@@ -363,7 +363,7 @@ describe("runEnsurePlugins", () => {
         apps: { status: "resolved" },
         texts: companyId === "c1"
           ? { "kyoube-data": "refreshed", "kyoube-apps": "refreshed", "kyoube-decisions": "current" }
-          : { "kyoube-data": "edited", "kyoube-apps": "failed", "kyoube-decisions": "current" },
+          : { "kyoube-data": "edited", "kyoube-apps": "failed", "kyoube-decisions": "unsaved" },
       }),
     });
     const lines: string[] = [];
@@ -371,7 +371,7 @@ describe("runEnsurePlugins", () => {
     expect(code).toBe(0);
     expect(lines).toContain("kyoube: brought the text of these Kyoube skills up to this release's, keeping the old text in each skill's versions: Acme (kyoube-data, kyoube-apps)");
     expect(lines).toContain("kyoube: left the text of these Kyoube skills as it is, since it was edited in the company: Beta (kyoube-data)");
-    expect(lines).toContain("kyoube: could not bring the text of these Kyoube skills up to this release's; tried again at the next start: Beta (kyoube-apps)");
+    expect(lines).toContain("kyoube: could not bring the text of these Kyoube skills up to this release's; tried again at the next start: Beta (kyoube-apps, kyoube-decisions)");
   });
 
   it("still installs the Kyoube skills and returns 0 when registering a bundled adapter is refused", async () => {

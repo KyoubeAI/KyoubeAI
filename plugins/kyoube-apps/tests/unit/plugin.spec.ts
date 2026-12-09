@@ -316,8 +316,11 @@ describe("kyoube.apps plugin wiring", () => {
     const managed = harness.ctx.skills.managed;
     await managed.reconcile("kyoube-data", COMPANY);
     await managed.reconcile("kyoube-apps", COMPANY);
-    // A company made in September 2026 has that month's Data skill; one edited its Apps skill.
-    (await managed.get("kyoube-data", COMPANY)).skill!.markdown = septemberDataSkill;
+    // A company made in September 2026 has that month's Data skill, saved as a version by the
+    // start's step before the install; one edited its Apps skill.
+    const september = (await managed.get("kyoube-data", COMPANY)).skill!;
+    september.markdown = septemberDataSkill;
+    september.currentVersionId = "version-of-the-september-text";
     (await managed.get("kyoube-apps", COMPANY)).skill!.markdown = "# Our own rules for apps\n";
     const response = await plugin.definition.onApiRequest?.(apiRequest({
       routeKey: "skills.install", method: "POST", path: "/skills/install", body: { companyId: COMPANY },
