@@ -44,9 +44,14 @@ export interface CompanySummary {
 
 /** One entry of a company's skill library (`GET /api/companies/:id/skills`), reduced to what `kyoube` checks. */
 export interface CompanySkill {
+  id: string;
   slug: string;
   key: string;
   name: string;
+  /** Where the skill comes from: `local_path`, `catalog`, `github`, `skills_sh`, `url` or `managed`. */
+  sourceType: string;
+  /** The saved version agents are given; `null` for a skill installed before core 2026.1117 that was never saved since. */
+  currentVersionId: string | null;
 }
 
 /** One agent from `GET /api/companies/:companyId/agents`, reduced to what `kyoube` checks. */
@@ -99,6 +104,11 @@ export interface CoreClient {
    * invocation the host demands for that import.
    */
   installPluginSkills(companyId: string): Promise<SkillInstallResult>;
+  /**
+   * `POST /api/companies/:companyId/skills/:skillId/versions` — saves the skill's current files as a
+   * new version and makes it the one agents are given (the core's "save a version").
+   */
+  createSkillVersion(companyId: string, skillId: string, label: string): Promise<{ id: string }>;
   installLocalPlugin(localPath: string): Promise<InstalledPlugin>;
   /**
    * `POST /api/plugins/:pluginId/upgrade`. Upstream re-reads the stored
@@ -261,7 +271,14 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
       const rows = Array.isArray(raw) ? raw : ((raw as { skills?: unknown[] } | null)?.skills ?? []);
       return rows.map((row) => {
         const record = (row ?? {}) as Record<string, unknown>;
-        return { slug: String(record.slug ?? ""), key: String(record.key ?? ""), name: String(record.name ?? "") };
+        return {
+          id: String(record.id ?? ""),
+          slug: String(record.slug ?? ""),
+          key: String(record.key ?? ""),
+          name: String(record.name ?? ""),
+          sourceType: String(record.sourceType ?? ""),
+          currentVersionId: typeof record.currentVersionId === "string" ? record.currentVersionId : null,
+        };
       });
     },
     async listAgents(companyId) {
@@ -306,6 +323,13 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
         { method: "POST", body: { companyId } },
       );
       return { data: { status: String(raw?.data?.status ?? "") }, apps: { status: String(raw?.apps?.status ?? "") } };
+    },
+    async createSkillVersion(companyId, skillId, label) {
+      const raw = await request<{ id?: unknown } | null>(
+        `/api/companies/${encodeURIComponent(companyId)}/skills/${encodeURIComponent(skillId)}/versions`,
+        { method: "POST", body: { label } },
+      );
+      return { id: String(raw?.id ?? "") };
     },
     async listPlugins() {
       const rows = await request<unknown[]>("/api/plugins");

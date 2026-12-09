@@ -7,6 +7,7 @@ import { CoreApiError, createCoreClient, withTimeout, type CompanySkill, type Co
 import { createBoardKeyApi, currentKey, RENEW_WITHIN_MS, type BoardKeyApi } from "../board-key-renewal.js";
 import { describeHarness, harnessesForAdapterTypes, missingHarnesses, probeHarnesses, systemProbe, type HarnessSpec, type HarnessStatus } from "../harnesses.js";
 import { describeMissing, KYOUBE_SKILLS, missingKyoubeSkills } from "../skills.js";
+import { byCompany, needsVersion } from "../skill-versions.js";
 import { readState, resolveStatePath, type AgentRulesState } from "../agent-rules/state.js";
 import { failureLines } from "../agent-rules/report.js";
 import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle } from "../plugins.js";
@@ -29,7 +30,7 @@ export interface Check { name: string; ok: boolean; detail: string; /** Printed 
  * when the company is created — but a company that is missing one after that
  * is, because its agents cannot be given the skill.
  */
-export function skillsCheck(companies: CompanySummary[], skillsByCompany: Map<string, CompanySkill[]>): Check {
+export function skillsCheck(companies: CompanySummary[], skillsByCompany: Map<string, Array<Pick<CompanySkill, "slug" | "key">>>): Check {
   if (companies.length === 0) return { name: "skills", ok: true, detail: "no company yet — installed automatically when one is created" };
   const missing = companies
     .map((company) => ({ company, slugs: missingKyoubeSkills(skillsByCompany.get(company.id) ?? []) }))
@@ -37,6 +38,23 @@ export function skillsCheck(companies: CompanySummary[], skillsByCompany: Map<st
   const names = KYOUBE_SKILLS.map((skill) => skill.slug).join(" + ");
   if (missing.length === 0) return { name: "skills", ok: true, detail: `${names} present in ${companies.length}/${companies.length} companies` };
   return { name: "skills", ok: false, detail: `missing in ${describeMissing(missing)} — open Company Settings → Data access there and click "Install the Kyoube Data skill"` };
+}
+
+/**
+ * Whether any skill lacks the saved version the core gives agents a skill from. The core leaves
+ * such a skill out of every run without a word on the agent's page; `ensure-plugins` saves one
+ * at each start, so a skill still listed here is one it could not save.
+ */
+export function skillVersionsCheck(companies: CompanySummary[], skillsByCompany: Map<string, CompanySkill[]>): Check {
+  const unsaved = companies.flatMap((company) =>
+    (skillsByCompany.get(company.id) ?? []).filter(needsVersion).map((skill) => ({ company, slug: skill.slug })),
+  );
+  if (unsaved.length === 0) return { name: "skill versions", ok: true, detail: "every skill that agents can be given has a saved version" };
+  return {
+    name: "skill versions",
+    ok: false,
+    detail: `no saved version, so agents run without them: ${byCompany(unsaved)}. Run kyoube ensure-plugins, which saves one`,
+  };
 }
 
 function tcpReachable(url: string): Promise<{ ok: boolean; detail: string }> {
@@ -786,6 +804,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
       const skillsByCompany = new Map<string, CompanySkill[]>();
       for (const company of companies) skillsByCompany.set(company.id, await authed.listCompanySkills(company.id));
       checks.push(skillsCheck(companies, skillsByCompany));
+      checks.push(skillVersionsCheck(companies, skillsByCompany));
     } catch (error) {
       checks.push({ name: "skills", ok: false, detail: error instanceof Error ? error.message : String(error) });
     }

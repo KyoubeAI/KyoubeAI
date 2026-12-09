@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import path from "node:path";
 import os from "node:os";
 import {
-  LEGACY_ENV_KEYS, assistantConnectionsCheck, agentQuestionsCheck, boardKeyDoctorCheck, agentQuestionsDoctorCheck, agentRulesChecks, agentRulesDoctorChecks, claudeCredentialDetail, exposureWarning, formatCheck, harnessChecks, harnessesInUseCheck, legacyEnvCheck, legacyHomeLinkCheck, licenceCheck, licenceEnforcementCheck, projectFoldersCheck, projectFoldersDoctorCheck, pushTestEndpointCheck, refusedProjectFolder, refusedProjectFolderOnDisk, questionCountsText, SIGN_UP_CLOSED, signUpCheck, skillsCheck, systemPackagesCheck,
+  LEGACY_ENV_KEYS, assistantConnectionsCheck, agentQuestionsCheck, boardKeyDoctorCheck, agentQuestionsDoctorCheck, agentRulesChecks, agentRulesDoctorChecks, claudeCredentialDetail, exposureWarning, formatCheck, harnessChecks, harnessesInUseCheck, legacyEnvCheck, legacyHomeLinkCheck, licenceCheck, licenceEnforcementCheck, projectFoldersCheck, projectFoldersDoctorCheck, pushTestEndpointCheck, refusedProjectFolder, refusedProjectFolderOnDisk, questionCountsText, SIGN_UP_CLOSED, signUpCheck, skillsCheck, skillVersionsCheck, systemPackagesCheck,
 } from "../src/commands/doctor.js";
 import { licenseStatus } from "@kyoube/license";
 import type { BoardKeyApi } from "../src/board-key-renewal.js";
@@ -41,6 +41,30 @@ describe("skillsCheck", () => {
   it("recognises a skill by its library key when the slug was changed", () => {
     const renamed = both.map((skill) => ({ ...skill, slug: "renamed-by-admin" }));
     expect(skillsCheck([{ id: "c1", name: "Acme" }], new Map([["c1", renamed]])).ok).toBe(true);
+  });
+});
+
+describe("skillVersionsCheck", () => {
+  const skill = (slug: string, sourceType: string, currentVersionId: string | null) => ({ id: slug, slug, key: `k/${slug}`, name: slug, sourceType, currentVersionId });
+
+  it("passes when every skill that needs a saved version has one", () => {
+    const check = skillVersionsCheck([{ id: "c1", name: "Acme" }], new Map([["c1", [skill("kyoube-data", "catalog", "v1"), skill("brand-voice", "local_path", null)]]]));
+    expect(check).toEqual({ name: "skill versions", ok: true, detail: "every skill that agents can be given has a saved version" });
+  });
+
+  it("fails and names the skills agents run without, by company", () => {
+    const check = skillVersionsCheck(
+      [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }],
+      new Map([
+        ["c1", [skill("kyoube-data", "catalog", null), skill("humanizer", "github", null), skill("brand-voice", "local_path", null)]],
+        ["c2", [skill("kyoube-data", "catalog", "v1")]],
+      ]),
+    );
+    expect(check).toEqual({
+      name: "skill versions",
+      ok: false,
+      detail: "no saved version, so agents run without them: Acme (kyoube-data, humanizer). Run kyoube ensure-plugins, which saves one",
+    });
   });
 });
 

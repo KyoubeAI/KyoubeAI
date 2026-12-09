@@ -115,6 +115,7 @@ function registryClient(options: RegistryOptions) {
     async listMembers() { return []; },
     async listProjectFolders() { return []; },
     async installPluginSkills() { return { data: { status: "resolved" }, apps: { status: "resolved" } }; },
+    async createSkillVersion() { throw new Error("not used"); },
     async createCliAuthChallenge() { throw new Error("not used"); },
     async getCliAuthChallengeStatus() { throw new Error("not used"); },
     async whoAmI() { throw new Error("not used"); },
@@ -270,7 +271,7 @@ function fakeConfig(): KyoubeConfig {
 
 function fakeRunClient(
   waitForHealth: CoreClient["waitForHealth"],
-  extras: Partial<Pick<CoreClient, "listCompanies" | "installPluginSkills">> = {},
+  extras: Partial<Pick<CoreClient, "listCompanies" | "listCompanySkills" | "installPluginSkills" | "createSkillVersion">> = {},
 ): CoreClient {
   return {
     apiBase: "http://fake-paperclip:1",
@@ -278,11 +279,12 @@ function fakeRunClient(
     waitForHealth,
     listPlugins: async () => [],
     listCompanies: extras.listCompanies ?? (async () => []),
-    listCompanySkills: async () => [],
+    listCompanySkills: extras.listCompanySkills ?? (async () => []),
     listAgents: async () => [],
     listMembers: async () => [],
     listProjectFolders: async () => [],
     installPluginSkills: extras.installPluginSkills ?? (async () => { throw new Error("not used"); }),
+    createSkillVersion: extras.createSkillVersion ?? (async () => { throw new Error("not used"); }),
     installLocalPlugin: async (localPath: string) => ({ id: "x", pluginKey: "kyoube.terminal", version: "0.1.0", status: "ready", packagePath: localPath }),
     upgradePlugin: async () => { throw new Error("not used"); },
     uninstallPlugin: async () => { throw new Error("not used"); },
@@ -333,6 +335,24 @@ describe("runEnsurePlugins", () => {
     expect(installed).toEqual(["c1", "c2"]);
     expect(sleeps).toEqual([]);
     expect(lines.some((line) => line.includes("Kyoube skills ensured in 2/2 companies"))).toBe(true);
+  });
+
+  it("after installing the Kyoube skills, saves a version of each skill that has none, so agents are given it", async () => {
+    const order: string[] = [];
+    const client = fakeRunClient(async () => ({ status: "ok" }), {
+      listCompanies: async () => [{ id: "c1", name: "Acme" }],
+      installPluginSkills: async (companyId) => { order.push(`install ${companyId}`); return { data: { status: "resolved" }, apps: { status: "resolved" } }; },
+      listCompanySkills: async () => [
+        { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", sourceType: "catalog", currentVersionId: null },
+        { id: "s2", slug: "kyoube-apps", key: "plugin/kyoube-apps/kyoube-apps", name: "Kyoube Apps", sourceType: "catalog", currentVersionId: "v2" },
+      ],
+      createSkillVersion: async (companyId, skillId) => { order.push(`version ${companyId}/${skillId}`); return { id: "v1" }; },
+    });
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ "api-key": "test-key" }, {}, { readConfig: async () => fakeConfig(), createClient: () => client, sleep: async () => {}, log: (line) => lines.push(line) });
+    expect(code).toBe(0);
+    expect(order).toEqual(["install c1", "version c1/s1"]);
+    expect(lines).toContain("kyoube: saved a version of 1 skill that had none, so agents get them again from their next run: Acme (kyoube-data)");
   });
 
   it("still installs the Kyoube skills and returns 0 when registering a bundled adapter is refused", async () => {

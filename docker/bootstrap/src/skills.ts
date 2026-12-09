@@ -13,7 +13,7 @@ export const KYOUBE_SKILLS = [
 ] as const;
 
 /** The Kyoube skill slugs a company's library does not hold. */
-export function missingKyoubeSkills(skills: CompanySkill[]): string[] {
+export function missingKyoubeSkills(skills: Array<Pick<CompanySkill, "slug" | "key">>): string[] {
   return KYOUBE_SKILLS
     .filter((wanted) => !skills.some((skill) => skill.slug === wanted.slug || skill.key.endsWith(wanted.keySuffix)))
     .map((wanted) => wanted.slug);

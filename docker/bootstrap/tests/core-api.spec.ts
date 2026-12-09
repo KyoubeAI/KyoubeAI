@@ -58,14 +58,28 @@ describe("createCoreClient", () => {
     expect(requests[0]?.headers.authorization).toBe("Bearer k");
   });
 
-  it("lists a company's skill library by slug and key", async () => {
+  it("lists a company's skill library with each skill's source and saved version", async () => {
     const { impl, requests } = fakeFetch(() => ({
       status: 200,
-      body: [{ id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", markdown: "…" }],
+      body: [
+        { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", markdown: "…", sourceType: "catalog", currentVersionId: null },
+        { id: "s2", slug: "brand-voice", key: "company/c1/brand-voice", name: "Brand voice", sourceType: "local_path", currentVersionId: "v2" },
+      ],
     }));
     const client = createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });
-    expect(await client.listCompanySkills("c1")).toEqual([{ slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data" }]);
+    expect(await client.listCompanySkills("c1")).toEqual([
+      { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", sourceType: "catalog", currentVersionId: null },
+      { id: "s2", slug: "brand-voice", key: "company/c1/brand-voice", name: "Brand voice", sourceType: "local_path", currentVersionId: "v2" },
+    ]);
     expect(requests[0]).toMatchObject({ url: "http://app:3100/api/companies/c1/skills", method: "GET" });
+  });
+
+  it("saves a skill's current files as a new version", async () => {
+    const { impl, requests } = fakeFetch(() => ({ status: 201, body: { id: "v9", revisionNumber: 1, label: "Saved at start" } }));
+    const client = createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });
+    expect(await client.createSkillVersion("c1", "s1", "Saved at start")).toEqual({ id: "v9" });
+    expect(requests[0]).toMatchObject({ url: "http://app:3100/api/companies/c1/skills/s1/versions", method: "POST", body: { label: "Saved at start" } });
+    expect(requests[0]?.headers.authorization).toBe("Bearer k");
   });
 
   it("listMembers reads a company's members", async () => {

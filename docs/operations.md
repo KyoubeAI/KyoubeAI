@@ -364,7 +364,8 @@ version other than 16 or 17, or a database where every role may no longer create
 ([Read-only SQL's check of every statement](#read-only-sqls-check-of-every-statement);
 [SECURITY.md](../SECURITY.md#data)), whether a board key is present, where it came from and when it expires (see
 [The board key expires](#the-board-key-expires)), every `kyoube.*` plugin as
-`key@version=status`, the Kyoube skills in every company, and the harness and system-package checks
+`key@version=status`, the Kyoube skills in every company, any skill without the saved version the
+core gives agents a skill from (`skill versions`), and the harness and system-package checks
 below. The credential lines at the end (Claude Code, pi, Hermes) are informational — they report
 "not found" until someone authenticates — so a non-zero exit always comes from one of the checks above
 them. A line can also read `WARN`: the licence needs attention (a key close to expiry or expired, or the

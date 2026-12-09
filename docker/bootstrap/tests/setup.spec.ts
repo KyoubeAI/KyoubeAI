@@ -65,8 +65,9 @@ function harness(options: {
     listCompanySkills: async (companyId) => {
       const poll = (skillPolls.get(companyId) ?? 0) + 1;
       skillPolls.set(companyId, poll);
-      return options.companySkills?.(companyId, poll) ?? [];
+      return (options.companySkills?.(companyId, poll) ?? []).map((skill) => ({ id: skill.slug, sourceType: "catalog", currentVersionId: "v1", ...skill }));
     },
+    createSkillVersion: async () => { throw new Error("not used"); },
     listAgents: async () => [],
     listMembers: async () => [],
     listProjectFolders: async () => [],

@@ -10,6 +10,7 @@ import {
 } from "../core-api.js";
 import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle, type PluginPlan } from "../plugins.js";
 import { ensureKyoubeSkills } from "../skills.js";
+import { ensureSkillVersions } from "../skill-versions.js";
 import { watch } from "../watch.js";
 
 export interface EnsurePluginsDeps {
@@ -252,6 +253,13 @@ export async function runEnsurePlugins(
       // company's skill library from its own start-up code, so this is how a
       // company that already existed gets the Kyoube skills after an upgrade.
       await ensureKyoubeSkills(client, { sleep, log });
+      // After the install, so a Kyoube skill imported just now is checked too. A skill from
+      // before core 2026.1117 has no saved version, and the core gives agents none without one.
+      try {
+        await ensureSkillVersions(client, { log });
+      } catch (error) {
+        log(`kyoube: could not check the skills' saved versions (${error instanceof Error ? error.message : String(error)})`);
+      }
       return !watching && result.deferred.length > 0 ? 1 : 0;
     }
   };
