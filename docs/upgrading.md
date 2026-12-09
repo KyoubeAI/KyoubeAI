@@ -124,6 +124,19 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
 `./update.sh --rollback` returns to 1.20.2. From an earlier release, read
 [Moving to 1.20](#moving-to-120) too.
 
+- **1.21.1: tables made before 1.20 get their indexes.** On 1.20.0 to 1.21.0, every index Apps
+  builds in the background failed: the indexes an existing table lacks
+  ([Moving to 1.20](#moving-to-120)) and the `(updated_at, id)` index of a table's first AI column.
+  Each build takes an advisory lock, and since 1.19.0 the start step leaves advisory locks to Apps'
+  login role alone, while the build took its lock as the company's role. At every start the log said
+  `data index not built; it is tried again at the next start`, with `permission denied for function
+  pg_try_advisory_lock`, for each such table. Tables made on 1.20 or later had their `created_at`
+  index from the start, and so did a table made with an AI column its `(updated_at, id)` one. Reads of
+  a table without its index are slower on a large table, and nothing else changes: no data is
+  affected, and schema changes go ahead. 1.21.1 takes the lock as the login role and builds as the
+  company's role, so its first start builds every missing index in the background and logs `data
+  indexes checked` with `"failed":0`; `kyoube doctor` lists `kyoube.apps` 0.17.1. From 1.21.0, run
+  `./update.sh`; `./update.sh --rollback` returns to 1.21.0.
 - **What an operator does from 1.21.** An operator holds six permissions: `users:invite`,
   `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`.
   They give agents work, invite people (as operators or viewers), use tools and read the tool and

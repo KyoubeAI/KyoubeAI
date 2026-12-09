@@ -4,6 +4,32 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.21.1 - 2026-12-09
+
+KyoubeAI 1.21.1 builds the Apps indexes that 1.20.0 to 1.21.0 could not, on the same core,
+Paperclip 2026.1117.0.
+
+### Upgrading
+
+- **Nothing to change before you update.** Run `./update.sh`; `./update.sh --rollback` returns to
+  1.21.0. The core is unchanged; `kyoube.apps` moves to 0.17.1, and nothing migrates. The first start
+  builds the missing indexes in the background, one table at a time, so reads and writes go on
+  ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
+
+### Fixed
+
+- **Tables made before 1.20 get their indexes.** Apps builds the `created_at` and `(updated_at, id)`
+  indexes an existing table lacks in the background after it starts, and a table's first AI column's
+  `(updated_at, id)` index after the column is added. On 1.20.0 to 1.21.0 every such build failed with
+  `permission denied for function pg_try_advisory_lock`, logged as `data index not built; it is tried
+  again at the next start` at every start: the build took its advisory lock as the company's role,
+  and since 1.19.0 the start step that keeps built-in functions from companies' roles leaves advisory
+  locks to Apps' login role alone. Tables made on 1.20 or later had their `created_at` index from the
+  start. A table without its index reads more slowly once it is large; no data was affected, and
+  schema changes went ahead. The build now takes and lets go of its lock as the login role and builds
+  as the company's role, which owns the table. The integration tests now run the image's own start
+  step on a test database and build both kinds of index there.
+
 ## 1.21.0 - 2026-12-08
 
 KyoubeAI 1.21.0 takes agent setup away from the Operator role, on the same core, Paperclip
