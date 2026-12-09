@@ -80,6 +80,11 @@ export interface ProjectFolder {
 export interface SkillInstallResult {
   data: { status: string };
   apps: { status: string };
+  /**
+   * Per Kyoube skill, what the install did to the company's copy of its text (kyoube.apps 0.17.2+):
+   * `current`, `refreshed`, `edited` (left as it is), `missing` or `failed`. Empty from an older worker.
+   */
+  texts: Record<string, string>;
 }
 
 export interface CoreClient {
@@ -318,11 +323,16 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
       });
     },
     async installPluginSkills(companyId) {
-      const raw = await request<{ data?: { status?: unknown }; apps?: { status?: unknown } } | null>(
+      const raw = await request<{ data?: { status?: unknown }; apps?: { status?: unknown }; texts?: unknown } | null>(
         "/api/plugins/kyoube.apps/api/skills/install",
         { method: "POST", body: { companyId } },
       );
-      return { data: { status: String(raw?.data?.status ?? "") }, apps: { status: String(raw?.apps?.status ?? "") } };
+      const texts = raw?.texts && typeof raw.texts === "object" ? (raw.texts as Record<string, unknown>) : {};
+      return {
+        data: { status: String(raw?.data?.status ?? "") },
+        apps: { status: String(raw?.apps?.status ?? "") },
+        texts: Object.fromEntries(Object.entries(texts).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+      };
     },
     async createSkillVersion(companyId, skillId, label) {
       const raw = await request<{ id?: unknown } | null>(

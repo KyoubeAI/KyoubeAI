@@ -394,7 +394,7 @@ export function createAppsPlugin(deps: AppsPluginDeps): PaperclipPlugin {
       // ---- UI reads and actions (actor supplied by the host; src/action-runtime.ts) ----
       const action = actionRegistrar(ctx);
       const skills = createSkillInstaller(ctx);
-      installSkillsForCompany = skills.install;
+      installSkillsForCompany = skills.installAndRefresh;
       ctx.events.on("company.created", async (event) => {
         await skills.ensureOnce(event.companyId);
       });

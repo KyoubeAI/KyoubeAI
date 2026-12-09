@@ -538,14 +538,22 @@ goes through `POST /api/plugins/:id/upgrade`; a manifest that adds a new **capab
 upgraded that way (upstream requires board approval for a capability escalation), so for Kyoube's own
 bundled plugins the bootstrap instead soft-uninstalls (`DELETE`, no `purge`, so plugin-scoped data
 survives) and re-installs the same path, which reactivates the same row under the new manifest.
-The pass then asks `kyoube.apps` to install the Kyoube skills in every company, and after that saves a
-version of each skill that has none (`docker/bootstrap/src/skill-versions.ts`). Core 2026.1117.0 gives
+The pass then saves a version of each skill that has none (`docker/bootstrap/src/skill-versions.ts`), and
+asks `kyoube.apps` to install the Kyoube skills in every company and bring their texts up to date. Core 2026.1117.0 gives
 an agent a skill installed from its catalog (the Kyoube skills among them), GitHub, skills.sh or a URL
 only from a saved version, and leaves one without out of the run. A skill installed before KyoubeAI 1.19
 and never edited since has none: the core converts such skills only on a hosting migration, never on a
 Docker upgrade. The save goes through the core's own `POST /api/companies/:companyId/skills/:skillId/versions`,
 labelled `Saved by KyoubeAI at start`, and keeps the skill's files as they are. A skill it cannot save
 is logged and tried again at the next start, and `kyoube doctor`'s `skill versions` line names it.
+The core installs a plugin's skill once and never changes a company's copy afterwards, so a company made
+before a Kyoube skill's text changed kept the old text. The install route therefore compares each copy
+with the fingerprints of every text the plugin has shipped (`plugins/kyoube-apps/src/skills/refresh.ts`,
+`shipped-texts.ts`, the front matter fields the core writes left out): a copy with an older shipped text
+is reset to the current one through `ctx.skills.managed.reset`, the core's own reset to the plugin's
+text, which keeps the skill and publishes the text as its next version; a copy whose text the plugin
+never shipped was edited in the company and is left as it is. The versions saved just before keep the
+old text.
 
 The entrypoint also starts `kyoube agent-rules --watch` in the background
 (`docker/bootstrap/src/commands/agent-rules.ts`), which keeps the agent working rules in force

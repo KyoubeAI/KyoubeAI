@@ -249,17 +249,19 @@ export async function runEnsurePlugins(
           log(`kyoube: could not register the bundled adapters (${error instanceof Error ? error.message : String(error)})`);
         }
       }
-      // Every pass, not only after an install: the worker cannot reach a
-      // company's skill library from its own start-up code, so this is how a
-      // company that already existed gets the Kyoube skills after an upgrade.
-      await ensureKyoubeSkills(client, { sleep, log });
-      // After the install, so a Kyoube skill imported just now is checked too. A skill from
-      // before core 2026.1117 has no saved version, and the core gives agents none without one.
+      // A skill from before core 2026.1117 has no saved version, and the core gives agents none
+      // without one. Before the install, which brings an old Kyoube skill text up to this
+      // release's: the old text is then saved first and stays in the skill's versions. A skill
+      // the install creates gets its first version from the core.
       try {
         await ensureSkillVersions(client, { log });
       } catch (error) {
         log(`kyoube: could not check the skills' saved versions (${error instanceof Error ? error.message : String(error)})`);
       }
+      // Every pass, not only after an install: the worker cannot reach a
+      // company's skill library from its own start-up code, so this is how a
+      // company that already existed gets the Kyoube skills after an upgrade.
+      await ensureKyoubeSkills(client, { sleep, log });
       return !watching && result.deferred.length > 0 ? 1 : 0;
     }
   };

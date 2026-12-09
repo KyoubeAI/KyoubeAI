@@ -122,8 +122,9 @@ The `@kyoube/license` package is built first when you run `pnpm -r`. To run a de
 
 Within `plugins/kyoube-apps/src/`: `data/` is the schema/records/permissions/SQL-validation service,
 `apps/` is the Apps module (manifest, store, service, tools, API routes) built on top of it, `db/` is the
-company-scope and migration machinery, `ui/` is the plugin's React pages, and `skills/` holds the two
-managed-skill Markdown files (`kyoube-data.md`, `kyoube-apps.md`) shipped in the plugin manifest.
+company-scope and migration machinery, `ui/` is the plugin's React pages, and `skills/` holds the three
+managed-skill Markdown files (`kyoube-data.md`, `kyoube-apps.md`, `kyoube-decisions.md`) shipped in the
+plugin manifest, with the fingerprints of every text they have had (`shipped-texts.ts`).
 
 Within `plugins/kyoube-files/src/`: `fs-service.ts` is `WorkspaceFiles`, every filesystem operation bound
 to one project folder with the containment and no-symlink-following rules, `paths.ts` the pure path
@@ -332,7 +333,11 @@ follows the same shape:
 3. **Update the skill.** Add the tool to the relevant managed skill (`src/skills/kyoube-data.md` or
    `src/skills/kyoube-apps.md`) so an agent is told it exists, what it does, and any access level it
    requires — the skill text is what an agent actually reads; the tool description alone is not enough
-   guidance for a workflow.
+   guidance for a workflow. Then run `node plugins/kyoube-apps/scripts/skill-text-hashes.mjs` from a
+   full clone, which adds the new text's fingerprint to `src/skills/shipped-texts.ts`
+   (`tests/unit/skill-text.spec.ts` fails until it is there). At each start the plugin brings a company's
+   copy of a skill whose text is one of those fingerprints up to the current text, and leaves any other
+   text alone, as edited in that company.
 4. **Verify.** `pnpm --filter @kyoube/plugin-apps test` and `pnpm --filter @kyoube/plugin-apps build` (the
    skill Markdown is bundled into the built manifest, so a build after a skill edit is part of verifying
    it, not optional).

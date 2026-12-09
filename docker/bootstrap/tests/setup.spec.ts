@@ -61,7 +61,7 @@ function harness(options: {
     waitForHealth: async () => options.health ?? { status: "ok", bootstrapStatus: "ready" },
     listPlugins: async () => [],
     listCompanies: async () => options.companies ?? [],
-    installPluginSkills: async () => ({ data: { status: "resolved" }, apps: { status: "resolved" } }),
+    installPluginSkills: async () => ({ data: { status: "resolved" }, apps: { status: "resolved" }, texts: {} }),
     listCompanySkills: async (companyId) => {
       const poll = (skillPolls.get(companyId) ?? 0) + 1;
       skillPolls.set(companyId, poll);

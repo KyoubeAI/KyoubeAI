@@ -1,4 +1,5 @@
 import { CoreApiError, type CompanySkill, type CompanySummary, type CoreClient } from "./core-api.js";
+import { byCompany } from "./skill-versions.js";
 
 /**
  * The two managed skills `kyoube.apps` declares (`skills[]` in its manifest).
@@ -71,12 +72,16 @@ export async function ensureKyoubeSkills(
   const companies = await client.listCompanies();
   if (companies.length === 0) return { companies, failed: [] };
   const failed: EnsureSkillsOutcome["failed"] = [];
+  const texts: Record<"refreshed" | "edited" | "failed", Array<{ company: CompanySummary; slug: string }>> = { refreshed: [], edited: [], failed: [] };
   let pending = companies;
   for (let attempt = 1; ; attempt += 1) {
     const stillPending: CompanySummary[] = [];
     for (const company of pending) {
       try {
-        await client.installPluginSkills(company.id);
+        const result = await client.installPluginSkills(company.id);
+        for (const [slug, status] of Object.entries(result.texts)) {
+          if (status === "refreshed" || status === "edited" || status === "failed") texts[status].push({ company, slug });
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (isRetryable(error) && attempt < attempts) {
@@ -92,6 +97,15 @@ export async function ensureKyoubeSkills(
     await deps.sleep(intervalMs);
   }
   deps.log(`kyoube: Kyoube skills ensured in ${companies.length - failed.length}/${companies.length} companies`);
+  if (texts.refreshed.length > 0) {
+    deps.log(`kyoube: brought the text of these Kyoube skills up to this release's, keeping the old text in each skill's versions: ${byCompany(texts.refreshed)}`);
+  }
+  if (texts.edited.length > 0) {
+    deps.log(`kyoube: left the text of these Kyoube skills as it is, since it was edited in the company: ${byCompany(texts.edited)}`);
+  }
+  if (texts.failed.length > 0) {
+    deps.log(`kyoube: could not bring the text of these Kyoube skills up to this release's; tried again at the next start: ${byCompany(texts.failed)}`);
+  }
   if (failed.length > 0) {
     deps.log(
       'kyoube: for the companies above, run "kyoube setup" again once kyoube.apps is ready, ' +

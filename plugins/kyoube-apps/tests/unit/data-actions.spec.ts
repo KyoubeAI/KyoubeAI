@@ -29,7 +29,7 @@ function setup() {
     agents: { list: async () => [] },
   } as unknown as PluginContext;
   const stub = createStubService();
-  const skills: SkillInstaller = { install: async () => ({}), ensureOnce: async () => undefined, installed: new Set() };
+  const skills: SkillInstaller = { install: async () => ({}), installAndRefresh: async () => ({}), ensureOnce: async () => undefined, installed: new Set() };
   registerDataActions(ctx, actionRegistrar(ctx), { dataService: stub.service, skills });
   const context: PluginPerformActionContext = { actor: { type: "user", userId: "user-1", agentId: null, runId: null, companyId: COMPANY }, companyId: COMPANY };
   const act = (key: string, params: Record<string, unknown>) => actions.get(key)!({ companyId: COMPANY, ...params }, context);

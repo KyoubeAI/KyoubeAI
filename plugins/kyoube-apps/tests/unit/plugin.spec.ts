@@ -11,6 +11,8 @@ import { DataError } from "../../src/data/errors.js";
 import { asBackgroundWork } from "../../src/host-scope.js";
 import { createHostScope, createScopedHarness } from "../host-scope.js";
 import manifest from "../../src/manifest.js";
+import dataSkillMarkdown from "../../src/skills/kyoube-data.md";
+import septemberDataSkill from "../fixtures/kyoube-data-2026-09-25.md";
 import { actorFromAction } from "../../src/action-runtime.js";
 import { createAppsPlugin, visibilityPolicyDir } from "../../src/plugin.js";
 import { compileCompanyPolicy, compileIndex, VISIBILITY_DIR as CORE_VISIBILITY_DIR, writePolicyFiles, type PolicyReader } from "@kyoube/visibility";
@@ -307,6 +309,24 @@ describe("kyoube.apps plugin wiring", () => {
     expect((await harness.ctx.skills.managed.get("kyoube-apps", COMPANY)).status).toBe("resolved");
     // Only the route's company: the host scopes the invocation to it.
     expect((await harness.ctx.skills.managed.get("kyoube-data", OTHER_COMPANY)).status).toBe("missing");
+  });
+
+  it("on skills.install, brings a skill with an old text of this plugin's up to date and keeps one edited in the company", async () => {
+    const { harness, plugin } = await setup();
+    const managed = harness.ctx.skills.managed;
+    await managed.reconcile("kyoube-data", COMPANY);
+    await managed.reconcile("kyoube-apps", COMPANY);
+    // A company made in September 2026 has that month's Data skill; one edited its Apps skill.
+    (await managed.get("kyoube-data", COMPANY)).skill!.markdown = septemberDataSkill;
+    (await managed.get("kyoube-apps", COMPANY)).skill!.markdown = "# Our own rules for apps\n";
+    const response = await plugin.definition.onApiRequest?.(apiRequest({
+      routeKey: "skills.install", method: "POST", path: "/skills/install", body: { companyId: COMPANY },
+      actor: { actorType: "user", actorId: "admin-1", userId: "admin-1" }, companyId: COMPANY,
+    }));
+    expect(response?.status).toBe(200);
+    expect(response?.body).toMatchObject({ texts: { "kyoube-data": "refreshed", "kyoube-apps": "edited", "kyoube-decisions": "current" } });
+    expect((await managed.get("kyoube-data", COMPANY)).skill!.markdown).toBe(dataSkillMarkdown);
+    expect((await managed.get("kyoube-apps", COMPANY)).skill!.markdown).toBe("# Our own rules for apps\n");
   });
 
   it("installs the skills the first time a company's access is read", async () => {

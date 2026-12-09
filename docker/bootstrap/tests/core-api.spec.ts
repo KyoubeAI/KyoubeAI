@@ -118,9 +118,18 @@ describe("createCoreClient", () => {
   it("asks the kyoube.apps worker to install its skills into one company", async () => {
     const { impl, requests } = fakeFetch(() => ({ status: 200, body: { data: { status: "created" }, apps: { status: "resolved" } } }));
     const client = createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });
-    expect(await client.installPluginSkills("c1")).toEqual({ data: { status: "created" }, apps: { status: "resolved" } });
+    expect(await client.installPluginSkills("c1")).toEqual({ data: { status: "created" }, apps: { status: "resolved" }, texts: {} });
     expect(requests[0]).toMatchObject({ url: "http://app:3100/api/plugins/kyoube.apps/api/skills/install", method: "POST", body: { companyId: "c1" } });
     expect(requests[0]?.headers.authorization).toBe("Bearer k");
+  });
+
+  it("reads what the install did to each Kyoube skill's text", async () => {
+    const { impl } = fakeFetch(() => ({
+      status: 200,
+      body: { data: { status: "resolved" }, apps: { status: "resolved" }, texts: { "kyoube-data": "refreshed", "kyoube-apps": "edited", bad: 7 } },
+    }));
+    const client = createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });
+    expect((await client.installPluginSkills("c1")).texts).toEqual({ "kyoube-data": "refreshed", "kyoube-apps": "edited" });
   });
 
   it("installs a local plugin with the upstream body shape", async () => {
