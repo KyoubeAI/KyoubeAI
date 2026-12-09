@@ -137,6 +137,17 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   company's role, so its first start builds every missing index in the background and logs `data
   indexes checked` with `"failed":0`; `kyoube doctor` lists `kyoube.apps` 0.17.1. From 1.21.0, run
   `./update.sh`; `./update.sh --rollback` returns to 1.21.0.
+- **1.21.2: agents get their skills again.** Core 2026.1117.0 gives an agent a skill installed from
+  its catalog, GitHub, skills.sh or a URL only from a saved version of the skill. A skill installed
+  before 1.19 and not edited since has none, so from 1.19.0 agents ran without such skills: the
+  Kyoube Data, Kyoube Apps and Kyoube Decisions skills and any skill imported from GitHub, though they
+  were still turned on for the agent. The first start of 1.21.2 saves a version of each, labelled
+  `Saved by KyoubeAI at start`, with the skill's files as they are, and logs `saved a version of N
+  skills that had none, so agents get them again from their next run`; later starts find nothing to
+  do. Saving a GitHub or skills.sh skill fetches its files at the commit it was installed from. A
+  skill that cannot be saved is logged at each start, and `kyoube doctor`'s `skill versions` line
+  fails and names it until it is saved. From 1.21.1, run `./update.sh`; `./update.sh --rollback`
+  returns to 1.21.1.
 - **What an operator does from 1.21.** An operator holds six permissions: `users:invite`,
   `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`.
   They give agents work, invite people (as operators or viewers), use tools and read the tool and

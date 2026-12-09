@@ -4,6 +4,33 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.21.2 - 2026-12-09
+
+KyoubeAI 1.21.2 gives agents back the skills that 1.19.0 to 1.21.1 left out of their runs on an
+upgraded install, on the same core, Paperclip 2026.1117.0.
+
+### Upgrading
+
+- **Nothing to change before you update.** Run `./update.sh`; `./update.sh --rollback` returns to
+  1.21.1. The core and the plugins are unchanged, and nothing migrates. The first start saves a
+  version of each skill that has none ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
+
+### Fixed
+
+- **Agents get their skills again on an install upgraded to 1.19 or later.** Core 2026.1117.0 gives
+  an agent a skill installed from its catalog, GitHub, skills.sh or a URL only from a saved version of
+  the skill, and leaves one that has none out of every run. A skill installed before 1.19 and not
+  edited since has none: the core gives such skills a version only when an instance moves to a hosted
+  server, never on a Docker update. So from 1.19.0, on an install that had them before, agents ran
+  without the Kyoube Data, Kyoube Apps and Kyoube Decisions skills and any skill imported from
+  GitHub, though the skills were still turned on for them; an agent that relied on the Data skill to
+  reach the company's tables no longer had its instructions. Installs started on 1.19 or later have
+  a version of every skill from the start. At every start KyoubeAI now saves a version of each skill
+  that lacks one through the core's own "save a version", labelled `Saved by KyoubeAI at start`,
+  which keeps the skill's files as they are; agents get the skill from their next run. A skill it
+  cannot save is logged and tried again at the next start, and `kyoube doctor` has a new `skill
+  versions` line that fails and names any skill still without a version.
+
 ## 1.21.1 - 2026-12-09
 
 KyoubeAI 1.21.1 builds the Apps indexes that 1.20.0 to 1.21.0 could not, on the same core,
