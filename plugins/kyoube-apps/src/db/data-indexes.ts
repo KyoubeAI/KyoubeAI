@@ -366,8 +366,11 @@ const HOLDER_WAIT_MS = 60_000;
 const HOLDER_POLL_MS = 100;
 
 /**
- * Builds one index with `CREATE INDEX CONCURRENTLY`, on a session already in the table owner's role,
- * under the index's own lock. A valid index of its name is `already`; an INVALID one (a build cut off
+ * Builds one index with `CREATE INDEX CONCURRENTLY` as the table's owner (`target.role`), under the
+ * index's own lock. The session comes in as the plugin's login role and goes back to it: the lock is
+ * taken and let go as the login role, since the image's start step (`kyoube harden-apps-db`) leaves
+ * advisory locks to the login role alone, and the build itself runs as the company's role, which
+ * owns the table. A valid index of its name is `already`; an INVALID one (a build cut off
  * before) is dropped and made again. The index made must be on the table the build was asked for,
  * and valid. A failed build throws what the database or the connection threw, after dropping what it
  * left (`dropIfInvalid`).
@@ -391,6 +394,7 @@ async function buildOne(session: pg.Client, target: DataIndexTarget, holderWaitM
   }
   if (!locked) return "already";
   try {
+    await session.query(`SET ROLE ${quoteIdent(target.role)}`);
     const found = (await session.query<{ valid: boolean }>("SELECT i.indisvalid AS valid FROM pg_index i WHERE i.indexrelid = to_regclass($1)", [qualified])).rows[0];
     if (found?.valid === true) return "already";
     if (found) await session.query(`DROP INDEX CONCURRENTLY IF EXISTS ${qualified}`);
@@ -413,6 +417,9 @@ async function buildOne(session: pg.Client, target: DataIndexTarget, holderWaitM
     if (!index?.valid) return "invalid";
     return found ? "rebuilt" : "built";
   } finally {
+    // Back to the login role, which alone may let go of the lock. Either failing means the
+    // connection failed, and closing it, as every caller then does, lets go of the lock too.
+    await session.query("RESET ROLE").catch(() => {});
     await session.query("SELECT pg_advisory_unlock($1, hashtext($2))", key).catch(() => {});
   }
 }
@@ -487,8 +494,6 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
 
   const run = async (): Promise<DataIndexReport> => {
     const report = finished({});
-    let role: string | null = null;
-    let roleError: unknown = null;
     for (const build of builds) {
       if (stopping) {
         report.stopped = true;
@@ -496,16 +501,6 @@ export async function startDataIndexes(pool: Pool, log: DataIndexLog, options: D
       }
       const meta = { companyId: build.companyId, table: build.table, index: build.index };
       try {
-        if (build.role !== role) {
-          role = build.role;
-          roleError = null;
-          try {
-            await session.query(`SET ROLE ${quoteIdent(build.role)}`);
-          } catch (error) {
-            roleError = error;
-          }
-        }
-        if (roleError) throw roleError;
         const outcome = await retried(
           () => gate.build(build.tableId, () => buildOne(session, build)),
           paused.pause,
@@ -610,7 +605,6 @@ export function dataIndexBuilds(pool: Pool, log: DataIndexLog, options: DataInde
       if (stopped) return;
       const started = Date.now();
       await prepare(session, options);
-      await session.query(`SET ROLE ${quoteIdent(target.role)}`);
       const built = session;
       const outcome = await retried(
         () => gate.build(target.tableId, () => buildOne(built, target, HOLDER_WAIT_MS)),

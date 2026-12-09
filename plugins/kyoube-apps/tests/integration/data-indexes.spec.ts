@@ -609,8 +609,9 @@ describe("a schema change on a table while its index is built", () => {
     const recording = recordingConnect();
     const builds = dataIndexBuilds(db.pool, log, { connect: recording.connect });
     try {
-      await other.query(`SET ROLE "${near.role}"`);
+      // As a build does: the lock as the login role, the index as the table's owner.
       await other.query("SELECT pg_advisory_lock(7245902, hashtext($1))", [`"${near.schema}"."${index}"`]);
+      await other.query(`SET ROLE "${near.role}"`);
       await expect(other.query(`CREATE UNIQUE INDEX CONCURRENTLY "${index}" ON "${near.schema}"."handoff" ("created_at")`)).rejects.toThrow();
       const oid = (await db.pool.query<{ oid: string }>("SELECT to_regclass($1)::oid::text AS oid", [`${near.schema}.handoff`])).rows[0]!.oid;
       builds.build({ companyId: NEAR, schema: near.schema, role: near.role, tableId: id, table: "handoff", tableOid: oid, kind: "updated_at_id", index });
@@ -619,6 +620,7 @@ describe("a schema change on a table while its index is built", () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(idle).toBe(false);
       await other.query(`DROP INDEX CONCURRENTLY "${near.schema}"."${index}"`);
+      await other.query("RESET ROLE");
       await other.query("SELECT pg_advisory_unlock(7245902, hashtext($1))", [`"${near.schema}"."${index}"`]);
       await done;
     } finally {

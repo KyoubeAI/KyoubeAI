@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { configureTypeParsers } from "../../src/db/pool.js";
 
@@ -59,4 +60,29 @@ export async function createTestDatabase(): Promise<{ pool: pg.Pool; url: string
       await cleanup.end();
     },
   };
+}
+
+/** docker/bootstrap's start step, by path: a literal import would take that package into this one's typecheck. */
+const APPS_DB_HARDENING = fileURLToPath(new URL("../../../../docker/bootstrap/src/apps-db.ts", import.meta.url));
+
+/**
+ * Hardens a database from createTestDatabase as the image does at every start, with the image's
+ * own code (`kyoube harden-apps-db`, docker/bootstrap/src/apps-db.ts hardenAppsDb): the built-in
+ * functions sql_select must not reach, advisory locks among them, are taken from PUBLIC and granted
+ * to the login role alone, so code that runs as a company's role meets what it meets in an install.
+ */
+export async function hardenAsTheImageDoes(url: string): Promise<number> {
+  const adminUrl = process.env.KYOUBE_TEST_DATABASE_URL;
+  if (!adminUrl) throw new Error("KYOUBE_TEST_DATABASE_URL is required for integration tests (see scripts/dev-db.sh)");
+  const { hardenAppsDb } = (await import(APPS_DB_HARDENING)) as { hardenAppsDb(client: pg.ClientBase, loginRole: string): Promise<number> };
+  const target = new URL(url);
+  const superuser = new URL(adminUrl);
+  superuser.pathname = target.pathname;
+  const client = new pg.Client({ connectionString: superuser.toString() });
+  await client.connect();
+  try {
+    return await hardenAppsDb(client, decodeURIComponent(target.username));
+  } finally {
+    await client.end();
+  }
 }
