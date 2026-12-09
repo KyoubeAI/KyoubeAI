@@ -148,6 +148,19 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   skill that cannot be saved is logged at each start, and `kyoube doctor`'s `skill versions` line
   fails and names it until it is saved. From 1.21.1, run `./update.sh`; `./update.sh --rollback`
   returns to 1.21.1.
+- **1.21.3: agents get the current Kyoube skills.** The core installs a plugin's skill in a company
+  once and never changes that copy, so a company made before a Kyoube skill's text changed kept the
+  old text. The first start of 1.21.3 resets each company's copy of the Kyoube Data, Kyoube Apps and
+  Kyoube Decisions skills that has an older KyoubeAI text to the current one, through the core's reset
+  to the plugin's text: the same skill, still turned on for the same agents, with the old text kept in
+  its versions (1.21.2's step saves it first). It logs `brought the text of these Kyoube skills up to
+  this release's` with the companies and skills it changed, and later starts find nothing to do. A
+  copy whose text matches no text KyoubeAI shipped was edited in that company: it is left as it is,
+  and the start logs `left the text of these Kyoube skills as it is, since it was edited in the
+  company`. A skill installed before 1.19 also takes the name a newer install gives it
+  (`plugin-apps-kyoube-data`, `plugin-apps-kyoube-apps`, `plugin-apps-kyoube-decisions`); its key
+  does not change, so agents keep it. `kyoube doctor` lists `kyoube.apps` 0.17.2. From 1.21.2, run `./update.sh`;
+  `./update.sh --rollback` returns to 1.21.2.
 - **What an operator does from 1.21.** An operator holds six permissions: `users:invite`,
   `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`.
   They give agents work, invite people (as operators or viewers), use tools and read the tool and

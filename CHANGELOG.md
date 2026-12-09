@@ -4,6 +4,33 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.21.3 - 2026-12-09
+
+KyoubeAI 1.21.3 gives agents the current text of the Kyoube skills on installs made before that text
+changed, on the same core, Paperclip 2026.1117.0.
+
+### Upgrading
+
+- **Nothing to change before you update.** Run `./update.sh`; `./update.sh --rollback` returns to
+  1.21.2. The core is unchanged; `kyoube.apps` moves to 0.17.2, and nothing migrates. The first start
+  brings each company's Kyoube skills up to this release's text, except a text edited in that company
+  ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
+
+### Fixed
+
+- **Agents get the current Kyoube skills.** The core installs a plugin's skill in a company once and
+  never changes that copy afterwards, so a company made before a Kyoube skill's text changed kept the
+  old text: an install from September 2026 still gave agents that month's Kyoube Data skill, less than
+  half of today's, without its guidance on read-only SQL and its limits or on how an app task's agent
+  finishes. `kyoube.apps` now carries the fingerprint of every text its three skills (Kyoube Data,
+  Kyoube Apps, Kyoube Decisions) have had. At every start a company's copy with an older one of those
+  texts is reset to the current text through the core's own reset to the plugin's text: the same
+  skill, still turned on for the same agents, with the current text as its next version and the old
+  text kept in its versions. A copy whose text matches none of them was edited in that company and is
+  left as it is. The start log names the skills it brought up to date and the ones it left. A skill
+  installed before 1.19 also takes the name a newer install gives it (`plugin-apps-kyoube-data` for
+  Kyoube Data); its key does not change, so agents keep it.
+
 ## 1.21.2 - 2026-12-09
 
 KyoubeAI 1.21.2 gives agents back the skills that 1.19.0 to 1.21.1 left out of their runs on an
