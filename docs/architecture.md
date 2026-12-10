@@ -554,6 +554,14 @@ is reset to the current one through `ctx.skills.managed.reset`, the core's own r
 text, which keeps the skill and publishes the text as its next version; a copy whose text the plugin
 never shipped was edited in the company and is left as it is. The versions saved just before keep the
 old text.
+Last, the pass removes a harness's leftover link to a company skill (`docker/bootstrap/src/skill-links.ts`).
+Antigravity and pi keep skills in a folder of their own, link each skill there under the core's runtime
+name, `<slug>--<hash of its key>`, and unlink only a name they still know; a skill whose slug changed
+(the reset above gives a Kyoube skill installed before 1.19 its newer slug) leaves its old link behind,
+still pointing at the old text. In every harness skills folder under KyoubeAI's home
+(`harnessSkillFolders`), a link that points at a company's `__catalog__` folder which no skill of that
+company uses any more (`sourceLocator` in the skill list) is removed; the folder itself, and every
+other link, folder and file, stay.
 
 The entrypoint also starts `kyoube agent-rules --watch` in the background
 (`docker/bootstrap/src/commands/agent-rules.ts`), which keeps the agent working rules in force

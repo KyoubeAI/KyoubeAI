@@ -161,6 +161,15 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   (`plugin-apps-kyoube-data`, `plugin-apps-kyoube-apps`, `plugin-apps-kyoube-decisions`); its key
   does not change, so agents keep it. `kyoube doctor` lists `kyoube.apps` 0.17.2. From 1.21.2, run `./update.sh`;
   `./update.sh --rollback` returns to 1.21.2.
+- **1.21.4: agents see only the current Kyoube skills.** Antigravity and pi keep links to a
+  company's skills in a folder of their own (`~/.gemini/config/skills`, `~/.pi/agent/skills`), named
+  after the skill. After 1.21.3 renamed the Kyoube skills installed before 1.19, the links under the
+  old names stayed and still pointed at the old text, so agents on those harnesses were given the old
+  Kyoube Data skill next to the current one. The first start of 1.21.4 removes each harness link to a
+  company skill folder that no skill of that company uses any more, and logs `removed N old links to
+  skill folders that no skill uses any more` with each link; later starts find nothing to do. Only the
+  links go: the old folders stay, and the old texts stay in each skill's versions. From 1.21.3, run
+  `./update.sh`; `./update.sh --rollback` returns to 1.21.3.
 - **What an operator does from 1.21.** An operator holds six permissions: `users:invite`,
   `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions` and `commentary:view`.
   They give agents work, invite people (as operators or viewers), use tools and read the tool and

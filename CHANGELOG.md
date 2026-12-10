@@ -4,6 +4,30 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## 1.21.4 - 2026-12-10
+
+KyoubeAI 1.21.4 stops agents on Antigravity and pi from being given an old Kyoube skill text next to
+the current one after 1.21.3, on the same core, Paperclip 2026.1117.0.
+
+### Upgrading
+
+- **Nothing to change before you update.** Run `./update.sh`; `./update.sh --rollback` returns to
+  1.21.3. The core and the plugins are unchanged, and nothing migrates. The first start removes the
+  harnesses' links to the old Kyoube skill folders ([Moving to 1.21](docs/upgrading.md#moving-to-121)).
+
+### Fixed
+
+- **Agents see only the current Kyoube skills.** Antigravity and pi keep links to a company's skills in
+  a folder of their own (`~/.gemini/config/skills`, `~/.pi/agent/skills`), each named after the skill,
+  and remove only a link whose name they still know. When 1.21.3 gave the Kyoube skills installed
+  before 1.19 the names a newer install gives them (`plugin-apps-kyoube-data` for Kyoube Data), the
+  links under the old names stayed and still pointed at the old text, so an agent on Antigravity or pi
+  was given the old Kyoube Data skill next to the current one. At every start, after the Kyoube skills
+  install, KyoubeAI now removes a harness's link to a company skill folder that no skill of that
+  company uses any more, and logs `removed N old links to skill folders that no skill uses any more`
+  with each link. Only links inside KyoubeAI's home are removed, never the folders they point at or
+  anything else in the harnesses' folders.
+
 ## 1.21.3 - 2026-12-09
 
 KyoubeAI 1.21.3 gives agents the current text of the Kyoube skills on installs made before that text
