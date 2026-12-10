@@ -4,6 +4,7 @@ import { assertIdentifier } from "../data/identifiers.js";
 import { canonical, questionKeySchema, questionsSchema, type Question } from "../decisions/contract.js";
 import { formatIssues } from "../zod-issues.js";
 import { APP_SLUG_RE, CONNECTION_NAME_RE, MAX_TASK_INPUT_TEXT, MAX_TASK_INPUTS, TASK_KEY_RE } from "./bridge-rules.js";
+import { CATEGORY_IN_MANIFEST } from "./category.js";
 
 export const MAX_APP_SOURCE_BYTES = 2 * 1024 * 1024;
 /** Version notes are a short human record of a change, not a place to park text; every entry point caps them here. */
@@ -120,6 +121,10 @@ export const APP_MANIFEST_SCHEMA = z.object({
     .refine((t) => Object.keys(t).length <= MAX_TASK_TEMPLATES, `at most ${MAX_TASK_TEMPLATES} task templates`)
     .optional()
     .describe("named task templates an app may hand to an agent (docs/app-tasks.md); a person confirms them at publish"),
+}, {
+  // The category belongs to the app, not to a version (docs/apps.md), so an agent that guesses it
+  // goes here is told where it does go. Every other issue keeps zod's own text.
+  error: (issue) => (issue.code === "unrecognized_keys" && issue.keys.includes("category") ? CATEGORY_IN_MANIFEST : undefined),
 }).strict();
 
 export function validateAppManifest(raw: unknown): AppManifest {

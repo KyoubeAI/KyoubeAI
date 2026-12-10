@@ -46,7 +46,7 @@ describe("handleMcpApiRequest", () => {
     expect(response!.status).toBe(200);
     const body = response!.body as { version: string; tools: Array<{ name: string; tier: string }> };
     expect(body.version).toBe("0.17.2");
-    expect(body.tools).toHaveLength(29);
+    expect(body.tools).toHaveLength(30);
     expect(body.tools.find((tool) => tool.name === "kyoubeai_data_query")).toMatchObject({ tier: "read", title: "Query rows" });
   });
 

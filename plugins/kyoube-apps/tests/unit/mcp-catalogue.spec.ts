@@ -7,7 +7,7 @@ import { TOOL_DEFINITIONS } from "../../src/tools.js";
 
 // The spec's section 2 lists, verbatim.
 const READ = ["data_list_tables", "data_describe_table", "data_list_review", "data_get", "data_query", "data_count", "data_sql_select", "data_my_access", "apps_list", "apps_get", "apps_task_list", "apps_task_get"];
-const WRITE = ["data_insert", "data_update", "data_delete", "apps_create", "apps_update", "apps_task_start", "apps_task_cancel"];
+const WRITE = ["data_insert", "data_update", "data_delete", "apps_create", "apps_update", "apps_set_category", "apps_task_start", "apps_task_cancel"];
 const CONFIGURE = ["data_create_table", "data_add_field", "data_update_field", "data_remove_field", "data_drop_table", "data_rename_table", "data_create_index", "apps_publish", "apps_rollback", "apps_archive"];
 const DESTRUCTIVE = ["data_update", "data_delete", "data_remove_field", "data_drop_table", "apps_archive", "apps_task_cancel"];
 
@@ -19,10 +19,10 @@ describe("the MCP catalogue", () => {
   const schemaOf = (entry: (typeof entries)[number]) => entry.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
 
   it("has one entry per agent tool definition", () => {
-    expect(entries).toHaveLength(29);
+    expect(entries).toHaveLength(30);
     expect(entries.map((entry) => entry.name).sort()).toEqual(kyoube([...TOOL_DEFINITIONS, ...APP_TOOL_DEFINITIONS, ...MCP_TASK_DEFINITIONS].map((tool) => tool.name)));
     expect(catalogue.filter((tool) => tool.service === "data")).toHaveLength(18);
-    expect(catalogue.filter((tool) => tool.service === "apps")).toHaveLength(11);
+    expect(catalogue.filter((tool) => tool.service === "apps")).toHaveLength(12);
   });
 
   it("serves the app task tools over MCP only", () => {
@@ -105,6 +105,14 @@ describe("the MCP catalogue", () => {
       "Point the published app at an earlier version. Requires schema access. If that version has different decision sets, connections or task templates, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed or tasksConfirmed set to true.",
     );
     expect(entries.find((entry) => entry.name === "kyoubeai_data_drop_table")!.description).toBe("Drop a table. Recoverable for 30 days unless the company enabled hard deletes. Requires schema access.");
+  });
+
+  it("tells the person's assistant where categories come from", () => {
+    const byName = (name: string) => entries.find((entry) => entry.name === `kyoubeai_${name}`)!;
+    expect(byName("apps_set_category").title).toBe("Set app category");
+    expect(byName("apps_set_category").description).toBe("Set the app's category (one or two words), or null to remove it. Reuse a category from kyoubeai_apps_list when one fits; add a new one only when none does. Requires write access.");
+    const create = schemaOf(byName("apps_create")).properties as Record<string, { description?: string }>;
+    expect(create.category!.description).toBe("optional category, one or two words: reuse a category from kyoubeai_apps_list when one fits, and add a new one only when none does");
   });
 
   it("tells the person's assistant, not an agent, what the confirmation flags mean", () => {

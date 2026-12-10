@@ -53,6 +53,7 @@ const ROUTES: Record<string, { family: Family; params?: Record<string, string>; 
   "apps.create": { family: "apps", body: { companyId: COMPANY, manifest: { name: "CRM", slug: "crm", tables: [{ name: "contacts", access: "readwrite" }] }, source: "<html></html>" } },
   "apps.get": { family: "apps", params: { slug: "crm" } },
   "apps.update": { family: "apps", params: { slug: "crm" }, body: { companyId: COMPANY, manifest: { name: "CRM", slug: "crm", tables: [{ name: "contacts", access: "readwrite" }] }, source: "<html></html>" } },
+  "apps.set_category": { family: "apps", params: { slug: "crm" }, body: { companyId: COMPANY, category: "Ops" } },
   "apps.publish": { family: "apps", params: { slug: "crm" }, body: { companyId: COMPANY } },
   "apps.rollback": { family: "apps", params: { slug: "crm" }, body: { companyId: COMPANY, version: 1 } },
   "apps.archive": { family: "apps", params: { slug: "crm" }, body: { companyId: COMPANY } },

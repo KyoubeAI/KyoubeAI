@@ -56,6 +56,8 @@ export function registerAppActions(action: RegisterAction, deps: { appService: A
   action("apps.get", (c, a, p) => appService.get(c, a, str(p, "slug"), versionRef(p)));
   action("apps.create", (c, a, p) => appService.create(c, a, p.manifest, p.source, optionalNotes(p)));
   action("apps.update", (c, a, p) => appService.update(c, a, str(p, "slug"), p.manifest, p.source, optionalNotes(p)));
+  // The service checks the category: null, "" and "Other" clear it, and anything that is not a string, a missing one included, is refused.
+  action("apps.set_category", (c, a, p) => appService.setCategory(c, a, str(p, "slug"), p.category));
   action("apps.publish", (c, a, p) => appService.publish(c, a, str(p, "slug"), optionalVersionNumber(p), { ...confirmations(p), ...guardOption(p) }));
   action("apps.rollback", (c, a, p) => appService.rollback(c, a, str(p, "slug"), versionNumber(p), { ...confirmations(p), ...guardOption(p) }));
   action("apps.archive", (c, a, p) => appService.archive(c, a, str(p, "slug"), guardOption(p)));

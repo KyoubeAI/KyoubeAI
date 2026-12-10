@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PluginApiRequestInput } from "@paperclipai/plugin-sdk";
 import { APP_API_ROUTES, handleAppsApiRequest } from "../../src/apps/api-routes.js";
+import { CATEGORY_IN_MANIFEST, CATEGORY_NOT_IN_UPDATE } from "../../src/apps/category.js";
 import type { AppService } from "../../src/apps/service.js";
 import { DataError } from "../../src/data/errors.js";
 import manifest from "../../src/manifest.js";
@@ -27,7 +28,7 @@ function apps(fail?: Error) {
 describe("apps API routes", () => {
   it("declares every apps route in the manifest with a company resolution", () => {
     expect(APP_API_ROUTES.map((route) => `${route.method} ${route.path}`)).toEqual([
-      "GET /apps", "POST /apps", "GET /apps/:slug", "POST /apps/:slug", "POST /apps/:slug/publish", "POST /apps/:slug/rollback", "POST /apps/:slug/archive",
+      "GET /apps", "POST /apps", "GET /apps/:slug", "POST /apps/:slug", "POST /apps/:slug/category", "POST /apps/:slug/publish", "POST /apps/:slug/rollback", "POST /apps/:slug/archive",
     ]);
     for (const route of APP_API_ROUTES) {
       expect(route.capability).toBe("api.routes.register");
@@ -60,6 +61,36 @@ describe("apps API routes", () => {
     expect(bad?.status).toBe(400);
   });
 
+  it("sets a category, takes one on create, and says where a misplaced one goes", async () => {
+    const { apps: service, calls } = apps();
+    const set = await handleAppsApiRequest(service, request("apps.set_category", { params: { slug: "crm" }, body: { companyId: COMPANY, category: "Ops" } }));
+    expect(set?.status).toBe(200);
+    expect(calls.at(-1)).toEqual({ method: "setCategory", args: [COMPANY, USER, "crm", "Ops"] });
+    await handleAppsApiRequest(service, request("apps.set_category", { params: { slug: "crm" }, body: { companyId: COMPANY, category: null } }));
+    expect(calls.at(-1)).toEqual({ method: "setCategory", args: [COMPANY, USER, "crm", null] });
+    await handleAppsApiRequest(service, request("apps.create", { body: { companyId: COMPANY, manifest: MANIFEST, source: SOURCE, category: "Ops" } }));
+    expect(calls.at(-1)).toEqual({ method: "create", args: [COMPANY, USER, MANIFEST, SOURCE, null, "Ops"] });
+    const before = calls.length;
+    const notString = await handleAppsApiRequest(service, request("apps.set_category", { params: { slug: "crm" }, body: { companyId: COMPANY, category: 5 } }));
+    expect(notString?.status).toBe(400);
+    expect(String((notString?.body as { error?: string })?.error)).toContain("invalid");
+    // Leaving the category out is not a way to clear it.
+    expect((await handleAppsApiRequest(service, request("apps.set_category", { params: { slug: "crm" }, body: { companyId: COMPANY } })))?.status).toBe(400);
+    expect((await handleAppsApiRequest(service, request("apps.set_category", { body: { companyId: COMPANY, category: "Ops" } })))?.status).toBe(400);
+    for (const category of ["Ops", null]) {
+      const updated = await handleAppsApiRequest(service, request("apps.update", { params: { slug: "crm" }, body: { companyId: COMPANY, manifest: MANIFEST, source: SOURCE, category } }));
+      expect(updated).toEqual({ status: 400, body: { error: `invalid: category ${CATEGORY_NOT_IN_UPDATE}`, code: "invalid" } });
+    }
+    for (const routeKey of ["apps.create", "apps.update"]) {
+      const inManifest = await handleAppsApiRequest(service, request(routeKey, { params: { slug: "crm" }, body: { companyId: COMPANY, manifest: { ...MANIFEST, category: "Ops" }, source: SOURCE } }));
+      expect(inManifest).toEqual({ status: 400, body: { error: `invalid: manifest ${CATEGORY_IN_MANIFEST}`, code: "invalid" } });
+    }
+    // Any other unknown manifest key keeps zod's own text.
+    const typo = await handleAppsApiRequest(service, request("apps.create", { body: { companyId: COMPANY, manifest: { ...MANIFEST, tabels: [] }, source: SOURCE } }));
+    expect(typo).toEqual({ status: 400, body: { error: 'invalid: manifest Unrecognized key: "tabels"', code: "invalid" } });
+    expect(calls).toHaveLength(before);
+  });
+
   it("covers the whole lifecycle with the host's actor and company", async () => {
     const { apps: service, calls } = apps();
     const agent = request("apps.archive", { params: { slug: "crm" }, body: { companyId: COMPANY }, actor: { actorType: "agent", actorId: "a1", agentId: "a1", runId: "r1" } });
@@ -68,7 +99,7 @@ describe("apps API routes", () => {
     expect(calls.at(-1)).toEqual({ method: "archive", args: [COMPANY, { kind: "agent", id: "a1", runId: "r1" }, "crm", {}] });
 
     await handleAppsApiRequest(service, request("apps.create", { body: { companyId: COMPANY, manifest: MANIFEST, source: SOURCE, notes: "v1" } }));
-    expect(calls.at(-1)).toEqual({ method: "create", args: [COMPANY, USER, MANIFEST, SOURCE, "v1"] });
+    expect(calls.at(-1)).toEqual({ method: "create", args: [COMPANY, USER, MANIFEST, SOURCE, "v1", undefined] });
     await handleAppsApiRequest(service, request("apps.update", { params: { slug: "crm" }, body: { companyId: COMPANY, manifest: MANIFEST, source: SOURCE } }));
     expect(calls.at(-1)).toEqual({ method: "update", args: [COMPANY, USER, "crm", MANIFEST, SOURCE, null] });
     await handleAppsApiRequest(service, request("apps.publish", { params: { slug: "crm" }, body: { companyId: COMPANY } }));

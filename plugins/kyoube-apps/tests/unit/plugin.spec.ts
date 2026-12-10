@@ -464,9 +464,10 @@ describe("kyoube.apps plugin wiring", () => {
       ["apps.publish", { slug: "crm" }],
       ["apps.rollback", { slug: "crm", version: 2 }],
       ["apps.archive", { slug: "crm" }],
+      ["apps.set_category", { slug: "crm", category: "Ops" }],
     ];
     for (const [key, params] of actions) await harness.performAction(key, params, { actor: ADMIN, companyId: COMPANY });
-    expect(calls.map((call) => call.method)).toEqual(["list", "get", "create", "update", "publish", "rollback", "archive"]);
+    expect(calls.map((call) => call.method)).toEqual(["list", "get", "create", "update", "publish", "rollback", "archive", "setCategory"]);
     expect(calls.every((call) => call.args[0] === COMPANY)).toBe(true);
     expect(calls.map((call) => call.args[1])).toEqual(calls.map(() => ({ kind: "user", id: "admin-1", runId: null })));
     // The merged runner asks for `version: "latest"` (a string); publish/rollback take numbers.
@@ -474,6 +475,7 @@ describe("kyoube.apps plugin wiring", () => {
     expect(calls[2]?.args.slice(2)).toEqual([appManifest, source, "first"]);
     expect(calls[3]?.args.slice(2)).toEqual(["crm", appManifest, source, null]);
     expect(calls[5]?.args[3]).toBe(2);
+    expect(calls[7]?.args.slice(2)).toEqual(["crm", "Ops"]);
   });
 
   it("registers the four task actions and passes each to its runtime method", async () => {

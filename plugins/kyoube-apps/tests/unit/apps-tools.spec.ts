@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
+import { CATEGORY_IN_MANIFEST, CATEGORY_NOT_IN_UPDATE } from "../../src/apps/category.js";
 import type { AppService } from "../../src/apps/service.js";
 import { APP_TOOL_DEFINITIONS, appToolDeclarations, registerAppTools } from "../../src/apps/tools.js";
 import { connectionToolDeclarations } from "../../src/connections/tools.js";
@@ -22,16 +23,16 @@ function setup(fail?: Error) {
 }
 
 describe("app tools", () => {
-  it("declares seven tools and lists them in the manifest", () => {
+  it("declares eight tools and lists them in the manifest", () => {
     const declarations = appToolDeclarations();
-    expect(declarations.map((tool) => tool.name)).toEqual(["apps_list", "apps_get", "apps_create", "apps_update", "apps_publish", "apps_rollback", "apps_archive"]);
+    expect(declarations.map((tool) => tool.name)).toEqual(["apps_list", "apps_get", "apps_create", "apps_update", "apps_set_category", "apps_publish", "apps_rollback", "apps_archive"]);
     for (const tool of declarations) {
       expect(tool.parametersSchema).toMatchObject({ type: "object" });
       expect(tool.parametersSchema).not.toHaveProperty("$schema");
       expect(tool.description.length).toBeGreaterThan(20);
     }
     // The manifest's tool list is exactly the data tools, then the app tools, then the
-    // decision tools — not merely a superset containing these seven.
+    // decision tools — not merely a superset containing these eight.
     expect(manifest.tools?.map((tool) => tool.name)).toEqual([...toolDeclarations(), ...appToolDeclarations(), ...decisionToolDeclarations(), ...connectionToolDeclarations()].map((tool) => tool.name));
   });
 
@@ -39,7 +40,7 @@ describe("app tools", () => {
     const { harness, calls } = setup();
     const created = await harness.executeTool("apps_create", { manifest: MANIFEST, source: SOURCE, notes: "v1" }, RUN);
     expect(created.error).toBeUndefined();
-    expect(calls[0]).toEqual({ method: "create", args: [RUN.companyId, AGENT, MANIFEST, SOURCE, "v1"] });
+    expect(calls[0]).toEqual({ method: "create", args: [RUN.companyId, AGENT, MANIFEST, SOURCE, "v1", undefined] });
     await harness.executeTool("apps_publish", { slug: "crm" }, RUN);
     expect(calls[1]).toEqual({ method: "publish", args: [RUN.companyId, AGENT, "crm", undefined, { decisionsConfirmed: false }] });
     const invalid = await harness.executeTool("apps_rollback", { slug: "crm" }, RUN);
@@ -49,8 +50,48 @@ describe("app tools", () => {
     // The tools declare (and parse) the service's own manifest schema, so a
     // typo is reported rather than quietly dropped on the way through.
     const typo = await harness.executeTool("apps_create", { manifest: { ...MANIFEST, tabels: [] }, source: SOURCE }, RUN);
-    expect(typo.error).toContain("tabels");
+    expect(typo.error).toBe('invalid: manifest Unrecognized key: "tabels"');
     expect(calls).toHaveLength(2);
+  });
+
+  it("declares apps_set_category and says how to pick a category", () => {
+    const declarations = appToolDeclarations();
+    const setCategory = declarations.find((tool) => tool.name === "apps_set_category")!;
+    expect(setCategory.displayName).toBe("Set app category");
+    expect(setCategory.description).toBe("Set the app's category (one or two words), or null to remove it. Reuse a category from apps_list when one fits; add a new one only when none does. Requires write access.");
+    expect(setCategory.parametersSchema).toMatchObject({ type: "object", properties: { category: { type: ["string", "null"] } }, required: ["slug", "category"] });
+    const create = declarations.find((tool) => tool.name === "apps_create")!.parametersSchema as { properties: Record<string, { description?: string }>; required: string[] };
+    expect(create.properties.category!.description).toBe("optional category, one or two words: reuse a category from apps_list when one fits, and add a new one only when none does");
+    expect(create.required).not.toContain("category");
+    // An update takes no category: the declared schema says nothing is accepted there.
+    const update = declarations.find((tool) => tool.name === "apps_update")!.parametersSchema as { properties: Record<string, unknown>; required: string[] };
+    expect(update.properties.category).toEqual({ not: {} });
+    expect(update.required).not.toContain("category");
+  });
+
+  it("sets a category, takes one on create, and says where a misplaced one goes", async () => {
+    const { harness, calls } = setup();
+    const set = await harness.executeTool("apps_set_category", { slug: "crm", category: "Sales" }, RUN);
+    expect(set.error).toBeUndefined();
+    expect(calls.at(-1)).toEqual({ method: "setCategory", args: [RUN.companyId, AGENT, "crm", "Sales"] });
+    await harness.executeTool("apps_set_category", { slug: "crm", category: null }, RUN);
+    expect(calls.at(-1)).toEqual({ method: "setCategory", args: [RUN.companyId, AGENT, "crm", null] });
+    await harness.executeTool("apps_create", { manifest: MANIFEST, source: SOURCE, category: "Sales" }, RUN);
+    expect(calls.at(-1)).toEqual({ method: "create", args: [RUN.companyId, AGENT, MANIFEST, SOURCE, null, "Sales"] });
+    const before = calls.length;
+    // The category is required: leaving it out is not a way to clear it.
+    expect((await harness.executeTool("apps_set_category", { slug: "crm" }, RUN)).error).toContain("category");
+    expect((await harness.executeTool("apps_set_category", { slug: "crm", category: 5 }, RUN)).error).toContain("category");
+    for (const category of ["Sales", null]) {
+      const updated = await harness.executeTool("apps_update", { slug: "crm", manifest: MANIFEST, source: SOURCE, category }, RUN);
+      expect(updated.error).toBe(`invalid: category ${CATEGORY_NOT_IN_UPDATE}`);
+    }
+    const inManifest = await harness.executeTool("apps_create", { manifest: { ...MANIFEST, category: "Sales" }, source: SOURCE }, RUN);
+    expect(inManifest.error).toContain("category is not part of the manifest");
+    expect(inManifest.error).toBe(`invalid: manifest ${CATEGORY_IN_MANIFEST}`);
+    const inUpdateManifest = await harness.executeTool("apps_update", { slug: "crm", manifest: { ...MANIFEST, category: "Sales" }, source: SOURCE }, RUN);
+    expect(inUpdateManifest.error).toBe(`invalid: manifest ${CATEGORY_IN_MANIFEST}`);
+    expect(calls).toHaveLength(before);
   });
 
   it("passes tasksConfirmed to publish and rollback and refuses a non-boolean", async () => {

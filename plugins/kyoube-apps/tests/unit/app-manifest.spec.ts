@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CATEGORY_IN_MANIFEST } from "../../src/apps/category.js";
 import { assertAppSource, validateAppManifest } from "../../src/apps/manifest.js";
 
 describe("validateAppManifest", () => {
@@ -15,6 +16,13 @@ describe("validateAppManifest", () => {
   it("rejects unknown keys at the top level and inside a table entry", () => {
     expect(() => validateAppManifest({ name: "x", slug: "ok", tables: [], typo: true })).toThrow("invalid");
     expect(() => validateAppManifest({ name: "x", slug: "ok", tables: [{ name: "a", bogus: true }] })).toThrow("invalid");
+  });
+  it("says where a category goes when a manifest carries one, and keeps zod's text for any other key", () => {
+    expect(() => validateAppManifest({ name: "x", slug: "ok", tables: [], category: "Sales" })).toThrow(`invalid app manifest: manifest ${CATEGORY_IN_MANIFEST}`);
+    expect(() => validateAppManifest({ name: "x", slug: "ok", tables: [], typo: true })).toThrow('invalid app manifest: manifest Unrecognized key: "typo"');
+    // Only the manifest's own keys: a table entry's unknown key is reported as zod words it.
+    expect(() => validateAppManifest({ name: "x", slug: "ok", tables: [{ name: "a", category: "Sales" }] })).toThrow('invalid app manifest: tables.0 Unrecognized key: "category"');
+    expect(() => validateAppManifest("manifest")).toThrow("invalid app manifest: manifest Invalid input: expected object, received string");
   });
   it("rejects table names that fail the shared identifier rule", () => {
     expect(() => validateAppManifest({ name: "x", slug: "ok", tables: [{ name: "Contacts" }] })).toThrow("invalid");
