@@ -12,10 +12,10 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
   top edge of the team's box, with the team's tally under their card. Below a manager, the people who
   manage someone branch out sideways in name order, and the people who manage nobody stack in a list
   under their own manager, by state and then name. Every line runs from a manager to one of their own
-  people. A folded team keeps its lead's card, with the fold chip under it, and your saved folds still
-  apply. A head's office, the people who report straight to the head, is a dashed box named after the
-  head and comes after the teams. Nothing to do on update: this is Studio 0.9.0, and nothing in the
-  core, your data or your settings changes.
+  people. A folded team keeps its lead's card, with the fold chip under it showing the team's tally, and
+  your saved folds still apply. A head's office holds the head's direct reports who manage nobody; it is
+  a dashed box named after the head and comes after the teams. Nothing to do on update: this is Studio
+  0.9.0, and nothing in the core, your data or your settings changes.
 
 ## 1.21.4 - 2026-12-10
 

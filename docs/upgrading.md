@@ -701,7 +701,8 @@ Nothing to do, since the bootstrap installs 0.7.0 on the next start.
 On `/<company>/team`, each team box now has its lead's card on the top edge, the people who manage
 someone branch out sideways below each manager, and the people who manage nobody are stacked under their
 own manager, so every line runs from a manager to one of their own people. A folded team keeps its
-lead's card, and a head's office comes after the teams; the folds you saved carry over.
+lead's card, with the team's tally on the chip under it, and a head's office comes after the teams; the
+folds you saved carry over.
 Nothing to do, since the bootstrap installs 0.9.0 on the next start.
 
 ## Moving to 1.15
