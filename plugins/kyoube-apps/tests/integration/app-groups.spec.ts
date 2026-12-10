@@ -43,6 +43,8 @@ describe("app access by group", () => {
     await expect(apps.runtime(C, OUTSIDE, "refunds", "")).rejects.toThrow(NO_ACCESS);
     await expect(apps.runtimeData(C, OUTSIDE, "refunds", "query", { table: "refunds" })).rejects.toThrow(NO_ACCESS);
     await expect(apps.update(C, OUTSIDE, "refunds", { name: "Refunds", slug: "refunds", tables: [] }, SOURCE)).rejects.toThrow(NO_ACCESS);
+    await expect(apps.setCategory(C, OUTSIDE, "refunds", "Finance")).rejects.toThrow(NO_ACCESS);
+    expect((await apps.get(C, OWNER, "refunds")).app.category).toBeNull();
   });
   it("refuses publish, rollback, preview and archive too", async () => {
     const admin = { kind: "user" as const, id: "out-1", runId: null };

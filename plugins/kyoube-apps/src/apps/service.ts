@@ -18,6 +18,7 @@ import { getLoggedDecision, recordOutcome, type Outcome } from "../decisions/sto
 import type { ConnectionResponse, ConnectionService } from "../connections/service.js";
 import type { AppTask, TaskService } from "../tasks/service.js";
 import type { AppTaskStore } from "../tasks/store.js";
+import { canonicalCategory, cleanCategory } from "./category.js";
 import { assertAppSource, connectionChanges, connectionsChanged, decisionSetsChanged, taskTemplatesChanged, templateChanges, validateAppManifest, type AppManifest, type TaskInput } from "./manifest.js";
 import { AppStore, type AppRecord, type AppVersion, type AppVersionMeta, type CurrentManifest } from "./store.js";
 
@@ -320,14 +321,21 @@ export class AppService {
     });
   }
 
-  async create(companyId: string, actor: DataActor, rawManifest: unknown, rawSource: unknown, notes: string | null = null): Promise<{ app: AppRecord; version: AppVersion }> {
+  /**
+   * Creates an app as a draft. `rawCategory` is optional: left out (undefined) the app has none, and
+   * anything given is cleaned and stored with the company's existing spelling, as `setCategory` does.
+   */
+  async create(companyId: string, actor: DataActor, rawManifest: unknown, rawSource: unknown, notes: string | null = null, rawCategory?: unknown): Promise<{ app: AppRecord; version: AppVersion }> {
     await this.authorize(companyId, actor, "write", "create an app");
     const manifest = validateAppManifest(rawManifest);
     const source = assertAppSource(rawSource);
+    const cleaned = rawCategory === undefined ? null : cleanCategory(rawCategory);
+    const category = cleaned === null ? null : canonicalCategory(cleaned, await this.store.categories(companyId));
     await this.assertDecisionFields(companyId, actor, manifest, true);
     await this.assertTaskFields(companyId, actor, manifest, true);
     const created = await this.store.create(companyId, manifest, source, { kind: actor.kind, id: actor.id }, notes,
-      (result) => this.entry(companyId, actor, "app_create", result.app, { version: result.version.version }));
+      (result) => this.entry(companyId, actor, "app_create", result.app, { version: result.version.version, ...(category !== null ? { category } : {}) }),
+      category);
     await this.notify(companyId, actor, "app_create", created.app, `created app ${manifest.slug} (draft)`);
     return created;
   }
@@ -345,6 +353,26 @@ export class AppService {
       (result) => this.entry(companyId, actor, "app_update", result.app, { version: result.version.version }));
     await this.notify(companyId, actor, "app_update", saved.app, `saved app ${slug} version ${saved.version.version} (draft)`);
     return saved.version;
+  }
+
+  /**
+   * Sets the app's category, or clears it with null, "" or "Other". It is not versioned, so it needs
+   * write access (the same as saving a version) and no publish. A value equal ignoring case to one the
+   * company's apps already use is stored with that spelling. Setting the value the app already has
+   * changes nothing and records nothing.
+   */
+  async setCategory(companyId: string, actor: DataActor, slug: string, raw: unknown): Promise<AppRecord> {
+    await this.authorize(companyId, actor, "write", "set an app's category");
+    await this.assertSlugAccess(companyId, actor, slug);
+    const cleaned = cleanCategory(raw);
+    const category = cleaned === null ? null : canonicalCategory(cleaned, await this.store.categories(companyId));
+    const app = await this.store.require(companyId, slug);
+    if (app.category === category) return app;
+    const updated = await this.store.setCategory(companyId, slug, category,
+      (changed) => this.entry(companyId, actor, "app_category", changed, { category, previous: app.category }));
+    await this.notify(companyId, actor, "app_category", updated,
+      category === null ? `removed app ${slug}'s category` : `set app ${slug}'s category to ${category}`);
+    return updated;
   }
 
   // Ruling P4-R13: publish, rollback and archive change what every viewer of this company runs,
@@ -381,9 +409,16 @@ export class AppService {
     return app;
   }
 
-  /** The published page a viewer runs, plus the context handed to it. */
+  /**
+   * The published page a viewer runs, plus the context handed to it. Loading the page is what counts
+   * as an open, and only a person's: agents can call an app's actions too, and never count.
+   */
   async runtime(companyId: string, actor: DataActor, slug: string, viewerName: string): Promise<{ context: AppContext; source: string }> {
     const { app, version, level } = await this.openWithSource(companyId, actor, slug);
+    if (actor.kind === "user" && actor.id) {
+      // A failure to count an open never stops the app from running.
+      try { await this.store.recordOpen(app.id, actor.id); } catch { this.log?.("app open not recorded", { appId: app.id }); }
+    }
     const sets = Object.keys(version.manifest.decisions ?? {});
     let available = false;
     if (sets.length > 0 && this.decisions) {

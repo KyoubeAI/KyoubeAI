@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppService } from "../../src/apps/service.js";
-import { DataService } from "../../src/data/service.js";
+import { DataService, type MutationEvent } from "../../src/data/service.js";
 import { resetCompanyCache } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
 import { createTestDatabase } from "./setup.js";
@@ -125,5 +125,129 @@ describe("AppService", () => {
     expect(inserts.rows).toHaveLength(1);
     expect(inserts.rows[0]).toMatchObject({ actor_kind: "user", actor_id: "member-1" });
     expect(inserts.rows[0]?.details.via).toEqual({ app: "crm", version: 1 });
+  });
+});
+
+describe("categories and opens", () => {
+  const events: MutationEvent[] = [];
+  const logs: Array<{ message: string; meta: Record<string, unknown> }> = [];
+  let service: AppService;
+  let crmId = "";
+  const categoryRows = async () => (await db.pool.query<{ details: Record<string, unknown> }>(
+    "SELECT details FROM kyoube_meta.audit WHERE company_id = $1 AND operation = 'app_category' ORDER BY id",
+    [C],
+  )).rows.map((row) => row.details);
+  const createDetails = async (slug: string) => (await db.pool.query<{ details: Record<string, unknown> }>(
+    "SELECT details FROM kyoube_meta.audit WHERE company_id = $1 AND operation = 'app_create' AND details->>'app' = $2 ORDER BY id DESC LIMIT 1",
+    [C, slug],
+  )).rows[0]?.details;
+  const opens = async (slug: string) => (await service.list(C, OWNER)).find((app) => app.slug === slug)!.opens30d;
+
+  beforeAll(async () => {
+    service = new AppService({
+      pool: db.pool, data,
+      onMutation: async (event) => { events.push(event); },
+      log: (message, meta) => { logs.push({ message, meta }); },
+    });
+    // The first crm was archived above, which frees its slug (ruling P3-R10).
+    await service.create(C, OWNER, { name: "Pipeline", slug: "pipeline", tables: [] }, SOURCE, null, "Sales");
+    crmId = (await service.create(C, MEMBER, { name: "CRM", slug: "crm", tables: [] }, SOURCE)).app.id;
+    await service.publish(C, OWNER, "crm");
+    events.length = 0;
+  });
+
+  it("creates an app with no category when none is given, and keeps the category out of that create's audit row", async () => {
+    expect((await service.get(C, OWNER, "crm")).app.category).toBeNull();
+    expect(await createDetails("crm")).toEqual({ app: "crm", appId: crmId, version: 1 });
+    expect(await createDetails("pipeline")).toMatchObject({ app: "pipeline", version: 1, category: "Sales" });
+  });
+
+  it("lets people and agents with write access set a category, and refuses a viewer", async () => {
+    await expect(service.setCategory(C, VIEWER, "crm", "Sales")).rejects.toThrow("forbidden");
+    expect(await categoryRows()).toEqual([]);
+    expect(events).toEqual([]);
+    // Another app already has "Sales", so "sales" is stored with that spelling.
+    expect(await service.setCategory(C, MEMBER, "crm", "sales")).toMatchObject({ id: crmId, category: "Sales" });
+    expect(await service.setCategory(C, AGENT, "crm", "  Field   ops ")).toMatchObject({ category: "Field ops" });
+    expect((await service.get(C, OWNER, "crm")).app.category).toBe("Field ops");
+  });
+
+  it("clears the category with Other or null, and refuses a category that is too long or not a string", async () => {
+    expect(await service.setCategory(C, MEMBER, "crm", "Other")).toMatchObject({ category: null });
+    expect(await service.setCategory(C, MEMBER, "crm", "Sales")).toMatchObject({ category: "Sales" });
+    expect(await service.setCategory(C, MEMBER, "crm", null)).toMatchObject({ category: null });
+    await expect(service.setCategory(C, MEMBER, "crm", "x".repeat(33))).rejects.toThrow("category must be at most 32 characters");
+    await expect(service.setCategory(C, MEMBER, "crm", 5)).rejects.toThrow("category must be a string or null");
+    await expect(service.setCategory(C, MEMBER, "nope", "Sales")).rejects.toThrow("not_found");
+    expect((await service.get(C, OWNER, "crm")).app.category).toBeNull();
+  });
+
+  it("records each change in the audit log and the activity feed", async () => {
+    expect(await categoryRows()).toEqual([
+      { app: "crm", appId: crmId, category: "Sales", previous: null },
+      { app: "crm", appId: crmId, category: "Field ops", previous: "Sales" },
+      { app: "crm", appId: crmId, category: null, previous: "Field ops" },
+      { app: "crm", appId: crmId, category: "Sales", previous: null },
+      { app: "crm", appId: crmId, category: null, previous: "Sales" },
+    ]);
+    expect(events.map((event) => event.summary)).toEqual([
+      "set app crm's category to Sales",
+      "set app crm's category to Field ops",
+      "removed app crm's category",
+      "set app crm's category to Sales",
+      "removed app crm's category",
+    ]);
+    expect(events[0]).toMatchObject({ companyId: C, actor: MEMBER, operation: "app_category", table: null, entityId: crmId });
+    expect(events[1]).toMatchObject({ actor: AGENT, operation: "app_category" });
+  });
+
+  it("writes no audit row and no activity when the value is the one the app already has", async () => {
+    await service.setCategory(C, MEMBER, "crm", "Sales");
+    await service.setCategory(C, MEMBER, "pipeline", null);
+    const rows = (await categoryRows()).length;
+    events.length = 0;
+    await expect(service.setCategory(C, MEMBER, "crm", "Sales")).resolves.toMatchObject({ category: "Sales" });
+    // A different case of the company's spelling is the same value.
+    await expect(service.setCategory(C, AGENT, "crm", " SALES ")).resolves.toMatchObject({ category: "Sales" });
+    await expect(service.setCategory(C, MEMBER, "pipeline", null)).resolves.toMatchObject({ category: null });
+    await expect(service.setCategory(C, MEMBER, "pipeline", "other")).resolves.toMatchObject({ category: null });
+    expect((await categoryRows()).length).toBe(rows);
+    expect(events).toEqual([]);
+  });
+
+  it("creates an app with the company's existing spelling of its category, and refuses a bad one before anything is written", async () => {
+    await service.setCategory(C, MEMBER, "pipeline", "Ops");
+    const created = await service.create(C, MEMBER, { name: "Board", slug: "board", tables: [] }, SOURCE, null, "ops");
+    expect(created.app.category).toBe("Ops");
+    expect(await createDetails("board")).toEqual({ app: "board", appId: created.app.id, version: 1, category: "Ops" });
+    expect((await service.create(C, MEMBER, { name: "Plain", slug: "plain", tables: [] }, SOURCE, null, null)).app.category).toBeNull();
+    expect((await service.create(C, MEMBER, { name: "Shelf", slug: "shelf", tables: [] }, SOURCE, null, "Other")).app.category).toBeNull();
+    await expect(service.create(C, MEMBER, { name: "Long", slug: "long", tables: [] }, SOURCE, null, "x".repeat(33))).rejects.toThrow("category must be at most 32 characters");
+    await expect(service.get(C, OWNER, "long")).rejects.toThrow("not_found");
+  });
+
+  it("counts a person's opens of a published app once per hour, and never an agent's", async () => {
+    expect(await opens("crm")).toBe(0);
+    await service.runtime(C, VIEWER, "crm", "V");
+    await service.runtime(C, VIEWER, "crm", "V");
+    expect(await opens("crm")).toBe(1);
+    await service.runtime(C, MEMBER, "crm", "M");
+    expect(await opens("crm")).toBe(2);
+    // Agents can call an app's actions too; the actor check keeps them out of the count.
+    await service.runtime(C, AGENT, "crm", "A");
+    expect(await opens("crm")).toBe(2);
+  });
+
+  it("runs the app when its open cannot be recorded, and tells the operator log", async () => {
+    await db.pool.query("ALTER TABLE kyoube_meta.app_open_marks RENAME TO app_open_marks_away");
+    try {
+      const opened = await service.runtime(C, OWNER, "crm", "O");
+      expect(opened.source).toBe(SOURCE);
+      expect(opened.context.app).toMatchObject({ slug: "crm", version: 1 });
+    } finally {
+      await db.pool.query("ALTER TABLE kyoube_meta.app_open_marks_away RENAME TO app_open_marks");
+    }
+    expect(logs).toEqual([{ message: "app open not recorded", meta: { appId: crmId } }]);
+    expect(await opens("crm")).toBe(2);
   });
 });
