@@ -204,6 +204,9 @@ describe("categories and opens", () => {
     expect(old.rowCount).toBe(0);
     const kept = await db.pool.query<{ user_id: string }>("SELECT user_id FROM kyoube_meta.app_open_marks WHERE app_id = $1", [pipeline.id]);
     expect(kept.rows.map((row) => row.user_id)).toEqual(["u3"]);
+    // Another app's marks from the current hour stay: u1 and u2 opened crm this hour, in the test above.
+    const others = await db.pool.query<{ user_id: string }>("SELECT user_id FROM kyoube_meta.app_open_marks WHERE app_id = $1 ORDER BY user_id", [crm.id]);
+    expect(others.rows.map((row) => row.user_id)).toEqual(["u1", "u2"]);
     expect(await opens("crm")).toBe(2);
     expect(await opens("pipeline")).toBe(1);
   });

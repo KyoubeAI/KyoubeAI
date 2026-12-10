@@ -63,9 +63,9 @@ describe("app tools", () => {
     const create = declarations.find((tool) => tool.name === "apps_create")!.parametersSchema as { properties: Record<string, { description?: string }>; required: string[] };
     expect(create.properties.category!.description).toBe("optional category, one or two words: reuse a category from apps_list when one fits, and add a new one only when none does");
     expect(create.required).not.toContain("category");
-    // An update takes no category: the declared schema says nothing is accepted there.
+    // An update takes no category: the declared schema says nothing is accepted there, and where it goes.
     const update = declarations.find((tool) => tool.name === "apps_update")!.parametersSchema as { properties: Record<string, unknown>; required: string[] };
-    expect(update.properties.category).toEqual({ not: {} });
+    expect(update.properties.category).toEqual({ not: {}, description: "not accepted here: an update does not change the category; set it with apps_set_category" });
     expect(update.required).not.toContain("category");
   });
 

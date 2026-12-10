@@ -14,7 +14,7 @@ const notes = z.string().max(MAX_APP_NOTES).optional().describe("optional note r
 // The category lives on the app, not in a version (docs/apps.md): create takes one, apps_set_category
 // changes it, and an update refuses one with a message that points there rather than dropping it.
 const createCategory = z.string().nullable().optional().describe("optional category, one or two words: reuse a category from apps_list when one fits, and add a new one only when none does");
-const noCategory = z.never({ error: CATEGORY_NOT_IN_UPDATE }).optional();
+const noCategory = z.never({ error: CATEGORY_NOT_IN_UPDATE }).optional().describe("not accepted here: an update does not change the category; set it with apps_set_category");
 // The UI and `AppService.get` both take this union; a tool may ask for a
 // numbered version, the published one, or the newest draft.
 const versionRef = z.union([z.number().int(), z.enum(["current", "latest"])]);

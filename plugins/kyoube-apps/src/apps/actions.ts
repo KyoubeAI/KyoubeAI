@@ -2,6 +2,7 @@ import { optionalStr, str, type Params, type RegisterAction } from "../action-ru
 import { DataError } from "../data/errors.js";
 import type { DataActor } from "../data/permissions.js";
 import { guardOption } from "../decisions/guardrail.js";
+import { CATEGORY_NOT_IN_UPDATE } from "./category.js";
 import { MAX_APP_NOTES } from "./manifest.js";
 import { confirmations, parseDecideInput, parseRuntimeMethod, type AppService } from "./service.js";
 
@@ -54,8 +55,13 @@ export function registerAppActions(action: RegisterAction, deps: { appService: A
   const { appService } = deps;
   action("apps.list", (c, a) => appService.list(c, a));
   action("apps.get", (c, a, p) => appService.get(c, a, str(p, "slug"), versionRef(p)));
-  action("apps.create", (c, a, p) => appService.create(c, a, p.manifest, p.source, optionalNotes(p)));
-  action("apps.update", (c, a, p) => appService.update(c, a, str(p, "slug"), p.manifest, p.source, optionalNotes(p)));
+  // The category lives on the app, not in a version: create takes one (left out, the app has none) and
+  // the service checks it; an update refuses one, as the REST route and apps_update do, rather than dropping it.
+  action("apps.create", (c, a, p) => appService.create(c, a, p.manifest, p.source, optionalNotes(p), p.category));
+  action("apps.update", (c, a, p) => {
+    if (p.category !== undefined) throw new DataError("invalid", `category ${CATEGORY_NOT_IN_UPDATE}`);
+    return appService.update(c, a, str(p, "slug"), p.manifest, p.source, optionalNotes(p));
+  });
   // The service checks the category: null, "" and "Other" clear it, and anything that is not a string, a missing one included, is refused.
   action("apps.set_category", (c, a, p) => appService.setCategory(c, a, str(p, "slug"), p.category));
   action("apps.publish", (c, a, p) => appService.publish(c, a, str(p, "slug"), optionalVersionNumber(p), { ...confirmations(p), ...guardOption(p) }));

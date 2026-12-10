@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import type { PluginApiRequestInput } from "@paperclipai/plugin-sdk";
 import type { PluginPerformActionContext } from "@paperclipai/plugin-sdk/protocol";
-import type { AppServiceDeps } from "../../src/apps/service.js";
+import { registerAppActions } from "../../src/apps/actions.js";
+import { CATEGORY_NOT_IN_UPDATE } from "../../src/apps/category.js";
+import { AppService, type AppServiceDeps } from "../../src/apps/service.js";
+import type { DataActor } from "../../src/data/permissions.js";
 import { TaskService, type TaskServiceDeps } from "../../src/tasks/service.js";
 import { systemActor, type DataService, type DataServiceDeps, type MutationEvent } from "../../src/data/service.js";
 import type { DecisionServiceDeps } from "../../src/decisions/service.js";
@@ -472,7 +475,8 @@ describe("kyoube.apps plugin wiring", () => {
     expect(calls.map((call) => call.args[1])).toEqual(calls.map(() => ({ kind: "user", id: "admin-1", runId: null })));
     // The merged runner asks for `version: "latest"` (a string); publish/rollback take numbers.
     expect(calls[1]?.args[3]).toBe("latest");
-    expect(calls[2]?.args.slice(2)).toEqual([appManifest, source, "first"]);
+    // No category given: the create carries none, and the app has none.
+    expect(calls[2]?.args.slice(2)).toEqual([appManifest, source, "first", undefined]);
     expect(calls[3]?.args.slice(2)).toEqual(["crm", appManifest, source, null]);
     expect(calls[5]?.args[3]).toBe(2);
     expect(calls[7]?.args.slice(2)).toEqual(["crm", "Ops"]);
@@ -611,9 +615,39 @@ describe("kyoube.apps plugin wiring", () => {
     expect(calls).toHaveLength(0);
     // Absent and null both mean "no note"; a valid string is passed through.
     await harness.performAction("apps.create", { manifest: appManifest, source, notes: null }, as);
-    expect(calls.at(-1)?.args.at(-1)).toBeNull();
+    expect(calls.at(-1)?.args[4]).toBeNull();
     await harness.performAction("apps.update", { slug: "crm", manifest: appManifest, source, notes: "second draft" }, as);
     expect(calls.at(-1)?.args.at(-1)).toBe("second draft");
+  });
+
+  // The category lives on the app, not in a version: the create action takes one, as the REST
+  // create and apps_create do, and the update action refuses one rather than dropping it.
+  it("passes a category to the create action and refuses one on the update action", async () => {
+    const { harness, calls } = await setup();
+    const appManifest = { name: "CRM", slug: "crm", tables: [] };
+    const source = "<html><body>ok</body></html>";
+    const as = { actor: ADMIN, companyId: COMPANY };
+    const user = { kind: "user", id: "admin-1", runId: null };
+    await harness.performAction("apps.create", { manifest: appManifest, source, category: "Sales" }, as);
+    expect(calls.at(-1)).toEqual({ method: "create", args: [COMPANY, user, appManifest, source, null, "Sales"] });
+    await harness.performAction("apps.create", { manifest: appManifest, source, category: null }, as);
+    expect(calls.at(-1)).toEqual({ method: "create", args: [COMPANY, user, appManifest, source, null, null] });
+    const before = calls.length;
+    for (const category of ["Sales", null]) {
+      await expect(harness.performAction("apps.update", { slug: "crm", manifest: appManifest, source, category }, as))
+        .rejects.toMatchObject({ code: "invalid", message: `invalid: category ${CATEGORY_NOT_IN_UPDATE}` });
+    }
+    expect(calls).toHaveLength(before);
+  });
+
+  // The action hands the category to the service as it came, so a missing one is refused there
+  // rather than read as "remove it".
+  it("refuses the set_category action without a category", async () => {
+    const handlers = new Map<string, (companyId: string, actor: DataActor, params: Record<string, unknown>) => Promise<unknown>>();
+    const data = { levelFor: async () => "write", scope: async () => {} } as unknown as DataService;
+    registerAppActions((key, fn) => { handlers.set(key, fn); }, { appService: new AppService({ pool: {} as never, data }) });
+    const user: DataActor = { kind: "user", id: "admin-1", runId: null };
+    await expect(handlers.get("apps.set_category")!(COMPANY, user, { slug: "crm" })).rejects.toThrow("invalid: category must be a string or null");
   });
 
   // The action layer rejects a method the runtime does not have before the

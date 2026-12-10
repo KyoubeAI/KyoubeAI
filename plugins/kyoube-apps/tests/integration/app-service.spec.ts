@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppService } from "../../src/apps/service.js";
+import { APP_TOOL_DEFINITIONS } from "../../src/apps/tools.js";
 import { DataService, type MutationEvent } from "../../src/data/service.js";
 import { resetCompanyCache } from "../../src/db/company-scope.js";
 import { migrationsDirFrom, runMetaMigrations } from "../../src/db/migrate.js";
+import { runTool } from "../../src/tool-runtime.js";
 import { createTestDatabase } from "./setup.js";
 
 const C = "99999999-9999-4999-8999-999999999999";
@@ -238,6 +240,24 @@ describe("categories and opens", () => {
     expect(await opens("crm")).toBe(2);
   });
 
+  it("counts no open for a person with no id", async () => {
+    // A stand-in that lets anyone read, so the id check alone keeps this open out: without it, the
+    // mark's NOT NULL user_id would refuse the open and the log below would say so.
+    const notes: string[] = [];
+    const anyone = new AppService({ pool: db.pool, data: { levelFor: async () => "read" } as unknown as DataService, log: (message) => { notes.push(message); } });
+    const opened = await anyone.runtime(C, { kind: "user", id: null }, "crm", "");
+    expect(opened.source).toBe(SOURCE);
+    expect(await opens("crm")).toBe(2);
+    expect(notes).toEqual([]);
+  });
+
+  it("creates an app with no category from apps_create with category null", async () => {
+    const tool = APP_TOOL_DEFINITIONS.find((entry) => entry.name === "apps_create")!;
+    const result = await runTool(tool, service, C, AGENT, { manifest: { name: "Loose", slug: "loose", tables: [] }, source: SOURCE, category: null });
+    expect(result).not.toHaveProperty("error");
+    expect((await service.get(C, OWNER, "loose")).app.category).toBeNull();
+  });
+
   it("runs the app when its open cannot be recorded, and tells the operator log", async () => {
     await db.pool.query("ALTER TABLE kyoube_meta.app_open_marks RENAME TO app_open_marks_away");
     try {
@@ -247,7 +267,8 @@ describe("categories and opens", () => {
     } finally {
       await db.pool.query("ALTER TABLE kyoube_meta.app_open_marks_away RENAME TO app_open_marks");
     }
-    expect(logs).toEqual([{ message: "app open not recorded", meta: { appId: crmId } }]);
+    // The SQLSTATE says why: 42P01, the table is missing.
+    expect(logs).toEqual([{ message: "app open not recorded", meta: { appId: crmId, code: "42P01" } }]);
     expect(await opens("crm")).toBe(2);
   });
 });

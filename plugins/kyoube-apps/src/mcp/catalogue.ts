@@ -65,7 +65,10 @@ export const MCP_SETTINGS: Record<string, { tier: McpTier; destructive?: true; d
     tier: "write",
     properties: { category: "optional category, one or two words: reuse a category from kyoubeai_apps_list when one fits, and add a new one only when none does" },
   },
-  apps_update: { tier: "write" },
+  apps_update: {
+    tier: "write",
+    properties: { category: "not accepted here: an update does not change the category; set it with kyoubeai_apps_set_category" },
+  },
   apps_set_category: { tier: "write" },
   data_create_table: { tier: "configure" },
   data_add_field: { tier: "configure" },

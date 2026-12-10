@@ -113,6 +113,8 @@ describe("the MCP catalogue", () => {
     expect(byName("apps_set_category").description).toBe("Set the app's category (one or two words), or null to remove it. Reuse a category from kyoubeai_apps_list when one fits; add a new one only when none does. Requires write access.");
     const create = schemaOf(byName("apps_create")).properties as Record<string, { description?: string }>;
     expect(create.category!.description).toBe("optional category, one or two words: reuse a category from kyoubeai_apps_list when one fits, and add a new one only when none does");
+    const update = schemaOf(byName("apps_update")).properties as Record<string, { description?: string }>;
+    expect(update.category).toEqual({ not: {}, description: "not accepted here: an update does not change the category; set it with kyoubeai_apps_set_category" });
   });
 
   it("tells the person's assistant, not an agent, what the confirmation flags mean", () => {

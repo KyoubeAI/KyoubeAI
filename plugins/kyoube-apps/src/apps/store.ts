@@ -249,8 +249,8 @@ export class AppStore {
 
   /**
    * Counts a person's open of an app, once per person, per app, per hour, in one statement:
-   * - marks from before the current hour, of any app, are deleted, so no table keeps who opened
-   *   what beyond the current hour;
+   * - marks from before the current hour, of any app, are deleted, so a mark lasts until the first
+   *   open of any app after its hour ends;
    * - the mark for this person, app and hour is inserted, and only a new mark adds 1 to the app's
    *   count for the current UTC day;
    * - the app's days before the 30-day window, which nothing reads, are deleted.

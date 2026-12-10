@@ -240,6 +240,17 @@ function patch(params: Record<string, unknown>): Row {
 }
 
 /**
+ * The SQLSTATE of a failed statement, for the operator log: the driver error's own `code`, or the
+ * one behind a `DataError` it was mapped to (whose own `code` is the plugin's, never a SQLSTATE).
+ * Undefined for anything else, such as a connection that failed before any statement ran.
+ */
+function sqlStateOf(error: unknown): string | undefined {
+  const raw = error instanceof DataError ? error.cause : error;
+  const code = typeof raw === "object" && raw !== null ? (raw as { code?: unknown }).code : undefined;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+}
+
+/**
  * The actor-aware app service: the only way in to apps for the UI, the tools,
  * and the API routes. It resolves the caller's access level through
  * `DataService` (users by company role, agents by grant), authorises the
@@ -329,8 +340,7 @@ export class AppService {
     await this.authorize(companyId, actor, "write", "create an app");
     const manifest = validateAppManifest(rawManifest);
     const source = assertAppSource(rawSource);
-    const cleaned = rawCategory === undefined ? null : cleanCategory(rawCategory);
-    const category = cleaned === null ? null : canonicalCategory(cleaned, await this.store.categories(companyId));
+    const category = rawCategory === undefined ? null : await this.categoryToStore(companyId, rawCategory);
     await this.assertDecisionFields(companyId, actor, manifest, true);
     await this.assertTaskFields(companyId, actor, manifest, true);
     const created = await this.store.create(companyId, manifest, source, { kind: actor.kind, id: actor.id }, notes,
@@ -364,8 +374,7 @@ export class AppService {
   async setCategory(companyId: string, actor: DataActor, slug: string, raw: unknown): Promise<AppRecord> {
     await this.authorize(companyId, actor, "write", "set an app's category");
     await this.assertSlugAccess(companyId, actor, slug);
-    const cleaned = cleanCategory(raw);
-    const category = cleaned === null ? null : canonicalCategory(cleaned, await this.store.categories(companyId));
+    const category = await this.categoryToStore(companyId, raw);
     const app = await this.store.require(companyId, slug);
     if (app.category === category) return app;
     const updated = await this.store.setCategory(companyId, slug, category,
@@ -373,6 +382,15 @@ export class AppService {
     await this.notify(companyId, actor, "app_category", updated,
       category === null ? `removed app ${slug}'s category` : `set app ${slug}'s category to ${category}`);
     return updated;
+  }
+
+  /**
+   * The category to store for `raw`, as create and setCategory both take it: cleaned (null for none,
+   * and a refusal for a bad one), then spelled as the company's live apps already spell it.
+   */
+  private async categoryToStore(companyId: string, raw: unknown): Promise<string | null> {
+    const cleaned = cleanCategory(raw);
+    return cleaned === null ? null : canonicalCategory(cleaned, await this.store.categories(companyId));
   }
 
   // Ruling P4-R13: publish, rollback and archive change what every viewer of this company runs,
@@ -417,7 +435,12 @@ export class AppService {
     const { app, version, level } = await this.openWithSource(companyId, actor, slug);
     if (actor.kind === "user" && actor.id) {
       // A failure to count an open never stops the app from running.
-      try { await this.store.recordOpen(app.id, actor.id); } catch { this.log?.("app open not recorded", { appId: app.id }); }
+      try {
+        await this.store.recordOpen(app.id, actor.id);
+      } catch (error) {
+        const code = sqlStateOf(error);
+        this.log?.("app open not recorded", { appId: app.id, ...(code !== undefined ? { code } : {}) });
+      }
     }
     const sets = Object.keys(version.manifest.decisions ?? {});
     let available = false;
