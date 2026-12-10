@@ -1,32 +1,67 @@
 import { describe, expect, it } from "vitest";
-import { buildOrgTree, focusIds, panelName, panelOf, tallyText } from "../src/org/org-tree.js";
+import { buildOrgTree, focusIds, panelAgents, panelName, panelOf, tallyText } from "../src/org/org-tree.js";
 import { FIVE_ROOTS, FLAT, INDUSTRIAL, ONE_ROOT_DEEP, org } from "./org-fixtures.js";
 
 describe("the org tree", () => {
   it("builds heads, offices, teams and the shelf", () => {
     const tree = buildOrgTree(FIVE_ROOTS);
     expect(tree.heads.length).toBe(1);
-    expect(tree.heads[0]!.panels.map((p) => p.kind)).toEqual(["office", "team"]);
+    expect(tree.heads[0]!.panels.map((p) => p.kind)).toEqual(["team", "office"]);
     expect(tree.teams.length).toBe(2);
     expect(tree.shelf.length).toBe(2);
   });
 
-  it("nests deeper levels inside the team", () => {
-    const tree = buildOrgTree(INDUSTRIAL);
-    expect(tree.heads.length).toBe(1);
-    expect(tree.heads[0]!.panels.length).toBe(5);
-    expect(tree.heads[0]!.panels.some((p) => p.kind === "office")).toBe(false);
-    const team = tree.heads[0]!.panels.find((p) => p.id === "team:pat")!;
-    expect(team.members.length).toBe(4);
-    expect(team.members.find((m) => m.agent.name === "Lead Ana")!.children.length).toBe(2);
-    expect(tallyText(team.tally)).toBe("11 agents");
-    expect(INDUSTRIAL.filter((a) => a.reportsTo).length).toBe(31);
+  it("splits each manager's people into branches and a list", () => {
+    const pat = buildOrgTree(INDUSTRIAL).heads[0]!.panels.find((p) => p.id === "team:pat")!;
+    expect(pat.lead!.agent.id).toBe("pat");
+    expect(pat.lead!.branches.map((n) => n.agent.id)).toEqual(["ana", "bo", "cy"]);
+    expect(pat.lead!.list.map((a) => a.id)).toEqual(["proto"]);
+    expect(pat.lead!.branches[0]!.list.map((a) => a.id)).toEqual(["ana1", "ana2"]);
+    expect(pat.lead!.branches[0]!.branches).toEqual([]);
+    expect(pat.people).toEqual([]);
+    expect(tallyText(pat.tally)).toBe("11 agents");
   });
 
-  it("indents at depth 4", () => {
-    const team = buildOrgTree(ONE_ROOT_DEEP).heads[0]!.panels[0]!;
-    const deep = team.members.flatMap((m) => m.children.flatMap((c) => c.children));
-    expect(deep.map((n) => n.agent.id)).toContain("ss1");
+  it("orders branches by name whatever their state, and the list by state then name", () => {
+    const lead = buildOrgTree(org([
+      ["r", "Root", null], ["l", "Lead", "r"], ["zb", "Zed Boss", "l", "working"], ["zb1", "Z1", "zb"],
+      ["ab", "Amy Boss", "l"], ["ab1", "A1", "ab"], ["p1", "Aaa", "l"], ["p2", "Zzz", "l", "working"],
+    ])).heads[0]!.panels.find((p) => p.id === "team:l")!.lead!;
+    expect(lead.branches.map((n) => n.agent.id)).toEqual(["ab", "zb"]);
+    expect(lead.list.map((a) => a.id)).toEqual(["p2", "p1"]);
+  });
+
+  it("keeps depth 4 under its own manager", () => {
+    const t1 = buildOrgTree(ONE_ROOT_DEEP).heads[0]!.panels[0]!.lead!;
+    const m1 = t1.branches.find((n) => n.agent.id === "m1")!;
+    const s1 = m1.branches.find((n) => n.agent.id === "s1")!;
+    expect(s1.list.map((a) => a.id)).toEqual(["ss1", "ss2"]);
+    expect(t1.list.map((a) => a.id)).toEqual(["m3"]);
+  });
+
+  it("puts a head's office last and lists its people", () => {
+    const head = buildOrgTree(FIVE_ROOTS).heads[0]!;
+    expect(head.panels.map((p) => p.id)).toEqual(["team:kai", "office:ava"]);
+    expect(head.panels[1]!.people.map((a) => a.id)).toEqual(["ofc1", "ofc2"]);
+    expect(head.panels[1]!.lead).toBeNull();
+  });
+
+  it("panelAgents lists a team in drawing order", () => {
+    const pat = buildOrgTree(INDUSTRIAL).heads[0]!.panels.find((p) => p.id === "team:pat")!;
+    expect(panelAgents(pat).map((a) => a.id)).toEqual(["pat", "ana", "ana1", "ana2", "bo", "bo1", "bo2", "cy", "cy1", "cy2", "proto"]);
+  });
+
+  it("panelOf names the panel whose folding hides the agent", () => {
+    const deep = buildOrgTree(ONE_ROOT_DEEP);
+    expect(panelOf(deep, "t1")).toBeNull();
+    expect(panelOf(deep, "m1")).toBe("team:t1");
+    expect(panelOf(deep, "ss1")).toBe("team:t1");
+    expect(panelOf(deep, "root")).toBeNull();
+    const five = buildOrgTree(FIVE_ROOTS);
+    expect(panelOf(five, "ofc1")).toBe("office:ava");
+    expect(panelOf(five, "lou")).toBeNull();
+    expect(panelOf(five, "lou1")).toBe("team:lou");
+    expect(panelOf(five, "zed")).toBeNull();
   });
 
   it("a flat company puts everyone on the shelf except the one small team", () => {
@@ -49,7 +84,7 @@ describe("the org tree", () => {
     expect(tree.managerOf.get("a")).toBeNull();
     expect(tree.managerOf.get("b")).toBe("a");
     expect(tree.teams.map((t) => t.id)).toEqual(["team:a"]);
-    expect(tree.teams[0]!.members.map((m) => m.agent.name)).toEqual(["B", "C"]);
+    expect(tree.teams[0]!.lead!.list.map((a) => a.name)).toEqual(["B", "C"]);
   });
 
   it("breaks a loop at the same agent whatever order the list comes in", () => {
@@ -86,20 +121,6 @@ describe("the org tree", () => {
     const tree = buildOrgTree(ONE_ROOT_DEEP);
     expect([...focusIds(tree, "m1")].sort()).toEqual(["m1", "root", "s1", "s2", "t1"]);
     expect([...focusIds(tree, "ghost")]).toEqual([]);
-  });
-
-  it("finds the panel that holds an agent", () => {
-    const tree = buildOrgTree(ONE_ROOT_DEEP);
-    expect(panelOf(tree, "t1")).toBe("team:t1");
-    expect(panelOf(tree, "ss1")).toBe("team:t1");
-    expect(panelOf(tree, "root")).toBeNull();
-    expect(panelOf(buildOrgTree(FIVE_ROOTS), "ofc1")).toBe("office:ava");
-    expect(panelOf(buildOrgTree(FIVE_ROOTS), "zed")).toBeNull();
-  });
-
-  it("orders members by state then name", () => {
-    const tree = buildOrgTree(org([["l", "Lead", null], ["a", "Aaa", "l", "idle"], ["z", "Zzz", "l", "working"]]));
-    expect(tree.teams[0]!.members.map((m) => m.agent.id)).toEqual(["z", "a"]);
   });
 
   it("flags a panel with a stuck member", () => {

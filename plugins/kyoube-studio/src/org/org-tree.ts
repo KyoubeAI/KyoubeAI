@@ -26,8 +26,13 @@ function tallyOf(agents: OrgAgent[]): OrgTally {
   return { agents: agents.length, working: count("working"), waiting: count("waiting"), attention: count("attention"), paused: count("paused") };
 }
 
-function flatten(nodes: OrgNode[]): OrgAgent[] {
-  return nodes.flatMap((n) => [n.agent, ...flatten(n.children)]);
+function flatten(n: OrgNode): OrgAgent[] {
+  return [n.agent, ...n.branches.flatMap(flatten), ...n.list];
+}
+
+/** Everyone drawn in the box: a team's lead and everyone under them (the manager, each branch's subtree, then the list), or an office's people. */
+export function panelAgents(panel: OrgPanel): OrgAgent[] {
+  return panel.lead ? flatten(panel.lead) : panel.people;
 }
 
 export function buildOrgTree(agents: OrgAgent[]): OrgTree {
@@ -62,15 +67,15 @@ export function buildOrgTree(agents: OrgAgent[]): OrgTree {
   const reportsOf = new Map<string, string[]>(agents.map((a) => [a.id, (kids.get(a.id) ?? []).map((k) => k.id)]));
   const hasReports = (a: OrgAgent) => (kids.get(a.id)?.length ?? 0) > 0;
 
-  const node = (a: OrgAgent): OrgNode => ({ agent: a, children: (kids.get(a.id) ?? []).map(node) });
-  const panel = (id: string, kind: "team" | "office", owner: OrgAgent, members: OrgNode[], counted: OrgAgent[]): OrgPanel => {
-    const tally = tallyOf(counted);
-    return { id, kind, owner, name: panelName(owner.name, kind), tint: characterFor(owner.icon, owner.name).tint, members, tally, attention: tally.attention > 0 };
+  const node = (a: OrgAgent): OrgNode => {
+    const mine = kids.get(a.id) ?? [];
+    return { agent: a, branches: mine.filter(hasReports).sort(byName).map(node), list: mine.filter((k) => !hasReports(k)) };
   };
-  const teamPanel = (lead: OrgAgent): OrgPanel => {
-    const members = (kids.get(lead.id) ?? []).map(node);
-    return panel(`team:${lead.id}`, "team", lead, members, [lead, ...flatten(members)]);
+  const panel = (id: string, kind: "team" | "office", owner: OrgAgent, lead: OrgNode | null, people: OrgAgent[]): OrgPanel => {
+    const tally = tallyOf(lead ? flatten(lead) : people);
+    return { id, kind, owner, name: panelName(owner.name, kind), tint: characterFor(owner.icon, owner.name).tint, lead, people, tally, attention: tally.attention > 0 };
   };
+  const teamPanel = (lead: OrgAgent): OrgPanel => panel(`team:${lead.id}`, "team", lead, node(lead), []);
 
   const top = agents.filter((a) => managerOf.get(a.id) === null).sort(byName);
   const heads: OrgHead[] = [];
@@ -82,9 +87,9 @@ export function buildOrgTree(agents: OrgAgent[]): OrgTree {
     else if (!direct.some(hasReports)) teams.push(teamPanel(a));
     else {
       const panels: OrgPanel[] = [];
-      const flat = direct.filter((d) => !hasReports(d)).map(node);
-      if (flat.length > 0) panels.push(panel(`office:${a.id}`, "office", a, flat, flat.map((n) => n.agent)));
+      const flat = direct.filter((d) => !hasReports(d));
       panels.push(...direct.filter(hasReports).sort(byName).map(teamPanel));
+      if (flat.length > 0) panels.push(panel(`office:${a.id}`, "office", a, null, flat));
       heads.push({ agent: a, panels });
     }
   }
@@ -100,12 +105,10 @@ export function focusIds(tree: OrgTree, id: string): Set<string> {
   return out;
 }
 
-/** The id of the panel that holds the agent, or null (heads and the shelf sit outside panels). */
+/** The id of the panel whose folding hides the agent: the team for everyone below its lead, the office for its people. Null for heads, team leads (standalone ones too) and the shelf. */
 export function panelOf(tree: OrgTree, agentId: string): string | null {
-  const panels = [...tree.heads.flatMap((h) => h.panels), ...tree.teams];
-  for (const p of panels) {
-    if (p.kind === "team" && p.owner.id === agentId) return p.id;
-    if (flatten(p.members).some((a) => a.id === agentId)) return p.id;
+  for (const p of [...tree.heads.flatMap((h) => h.panels), ...tree.teams]) {
+    if (p.kind === "team" ? p.owner.id !== agentId && panelAgents(p).some((a) => a.id === agentId) : p.people.some((a) => a.id === agentId)) return p.id;
   }
   return null;
 }

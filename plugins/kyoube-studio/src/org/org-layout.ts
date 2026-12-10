@@ -30,16 +30,18 @@ const RAIL = SIZES.pad / 2;
 
 interface Row { id: string; indent: number; managerId: string | null }
 
+const kidsOf = (n: OrgNode): OrgNode[] => [...n.branches, ...n.list.map((agent) => ({ agent, branches: [], list: [] }))];
+
 function rowsOf(panel: OrgPanel): Row[] {
   const rows: Row[] = [];
   if (panel.kind === "team") rows.push({ id: panel.owner.id, indent: 0, managerId: null });
   const walk = (nodes: OrgNode[], depth: number, managerId: string | null) => {
     for (const n of nodes) {
       rows.push({ id: n.agent.id, indent: SIZES.indent * (depth - 1), managerId: panel.kind === "team" ? managerId : null });
-      walk(n.children, depth + 1, n.agent.id);
+      walk(kidsOf(n), depth + 1, n.agent.id);
     }
   };
-  walk(panel.members, 1, panel.owner.id);
+  walk(panel.lead ? kidsOf(panel.lead) : panel.people.map((agent) => ({ agent, branches: [], list: [] })), 1, panel.owner.id);
   return rows;
 }
 
@@ -151,8 +153,8 @@ export function layoutOrg(tree: OrgTree, collapsed: ReadonlySet<string>): OrgLay
         const ox = owner.x + owner.w / 2;
         connectors.push({ from: h.agent.id, to: owner.id, path: pathOf([...drop(p.id, box, ox), [ox, owner.y]]) });
       } else {
-        for (const n of p.members) {
-          const c = cards.get(n.agent.id);
+        for (const agent of p.people) {
+          const c = cards.get(agent.id);
           if (!c) continue;
           const railX = box.x + RAIL;
           const cy = c.y + c.h / 2;

@@ -16,7 +16,8 @@ export interface OrgAgent {
   href?: string;
 }
 
-export interface OrgNode { agent: OrgAgent; children: OrgNode[] }
+/** A manager with the sub-managers drawn under them (`branches`, by name) and the people who manage nobody (`list`, by state then name). */
+export interface OrgNode { agent: OrgAgent; branches: OrgNode[]; list: OrgAgent[] }
 
 export interface OrgTally { agents: number; working: number; waiting: number; attention: number; paused: number }
 
@@ -26,7 +27,10 @@ export interface OrgPanel {
   owner: OrgAgent;
   name: string;
   tint: Tint;
-  members: OrgNode[];
+  /** A team's lead with everyone under them; null for an office. */
+  lead: OrgNode | null;
+  /** An office's people (the head's reports who manage nobody), in list order; [] for a team. */
+  people: OrgAgent[];
   tally: OrgTally;
   attention: boolean;
 }
