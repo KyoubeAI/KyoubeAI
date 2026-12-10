@@ -1,6 +1,6 @@
 {
   "name": "@kyoube/plugin-apps",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "description": "KyoubeAI organisation database and apps (Paperclip plugin)",
   "license": "BUSL-1.1",
   "type": "module",

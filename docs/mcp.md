@@ -47,11 +47,11 @@ but cannot drop a table. The refusal comes back to the assistant as a message, f
 
 ```
 ok   assistant connections off — Settings → Experimental → Assistant connections (MCP) to turn on (docs/mcp.md)
-ok   assistant connections on at https://kyoube.example.com/mcp/kyoubeai, 37 KyoubeAI tools — Add to Claude: https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=KyoubeAI&connectorUrl=https%3A%2F%2Fkyoube.example.com%2Fmcp%2Fkyoubeai
-ok   assistant connections on at http://localhost:3100/mcp/kyoubeai, 37 KyoubeAI tools — Claude Code: claude mcp add --transport http kyoubeai http://localhost:3100/mcp/kyoubeai
+ok   assistant connections on at https://kyoube.example.com/mcp/kyoubeai, 38 KyoubeAI tools — Add to Claude: https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=KyoubeAI&connectorUrl=https%3A%2F%2Fkyoube.example.com%2Fmcp%2Fkyoubeai
+ok   assistant connections on at http://localhost:3100/mcp/kyoubeai, 38 KyoubeAI tools — Claude Code: claude mcp add --transport http kyoubeai http://localhost:3100/mcp/kyoubeai
 FAIL assistant connections on, but KYOUBE_PUBLIC_URL is not https:// — assistants cannot sign in (docs/mcp.md)
 FAIL assistant connections on, but the table and app tools are unavailable — see Settings → Plugins → kyoube.apps → Logs
-WARN assistant connections on at http://localhost:3100/mcp/kyoubeai, 29 KyoubeAI tools; files tools missing (kyoube.files not answering) — Claude Code: claude mcp add …
+WARN assistant connections on at http://localhost:3100/mcp/kyoubeai, 30 KyoubeAI tools; files tools missing (kyoube.files not answering) — Claude Code: claude mcp add …
 ```
 
 On a `localhost` address the line gives the Claude Code command instead of the **Add to Claude**
@@ -142,14 +142,14 @@ approvals, agents, projects and skills. Ask the assistant for its tool list to s
 two generic tools, `search_api` and `call_api`, are removed: they reached every operation through one
 tool, which hides what a call does.
 
-KyoubeAI adds 37 tools for data tables, apps, app tasks and project files, all run as you. The table
+KyoubeAI adds 38 tools for data tables, apps, app tasks and project files, all run as you. The table
 and app tools are the operations agents use; the app task tools run the checks of an app's task
 button, and the file tools the operations of the Files tab:
 
 | Tier | Tools |
 |---|---|
 | read | `kyoubeai_data_list_tables`, `kyoubeai_data_describe_table`, `kyoubeai_data_list_review`, `kyoubeai_data_get`, `kyoubeai_data_query`, `kyoubeai_data_count`, `kyoubeai_data_sql_select`, `kyoubeai_data_my_access`, `kyoubeai_apps_list`, `kyoubeai_apps_get`, `kyoubeai_apps_task_list`, `kyoubeai_apps_task_get`, `kyoubeai_files_folders`, `kyoubeai_files_list`, `kyoubeai_files_read` |
-| write | `kyoubeai_data_insert`, `kyoubeai_data_update`\*, `kyoubeai_data_delete`\*, `kyoubeai_apps_create`, `kyoubeai_apps_update`, `kyoubeai_apps_task_start`, `kyoubeai_apps_task_cancel`\*, `kyoubeai_files_write`\*, `kyoubeai_files_edit`\*, `kyoubeai_files_create_folder`, `kyoubeai_files_move`, `kyoubeai_files_delete`\* |
+| write | `kyoubeai_data_insert`, `kyoubeai_data_update`\*, `kyoubeai_data_delete`\*, `kyoubeai_apps_create`, `kyoubeai_apps_update`, `kyoubeai_apps_set_category`, `kyoubeai_apps_task_start`, `kyoubeai_apps_task_cancel`\*, `kyoubeai_files_write`\*, `kyoubeai_files_edit`\*, `kyoubeai_files_create_folder`, `kyoubeai_files_move`, `kyoubeai_files_delete`\* |
 | configure | `kyoubeai_data_create_table`, `kyoubeai_data_add_field`, `kyoubeai_data_update_field`, `kyoubeai_data_remove_field`\*, `kyoubeai_data_drop_table`\*, `kyoubeai_data_rename_table`, `kyoubeai_data_create_index`, `kyoubeai_apps_publish`, `kyoubeai_apps_rollback`, `kyoubeai_apps_archive`\* |
 
 \* Marked destructive, so assistants that ask before a destructive call will ask.
@@ -318,6 +318,7 @@ The full list the assistant sees, by group. The titles are what assistants show 
 | `kyoubeai_apps_get` | Get app |
 | `kyoubeai_apps_create` | Create app |
 | `kyoubeai_apps_update` | Update app |
+| `kyoubeai_apps_set_category` | Set app category |
 | `kyoubeai_apps_publish` | Publish app |
 | `kyoubeai_apps_rollback` | Roll back app |
 | `kyoubeai_apps_archive` | Archive app |

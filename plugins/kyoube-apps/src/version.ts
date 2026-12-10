@@ -1,2 +1,2 @@
 /** The plugin's version; `manifest.ts` re-exports it. Keep it equal to package.json's. */
-export const PLUGIN_VERSION = "0.17.2";
+export const PLUGIN_VERSION = "0.18.0";

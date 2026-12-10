@@ -705,6 +705,18 @@ lead's card, with the team's tally on the chip under it, and a head's office com
 folds you saved carry over.
 Nothing to do, since the bootstrap installs 0.9.0 on the next start.
 
+## The Apps page is a store (`kyoube.apps` 0.18.0)
+
+The Apps page now has category chips, a search box, a "Most used" shelf and one shelf per category,
+and each app shows how many times people opened it in the last 30 days. An app that calls outside
+services still names them, as "Connects to …". People who can edit apps also see a "Drafts" shelf and
+change an app's category from its ⋯ menu, and agents give an app a category when they create it
+([apps.md](apps.md#categories-and-opens)). The first start migrates `kyoube_meta`: `0010_app_store.sql`
+adds a `category` column to `apps` and the tables `app_open_marks` and `app_open_days`. Opens count from
+the update on, so every app starts at "Not opened yet" and "Most used" appears once people open apps.
+Existing apps sit under "Other" until someone gives them a category.
+Nothing to do, since the bootstrap installs 0.18.0 on the next start.
+
 ## Moving to 1.15
 
 1.15 moves from core 2026.1012.0 to 2026.1023.0. Read this before you rebuild.

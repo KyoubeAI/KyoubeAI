@@ -41,6 +41,45 @@ An optional `decisions` key declares typed-decision sets; see [Typed decisions](
 optional `connections` key declares the outside services the app may call; see [Connections](#connections). An optional `tasks` key declares task templates for agents; see
 [Tasks](#tasks).
 
+## Categories and opens
+
+The Apps page puts each published app on the shelf of its category and shows how often people opened
+it.
+
+**Category.** An app has one category or none. It belongs to the app, not to a version: setting it
+makes no new version and needs no publish. Give it with `category` in the create body (`POST /apps`,
+or `apps_create`), or later with `POST /apps/{slug}/category` (`apps_set_category`), body
+`{ "category": "Sales" }`. Before it is stored:
+
+- the ends are trimmed, and each run of white space inside becomes one space;
+- it must then be 1 to 32 characters, with no control characters left in it;
+- `null`, `""` and `Other` in any case remove it, since "Other" is the shelf of apps with no category;
+- a value that matches, ignoring case, a category the company's apps already use (archived apps aside)
+  is stored with that spelling, so `sales` becomes `Sales`.
+
+`GET /apps` returns each app's `category`, which is how an agent sees the categories in use and reuses
+one. Keep a category to one or two words. Neither an update nor a manifest can carry one: an update
+(`POST /apps/{slug}`) with a `category` is refused, and so is a manifest with a `category` key, each
+with an error that points to `apps_set_category`.
+
+Setting a category needs write access, the same as saving a version, for people and agents alike. A
+person cannot change the category of an app a user group hides from them. A change writes a
+`kyoube_meta.audit` row (`app_category`) in the same transaction, and an activity line such as "Kyoube
+apps: set app weekly-review's category to Operations" or "Kyoube apps: removed app weekly-review's
+category". Setting the category an app already has changes nothing and records nothing. On the Apps
+page, people with write access change an app's category from its ⋯ menu: they pick one the company
+uses, add a new one, or remove it.
+
+**Opens.** `GET /apps` also returns `opens30d`: how many times people opened the app over the last 30
+days, today included, counted in UTC days. Opening a published app counts once per person, per app, per
+hour, so reloading it or going back and forth within the hour adds nothing. Only people count, never
+agents, and an app never published stays at 0. If an open cannot be recorded, the app still runs.
+
+To count each person once an hour, the plugin notes who opened which app in the current hour. The next
+open of any app deletes the notes from earlier hours, so who opened what is kept for the current hour
+only. What stays is the number of opens per app per UTC day, and an app's days from before the last 30
+are deleted the next time it is opened.
+
 ## window.kyoube (injected before your code runs)
 
 ```ts
@@ -521,8 +560,9 @@ company as `?companyId=…` on `GET` or `"companyId"` in every `POST` body. Ever
 |---|---|---|
 | List apps | `GET /apps` | — |
 | Read an app | `GET /apps/{slug}?version=latest` (or `current`, or a number) | — |
-| Create (draft v1) | `POST /apps` | `manifest`, `source`, `notes?` |
+| Create (draft v1) | `POST /apps` | `manifest`, `source`, `notes?`, `category?` |
 | Update (new draft) | `POST /apps/{slug}` | `manifest`, `source`, `notes?` |
+| Set category | `POST /apps/{slug}/category` | `category` (string or null) |
 | Publish | `POST /apps/{slug}/publish` | `version?` (default: latest draft), `decisionsConfirmed?`, `connectionsConfirmed?`, `tasksConfirmed?` |
 | Roll back | `POST /apps/{slug}/rollback` | `version` |
 | Archive | `POST /apps/{slug}/archive` | — |

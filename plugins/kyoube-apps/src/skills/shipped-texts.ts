@@ -41,6 +41,7 @@ export const SHIPPED_SKILL_TEXTS: Record<string, readonly string[]> = {
     "0b8a1444239cacb4070965fb6bfdf639c527a59487bb78048f814cfca2839f20",
     "2aa74826a47280728aba147d1289aa1e875593dc474b9c0dd827e67baab0477d",
     "58842ea13299c7c2d5d03110ceb5e7c13a4dbb9624a046a7920c479cc1e06c2b",
+    "1d0dcf634010aa44e9801bb89e6c912c17e93a233265790d37fb3e5b827b2825",
   ],
   "kyoube-decisions": [
     "a098a433972ee0b10e918860bb4749c3bda359d13ec5ef021d9ef838b9cd5e92",

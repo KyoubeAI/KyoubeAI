@@ -921,7 +921,7 @@ api_post "/tables/smoke_contacts/rows/delete" "{\"companyId\":\"$COMPANY_ID\",\"
 api_post "/tables/smoke_contacts/rows/count" "{\"companyId\":\"$COMPANY_ID\"}" | jq -e '.count == 1' >/dev/null
 echo "    data round-trip ok"
 
-# The 18 data_*, 7 apps_*, 2 decisions_* and 2 connections_* tools (all registered under the "kyoube.apps:"
+# The 18 data_*, 8 apps_*, 2 decisions_* and 2 connections_* tools (all registered under the "kyoube.apps:"
 # prefix, since Phase 3 added the Apps tools to the same plugin) are what an
 # agent actually calls, through the core's tool gateway. Executing one from
 # here is not possible without a live agent run: POST
@@ -932,10 +932,10 @@ echo "    data round-trip ok"
 # that the host registered the whole tool surface (Step 3 of the task brief
 # covers real agent execution manually).
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins/tools" >"$TMP/tools.json"
-jq -e '[.[] | select(.name | startswith("kyoube.apps:"))] | length == 29' "$TMP/tools.json" >/dev/null \
-  || { echo "expected 29 kyoube.apps tools (18 data_* + 7 apps_* + 2 decisions_* + 2 connections_*), got: $(jq -c '[.[] | select(.name | startswith("kyoube.apps:")) | .name]' "$TMP/tools.json")" >&2; exit 1; }
+jq -e '[.[] | select(.name | startswith("kyoube.apps:"))] | length == 30' "$TMP/tools.json" >/dev/null \
+  || { echo "expected 30 kyoube.apps tools (18 data_* + 8 apps_* + 2 decisions_* + 2 connections_*), got: $(jq -c '[.[] | select(.name | startswith("kyoube.apps:")) | .name]' "$TMP/tools.json")" >&2; exit 1; }
 jq -e 'map(.name) | index("kyoube.apps:data_sql_select") != null and index("kyoube.apps:data_insert") != null and index("kyoube.apps:apps_create") != null and index("kyoube.apps:apps_publish") != null and index("kyoube.apps:decisions_decide") != null and index("kyoube.apps:data_list_review") != null and index("kyoube.apps:connections_list") != null and index("kyoube.apps:connections_call") != null' "$TMP/tools.json" >/dev/null
-echo "    29 kyoube.apps:data_*/apps_*/decisions_*/connections_* tools registered with the host tool dispatcher"
+echo "    30 kyoube.apps:data_*/apps_*/decisions_*/connections_* tools registered with the host tool dispatcher"
 
 step "the activity log summarises the data mutations but never the rows"
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/activity?limit=200" \
@@ -1706,7 +1706,7 @@ STATUS="$(curl -sS -o "$TMP/mcp-old.json" -w '%{http_code}' -H 'Accept: applicat
 [[ "$STATUS" == 404 ]] || { echo "POST /mcp/paperclip answered $STATUS, not 404: $(cat "$TMP/mcp-old.json")" >&2; exit 1; }
 compose exec -T app kyoube doctor >"$TMP/doctor-mcp.log" || true
 # A localhost public URL: doctor gives the Claude Code command, since Claude on the web cannot reach it.
-grep -Eq "^ok +assistant connections +on at $MCP_URL, 37 KyoubeAI tools — Claude Code: claude mcp add --transport http kyoubeai $MCP_URL\$" "$TMP/doctor-mcp.log" \
+grep -Eq "^ok +assistant connections +on at $MCP_URL, 38 KyoubeAI tools — Claude Code: claude mcp add --transport http kyoubeai $MCP_URL\$" "$TMP/doctor-mcp.log" \
   || { echo "doctor does not report assistant connections on, with the Claude Code command:" >&2; grep 'assistant connections' "$TMP/doctor-mcp.log" >&2; exit 1; }
 echo "    /mcp/paperclip is 404; doctor: $(grep -E '^ok +assistant connections' "$TMP/doctor-mcp.log" | sed 's/^ok *assistant connections *//')"
 

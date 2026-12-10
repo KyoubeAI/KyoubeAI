@@ -16,6 +16,22 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
   your saved folds still apply. A head's office holds the head's direct reports who manage nobody; it is
   a dashed box named after the head and comes after the teams. Nothing to do on update: this is Studio
   0.9.0, and nothing in the core, your data or your settings changes.
+- **The Apps page is a store.** At the top, a "Most used" shelf shows up to three apps people opened
+  most in the last 30 days; below it come one shelf per category, alphabetically, then "Other" for apps
+  with no category. Chips with counts show one category at a time, and the search box matches an app's
+  name, description and category. People who can edit apps also see a "Drafts" shelf of apps never
+  published. Each app shows how many times people opened it in the last 30 days: an open counts once per
+  person, per app, per hour, and agents never count. An app has one category or none, and it is not part
+  of a version, so a change needs no publish. Agents give an app a category when they create it, or
+  later with `apps_set_category` (`POST /apps/{slug}/category`), and reuse one the company already uses
+  when it fits. Over assistant connections the tool is `kyoubeai_apps_set_category`, and `kyoube doctor`
+  now counts 38 KyoubeAI tools. People who can edit apps change a category from the app's ⋯ menu on the
+  page. An app that calls outside services keeps the line that names them, now "Connects to stripe
+  (read)", and the open app's bar shows the app's icon on its category's colour
+  ([docs/apps.md](docs/apps.md#categories-and-opens)). The first start adds a `category` column to
+  `kyoube_meta.apps` and the tables `app_open_marks` and `app_open_days` (`0010_app_store.sql`). Opens
+  count from the update on, and existing apps sit under Other until given a category. Nothing else to
+  do: this is `kyoube.apps` 0.18.0.
 
 ## 1.21.4 - 2026-12-10
 
