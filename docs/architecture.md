@@ -155,10 +155,12 @@ agent's effective tool profile permits at least one installed `mcp_remote`/`loca
 2026.1005.0, also a Browser Use Cloud connection or the chat's GitHub bot connection) —
 `buildPaperclipRuntimeMcpServers` in upstream's `heartbeat.ts` returns nothing otherwise, and the
 `/mcp/runtime-tools` endpoint serves only the two connection-request tools. On a fresh instance no agent
-has such a connection, so the tools never reach the model. Where a gateway does exist, the same 25
-operations are available as `kyoube.apps:<tool>`: 18 `data_*` tools (`plugins/kyoube-apps/src/tools.ts`, from
-`data_list_tables` through `data_my_access`, including `data_list_review`) and 7 `apps_*` tools
-(`plugins/kyoube-apps/src/apps/tools.ts`, `apps_list` through `apps_archive`). Every tool call is dispatched through the shared runtime in
+has such a connection, so the tools never reach the model. Where a gateway does exist, the same
+operations are available as 30 `kyoube.apps:<tool>` tools: 18 `data_*` tools (`plugins/kyoube-apps/src/tools.ts`, from
+`data_list_tables` through `data_my_access`, including `data_list_review`), 8 `apps_*` tools
+(`plugins/kyoube-apps/src/apps/tools.ts`, `apps_list` through `apps_archive`, including `apps_set_category`),
+2 `decisions_*` tools (`plugins/kyoube-apps/src/decisions/tools.ts`) and 2 `connections_*` tools
+(`plugins/kyoube-apps/src/connections/tools.ts`). Every tool call is dispatched through the shared runtime in
 `plugins/kyoube-apps/src/tool-runtime.ts`, which validates the params against the tool's own Zod schema,
 builds the actor from the host-authenticated run context alone (`runCtx.agentId`, `runCtx.companyId` —
 never from the model's own arguments), and calls the same `DataService`/`AppService` the browser path
@@ -374,6 +376,9 @@ DDL through the core's plugin database API, so Kyoube connects to its own databa
 | `agent_grants` | Per-agent, per-company access level (`none`/`read`/`write`/`schema`). |
 | `tables` / `fields` | Metadata for every user table and column: display name, description, field kind, status (`active`/`trashed`), trash bookkeeping. |
 | `apps` / `app_versions` | App records (slug, status, current/latest version) and every saved version's manifest, source, and notes. |
+| `apps.category` | An app's category, or null for none. It is on the app row, not in a version, so changing it needs no publish. |
+| `app_open_marks` | Who opened which app in which hour (app, user id, hour), so a person's opens count once an hour. Marks from earlier hours are deleted at the next open of any app. |
+| `app_open_days` | Opens per app per UTC day, with no person in them. The app list sums an app's last 30 days, and its older days are deleted at its next open. |
 | `app_tasks` | One row per task an app handed to an agent: the issue id, app, version, template, agent, row, who started it and the reason the core put off its wake-up. Status and result are read live from the issue. |
 | `audit` | One row per mutation, schema change, grant change, or app lifecycle change. |
 

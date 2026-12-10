@@ -75,10 +75,9 @@ days, today included, counted in UTC days. Opening a published app counts once p
 hour, so reloading it or going back and forth within the hour adds nothing. Only people count, never
 agents, and an app never published stays at 0. If an open cannot be recorded, the app still runs.
 
-To count each person once an hour, the plugin notes who opened which app in the current hour. The next
-open of any app deletes the notes from earlier hours, so who opened what is kept for the current hour
-only. What stays is the number of opens per app per UTC day, and an app's days from before the last 30
-are deleted the next time it is opened.
+A note of who opened which app in which hour lets each person count once an hour; notes from earlier
+hours are deleted at the next open of any app. What stays is the number of opens per app per UTC day,
+and an app's days from before the last 30 are deleted the next time it is opened.
 
 ## window.kyoube (injected before your code runs)
 
