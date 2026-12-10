@@ -4,7 +4,8 @@ import type { OrgAgent, OrgHead, OrgNode, OrgPanel, OrgState, OrgTally, OrgTree 
 // Same order as STATE_RANK in ../model.ts, copied because src/org may not import the model.
 const STATE_RANK: Record<OrgState, number> = { working: 0, attention: 1, waiting: 2, paused: 3, idle: 4 };
 
-const byName = (a: OrgAgent, b: OrgAgent) => a.name.localeCompare(b.name);
+// Same-named agents fall back to their ids, so they never swap places when one changes state.
+const byName = (a: OrgAgent, b: OrgAgent) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const byStateThenName = (a: OrgAgent, b: OrgAgent) => STATE_RANK[a.state] - STATE_RANK[b.state] || byName(a, b);
 
 export function panelName(owner: string, kind: "team" | "office"): string {

@@ -12,6 +12,12 @@ const hits = ([[x1, y1], [x2, y2]]: [Pt, Pt], r: ShapeRect) =>
   Math.max(x1, x2) > r.x + 1 && Math.min(x1, x2) < r.x + r.w - 1 && Math.max(y1, y2) > r.y + 1 && Math.min(y1, y2) < r.y + r.h - 1;
 const cardRect = (c: ShapeCard): ShapeRect => ({ x: c.x, y: c.y, w: 224, h: 64 });
 const cardOf = (s: Shape, id: string) => s.cards.find((c) => c.id === id)!;
+/** The line's points without any that repeats the one before. */
+const distinct = (l: ShapeLine) => l.points.filter(([x, y], i) => i === 0 || x !== l.points[i - 1]![0] || y !== l.points[i - 1]![1]);
+/** The team led by `l` under the root `r` of these rows. */
+const teamOf = (rows: Parameters<typeof org>[0]) => buildOrgTree(org(rows)).heads[0]!.panels.find((p) => p.id === "team:l")!.lead!;
+const CHAIN: Parameters<typeof org>[0] = [["r", "Root", null], ["l", "L", "r"], ["c1", "C1", "l"], ["c2", "C2", "c1"], ["c3", "C3", "c2"], ["c4", "C4", "c3"], ["c5", "C5", "c4"], ["c6", "C6", "c5"]];
+const SINGLE: Parameters<typeof org>[0] = [["r", "Root", null], ["l", "Lead", "r"], ["s", "Sub", "l"], ["s1", "Sub One", "s"]];
 
 /** Every "line from:to crosses card" where a line passes through a card other than its two ends. */
 const crossings = (s: Shape) =>
@@ -103,7 +109,7 @@ describe("the shape of one team box", () => {
   });
 
   it("a seven-level chain stays below each manager", () => {
-    const tree = buildOrgTree(org([["r", "Root", null], ["l", "L", "r"], ["c1", "C1", "l"], ["c2", "C2", "c1"], ["c3", "C3", "c2"], ["c4", "C4", "c3"], ["c5", "C5", "c4"], ["c6", "C6", "c5"]]));
+    const tree = buildOrgTree(org(CHAIN));
     const lead = tree.heads[0]!.panels.find((p) => p.id === "team:l")!.lead!;
     for (const s of [shapeOf(lead), teamShape(lead, false)]) {
       expect(s.cards.map((c) => c.id)).toEqual(["l", "c1", "c2", "c3", "c4", "c5", "c6"]);
@@ -125,11 +131,34 @@ describe("the shape of one team box", () => {
     }
   });
 
+  it("draws a manager with one branch and no list straight over that branch, so the line between them is one vertical", () => {
+    for (const lead of [teamOf(CHAIN), teamOf(SINGLE)]) {
+      for (const s of [shapeOf(lead), teamShape(lead, false)]) {
+        const single: OrgNode[] = [];
+        const walk = (n: OrgNode) => {
+          if (n.branches.length === 1 && n.list.length === 0) single.push(n);
+          n.branches.forEach(walk);
+        };
+        walk(lead);
+        expect(single.length).toBeGreaterThan(0);
+        for (const m of single) {
+          const b = m.branches[0]!.agent.id;
+          expect(cardOf(s, m.agent.id).x, `${m.agent.id} over ${b}`).toBe(cardOf(s, b).x);
+          const line = s.lines.find((l) => l.from === m.agent.id && l.to === b)!;
+          const pts = distinct(line);
+          expect(pts, `${m.agent.id}:${b}`).toHaveLength(2);
+          expect(pts[0]![0]).toBe(pts[1]![0]);
+        }
+        expect(crossings(s)).toEqual([]);
+        for (const c of s.cards) expect(c.x + 224).toBeLessThanOrEqual(s.w);
+      }
+    }
+  });
+
   it("keeps the tally row clear of every line for a single-branch lead", () => {
-    const lead = buildOrgTree(org([["r", "Root", null], ["l", "Lead", "r"], ["s", "Sub", "l"], ["s1", "Sub One", "s"]])).heads[0]!.panels.find((p) => p.id === "team:l")!.lead!;
-    const t = teamShape(lead, false);
+    const t = teamShape(teamOf(SINGLE), false);
     expect(t.lines.flatMap(segments).filter((seg) => hits(seg, t.label))).toEqual([]);
-    expect(t.label.w).toBeGreaterThan(0);
+    expect(t.label.w).toBe(104);
     expect(t.label.h).toBe(26);
     expect(t.label.x + t.label.w).toBeLessThanOrEqual(cardOf(t, "l").x + 112 - 8);
   });

@@ -45,7 +45,9 @@ export function shapeOf(node: OrgNode, below = 0): Shape {
   const row = [...blocks, ...column];
   const rowW = row.reduce((sum, b) => sum + b.w, 0) + branchGap * (row.length - 1);
   const w = Math.max(C.w, rowW);
-  const cardX = (w - C.w) / 2;
+  // A manager with one branch and no list sits straight over that branch's card, so the line between them is one drop.
+  const straight = blocks.length === 1 && column.length === 0;
+  const cardX = straight ? (w - rowW) / 2 + blocks[0]!.cardX : (w - C.w) / 2;
   const mx = cardX + C.w / 2;
   const barY = C.h + below + levelGap / 2;
   const rowTop = C.h + below + levelGap;
@@ -57,7 +59,8 @@ export function shapeOf(node: OrgNode, below = 0): Shape {
     const m = moved(b, x, rowTop);
     const cx = x + b.cardX + C.w / 2;
     cards.push(...m.cards);
-    lines.push({ from: id, to: node.branches[i]!.agent.id, points: [[mx, C.h], [mx, barY], [cx, barY], [cx, rowTop]] }, ...m.lines);
+    const points: [number, number][] = straight ? [[mx, C.h], [cx, rowTop]] : [[mx, C.h], [mx, barY], [cx, barY], [cx, rowTop]];
+    lines.push({ from: id, to: node.branches[i]!.agent.id, points }, ...m.lines);
     x += b.w + branchGap;
   });
   const s = stack(id, node.list, x, rowTop, [[mx, C.h], [mx, barY], [x + indent / 2, barY]]);

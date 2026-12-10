@@ -162,7 +162,9 @@ describe("the org layout", () => {
         const ys = new Set([...layout.panels.values()].map((p) => p.y));
         if (agents === cases[cases.length - 1] && folded.size === 0) wrapped = ys.size >= 3;
         for (const c of layout.connectors) {
-          const own = layout.cards.get(c.to)?.panelId ?? c.to;
+          // A line to a team's lead ends on the lead's card above the box, so it enters no box at all.
+          const to = layout.cards.get(c.to);
+          const own = to ? (to.panelId === `team:${to.id}` ? null : to.panelId) : c.to;
           for (const seg of legs(c.path)) {
             for (const p of layout.panels.values()) {
               if (p.id === own) continue;

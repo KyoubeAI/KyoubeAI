@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildOrgTree, focusIds, panelAgents, panelName, panelOf, tallyText } from "../src/org/org-tree.js";
+import type { OrgAgent } from "../src/org/org-types.js";
 import { FIVE_ROOTS, FLAT, INDUSTRIAL, ONE_ROOT_DEEP, org } from "./org-fixtures.js";
 
 describe("the org tree", () => {
@@ -29,6 +30,21 @@ describe("the org tree", () => {
     ])).heads[0]!.panels.find((p) => p.id === "team:l")!.lead!;
     expect(lead.branches.map((n) => n.agent.id)).toEqual(["ab", "zb"]);
     expect(lead.list.map((a) => a.id)).toEqual(["p2", "p1"]);
+  });
+
+  it("keeps same-named people in id order whatever their states and the input's order", () => {
+    const rows = (one: OrgAgent["state"], two: OrgAgent["state"]): Parameters<typeof org>[0] => [
+      ["r", "Root", null], ["l", "Lead", "r"],
+      ["b2", "Boss", "l", two], ["b2x", "Aide", "b2"], ["b1", "Boss", "l", one], ["b1x", "Aide", "b1"],
+      ["p2", "Pat", "l"], ["p1", "Pat", "l"],
+    ];
+    for (const [one, two] of [["idle", "working"], ["working", "idle"], ["attention", "paused"]] as const) {
+      for (const agents of [org(rows(one, two)), org(rows(one, two)).reverse()]) {
+        const lead = buildOrgTree(agents).heads[0]!.panels.find((p) => p.id === "team:l")!.lead!;
+        expect(lead.branches.map((n) => n.agent.id), `${one}/${two}`).toEqual(["b1", "b2"]);
+        expect(lead.list.map((a) => a.id)).toEqual(["p1", "p2"]);
+      }
+    }
   });
 
   it("keeps depth 4 under its own manager", () => {
