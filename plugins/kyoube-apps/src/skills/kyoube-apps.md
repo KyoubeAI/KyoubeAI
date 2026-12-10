@@ -24,8 +24,9 @@ or `"companyId"` in every `POST` body.
 |---|---|---|
 | List apps | `GET /apps` | — |
 | Read an app | `GET /apps/{slug}?version=latest` (or `current`, or a number) | — |
-| Create (draft v1) | `POST /apps` | `manifest`, `source`, `notes?` |
+| Create (draft v1) | `POST /apps` | `manifest`, `source`, `notes?`, `category?` |
 | Update (new draft) | `POST /apps/{slug}` | `manifest`, `source`, `notes?` |
+| Set category | `POST /apps/{slug}/category` | `category` (a string, or `null` to remove it) |
 | Publish | `POST /apps/{slug}/publish` | `version?` (default: latest draft); a version that adds or changes decision sets, adds or widens a connection, or adds or changes a task template, needs a person to publish it |
 | Roll back | `POST /apps/{slug}/rollback` | `version` |
 | Archive | `POST /apps/{slug}/archive` | — |
@@ -351,9 +352,14 @@ who started the task to publish it from the Apps page. Removing a template needs
 
 1. Design or reuse tables with the `kyoube-data` skill (list tables, create tables).
 2. Create the app with a manifest and the full source. This makes **draft version 1**.
-3. Test in the browser? You cannot — ask the user to open the app; or reason carefully and keep the UI simple.
-4. Publish (needs `schema` access; if you only have `write` access, ask an admin to publish from the app page).
-5. Iterate with update (new draft version) → publish. Roll back restores an earlier version.
+3. Give the app a category when you create it: `"category"` next to `manifest` in the create body (the
+   `category` argument of `apps_create`), or `POST /apps/{slug}/category` (`apps_set_category`) later.
+   `GET /apps` shows each app's `category`: reuse one of those when it fits, and add a new one only when
+   none does. Keep it to one or two words. The category is not part of the manifest or of a version, so
+   setting it needs no publish, and an update that carries one is refused.
+4. Test in the browser? You cannot — ask the user to open the app; or reason carefully and keep the UI simple.
+5. Publish (needs `schema` access; if you only have `write` access, ask an admin to publish from the app page).
+6. Iterate with update (new draft version) → publish. Roll back restores an earlier version.
 
 ## Manifest
 
@@ -367,6 +373,8 @@ level still applies: a `viewer` can never write, whatever the app declares.
 The gallery shows the **published** version's `name`, `icon` and `description`, so renaming an app in a
 draft changes nothing anyone sees until you publish it — say so rather than telling the user the rename
 has happened.
+
+`category` is not a manifest field, and a manifest that has one is refused: set it as in step 3 of the Workflow.
 
 ## window.kyoube (injected before your code runs)
 
