@@ -10,6 +10,7 @@ import {
 } from "../core-api.js";
 import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle, type PluginPlan } from "../plugins.js";
 import { ensureKyoubeSkills } from "../skills.js";
+import { harnessSkillFolders, removeLeftoverSkillLinks } from "../skill-links.js";
 import { ensureSkillVersions } from "../skill-versions.js";
 import { watch } from "../watch.js";
 
@@ -262,6 +263,14 @@ export async function runEnsurePlugins(
       // company's skill library from its own start-up code, so this is how a
       // company that already existed gets the Kyoube skills after an upgrade.
       await ensureKyoubeSkills(client, { sleep, log });
+      // After the install, which may move a Kyoube skill off its old catalog folder: a harness
+      // keeps its link to that folder under the skill's old name, and its agents would be given
+      // the old text next to the current one.
+      try {
+        await removeLeftoverSkillLinks(client, { home: config.home, folders: harnessSkillFolders(config), log });
+      } catch (error) {
+        log(`kyoube: could not check the harnesses' skill links (${error instanceof Error ? error.message : String(error)})`);
+      }
       return !watching && result.deferred.length > 0 ? 1 : 0;
     }
   };

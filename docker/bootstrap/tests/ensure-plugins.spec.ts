@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -343,8 +343,8 @@ describe("runEnsurePlugins", () => {
       listCompanies: async () => [{ id: "c1", name: "Acme" }],
       installPluginSkills: async (companyId) => { order.push(`install ${companyId}`); return { data: { status: "resolved" }, apps: { status: "resolved" }, texts: {} }; },
       listCompanySkills: async () => [
-        { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", sourceType: "catalog", currentVersionId: null },
-        { id: "s2", slug: "kyoube-apps", key: "plugin/kyoube-apps/kyoube-apps", name: "Kyoube Apps", sourceType: "catalog", currentVersionId: "v2" },
+        { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", sourceType: "catalog", currentVersionId: null, sourceLocator: null },
+        { id: "s2", slug: "kyoube-apps", key: "plugin/kyoube-apps/kyoube-apps", name: "Kyoube Apps", sourceType: "catalog", currentVersionId: "v2", sourceLocator: null },
       ],
       createSkillVersion: async (companyId, skillId) => { order.push(`version ${companyId}/${skillId}`); return { id: "v1" }; },
     });
@@ -372,6 +372,37 @@ describe("runEnsurePlugins", () => {
     expect(lines).toContain("kyoube: brought the text of these Kyoube skills up to this release's, keeping the old text in each skill's versions: Acme (kyoube-data, kyoube-apps)");
     expect(lines).toContain("kyoube: left the text of these Kyoube skills as it is, since it was edited in the company: Beta (kyoube-data)");
     expect(lines).toContain("kyoube: could not bring the text of these Kyoube skills up to this release's; tried again at the next start: Beta (kyoube-apps, kyoube-decisions)");
+  });
+
+  it("after the install, removes a harness's link to an old skill folder that the install left unused", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "kyoube-ensure-links-"));
+    const oldFolder = path.join(home, "instances", "default", "skills", "c1", "__catalog__", "kyoube-data--de17f88ac6");
+    await mkdir(oldFolder, { recursive: true });
+    const links = path.join(home, ".gemini", "config", "skills");
+    await mkdir(links, { recursive: true });
+    const leftover = path.join(links, "kyoube-data--de17f88ac6");
+    await symlink(oldFolder, leftover);
+    let installed = false;
+    const client = fakeRunClient(async () => ({ status: "ok" }), {
+      listCompanies: async () => [{ id: "c1", name: "Acme" }],
+      // Until the install, the Kyoube Data skill runs from its old folder; the install moves it.
+      listCompanySkills: async () => [
+        installed
+          ? { id: "s1", slug: "plugin-apps-kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "plugin-apps-kyoube-data", sourceType: "managed", currentVersionId: "v2", sourceLocator: null }
+          : { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "kyoube-data", sourceType: "catalog", currentVersionId: "v1", sourceLocator: oldFolder },
+      ],
+      installPluginSkills: async () => {
+        installed = true;
+        return { data: { status: "resolved" }, apps: { status: "resolved" }, texts: { "kyoube-data": "refreshed" } };
+      },
+    });
+    const lines: string[] = [];
+    const config = { ...fakeConfig(), home, hermesHome: path.join(home, ".hermes") };
+    const code = await runEnsurePlugins({ "api-key": "test-key" }, {}, { readConfig: async () => config, createClient: () => client, sleep: async () => {}, log: (line) => lines.push(line) });
+    expect(code).toBe(0);
+    expect(await lstat(leftover).then(() => true, () => false)).toBe(false);
+    expect(await lstat(oldFolder).then(() => true, () => false)).toBe(true);
+    expect(lines).toContain(`kyoube: removed 1 old link to skill folders that no skill uses any more, so agents see only the current skills: ${leftover}`);
   });
 
   it("still installs the Kyoube skills and returns 0 when registering a bundled adapter is refused", async () => {

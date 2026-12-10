@@ -3,7 +3,7 @@ import { CoreApiError, type CompanySkill, type CompanySummary } from "../src/cor
 import { ensureSkillVersions, needsVersion, SKILL_VERSION_LABEL } from "../src/skill-versions.js";
 
 const skill = (slug: string, sourceType: string, currentVersionId: string | null): CompanySkill => ({
-  id: `id-${slug}`, slug, key: `k/${slug}`, name: slug, sourceType, currentVersionId,
+  id: `id-${slug}`, slug, key: `k/${slug}`, name: slug, sourceType, currentVersionId, sourceLocator: null,
 });
 
 describe("needsVersion", () => {

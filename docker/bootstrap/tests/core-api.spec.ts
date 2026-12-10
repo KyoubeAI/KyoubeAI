@@ -58,18 +58,21 @@ describe("createCoreClient", () => {
     expect(requests[0]?.headers.authorization).toBe("Bearer k");
   });
 
-  it("lists a company's skill library with each skill's source and saved version", async () => {
+  it("lists a company's skill library with each skill's source, folder and saved version", async () => {
+    const catalog = "/kyoubeai/instances/default/skills/c1/__catalog__/kyoube-data--de17f88ac6";
     const { impl, requests } = fakeFetch(() => ({
       status: 200,
       body: [
-        { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", markdown: "…", sourceType: "catalog", currentVersionId: null },
+        { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", markdown: "…", sourceType: "catalog", sourceLocator: catalog, currentVersionId: null },
         { id: "s2", slug: "brand-voice", key: "company/c1/brand-voice", name: "Brand voice", sourceType: "local_path", currentVersionId: "v2" },
+        { id: "s3", slug: "plugin-apps-kyoube-apps", key: "plugin/kyoube-apps/kyoube-apps", name: "Kyoube Apps", sourceType: "managed", sourceLocator: "", currentVersionId: "v3" },
       ],
     }));
     const client = createCoreClient({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });
     expect(await client.listCompanySkills("c1")).toEqual([
-      { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", sourceType: "catalog", currentVersionId: null },
-      { id: "s2", slug: "brand-voice", key: "company/c1/brand-voice", name: "Brand voice", sourceType: "local_path", currentVersionId: "v2" },
+      { id: "s1", slug: "kyoube-data", key: "plugin/kyoube-apps/kyoube-data", name: "Kyoube Data", sourceType: "catalog", currentVersionId: null, sourceLocator: catalog },
+      { id: "s2", slug: "brand-voice", key: "company/c1/brand-voice", name: "Brand voice", sourceType: "local_path", currentVersionId: "v2", sourceLocator: null },
+      { id: "s3", slug: "plugin-apps-kyoube-apps", key: "plugin/kyoube-apps/kyoube-apps", name: "Kyoube Apps", sourceType: "managed", currentVersionId: "v3", sourceLocator: null },
     ]);
     expect(requests[0]).toMatchObject({ url: "http://app:3100/api/companies/c1/skills", method: "GET" });
   });

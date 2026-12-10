@@ -52,6 +52,8 @@ export interface CompanySkill {
   sourceType: string;
   /** The saved version agents are given; `null` for a skill installed before core 2026.1117 that was never saved since. */
   currentVersionId: string | null;
+  /** The skill's folder or address: a catalog skill's folder under the company's `__catalog__`, a GitHub URL; `null` for none. */
+  sourceLocator: string | null;
 }
 
 /** One agent from `GET /api/companies/:companyId/agents`, reduced to what `kyoube` checks. */
@@ -283,6 +285,7 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
           name: String(record.name ?? ""),
           sourceType: String(record.sourceType ?? ""),
           currentVersionId: typeof record.currentVersionId === "string" ? record.currentVersionId : null,
+          sourceLocator: typeof record.sourceLocator === "string" && record.sourceLocator !== "" ? record.sourceLocator : null,
         };
       });
     },

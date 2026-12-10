@@ -45,7 +45,7 @@ describe("skillsCheck", () => {
 });
 
 describe("skillVersionsCheck", () => {
-  const skill = (slug: string, sourceType: string, currentVersionId: string | null) => ({ id: slug, slug, key: `k/${slug}`, name: slug, sourceType, currentVersionId });
+  const skill = (slug: string, sourceType: string, currentVersionId: string | null) => ({ id: slug, slug, key: `k/${slug}`, name: slug, sourceType, currentVersionId, sourceLocator: null });
 
   it("passes when every skill that needs a saved version has one", () => {
     const check = skillVersionsCheck([{ id: "c1", name: "Acme" }], new Map([["c1", [skill("kyoube-data", "catalog", "v1"), skill("brand-voice", "local_path", null)]]]));
