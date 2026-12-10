@@ -30,6 +30,17 @@ const count = (html: string, needle: string | RegExp) =>
 /** The opening tag of every card. */
 const cardTags = (html: string) => html.match(/<button[^>]*data-org-card="[^"]*"[^>]*>/g) ?? [];
 
+/** One panel's own markup, from its <section> tag to its </section>; panels do not nest. */
+function sectionOf(html: string, panelId: string): string {
+  const at = html.indexOf(`data-org-panel="${panelId}"`);
+  expect(at, panelId).toBeGreaterThan(-1);
+  const start = html.lastIndexOf("<section", at);
+  return html.slice(start, html.indexOf("</section>", start) + "</section>".length);
+}
+
+/** A panel's cards and its fold chevron, in the order the markup (and so Tab) reaches them. */
+const tabOrder = (section: string) => [...section.matchAll(/data-org-card="([^"]*)"|class="ko-chev"/g)].map((m) => m[1] ?? "chevron");
+
 /** One head over ten teams of five: 61 agents. */
 function bigOrg(stuckId?: string): OrgAgent[] {
   const rows: Array<[string, string, string | null, OrgAgent["state"]?]> = [["ceo", "Chief", null]];
@@ -112,13 +123,30 @@ describe("OrgChart", () => {
     expect(count(html, "data-org-chip=")).toBe(10);
     expect(count(html, "data-org-card=")).toBe(11);
     expect(html).toContain('data-org-card="ceo"');
-    expect(html).toContain("Team · Lead 0 · 6");
+    expect(html).toContain('<span class="ko-chip-text">6 agents</span>');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("data-alert");
   });
 
   it("a folded team keeps its lead's card inside its chip box", () => {
-    expect(render(bigOrg())).toMatch(/data-org-chip="team:lead0"[^>]*>[\s\S]*?data-org-card="lead0"/);
+    const chip = sectionOf(render(bigOrg()), "team:lead0");
+    expect(chip).toMatch(/^<section[^>]*data-org-chip="team:lead0"/);
+    expect(chip).toContain('data-org-card="lead0"');
+  });
+
+  it("a folded team's chip shows its tally, and its chevron still names the team", () => {
+    const chip = sectionOf(render(bigOrg("m3-2")), "team:lead3");
+    expect(chip).toContain('<span class="ko-chip-text">6 agents · 1 stuck</span>');
+    expect(chip).not.toContain('class="ko-chip-text">Team · Lead 3');
+    expect(chip).toMatch(/<button[^>]*class="ko-chev"[^>]*aria-label="[^"]*Team · Lead 3[^"]*"/);
+  });
+
+  it("a folded office's chip shows its name and count", () => {
+    const html = render([...bigOrg(), ...org([["desk1", "Desk One", "ceo"], ["desk2", "Desk Two", "ceo"]])]);
+    const chip = sectionOf(html, "office:ceo");
+    expect(chip).toMatch(/^<section[^>]*data-org-chip="office:ceo"/);
+    expect(chip).toContain('<span class="ko-chip-text">Chief&#x27;s office · 2</span>');
+    expect(chip).toContain('aria-label="Chief&#x27;s office · 2"');
   });
 
   it("selecting the head keeps folded teams folded", () => {
@@ -134,7 +162,7 @@ describe("OrgChart", () => {
 
   it("a team box shows its tally under the lead, not its name", () => {
     const html = render(INDUSTRIAL);
-    expect(html).toContain('<span class="ko-tally">11 agents</span>');
+    expect(html).toContain('<span class="ko-tally" title="11 agents">11 agents</span>');
     expect(html).not.toMatch(/class="ko-panel-name">Team · Director Pat/);
     expect(html).toContain('aria-label="Collapse Team · Director Pat"');
   });
@@ -144,20 +172,37 @@ describe("OrgChart", () => {
     expect(html).toMatch(/data-org-panel="office:ava" data-kind="office"/);
     expect(html).toContain("Ava&#x27;s office"); // the markup escapes the apostrophe
     expect(html.indexOf('data-org-panel="office:ava"')).toBeGreaterThan(html.indexOf('data-org-panel="team:kai"'));
+    // An open office's head row holds its name and its tally, whose full text is the tooltip.
+    expect(sectionOf(html, "office:ava")).toContain('<span class="ko-panel-name">Ava&#x27;s office</span><span class="ko-tally" title="2 agents">2 agents</span>');
   });
 
-  it("renders a team's cards in drawing order", () => {
-    const html = render(INDUSTRIAL);
-    const start = html.indexOf('data-org-panel="team:pat"');
-    const end = html.indexOf("</section>", start);
-    const ids = [...html.slice(start, end).matchAll(/data-org-card="([^"]*)"/g)].map((m) => m[1]);
-    expect(ids).toEqual(["pat", "ana", "ana1", "ana2", "bo", "bo1", "bo2", "cy", "cy1", "cy2", "proto"]);
+  it("the office's dashed edge is an outline inside its box, so it moves nothing in the box", () => {
+    const rule = /^\.ko-panel\[data-kind="office"\] \{([^}]*)\}/m.exec(ORG_CSS)?.[1] ?? "";
+    expect(rule).toMatch(/outline: 1px dashed [^;]+;/);
+    expect(rule).toMatch(/outline-offset: -1px;/);
+    expect(rule).toMatch(/box-shadow: none;/);
+    expect(rule).not.toMatch(/(^|[\s;])border:/);
+  });
+
+  it("draws the lines after every box and the shelf, so a box's tint never covers them", () => {
+    const html = render(FIVE_ROOTS);
+    const lines = html.indexOf('class="ko-lines"');
+    expect(lines).toBeGreaterThan(html.lastIndexOf("data-org-panel="));
+    expect(lines).toBeGreaterThan(html.indexOf("data-org-shelf"));
+    expect(lines).toBeGreaterThan(html.lastIndexOf("data-org-card="));
+  });
+
+  it("renders a team's cards in drawing order, with the fold chevron right after the lead's card", () => {
+    expect(tabOrder(sectionOf(render(INDUSTRIAL), "team:pat"))).toEqual(["pat", "chevron", "ana", "ana1", "ana2", "bo", "bo1", "bo2", "cy", "cy1", "cy2", "proto"]);
+    // An office has no lead's card, so its chevron comes first; a folded team is its lead's card, then the chip.
+    expect(tabOrder(sectionOf(render(FIVE_ROOTS), "office:ava"))).toEqual(["chevron", "ofc1", "ofc2"]);
+    expect(tabOrder(sectionOf(render(bigOrg()), "team:lead0"))).toEqual(["lead0", "chevron"]);
   });
 
   it("a collapsed team with someone stuck keeps a red dot", () => {
     const html = render(bigOrg("m3-2"));
     expect(count(html, "data-alert")).toBe(1);
-    expect(html).toMatch(/data-org-chip="team:lead3"[\s\S]*?<i[^>]*data-alert/);
+    expect(sectionOf(html, "team:lead3")).toMatch(/<i[^>]*data-alert/);
   });
 
   it("renders a flat company as the shelf alone", () => {

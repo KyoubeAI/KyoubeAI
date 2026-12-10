@@ -103,8 +103,8 @@ interface StageProps {
 }
 
 /**
- * What the stage holds: the lines, the cards, the panels and the shelf. Memoized, with callbacks that
- * keep their identity, so a pan or a zoom, which only moves the stage, draws none of it again.
+ * What the stage holds: the cards, the panels, the shelf and, over them, the lines. Memoized, with callbacks
+ * that keep their identity, so a pan or a zoom, which only moves the stage, draws none of it again.
  */
 const Stage = memo(function Stage({ tree, layout, focus, selectedId, playing, onSelect, onCardFocus, onToggle }: StageProps) {
   const cardsByPanel = useMemo(() => {
@@ -126,34 +126,42 @@ const Stage = memo(function Stage({ tree, layout, focus, selectedId, playing, on
     const kind = p.id.startsWith("office:") ? "office" : "team";
     const tint = kind === "team" ? p.tint : undefined;
     const cards = inside.map((c) => card(c, box));
+    // Tab reaches a team's lead's card (the first in shape order), then the head row, then everyone else;
+    // an office has no lead's card, so its head row comes first.
+    const [lead, rest] = kind === "team" ? [cards.slice(0, 1), cards.slice(1)] : [[], cards];
+    const tally = tallyText(p.tally);
     if (box.collapsed) {
-      const text = chipText(p);
+      // A folded team's lead's card sits right above its chip and names the team, so the chip shows the tally.
+      const text = kind === "team" ? tally : chipText(p);
+      const label = kind === "team" ? `${p.name} · ${tally}` : p.attention ? `${text} · ${p.tally.attention} stuck` : text;
       return (
         <section key={p.id} className="ko-panel ko-chip" data-org-panel={p.id} data-kind={kind} data-org-chip={p.id} data-tint={tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
-          {cards}
+          {lead}
           <div className="ko-panel-head" style={boxStyle(box.label, box)}>
-            <button type="button" className="ko-chev" aria-expanded="false" aria-label={p.attention ? `${text} · ${p.tally.attention} stuck` : text} onClick={() => onToggle(p.id)}>
+            <button type="button" className="ko-chev" aria-expanded="false" aria-label={label} onClick={() => onToggle(p.id)}>
               <Chevron /><span className="ko-chip-text">{text}</span>
             </button>
             {p.attention ? <i data-alert="" aria-hidden="true" /> : null}
           </div>
+          {rest}
         </section>
       );
     }
     return (
       <section key={p.id} className="ko-panel" data-org-panel={p.id} data-kind={kind} data-tint={tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
-        {cards}
+        {lead}
         <div className="ko-panel-head" style={boxStyle(box.label, box)}>
           <button type="button" className="ko-chev" aria-expanded="true" aria-label={`Collapse ${p.name}`} onClick={() => onToggle(p.id)}><Chevron /></button>
           {kind === "office" ? (
             <span className="ko-panel-label">
               <span className="ko-panel-name">{p.name}</span>
-              <span className="ko-tally">{tallyText(p.tally)}</span>
+              <span className="ko-tally" title={tally}>{tally}</span>
             </span>
           ) : (
-            <span className="ko-tally">{tallyText(p.tally)}</span>
+            <span className="ko-tally" title={tally}>{tally}</span>
           )}
         </div>
+        {rest}
       </section>
     );
   };
@@ -163,8 +171,20 @@ const Stage = memo(function Stage({ tree, layout, focus, selectedId, playing, on
     return box ? card(box) : null;
   };
   const { bounds, shelf } = layout;
+  // The lines come last, so they are drawn over each box's tint; they take no pointer events and no focus.
   return (
     <>
+      {tree.heads.flatMap((h) => [head(h.agent.id), ...h.panels.map(panel)])}
+      {tree.teams.map(panel)}
+      {shelf ? (
+        <section className="ko-shelf" data-org-shelf="" style={boxStyle(shelf)}>
+          <h3>Not in a team yet</h3>
+          {tree.shelf.map((a) => {
+            const box = layout.cards.get(a.id);
+            return box ? card(box, shelf) : null;
+          })}
+        </section>
+      ) : null}
       <svg className="ko-lines" style={boxStyle(bounds)} viewBox={`${bounds.x} ${bounds.y} ${Math.max(1, bounds.w)} ${Math.max(1, bounds.h)}`} aria-hidden="true">
         {layout.connectors.map((c) => (
           <path
@@ -179,17 +199,6 @@ const Stage = memo(function Stage({ tree, layout, focus, selectedId, playing, on
           />
         ))}
       </svg>
-      {tree.heads.flatMap((h) => [head(h.agent.id), ...h.panels.map(panel)])}
-      {tree.teams.map(panel)}
-      {shelf ? (
-        <section className="ko-shelf" data-org-shelf="" style={boxStyle(shelf)}>
-          <h3>Not in a team yet</h3>
-          {tree.shelf.map((a) => {
-            const box = layout.cards.get(a.id);
-            return box ? card(box, shelf) : null;
-          })}
-        </section>
-      ) : null}
     </>
   );
 });

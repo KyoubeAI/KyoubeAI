@@ -71,7 +71,8 @@ const CSS = String.raw`
 
 .ko-panel { position: absolute; box-sizing: border-box; border-radius: 16px; box-shadow: inset 0 0 0 1px ${BORDER}; transition: opacity .2s; }
 ${tintRules}
-.ko-panel[data-kind="office"] { background: color-mix(in oklab, ${FG} 3%, transparent); box-shadow: none; border: 1px dashed ${BORDER}; }
+/* An outline, not a border, so the dashed edge takes no room and the office's content sits where a team's does. */
+.ko-panel[data-kind="office"] { background: color-mix(in oklab, ${FG} 3%, transparent); box-shadow: none; outline: 1px dashed ${BORDER}; outline-offset: -1px; }
 .ko-panel-head { position: absolute; display: flex; align-items: center; gap: 6px; padding: 0 6px; box-sizing: border-box; min-width: 0; }
 .ko-chev { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 0; border-radius: 7px; background: transparent; color: ${FG}; font: inherit; cursor: pointer; }
 .ko-chev:hover { background: color-mix(in oklab, ${FG} 8%, transparent); }
