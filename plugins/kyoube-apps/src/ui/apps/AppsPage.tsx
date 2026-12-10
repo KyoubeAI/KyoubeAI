@@ -6,12 +6,14 @@ import { errorText } from "../format.js";
 import { button, input } from "../forms.js";
 import { AppRunner } from "./AppRunner.js";
 import { Gallery } from "./Gallery.js";
+import { ensureGalleryStyles } from "./gallery-styles.js";
 import { PublishDialog, connectionsOf, tasksChanged, type PublishPreviewData } from "./PublishDisclosure.js";
 import { appNameOf, ensurePhoneStyles } from "../phone.js";
 import { useBusy } from "@kyoube/plugin-kit/ui";
 import { appErrorPayload } from "./app-errors.js";
 import { parseAppsPath, taskPagePath } from "./app-paths.js";
 import type { TaskOp } from "./bridge.js";
+import { tintOf } from "./store-model.js";
 
 interface AppRecord { slug: string; name: string; description: string | null; icon: string | null; status: string; currentVersion: number | null; latestVersion: number }
 interface AppVersion { version: number; manifest: Record<string, unknown>; source: string; notes: string | null; createdAt: string }
@@ -37,8 +39,10 @@ export function AppsPage({ context }: PluginPageProps) {
 
 function Runner(props: { companyId: string; userId: string | null; slug: string }) {
   ensurePhoneStyles();
+  ensureGalleryStyles();
   const navigation = useHostNavigation();
   const toast = usePluginToast();
+  const list = usePluginAction("apps.list");
   const runtime = usePluginAction("apps.runtime");
   const data = usePluginAction("apps.data");
   const decide = usePluginAction("apps.decide");
@@ -52,10 +56,11 @@ function Runner(props: { companyId: string; userId: string | null; slug: string 
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [tile, setTile] = useState<{ icon: string | null; category: string | null } | null>(null);
   // Ruling P1-R15: both actions are read through refs so neither `load` nor
   // the effect below has to depend on an unstable function identity.
-  const actionsRef = useRef({ runtime, data, decide, outcome, connection, taskStart, taskGet, taskList, taskCancel });
-  actionsRef.current = { runtime, data, decide, outcome, connection, taskStart, taskGet, taskList, taskCancel };
+  const actionsRef = useRef({ list, runtime, data, decide, outcome, connection, taskStart, taskGet, taskList, taskCancel });
+  actionsRef.current = { list, runtime, data, decide, outcome, connection, taskStart, taskGet, taskList, taskCancel };
 
   const load = useCallback(() => {
     setError(null);
@@ -67,6 +72,17 @@ function Runner(props: { companyId: string; userId: string | null; slug: string 
       .catch((err: unknown) => { setError(appErrorPayload(err)); });
   }, [props.slug]);
   useEffect(() => { void load(); }, [load]);
+
+  // The bar's tile takes the icon and category from the app's record in the list, read once, and
+  // never from the runtime context the app receives. Without the record the bar shows the name alone.
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => actionsRef.current.list({})).then((result) => {
+      const found = Array.isArray(result) ? (result as Array<{ slug?: unknown; icon?: string | null; category?: string | null } | null>).find((app) => app?.slug === props.slug) : undefined;
+      if (!cancelled && found) setTile({ icon: found.icon ?? null, category: found.category ?? null });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [props.slug]);
 
   const reload = () => { setState(null); void load(); };
 
@@ -90,6 +106,7 @@ function Runner(props: { companyId: string; userId: string | null; slug: string 
     <div className="flex h-full flex-col gap-2 p-4" data-kyoube-page="apps" data-kyoube-runner="">
       <div className="flex items-center gap-2 text-sm" data-kyoube-runner-bar="">
         <a {...navigation.linkProps(appsPagePath())} className="underline" aria-label="Back to Apps">←<span className="kyoube-wide-only"> Apps</span></a>
+        {tile && <span className="ka-tile ka-bar-tile" data-kyoube-app-tile="" data-tint={tintOf(tile.category)} aria-hidden="true">{tile.icon ?? "◫"}</span>}
         <strong>{appNameOf(state?.context, props.slug)}</strong>
         <span className="flex-1" />
         <button type="button" className={`${button} kyoube-wide-only`} onClick={() => setShowSource((value) => !value)}>{showSource ? "Hide source" : "Source & versions"}</button>

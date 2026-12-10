@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useHostNavigation, usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui";
 import { appsPagePath } from "../../apps/page-route.js";
 import { errorText } from "../format.js";
+import { CategoryButton } from "./CategoryMenu.js";
 import { ensureGalleryStyles } from "./gallery-styles.js";
-import { buildStoreView, countLabel, newerDraft, opensCompact, opensLabel, tintOf, type ChipKey, type StoreApp } from "./store-model.js";
+import { buildStoreView, categoriesOf, countLabel, newerDraft, opensCompact, opensLabel, tintOf, type ChipKey, type StoreApp } from "./store-model.js";
 
 type Uses = Record<string, Array<{ name: string; access: string }>>;
 type LinkProps = ReturnType<ReturnType<typeof useHostNavigation>["linkProps"]>;
@@ -11,7 +12,11 @@ type LinkProps = ReturnType<ReturnType<typeof useHostNavigation>["linkProps"]>;
 const EDITOR_EMPTY = "Ask an agent to build an app, or create one from the Data page's tables.";
 const READER_EMPTY = "No apps published yet.";
 
-/** The list as the worker sends it; an app from a worker older than categories and opens has neither. */
+/**
+ * The list as the worker sends it. The worker always sends `category` and `opens30d` (the page and
+ * the worker ship together); the defaults keep legacy test fixtures and other partial records
+ * rendering, where a missing category would otherwise make a `category:undefined` chip.
+ */
 function storeAppsOf(result: unknown): StoreApp[] {
   return (Array.isArray(result) ? result as StoreApp[] : []).map((app) => ({ ...app, category: app.category ?? null, opens30d: app.opens30d ?? 0 }));
 }
@@ -29,12 +34,20 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
   const usesAction = usePluginAction("apps.uses");
   const usesRef = useRef(usesAction);
   usesRef.current = usesAction;
+  const setCategory = usePluginAction("apps.set_category");
+  const setCategoryRef = useRef(setCategory);
+  setCategoryRef.current = setCategory;
   const [uses, setUses] = useState<Uses>({});
   const [apps, setApps] = useState<StoreApp[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chip, setChip] = useState<ChipKey>("all");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  // The one open ⋯ menu, as "card:<slug>" or "row:<slug>", and the ⋯ button to take focus next.
+  const [menu, setMenu] = useState<string | null>(null);
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchId = useId();
   // Ruling P1-R15: action functions from usePluginAction are not guaranteed
@@ -60,9 +73,16 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
 
   // The phone's search button opens the field and puts the cursor in it.
   useEffect(() => { if (searchOpen) searchRef.current?.focus(); }, [searchOpen]);
+  // The ⋯ buttons' effects run before this one, so a request for focus lasts one commit: one that
+  // finds no button (the app left the search results) is dropped, not kept for a later render.
+  useEffect(() => { if (focusKey !== null) setFocusKey(null); }, [focusKey]);
 
   const editor = access.data?.level === "write" || access.data?.level === "schema";
   const view = useMemo(() => buildStoreView(apps ?? [], { editor, chip, query }), [apps, editor, chip, query]);
+  // A chip whose last app has moved away falls back to All in the model. The stored chip follows, so
+  // the chip is not selected again by itself when an app later moves back into that category.
+  if (view.selected !== chip) setChip("all");
+  const categories = useMemo(() => categoriesOf(apps ?? []), [apps]);
   const empty = apps !== null && view.total === 0 && !view.chips.some((entry) => entry.key === "drafts");
   const searchShown = searchOpen || query !== "";
   const toggleSearch = () => {
@@ -71,9 +91,29 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
     else setSearchOpen(true);
   };
   const link = (app: StoreApp) => navigation.linkProps(appsPagePath(app.slug));
+  // Only a pick that went through gets here; the menu shows a refusal itself. The record's own
+  // count is not taken, so the app keeps the opens it was listed with.
+  const pick = async (slug: string, category: string | null, key: string) => {
+    const result = await setCategoryRef.current({ slug, category }) as { category?: string | null } | null;
+    setApps((list) => list && list.map((app) => (app.slug === slug ? { ...app, category: result?.category ?? null } : app)));
+    if (menuRef.current === key) {
+      setMenu(null);
+      setFocusKey(key);
+    }
+  };
+  const actions = (app: StoreApp, place: "card" | "row") => {
+    if (!editor) return null;
+    const key = `${place}:${app.slug}`;
+    return (
+      <CategoryButton app={app} categories={categories} open={menu === key} focus={focusKey === key}
+        onToggle={() => setMenu((open) => (open === key ? null : key))}
+        onClose={(refocus) => { setMenu(null); if (refocus) setFocusKey(key); }}
+        onPick={(category) => pick(app.slug, category, key)} />
+    );
+  };
   const rows = (list: StoreApp[]) => (
     <div className="ka-rows">
-      {list.map((app) => <AppRow key={app.slug} app={app} editor={editor} uses={uses[app.slug]} link={link(app)} />)}
+      {list.map((app) => <AppRow key={app.slug} app={app} editor={editor} uses={uses[app.slug]} link={link(app)} actions={actions(app, "row")} />)}
     </div>
   );
 
@@ -118,7 +158,7 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
                 <section data-kyoube-most-used="">
                   <div className="ka-head"><h2>Most used</h2><span className="ka-head-note">last 30 days</span></div>
                   <div className="ka-feat">
-                    {view.mostUsed.map((app) => <AppCard key={app.slug} app={app} uses={uses[app.slug]} link={link(app)} />)}
+                    {view.mostUsed.map((app) => <AppCard key={app.slug} app={app} uses={uses[app.slug]} link={link(app)} actions={actions(app, "card")} />)}
                   </div>
                 </section>
               )}
@@ -144,14 +184,24 @@ function UsesLine(props: { uses: Uses[string] | undefined }) {
   return <span className="ka-uses" data-kyoube-uses="">Connects to {props.uses.map((entry) => `${entry.name} (${entry.access})`).join(", ")}</span>;
 }
 
-/** A row: the whole row is the link; the empty slot after it is for the editor's ⋯ menu. */
-function AppRow(props: { app: StoreApp; editor: boolean; uses: Uses[string] | undefined; link: LinkProps }) {
+/** The count as a bare number on a phone; a screen reader still hears "22 opens" or "1 open". */
+function PhoneCount(props: { opens: number }) {
+  return (
+    <span className="ka-opens-phone">
+      {opensCompact(props.opens)}
+      {props.opens > 0 && <span className="ka-sr">{props.opens === 1 ? " open" : " opens"}</span>}
+    </span>
+  );
+}
+
+/** A row: the whole row is the link; the slot after it holds an editor's ⋯ button. */
+function AppRow(props: { app: StoreApp; editor: boolean; uses: Uses[string] | undefined; link: LinkProps; actions: ReactNode }) {
   const { app } = props;
   const unpublished = app.status === "draft";
   // An unpublished draft is only visible to (and only openable by) an editor, so only an editor is told one exists.
   const newer = props.editor ? newerDraft(app) : null;
   return (
-    <div className="ka-item">
+    <div className="ka-item" data-actions={props.actions ? "" : undefined}>
       <a {...props.link} className="ka-row" data-kyoube-app={app.slug}>
         <span className="ka-tile" data-tint={tintOf(app.category)} aria-hidden="true">{app.icon ?? "◫"}</span>
         <span className="ka-mid">
@@ -168,17 +218,17 @@ function AppRow(props: { app: StoreApp; editor: boolean; uses: Uses[string] | un
           : (
             <span className="ka-opens" data-zero={app.opens30d <= 0 ? "" : undefined}>
               <span className="ka-opens-wide">{opensLabel(app.opens30d)}</span>
-              <span className="ka-opens-phone">{opensCompact(app.opens30d)}</span>
+              <PhoneCount opens={app.opens30d} />
             </span>
           )}
       </a>
-      <div className="ka-actions" data-kyoube-app-actions={app.slug} />
+      <div className="ka-actions" data-kyoube-app-actions={app.slug}>{props.actions}</div>
     </div>
   );
 }
 
 /** A "Most used" card, tinted by its category; like a row, the card is the link and the slot follows it. */
-function AppCard(props: { app: StoreApp; uses: Uses[string] | undefined; link: LinkProps }) {
+function AppCard(props: { app: StoreApp; uses: Uses[string] | undefined; link: LinkProps; actions: ReactNode }) {
   const { app } = props;
   return (
     <div className="ka-item">
@@ -186,7 +236,7 @@ function AppCard(props: { app: StoreApp; uses: Uses[string] | undefined; link: L
         <span className="ka-tile" aria-hidden="true">{app.icon ?? "◫"}</span>
         <span className="ka-card-title">
           <span className="ka-name">{app.name}</span>
-          {app.category && <span className="ka-cat">{app.category}</span>}
+          {app.category && <span className="ka-cat" title={app.category}>{app.category}</span>}
         </span>
         {app.description && <span className="ka-desc">{app.description}</span>}
         <UsesLine uses={props.uses} />
@@ -195,7 +245,7 @@ function AppCard(props: { app: StoreApp; uses: Uses[string] | undefined; link: L
           {opensLabel(app.opens30d)}
         </span>
       </a>
-      <div className="ka-actions" data-kyoube-app-actions={app.slug} />
+      <div className="ka-actions" data-kyoube-app-actions={app.slug}>{props.actions}</div>
     </div>
   );
 }

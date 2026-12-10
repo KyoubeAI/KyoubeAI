@@ -7,30 +7,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppsPage } from "../../src/ui/apps/AppsPage.js";
-import { tintOf, type StoreApp } from "../../src/ui/apps/store-model.js";
+import { tintOf } from "../../src/ui/apps/store-model.js";
+import { ALL, PUBLISHED, storeApp } from "./helpers/store-apps.js";
 
 type BridgeGlobal = typeof globalThis & { __paperclipPluginBridge__?: { sdkUi?: Record<string, unknown> }; IS_REACT_ACT_ENVIRONMENT?: boolean };
 const context = { companyId: "c1", companyPrefix: "acme", projectId: null, entityId: null, entityType: null, userId: "u1" };
-
-function app(name: string, category: string | null, opens30d: number, description: string | null, extra: Partial<StoreApp> = {}): StoreApp {
-  return {
-    slug: name.toLowerCase().replace(/\s+/g, "-"), name, description, icon: "🧩", status: "published",
-    currentVersion: 1, latestVersion: 1, category, opens30d, ...extra,
-  };
-}
-
-const PUBLISHED: StoreApp[] = [
-  app("Weekly Review", "Operations", 64, "The owner's Friday review: approve, edit or reject outreach drafts, articles and owner proposals."),
-  app("Systems Orders", "Sales", 41, "Log enquiries, build quotes from products, custom builds, services and discounts, lock and send."),
-  app("Sales Prospecting", "Sales", 37, "Companies to approach, who to talk to, and why."),
-  app("Systems Parts", "Systems", 22, "The parts catalogue: ideas kept apart from confirmed parts, with dated prices."),
-  app("Blog Article Tracker", "Marketing", 18, "Shared article pipeline, deployment evidence and live Umami results."),
-  app("Systems Builds", "Systems", 15, "Compose builds from parts. The fit rules check every change."),
-  app("Marketing Activities", "Marketing", 9, "Campaigns, content pipeline, channels and owners."),
-  app("Systems Catalogue", "Systems", 6, "Turn sellable builds and resold systems into priced products."),
-];
-const DRAFT = app("Margin Calculator", "Systems", 0, "Price a build from parts, fee and target margin.", { status: "draft", currentVersion: null, latestVersion: 3 });
-const ALL = [...PUBLISHED, DRAFT];
 
 interface Setup { level?: "read" | "write" | "schema"; list?: unknown[]; fail?: unknown; uses?: Record<string, Array<{ name: string; access: string }>> }
 function installBridge(setup: Setup) {
@@ -113,7 +94,11 @@ describe("the Apps page", () => {
     expect(row.tagName).toBe("A");
     expect(row.getAttribute("href")).toBe("/acme/app-artifact/systems-parts");
     expect(row.querySelector(".ka-opens-wide")!.textContent).toBe("22 opens");
-    expect(row.querySelector(".ka-opens-phone")!.textContent).toBe("22");
+    // On a phone the count is a bare number, with the word kept for a screen reader.
+    const phone = row.querySelector(".ka-opens-phone")!;
+    expect(phone.firstChild!.textContent).toBe("22");
+    expect(phone.querySelector(".ka-sr")!.textContent).toBe(" opens");
+    expect(phone.textContent).toBe("22 opens");
     expect(row.querySelector(".ka-tile")!.getAttribute("data-tint")).toBe(tintOf("Systems"));
   });
 
@@ -140,6 +125,7 @@ describe("the Apps page", () => {
     expect(card.textContent).toContain("Operations");
     expect(card.getAttribute("href")).toBe("/acme/app-artifact/weekly-review");
     expect(card.getAttribute("data-tint")).toBe(tintOf("Operations"));
+    expect(card.querySelector(".ka-cat")!.getAttribute("title")).toBe("Operations");
     expect(slugsIn('[data-kyoube-shelf="category:Operations"]')).toEqual(["weekly-review"]);
   });
 
@@ -151,11 +137,19 @@ describe("the Apps page", () => {
     for (const row of rows) {
       expect(row.querySelector(".ka-opens-wide")!.textContent).toBe("Not opened yet");
       expect(row.querySelector(".ka-opens-phone")!.textContent).toBe("Not opened yet");
+      expect(row.querySelector(".ka-sr")).toBeNull();
     }
   });
 
+  it("reads one open on a phone as \"1 open\" to a screen reader", async () => {
+    await render({ list: [...PUBLISHED, storeApp("Once", "Systems", 1, null)] });
+    const phone = one('[data-kyoube-shelf] [data-kyoube-app="once"] .ka-opens-phone')!;
+    expect(phone.firstChild!.textContent).toBe("1");
+    expect(phone.textContent).toBe("1 open");
+  });
+
   it("an app with no description and no icon has no description line and shows ◫", async () => {
-    await render({ list: [...PUBLISHED, app("Bare", "Systems", 2, null, { icon: null })] });
+    await render({ list: [...PUBLISHED, storeApp("Bare", "Systems", 2, null, { icon: null })] });
     const row = one('[data-kyoube-shelf] [data-kyoube-app="bare"]')!;
     expect(row.querySelector(".ka-desc")).toBeNull();
     expect(row.querySelector(".ka-tile")!.textContent).toBe("◫");
@@ -163,7 +157,7 @@ describe("the Apps page", () => {
   });
 
   it("gives an editor the Drafts shelf and the Draft tags", async () => {
-    const newer = app("Old Faithful", "Operations", 3, "Runs since day one.", { currentVersion: 2, latestVersion: 4 });
+    const newer = storeApp("Old Faithful", "Operations", 3, "Runs since day one.", { currentVersion: 2, latestVersion: 4 });
     await render({ level: "schema", list: [...ALL, newer] });
     expect(chipKeys()).toEqual(["all", "category:Marketing", "category:Operations", "category:Sales", "category:Systems", "drafts"]);
     expect(shelfKeys()[shelfKeys().length - 1]).toBe("drafts");
@@ -177,7 +171,7 @@ describe("the Apps page", () => {
   });
 
   it("shows a reader neither drafts nor Draft tags", async () => {
-    const newer = app("Old Faithful", "Operations", 3, "Runs since day one.", { currentVersion: 2, latestVersion: 4 });
+    const newer = storeApp("Old Faithful", "Operations", 3, "Runs since day one.", { currentVersion: 2, latestVersion: 4 });
     await render({ level: "read", list: [...ALL, newer] });
     expect(one('[data-kyoube-shelf="drafts"]')).toBeNull();
     expect(one('[data-kyoube-chip="drafts"]')).toBeNull();
@@ -187,7 +181,7 @@ describe("the Apps page", () => {
   });
 
   it("puts apps with no category on the Other shelf, which tells only an editor they have no category yet", async () => {
-    const loose = app("Loose End", null, 5, "Nobody filed it.");
+    const loose = storeApp("Loose End", null, 5, "Nobody filed it.");
     await render({ level: "write", list: [...PUBLISHED, loose] });
     expect(chipKeys()[chipKeys().length - 1]).toBe("other");
     expect(one('[data-kyoube-shelf="other"] h2')!.textContent).toBe("Other");
@@ -202,7 +196,7 @@ describe("the Apps page", () => {
   it("cuts a 32-character category in its chip with an ellipsis and keeps the full name in its title", async () => {
     const long = "Customer Success and Onboarding!";
     expect(long).toHaveLength(32);
-    await render({ list: [...PUBLISHED, app("Welcome Kit", long, 1, "First steps.")] });
+    await render({ list: [...PUBLISHED, storeApp("Welcome Kit", long, 1, "First steps.")] });
     const chip = one(`[data-kyoube-chip="category:${long}"]`)!;
     expect(chip.getAttribute("title")).toBe(long);
     expect(chip.querySelector(".ka-chip-label")!.textContent).toBe(long);
@@ -211,17 +205,39 @@ describe("the Apps page", () => {
     expect(css).toMatch(/\.ka-chip \{[^}]*max-width:/);
   });
 
-  it("leaves an empty actions slot after every row's and card's link, outside the link", async () => {
+  it("puts an actions slot after every row's and card's link, outside the link: empty for a reader, the ⋯ button for an editor", async () => {
+    await render({ level: "read" });
+    let links = all("a[data-kyoube-app]");
+    expect(links.length).toBe(3 + 8);
+    for (const link of links) {
+      const slot = link.nextElementSibling as HTMLElement;
+      expect(slot.getAttribute("data-kyoube-app-actions")).toBe(link.getAttribute("data-kyoube-app"));
+      expect(slot.childElementCount).toBe(0);
+    }
+    act(() => root.unmount());
+    root = createRoot(container);
     await render({ level: "schema" });
-    const links = all("a[data-kyoube-app]");
+    links = all("a[data-kyoube-app]");
     expect(links.length).toBe(3 + 9);
     for (const link of links) {
       const slug = link.getAttribute("data-kyoube-app")!;
       const slot = link.nextElementSibling as HTMLElement;
       expect(slot.getAttribute("data-kyoube-app-actions")).toBe(slug);
-      expect(slot.childElementCount).toBe(0);
+      expect(slot.querySelectorAll("button")).toHaveLength(1);
       expect(link.contains(slot)).toBe(false);
+      expect(link.querySelector("button")).toBeNull();
     }
+  });
+
+  it("leaves room for focus rings in the rows that scroll sideways on a phone", async () => {
+    await render();
+    const css = document.getElementById("kyoube-apps-gallery")!.textContent ?? "";
+    const phone = css.slice(css.indexOf("@media (max-width: 639px)"));
+    // A 2px ring 2px out needs 4px of padding inside a scroller, which clips at its padding box.
+    expect(phone).toMatch(/\.ka-chips \{[^}]*overflow-x: auto[^}]*padding: 4px 16px;[^}]*\}/);
+    expect(phone).toMatch(/\.ka-chips \{[^}]*margin: -4px -16px 2px;[^}]*\}/);
+    expect(phone).toMatch(/\.ka-feat \{[^}]*overflow-x: auto[^}]*padding: 4px 16px 4px 4px;[^}]*\}/);
+    expect(phone).toMatch(/\.ka-feat \{[^}]*margin: -4px -16px -4px -4px;[^}]*\}/);
   });
 
   it("carries the Connects to line on Most used cards and on rows", async () => {
