@@ -28,11 +28,11 @@ describe("tourStops", () => {
     expect(stops.slice(1).every((s) => s.ms === 6000)).toBe(true);
   });
 
-  it("head stops span the head and its panels and caption the summed tally", () => {
+  it("head stops span the head, its panels and their leads' cards, and caption the summed tally", () => {
     const { tree, layout, stops } = stopsFor(FIVE_ROOTS);
     const h = tree.heads[0]!;
     const stop = stops.find((s) => s.kind === "head" && s.id === h.agent.id)!;
-    const boxes = [layout.cards.get(h.agent.id)!, ...h.panels.map((p) => layout.panels.get(p.id)!)];
+    const boxes = [layout.cards.get(h.agent.id)!, ...h.panels.flatMap((p) => [layout.panels.get(p.id)!, ...(p.kind === "team" ? [layout.cards.get(p.owner.id)!] : [])])];
     expect(stop.rect.x).toBe(Math.min(...boxes.map((b) => b.x)));
     expect(stop.rect.y).toBe(Math.min(...boxes.map((b) => b.y)));
     expect(stop.rect.x + stop.rect.w).toBe(Math.max(...boxes.map((b) => b.x + b.w)));
@@ -42,12 +42,19 @@ describe("tourStops", () => {
     expect(stop.panelId).toBeNull();
   });
 
-  it("team stops use the panel rect, caption and panelId", () => {
+  it("team stops frame the panel with its lead's card, and carry the caption and panelId", () => {
     const { tree, layout, stops } = stopsFor(FIVE_ROOTS);
     const p = tree.heads[0]!.panels[0]!;
+    expect(p.kind).toBe("team");
     const stop = stops.find((s) => s.kind === "team" && s.id === p.id)!;
     expect(stop.panelId).toBe(p.id);
-    expect(stop.rect).toEqual({ x: layout.panels.get(p.id)!.x, y: layout.panels.get(p.id)!.y, w: layout.panels.get(p.id)!.w, h: layout.panels.get(p.id)!.h });
+    const box = layout.panels.get(p.id)!;
+    const lead = layout.cards.get(p.owner.id)!;
+    const x = Math.min(box.x, lead.x);
+    const y = Math.min(box.y, lead.y);
+    expect(stop.rect).toEqual({ x, y, w: Math.max(box.x + box.w, lead.x + lead.w) - x, h: Math.max(box.y + box.h, lead.y + lead.h) - y });
+    // The lead's card sticks out above the box, and the stop takes it in.
+    expect(stop.rect.y).toBeLessThan(box.y);
     expect(stop.caption.startsWith(`${p.name} · `)).toBe(true);
   });
 

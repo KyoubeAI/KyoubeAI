@@ -29,10 +29,13 @@ export function tourStops(tree: OrgTree, layout: OrgLayout): TourStop[] {
   const total = tree.byId.size;
   stops.push({ kind: "overview", id: "overview", rect: rectOf(layout.bounds), caption: `${total} ${total === 1 ? "agent" : "agents"}`, ms: OVERVIEW_MS, panelId: null });
 
+  /** A panel's box with, for a team, its lead's card, which sits on the box's top edge and sticks out above it. */
+  const frameOf = (p: OrgPanel): Rect[] =>
+    [layout.panels.get(p.id), p.kind === "team" ? layout.cards.get(p.owner.id) : undefined].flatMap((r) => (r ? [r] : []));
+
   const teamStop = (p: OrgPanel) => {
-    const box = layout.panels.get(p.id);
-    if (!box) return;
-    stops.push({ kind: "team", id: p.id, rect: rectOf(box), caption: `${p.name} · ${tallyText(p.tally)}`, ms: STOP_MS, panelId: p.id });
+    if (!layout.panels.has(p.id)) return;
+    stops.push({ kind: "team", id: p.id, rect: union(frameOf(p)), caption: `${p.name} · ${tallyText(p.tally)}`, ms: STOP_MS, panelId: p.id });
   };
 
   for (const h of tree.heads) {
@@ -47,7 +50,7 @@ export function tourStops(tree: OrgTree, layout: OrgLayout): TourStop[] {
         sum.attention += p.tally.attention;
         sum.paused += p.tally.paused;
       }
-      const rects = [card, ...h.panels.flatMap((p) => layout.panels.get(p.id) ?? [])];
+      const rects = [card, ...h.panels.flatMap(frameOf)];
       stops.push({ kind: "head", id: h.agent.id, rect: union(rects), caption: `${h.agent.name} · ${tallyText(sum)}`, ms: STOP_MS, panelId: null });
     }
     h.panels.forEach(teamStop);

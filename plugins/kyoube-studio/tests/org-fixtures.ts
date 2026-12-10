@@ -113,3 +113,32 @@ export const FIVE_ROOTS: OrgAgent[] = org([
   ["zed", "Zed", null],
   ["yan", "Yan", null],
 ]);
+
+/** Two heads, each with 8 leads of 2 people: 50 agents, and each head's row of boxes wraps. */
+export const WIDE_HEADS: OrgAgent[] = org([
+  ["h1", "Head One", null],
+  ["h2", "Head Two", null],
+  ...([["h1", "One"], ["h2", "Two"]] as const).flatMap(([head, word]) =>
+    [1, 2, 3, 4, 5, 6, 7, 8].flatMap((i): Row[] => [
+      [`${head}l${i}`, `${word} Lead ${i}`, head],
+      [`${head}l${i}a`, `${word} Aide ${i}a`, `${head}l${i}`],
+      [`${head}l${i}b`, `${word} Aide ${i}b`, `${head}l${i}`],
+    ]),
+  ),
+]);
+
+/** A head over a lead with one sub-manager of one, a lead over a chain six deep, and one office person. */
+export const ODD_SHAPES: OrgAgent[] = org([
+  ["hub", "Hub", null],
+  ["solo", "Solo Branch", "hub"],
+  ["sb", "Sub Branch", "solo"],
+  ["sb1", "Sub Branch Aide", "sb"],
+  ["chain", "Chain", "hub"],
+  ["ch1", "Chain 1", "chain"],
+  ["ch2", "Chain 2", "ch1"],
+  ["ch3", "Chain 3", "ch2"],
+  ["ch4", "Chain 4", "ch3"],
+  ["ch5", "Chain 5", "ch4"],
+  ["ch6", "Chain 6", "ch5"],
+  ["desk", "Desk", "hub"],
+]);

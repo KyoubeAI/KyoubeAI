@@ -1,9 +1,11 @@
-import type { OrgNode, OrgPanel, OrgTree } from "./org-types.js";
+import { SHAPE, teamShape } from "./org-shape.js";
+import type { OrgPanel, OrgTree } from "./org-types.js";
 
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface CardBox extends Rect { id: string; size: "head" | "team"; indent: number; panelId: string | null }
-export interface PanelBox extends Rect { id: string; collapsed: boolean }
-/** An SVG path of straight segments ("M x y L x y ..."). */
+export interface CardBox extends Rect { id: string; size: "head" | "team"; panelId: string | null }
+/** `label` is the chevron row: a team's tally under its lead's card, an office's name and tally, or a folded box's chip. */
+export interface PanelBox extends Rect { id: string; collapsed: boolean; label: Rect }
+/** An SVG path of straight segments ("M x y L x y ..."). `to` is an agent id, or a folded office's panel id for the line into its chip. */
 export interface Connector { from: string; to: string; path: string }
 export interface OrgLayout {
   cards: Map<string, CardBox>;
@@ -15,99 +17,83 @@ export interface OrgLayout {
 
 export const SIZES = {
   head: { w: 248, h: 92 },
-  team: { w: 224, h: 64 },
-  indent: 20,
-  pad: 16,
+  team: SHAPE.card,
+  indent: SHAPE.indent,
+  pad: SHAPE.pad,
   header: 40,
-  rowGap: 8,
+  tallyRow: SHAPE.tallyRow,
+  rowGap: SHAPE.rowGap,
+  branchGap: SHAPE.branchGap,
+  levelGap: SHAPE.levelGap,
   panelGap: 24,
   tierGap: 64,
   maxRowWidth: 1680,
 } as const;
 
-/** How far a rail sits left of the card edge it leaves from. */
-const RAIL = SIZES.pad / 2;
+type Pt = [number, number];
 
-interface Row { id: string; indent: number; managerId: string | null }
-
-const kidsOf = (n: OrgNode): OrgNode[] => [...n.branches, ...n.list.map((agent) => ({ agent, branches: [], list: [] }))];
-
-function rowsOf(panel: OrgPanel): Row[] {
-  const rows: Row[] = [];
-  if (panel.kind === "team") rows.push({ id: panel.owner.id, indent: 0, managerId: null });
-  const walk = (nodes: OrgNode[], depth: number, managerId: string | null) => {
-    for (const n of nodes) {
-      rows.push({ id: n.agent.id, indent: SIZES.indent * (depth - 1), managerId: panel.kind === "team" ? managerId : null });
-      walk(kidsOf(n), depth + 1, n.agent.id);
-    }
-  };
-  walk(panel.lead ? kidsOf(panel.lead) : panel.people.map((agent) => ({ agent, branches: [], list: [] })), 1, panel.owner.id);
-  return rows;
-}
-
-const pathOf = (pts: [number, number][]) => pts.map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x} ${y}`).join(" ");
+/** The path through the points, skipping any point that repeats the one before, so no leg has zero length. */
+const pathOf = (pts: Pt[]) =>
+  pts.filter(([x, y], i) => i === 0 || x !== pts[i - 1]![0] || y !== pts[i - 1]![1]).map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x} ${y}`).join(" ");
 
 export function layoutOrg(tree: OrgTree, collapsed: ReadonlySet<string>): OrgLayout {
   const cards = new Map<string, CardBox>();
   const panels = new Map<string, PanelBox>();
   const connectors: Connector[] = [];
-  const { head, team, pad, header, rowGap, panelGap, tierGap, maxRowWidth } = SIZES;
+  const { head, team, indent, pad, header, rowGap, panelGap, tierGap, maxRowWidth } = SIZES;
 
-  const measure = (p: OrgPanel) => {
-    if (collapsed.has(p.id)) return { w: pad * 2 + team.w, h: header, rows: [] as Row[], isCollapsed: true };
-    const rows = rowsOf(p);
-    const maxIndent = rows.reduce((m, r) => Math.max(m, r.indent), 0);
-    const h = header + rows.length * team.h + (rows.length - 1) * rowGap + pad;
-    return { w: pad * 2 + team.w + maxIndent, h, rows, isCollapsed: false };
+  /** An office's box: its people stacked right of the rail, or just the header row when folded. */
+  const officeBox = (p: OrgPanel, shut: boolean) =>
+    shut ? { w: 2 * pad + team.w, h: header } : { w: 2 * pad + indent + team.w, h: header + p.people.length * (team.h + rowGap) - rowGap + pad };
+
+  /** A box's room in a row: its width, and its height from the row's top, where the lead cards' tops are. Every box's top edge is half a card below that. */
+  const measure = (p: OrgPanel): { w: number; h: number } => {
+    if (p.lead) return teamShape(p.lead, collapsed.has(p.id));
+    const box = officeBox(p, collapsed.has(p.id));
+    return { w: box.w, h: team.h / 2 + box.h };
   };
 
-  /** Place one panel with its top-left at (x, y); returns its box. */
-  const place = (p: OrgPanel, x: number, y: number): PanelBox => {
-    const m = measure(p);
-    const box: PanelBox = { id: p.id, x, y, w: m.w, h: m.h, collapsed: m.isCollapsed };
-    panels.set(p.id, box);
-    m.rows.forEach((r, i) => {
-      cards.set(r.id, { id: r.id, x: x + pad + r.indent, y: y + header + i * (team.h + rowGap), w: team.w, h: team.h, size: "team", indent: r.indent, panelId: p.id });
-    });
-    for (const r of m.rows) {
-      if (!r.managerId) continue;
-      const from = cards.get(r.managerId)!;
-      const to = cards.get(r.id)!;
-      const toY = to.y + to.h / 2;
-      if (to.indent > from.indent) {
-        // An indented report hangs from its manager's own card, on a rail in the indent, so it never runs along the lead's rail.
-        const railX = from.x + SIZES.indent / 2;
-        connectors.push({ from: from.id, to: to.id, path: pathOf([[railX, from.y + from.h], [railX, toY], [to.x, toY]]) });
-      } else {
-        const railX = from.x - RAIL;
-        connectors.push({ from: from.id, to: to.id, path: pathOf([[from.x, from.y + from.h / 2], [railX, from.y + from.h / 2], [railX, toY], [to.x, toY]]) });
-      }
+  /** Place one box with its left edge at x and the row's top at `top`, with its cards and the lines inside it; returns the box. */
+  const place = (p: OrgPanel, x: number, top: number): PanelBox => {
+    const shut = collapsed.has(p.id);
+    const card = (id: string, cx: number, cy: number) => cards.set(id, { id, x: cx, y: cy, w: team.w, h: team.h, size: "team", panelId: p.id });
+    let box: PanelBox;
+    if (p.lead) {
+      const s = teamShape(p.lead, shut);
+      const at = (r: Rect): Rect => ({ x: x + r.x, y: top + r.y, w: r.w, h: r.h });
+      box = { id: p.id, ...at(s.box), collapsed: shut, label: at(s.label) };
+      for (const c of s.cards) card(c.id, x + c.x, top + c.y);
+      for (const l of s.lines) connectors.push({ from: l.from, to: l.to, path: pathOf(l.points.map(([px, py]): Pt => [x + px, top + py])) });
+    } else {
+      const y = top + team.h / 2;
+      box = { id: p.id, x, y, ...officeBox(p, shut), collapsed: shut, label: { x: x + pad + (shut ? 0 : indent), y, w: team.w, h: header } };
+      if (!shut) p.people.forEach((a, i) => card(a.id, x + pad + indent, y + header + i * (team.h + rowGap)));
     }
+    panels.set(p.id, box);
     return box;
   };
 
-  /** Flow panels left to right, wrapping past maxRowWidth. Returns the rows with the box of each panel. */
+  /** Flow boxes left to right from x0, the first row's top at y0, wrapping past maxRowWidth; the next row's top is tierGap under the lowest box. Returns the rows and the lowest box's bottom. */
   const flow = (list: OrgPanel[], x0: number, y0: number): { rows: PanelBox[][]; bottom: number } => {
     const rows: PanelBox[][] = [];
     let x = x0;
-    let y = y0;
-    let rowH = 0;
+    let top = y0;
+    let bottom = y0;
     let current: PanelBox[] = [];
     for (const p of list) {
       const m = measure(p);
       if (current.length > 0 && x - x0 + m.w > maxRowWidth) {
         rows.push(current);
         current = [];
-        y += rowH + tierGap;
+        top = bottom + tierGap;
         x = x0;
-        rowH = 0;
       }
-      current.push(place(p, x, y));
+      current.push(place(p, x, top));
       x += m.w + panelGap;
-      rowH = Math.max(rowH, m.h);
+      bottom = Math.max(bottom, top + m.h);
     }
     if (current.length > 0) rows.push(current);
-    return { rows, bottom: y + rowH };
+    return { rows, bottom };
   };
 
   let cursorX = 0;
@@ -129,8 +115,7 @@ export function layoutOrg(tree: OrgTree, collapsed: ReadonlySet<string>): OrgLay
     const firstRow = rowWidth(0);
     const rel = firstRow / 2 - head.w / 2;
     const shift = Math.max(0, -rel);
-    const headX = cursorX + rel + shift;
-    const headBox: CardBox = { id: h.agent.id, x: headX, y: 0, w: head.w, h: head.h, size: "head", indent: 0, panelId: null };
+    const headBox: CardBox = { id: h.agent.id, x: cursorX + rel + shift, y: 0, w: head.w, h: head.h, size: "head", panelId: null };
     cards.set(h.agent.id, headBox);
     const { rows, bottom: groupBottom } = flow(h.panels, cursorX + shift, head.h + tierGap);
     const hx = headBox.x + head.w / 2;
@@ -139,26 +124,26 @@ export function layoutOrg(tree: OrgTree, collapsed: ReadonlySet<string>): OrgLay
     // Lines to wrapped rows run down the clear channel just right of the group, then along the gap above their row.
     const channelX = groupRight + panelGap / 2;
     const firstGapY = head.h + tierGap / 2;
-    const rowOf = (id: string) => rows.findIndex((r) => r.some((b) => b.id === id));
-    const drop = (id: string, box: PanelBox, tx: number): [number, number][] => {
-      const midY = box.y - tierGap / 2;
-      const lead: [number, number][] = rowOf(id) <= 0 ? [[hx, hb], [hx, midY]] : [[hx, hb], [hx, firstGapY], [channelX, firstGapY], [channelX, midY]];
+    const drop = (box: PanelBox, tx: number): Pt[] => {
+      // The bar halfway down the gap above the box's row, whose top is half a card above the box.
+      const midY = box.y - team.h / 2 - tierGap / 2;
+      const lead: Pt[] = rows[0]!.includes(box) ? [[hx, hb], [hx, midY]] : [[hx, hb], [hx, firstGapY], [channelX, firstGapY], [channelX, midY]];
       return [...lead, [tx, midY]];
     };
     for (const p of h.panels) {
       const box = panels.get(p.id)!;
-      if (p.kind === "team") {
-        const owner = cards.get(p.owner.id);
-        if (!owner) continue;
-        const ox = owner.x + owner.w / 2;
-        connectors.push({ from: h.agent.id, to: owner.id, path: pathOf([...drop(p.id, box, ox), [ox, owner.y]]) });
+      const railX = box.x + pad + indent / 2;
+      if (p.lead) {
+        const lead = cards.get(p.owner.id)!;
+        const lx = lead.x + lead.w / 2;
+        connectors.push({ from: h.agent.id, to: lead.id, path: pathOf([...drop(box, lx), [lx, lead.y]]) });
+      } else if (box.collapsed) {
+        connectors.push({ from: h.agent.id, to: p.id, path: pathOf([...drop(box, railX), [railX, box.y]]) });
       } else {
         for (const agent of p.people) {
-          const c = cards.get(agent.id);
-          if (!c) continue;
-          const railX = box.x + RAIL;
+          const c = cards.get(agent.id)!;
           const cy = c.y + c.h / 2;
-          connectors.push({ from: h.agent.id, to: c.id, path: pathOf([...drop(p.id, box, railX), [railX, cy], [c.x, cy]]) });
+          connectors.push({ from: h.agent.id, to: c.id, path: pathOf([...drop(box, railX), [railX, cy], [c.x, cy]]) });
         }
       }
     }
@@ -178,7 +163,7 @@ export function layoutOrg(tree: OrgTree, collapsed: ReadonlySet<string>): OrgLay
     tree.shelf.forEach((a, i) => {
       const col = i % cols;
       const row = Math.floor(i / cols);
-      cards.set(a.id, { id: a.id, x: col * (team.w + rowGap), y: y0 + header + row * (team.h + rowGap), w: team.w, h: team.h, size: "team", indent: 0, panelId: null });
+      cards.set(a.id, { id: a.id, x: col * (team.w + rowGap), y: y0 + header + row * (team.h + rowGap), w: team.w, h: team.h, size: "team", panelId: null });
     });
     const usedCols = Math.min(cols, tree.shelf.length);
     const rowsN = Math.ceil(tree.shelf.length / cols);
