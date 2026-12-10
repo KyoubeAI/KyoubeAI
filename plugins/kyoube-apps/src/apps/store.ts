@@ -12,18 +12,33 @@ export interface CurrentManifest { appId: string; versionId: string; version: nu
 export type VersionRef = number | "current" | "latest";
 /** What a create or an update leaves behind: the version written, and the app row as it now stands. */
 export interface AppEdit { app: AppRecord; version: AppVersion }
-export interface AppRecord { id: string; companyId: string; slug: string; name: string; description: string | null; icon: string | null; status: "draft" | "published" | "archived"; currentVersion: number | null; latestVersion: number; createdAt: string; updatedAt: string }
+/**
+ * An app as its row stands. `category` is not versioned (null is none), and `opens30d` is the
+ * number of opens over the last 30 UTC days, today included, read in the same statement as the row.
+ */
+export interface AppRecord { id: string; companyId: string; slug: string; name: string; description: string | null; icon: string | null; category: string | null; status: "draft" | "published" | "archived"; currentVersion: number | null; latestVersion: number; opens30d: number; createdAt: string; updatedAt: string }
 
-interface AppRow { id: string; company_id: string; slug: string; name: string; description: string | null; icon: string | null; status: AppRecord["status"]; current_version: number | null; latest_version: number; created_at: Date; updated_at: Date }
+interface AppRow { id: string; company_id: string; slug: string; name: string; description: string | null; icon: string | null; category: string | null; status: AppRecord["status"]; current_version: number | null; latest_version: number; opens30d: number; created_at: Date; updated_at: Date }
 interface VersionRow { id: string; version: number; manifest: AppManifest; source: string; created_by_kind: string; created_by_id: string | null; notes: string | null; created_at: Date }
 
-const APP_COLUMNS = "id, company_id, slug, name, description, icon, status, current_version, latest_version, created_at, updated_at";
+/** The current UTC date: opens are counted per UTC day. */
+const UTC_TODAY = "(now() AT TIME ZONE 'UTC')::date";
+/** The first day the 30-day open count includes: today and the 29 days before it. */
+const OPENS_FROM = `${UTC_TODAY} - 29`;
+/**
+ * Every statement that returns an app row reads it with these, `RETURNING` included, so the open
+ * count comes with the row in the same statement and the list stays one query. The subquery names
+ * the table rather than an alias, which is the one name both a SELECT and an INSERT's or UPDATE's
+ * RETURNING give the row.
+ */
+const APP_COLUMNS = `id, company_id, slug, name, description, icon, category, status, current_version, latest_version, created_at, updated_at,
+  COALESCE((SELECT sum(d.opens) FROM kyoube_meta.app_open_days d WHERE d.app_id = kyoube_meta.apps.id AND d.day >= ${OPENS_FROM}), 0)::int AS opens30d`;
 const VERSION_COLUMNS = "id, version, manifest, source, created_by_kind, created_by_id, notes, created_at";
 /** VERSION_COLUMNS without `source`, which can be up to 2 MiB. */
 const VERSION_META_COLUMNS = "id, version, manifest, created_by_kind, created_by_id, notes, created_at";
 
 function toApp(row: AppRow): AppRecord {
-  return { id: row.id, companyId: row.company_id, slug: row.slug, name: row.name, description: row.description, icon: row.icon, status: row.status, currentVersion: row.current_version, latestVersion: row.latest_version, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString() };
+  return { id: row.id, companyId: row.company_id, slug: row.slug, name: row.name, description: row.description, icon: row.icon, category: row.category, status: row.status, currentVersion: row.current_version, latestVersion: row.latest_version, opens30d: row.opens30d, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString() };
 }
 function toVersion(row: VersionRow): AppVersion {
   return { id: row.id, version: row.version, manifest: row.manifest, source: row.source, createdByKind: row.created_by_kind, createdById: row.created_by_id, notes: row.notes, createdAt: row.created_at.toISOString() };
@@ -130,12 +145,13 @@ export class AppStore {
     });
   }
 
-  async create(companyId: string, manifest: AppManifest, source: string, by: { kind: string; id: string | null }, notes: string | null = null, audit?: AuditPlan<AppEdit>): Promise<AppEdit> {
+  /** `category` is stored as given: the caller has cleaned it and matched the company's spelling. */
+  async create(companyId: string, manifest: AppManifest, source: string, by: { kind: string; id: string | null }, notes: string | null = null, audit?: AuditPlan<AppEdit>, category: string | null = null): Promise<AppEdit> {
     if (await this.get(companyId, manifest.slug)) throw new DataError("conflict", `app "${manifest.slug}" already exists`);
     return this.run(() => withMeta(this.pool, async (client) => {
       const app = await client.query<AppRow>(
-        `INSERT INTO kyoube_meta.apps (company_id, slug, name, description, icon, latest_version) VALUES ($1, $2, $3, $4, $5, 1) RETURNING ${APP_COLUMNS}`,
-        [companyId, manifest.slug, manifest.name, manifest.description, manifest.icon],
+        `INSERT INTO kyoube_meta.apps (company_id, slug, name, description, icon, category, latest_version) VALUES ($1, $2, $3, $4, $5, $6, 1) RETURNING ${APP_COLUMNS}`,
+        [companyId, manifest.slug, manifest.name, manifest.description, manifest.icon, category],
       );
       const version = await client.query<VersionRow>(
         `INSERT INTO kyoube_meta.app_versions (app_id, version, manifest, source, created_by_kind, created_by_id, notes) VALUES ($1, 1, $2, $3, $4, $5, $6) RETURNING ${VERSION_COLUMNS}`,
@@ -205,6 +221,55 @@ export class AppStore {
       const result = await client.query<AppRow>(`UPDATE kyoube_meta.apps SET status = $2, updated_at = now() WHERE id = $1 RETURNING ${APP_COLUMNS}`, [app.id, status]);
       return toApp(result.rows[0]!);
     }, audit));
+  }
+
+  /**
+   * Sets the live app's category, or clears it with null. It is not versioned: the change applies
+   * at once, with no publish. `category` is stored as given: the caller has cleaned it and matched
+   * the company's spelling.
+   */
+  async setCategory(companyId: string, slug: string, category: string | null, audit?: AuditPlan<AppRecord>): Promise<AppRecord> {
+    const app = await this.require(companyId, slug);
+    return this.run(() => withMeta(this.pool, async (client) => {
+      const result = await client.query<AppRow>(`UPDATE kyoube_meta.apps SET category = $2, updated_at = now() WHERE id = $1 RETURNING ${APP_COLUMNS}`, [app.id, category]);
+      return toApp(result.rows[0]!);
+    }, audit));
+  }
+
+  /** The categories the company's live apps use, each once. */
+  async categories(companyId: string): Promise<string[]> {
+    return this.run(async () => {
+      const result = await this.pool.query<{ category: string }>(
+        "SELECT DISTINCT category FROM kyoube_meta.apps WHERE company_id = $1 AND status <> 'archived' AND category IS NOT NULL ORDER BY category",
+        [companyId],
+      );
+      return result.rows.map((row) => row.category);
+    });
+  }
+
+  /**
+   * Counts a person's open of an app, once per person, per app, per hour, in one statement:
+   * - marks from before the current hour, of any app, are deleted, so no table keeps who opened
+   *   what beyond the current hour;
+   * - the mark for this person, app and hour is inserted, and only a new mark adds 1 to the app's
+   *   count for the current UTC day;
+   * - the app's days before the 30-day window, which nothing reads, are deleted.
+   * A data-modifying CTE runs whether or not anything reads it, so `expired` and `counted` run too.
+   */
+  async recordOpen(appId: string, userId: string): Promise<void> {
+    await this.run(() => this.pool.query(
+      `WITH expired AS (
+         DELETE FROM kyoube_meta.app_open_marks WHERE opened_hour < date_trunc('hour', now())
+       ), marked AS (
+         INSERT INTO kyoube_meta.app_open_marks (app_id, user_id, opened_hour) VALUES ($1, $2, date_trunc('hour', now()))
+         ON CONFLICT DO NOTHING RETURNING app_id
+       ), counted AS (
+         INSERT INTO kyoube_meta.app_open_days (app_id, day, opens) SELECT app_id, ${UTC_TODAY}, 1 FROM marked
+         ON CONFLICT (app_id, day) DO UPDATE SET opens = kyoube_meta.app_open_days.opens + 1
+       )
+       DELETE FROM kyoube_meta.app_open_days WHERE app_id = $1 AND day < ${OPENS_FROM}`,
+      [appId, userId],
+    ));
   }
 
   /** The live app behind `slug`, or the not_found every by-slug change gives. */

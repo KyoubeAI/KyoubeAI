@@ -133,3 +133,105 @@ describe("AppStore", () => {
     expect(await agents()).toBeNull();
   });
 });
+
+describe("categories and opens", () => {
+  // A company of its own, so categories() sees only the apps made here.
+  const S = "99999999-9999-4999-8999-999999999999";
+  const app = (slug: string) => validateAppManifest({ name: slug, slug, tables: [] });
+  const opens = async (slug: string) => (await store.get(S, slug))!.opens30d;
+  // Ruling R2: the same UTC expressions the store uses, so a test run near midnight cannot see two dates.
+  const TODAY = "(now() AT TIME ZONE 'UTC')::date";
+  const THIS_HOUR = "date_trunc('hour', now())";
+
+  beforeAll(async () => { await ensureCompany(db.pool, S); });
+
+  it("starts an app with no category and no opens, and stores the category create is given", async () => {
+    const plain = await store.create(S, app("crm"), "<html>v1</html>", by);
+    expect(plain.app).toMatchObject({ category: null, opens30d: 0 });
+    const sales = await store.create(S, app("pipeline"), "<html>v1</html>", by, null, undefined, "Sales");
+    expect(sales.app).toMatchObject({ category: "Sales", opens30d: 0 });
+    expect(await store.get(S, "pipeline")).toMatchObject({ category: "Sales" });
+  });
+
+  it("sets a category on the app row, bumps updated_at, and lists the live apps' categories once each", async () => {
+    await db.pool.query("UPDATE kyoube_meta.apps SET updated_at = now() - interval '1 day' WHERE company_id = $1 AND slug = 'crm'", [S]);
+    const before = (await store.get(S, "crm"))!;
+    const set = await store.setCategory(S, "crm", "Ops");
+    expect(set).toMatchObject({ id: before.id, category: "Ops", opens30d: 0 });
+    expect(Date.parse(set.updatedAt)).toBeGreaterThan(Date.parse(before.updatedAt));
+    expect(await store.get(S, "crm")).toMatchObject({ category: "Ops" });
+    expect((await store.list(S)).map((row) => [row.slug, row.category])).toEqual([["crm", "Ops"], ["pipeline", "Sales"]]);
+    await store.create(S, app("deals"), "<html>v1</html>", by, null, undefined, "Sales");
+    expect((await store.categories(S)).sort()).toEqual(["Ops", "Sales"]);
+    expect(await store.setCategory(S, "deals", null)).toMatchObject({ category: null });
+    expect((await store.categories(S)).sort()).toEqual(["Ops", "Sales"]);
+    await expect(store.setCategory(S, "nope", "Ops")).rejects.toThrow("not_found");
+  });
+
+  it("leaves archived apps' categories out of categories()", async () => {
+    await store.create(S, app("old-board"), "<html>v1</html>", by, null, undefined, "Legacy");
+    expect((await store.categories(S)).sort()).toEqual(["Legacy", "Ops", "Sales"]);
+    await store.setStatus(S, "old-board", "archived");
+    expect((await store.categories(S)).sort()).toEqual(["Ops", "Sales"]);
+  });
+
+  it("writes a category's audit row inside the change's own transaction", async () => {
+    const entry: AuditEntry = { companyId: S, actor: { kind: "user", id: "u1", runId: null }, operation: "app_category", table: null, details: { app: "deals" } };
+    await expect(store.setCategory(S, "deals", "Finance", () => ({ ...entry, operation: null as unknown as string }))).rejects.toThrow();
+    expect(await store.get(S, "deals")).toMatchObject({ category: null });
+    await store.setCategory(S, "deals", "Finance", () => entry);
+    expect(await store.get(S, "deals")).toMatchObject({ category: "Finance" });
+    const rows = await db.pool.query<{ operation: string }>("SELECT operation FROM kyoube_meta.audit WHERE company_id = $1 AND details->>'app' = 'deals'", [S]);
+    expect(rows.rows.map((row) => row.operation)).toEqual(["app_category"]);
+  });
+
+  it("counts an open once per person, per app, per hour", async () => {
+    const crm = (await store.get(S, "crm"))!;
+    await store.recordOpen(crm.id, "u1");
+    await store.recordOpen(crm.id, "u1");
+    expect(await opens("crm")).toBe(1);
+    await store.recordOpen(crm.id, "u2");
+    expect(await opens("crm")).toBe(2);
+    expect((await store.list(S)).map((row) => [row.slug, row.opens30d])).toEqual([["crm", 2], ["deals", 0], ["pipeline", 0]]);
+  });
+
+  it("deletes marks from before the current hour at the next open of any app, and keeps the day counts", async () => {
+    const crm = (await store.get(S, "crm"))!;
+    const pipeline = (await store.get(S, "pipeline"))!;
+    await db.pool.query(`INSERT INTO kyoube_meta.app_open_marks (app_id, user_id, opened_hour) VALUES ($1, 'u9', ${THIS_HOUR} - interval '2 hours')`, [crm.id]);
+    await store.recordOpen(pipeline.id, "u3");
+    const old = await db.pool.query(`SELECT 1 FROM kyoube_meta.app_open_marks WHERE opened_hour < ${THIS_HOUR}`);
+    expect(old.rowCount).toBe(0);
+    const kept = await db.pool.query<{ user_id: string }>("SELECT user_id FROM kyoube_meta.app_open_marks WHERE app_id = $1", [pipeline.id]);
+    expect(kept.rows.map((row) => row.user_id)).toEqual(["u3"]);
+    expect(await opens("crm")).toBe(2);
+    expect(await opens("pipeline")).toBe(1);
+  });
+
+  it("sums the opens of the last 30 days, today included, and prunes the app's older days at its next open", async () => {
+    const pipeline = (await store.get(S, "pipeline"))!;
+    await db.pool.query(`INSERT INTO kyoube_meta.app_open_days (app_id, day, opens) VALUES ($1, ${TODAY} - 29, 5), ($1, ${TODAY} - 30, 7)`, [pipeline.id]);
+    expect(await opens("pipeline")).toBe(5 + 1);
+    await store.recordOpen(pipeline.id, "u4");
+    expect(await opens("pipeline")).toBe(5 + 2);
+    const days = await db.pool.query<{ age: number }>(`SELECT (${TODAY} - day) AS age FROM kyoube_meta.app_open_days WHERE app_id = $1 ORDER BY day`, [pipeline.id]);
+    expect(days.rows.map((row) => row.age)).toEqual([29, 0]);
+  });
+
+  it("carries the category and the opens on every record a change returns", async () => {
+    const edit = await store.addVersion(S, "crm", app("crm"), "<html>v2</html>", by);
+    expect(edit.app).toMatchObject({ category: "Ops", opens30d: 2 });
+    expect(await store.setCurrent(S, "crm", 2)).toMatchObject({ status: "published", category: "Ops", opens30d: 2 });
+    expect(await store.setStatus(S, "crm", "archived")).toMatchObject({ status: "archived", category: "Ops", opens30d: 2 });
+    expect((await store.list(S, { includeArchived: true })).find((row) => row.id === edit.app.id)).toMatchObject({ category: "Ops", opens30d: 2 });
+  });
+
+  it("deletes an app's marks and day counts with the app", async () => {
+    const crm = (await store.list(S, { includeArchived: true })).find((row) => row.slug === "crm")!;
+    await db.pool.query("DELETE FROM kyoube_meta.apps WHERE id = $1", [crm.id]);
+    for (const table of ["app_open_marks", "app_open_days"]) {
+      const left = await db.pool.query(`SELECT 1 FROM kyoube_meta.${table} WHERE app_id = $1`, [crm.id]);
+      expect(left.rowCount, table).toBe(0);
+    }
+  });
+});
