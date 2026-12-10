@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useBusy } from "@kyoube/plugin-kit/ui";
-import { errorText } from "../format.js";
+import { refusalText } from "./app-errors.js";
 import { tintOf, type StoreApp } from "./store-model.js";
 
 const ITEMS = '[role="menuitemradio"], [role="menuitem"]';
@@ -14,9 +14,9 @@ const STEP = new Map<string, (at: number, count: number) => number>([
 /**
  * The ⋯ menu's popover: the company's categories, each with its tint dot and the app's own one
  * checked, then "Remove category" when it has one and "+ New category…", which opens a text field.
- * A pick is sent at once. While it is in flight every option is held, so nothing is sent twice. A
- * refusal shows here, in the worker's words, and the menu stays open; the parent closes it once a
- * pick has gone through.
+ * A pick is sent at once. While it is in flight every option is held, so nothing is sent twice, and
+ * the parent keeps the menu open whatever is pressed. A refusal shows here, in the worker's own
+ * words without its code, and the menu stays open; the parent closes it once a pick has gone through.
  */
 export function CategoryMenu(props: { app: StoreApp; categories: string[]; onPick: (category: string | null) => Promise<void>; onClose: () => void }) {
   const { app } = props;
@@ -39,7 +39,7 @@ export function CategoryMenu(props: { app: StoreApp; categories: string[]; onPic
     if (busy.busy) return;
     if (category === app.category) { props.onClose(); return; }
     setError(null);
-    void busy.run(() => props.onPick(category).catch((err: unknown) => { setError(errorText(err)); }));
+    void busy.run(() => props.onPick(category).catch((err: unknown) => { setError(refusalText(err)); }));
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -98,9 +98,10 @@ export function CategoryMenu(props: { app: StoreApp; categories: string[]; onPic
 /**
  * An editor's ⋯ button for one app, and its menu while open. It sits in the app's actions slot,
  * beside the link and never inside it. Pressing anywhere outside the slot closes the menu, and so
- * does focus moving out of it; Escape and the app's own category close it with focus back here.
- * `focus` asks for that focus from outside, for when a move has drawn this button afresh on
- * another shelf.
+ * does focus moving out of it; Escape, in the menu or on this button, and the app's own category
+ * close it with focus back here. Each of these asks the parent, which refuses while a pick is in
+ * flight. `focus` asks for that focus from outside, for when a move has drawn this button afresh
+ * on another shelf.
  */
 export function CategoryButton(props: {
   app: StoreApp;
@@ -134,7 +135,13 @@ export function CategoryButton(props: {
 
   return (
     <>
-      <button ref={buttonRef} type="button" className="ka-more" aria-label={`Change category for ${props.app.name}`} aria-haspopup="menu" aria-expanded={props.open} onClick={props.onToggle}>
+      <button ref={buttonRef} type="button" className="ka-more" aria-label={`Change category for ${props.app.name}`} aria-haspopup="menu" aria-expanded={props.open} onClick={props.onToggle}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !props.open) return;
+          event.preventDefault();
+          event.stopPropagation();
+          props.onClose(true);
+        }}>
         <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="12.5" cy="8" r="1.4" /></svg>
       </button>
       {props.open && <CategoryMenu app={props.app} categories={props.categories} onPick={props.onPick} onClose={() => props.onClose(true)} />}

@@ -134,6 +134,8 @@ describe("helpers", () => {
     expect(tintOf(null)).toBe("zinc");
     expect(tintOf("Sales")).toBe(tintOf("sales"));
     expect(["teal", "sky", "violet", "amber", "rose"]).toContain(tintOf("Anything"));
+    // One value pinned, so a change to the hash, which would recolour every company's shelves, is seen.
+    expect(tintOf("Sales")).toBe("sky");
   });
 
   it("labels opens", () => {

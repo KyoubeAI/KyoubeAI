@@ -48,6 +48,10 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
   const menuRef = useRef(menu);
   menuRef.current = menu;
   const [focusKey, setFocusKey] = useState<string | null>(null);
+  // The menu whose pick is in flight. Until the pick settles nothing closes that menu or opens
+  // another, so a refusal always finds the menu there to show it in.
+  const pendingRef = useRef<string | null>(null);
+  const storeRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchId = useId();
   // Ruling P1-R15: action functions from usePluginAction are not guaranteed
@@ -74,8 +78,15 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
   // The phone's search button opens the field and puts the cursor in it.
   useEffect(() => { if (searchOpen) searchRef.current?.focus(); }, [searchOpen]);
   // The ⋯ buttons' effects run before this one, so a request for focus lasts one commit: one that
-  // finds no button (the app left the search results) is dropped, not kept for a later render.
-  useEffect(() => { if (focusKey !== null) setFocusKey(null); }, [focusKey]);
+  // finds no button is dropped, not kept for a later render. A moved app the selected chip or the
+  // search no longer shows has no button, and focus goes to the selected chip instead of the body.
+  useEffect(() => {
+    if (focusKey === null) return;
+    if (!document.activeElement || document.activeElement === document.body) {
+      storeRef.current?.querySelector<HTMLElement>('[data-kyoube-chip][aria-pressed="true"]')?.focus();
+    }
+    setFocusKey(null);
+  }, [focusKey]);
 
   const editor = access.data?.level === "write" || access.data?.level === "schema";
   const view = useMemo(() => buildStoreView(apps ?? [], { editor, chip, query }), [apps, editor, chip, query]);
@@ -94,11 +105,16 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
   // Only a pick that went through gets here; the menu shows a refusal itself. The record's own
   // count is not taken, so the app keeps the opens it was listed with.
   const pick = async (slug: string, category: string | null, key: string) => {
-    const result = await setCategoryRef.current({ slug, category }) as { category?: string | null } | null;
-    setApps((list) => list && list.map((app) => (app.slug === slug ? { ...app, category: result?.category ?? null } : app)));
-    if (menuRef.current === key) {
-      setMenu(null);
-      setFocusKey(key);
+    pendingRef.current = key;
+    try {
+      const result = await setCategoryRef.current({ slug, category }) as { category?: string | null } | null;
+      setApps((list) => list && list.map((app) => (app.slug === slug ? { ...app, category: result?.category ?? null } : app)));
+      if (menuRef.current === key) {
+        setMenu(null);
+        setFocusKey(key);
+      }
+    } finally {
+      pendingRef.current = null;
     }
   };
   const actions = (app: StoreApp, place: "card" | "row") => {
@@ -106,8 +122,12 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
     const key = `${place}:${app.slug}`;
     return (
       <CategoryButton app={app} categories={categories} open={menu === key} focus={focusKey === key}
-        onToggle={() => setMenu((open) => (open === key ? null : key))}
-        onClose={(refocus) => { setMenu(null); if (refocus) setFocusKey(key); }}
+        onToggle={() => { if (pendingRef.current === null) setMenu((open) => (open === key ? null : key)); }}
+        onClose={(refocus) => {
+          if (pendingRef.current !== null) return;
+          setMenu(null);
+          if (refocus) setFocusKey(key);
+        }}
         onPick={(category) => pick(app.slug, category, key)} />
     );
   };
@@ -118,7 +138,7 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
   );
 
   return (
-    <div className="ka-store" data-kyoube-page="apps">
+    <div ref={storeRef} className="ka-store" data-kyoube-page="apps">
       <div className="ka-top">
         <div className="ka-title">
           <h1>Apps</h1>

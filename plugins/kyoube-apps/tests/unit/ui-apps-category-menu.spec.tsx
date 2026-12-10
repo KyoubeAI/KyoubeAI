@@ -224,10 +224,42 @@ describe("the category menu", () => {
     await act(async () => { field.form!.requestSubmit(); });
     const opened = one("[data-kyoube-category-menu]")!;
     expect(menu()).not.toBeNull();
-    expect(opened.querySelector('[role="alert"]')!.textContent).toContain("category must be at most 32 characters");
+    // The cleaner's own words, without the worker's code in front of them.
+    expect(opened.querySelector('[role="alert"]')!.textContent).toBe("category must be at most 32 characters");
     expect(opened.textContent).not.toContain("WORKER_ERROR");
     expect(slugsIn('[data-kyoube-shelf="category:Operations"]')).toEqual(["weekly-review"]);
     expect(options().every((entry) => entry.getAttribute("aria-disabled") !== "true")).toBe(true);
+  });
+
+  it("shows a refusal without the host's prefix either", async () => {
+    await render({ setCategory: () => { throw { code: "WORKER_ERROR", message: "Plugin action failed: invalid: category must be at most 32 characters" }; } });
+    await addNew("weekly-review", "A category name far longer than thirty-two");
+    expect(one('[data-kyoube-category-menu] [role="alert"]')!.textContent).toBe("category must be at most 32 characters");
+  });
+
+  it("keeps the menu open while a pick is in flight, whatever is pressed, and shows a refusal that arrives then", async () => {
+    let refuse: (reason: unknown) => void = () => {};
+    await render({ setCategory: () => new Promise((_resolve, reject) => { refuse = reject; }) });
+    await click(more("weekly-review"));
+    await click(option("Sales"));
+    await act(async () => { one("h1")!.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(menu()).not.toBeNull();
+    await act(async () => { option("Sales")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: one('[data-kyoube-chip="all"]') })); });
+    expect(menu()).not.toBeNull();
+    await key(option("Sales"), "Escape");
+    expect(menu()).not.toBeNull();
+    await key(more("weekly-review"), "Escape");
+    expect(menu()).not.toBeNull();
+    // Another app's ⋯ does not take the one open menu away from the pick either.
+    await click(more("systems-parts"));
+    expect(menu()!.closest("[data-kyoube-app-actions]")!.getAttribute("data-kyoube-app-actions")).toBe("weekly-review");
+    await act(async () => { refuse({ code: "WORKER_ERROR", message: "forbidden: You don't have access to this app. Ask a company admin." }); });
+    expect(menu()).not.toBeNull();
+    expect(one('[data-kyoube-category-menu] [role="alert"]')!.textContent).toBe("You don't have access to this app. Ask a company admin.");
+    expect(slugsIn('[data-kyoube-shelf="category:Operations"]')).toEqual(["weekly-review"]);
+    // Settled, the menu closes as before.
+    await act(async () => { one("h1")!.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(menu()).toBeNull();
   });
 
   it("holds every option while a pick is in flight, so a second click sends nothing", async () => {
@@ -239,9 +271,12 @@ describe("the category menu", () => {
     expect(item("Remove category")!.getAttribute("aria-disabled")).toBe("true");
     await click(option("Marketing"));
     expect(sent("apps.set_category")).toEqual([{ slug: "weekly-review", category: "Sales" }]);
+    await act(async () => { one("h1")!.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(menu()).not.toBeNull();
     await act(async () => { release(undefined); });
     expect(menu()).toBeNull();
     expect(slugsIn('[data-kyoube-shelf="category:Sales"]')).toContain("weekly-review");
+    expect(document.activeElement).toBe(more("weekly-review", '[data-kyoube-shelf="category:Sales"]'));
   });
 
   it("closes on Escape and puts focus back on the ⋯ button", async () => {
@@ -251,6 +286,24 @@ describe("the category menu", () => {
     expect(menu()).toBeNull();
     expect(more("weekly-review")!.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(more("weekly-review"));
+  });
+
+  it("closes on Escape pressed on its ⋯ button", async () => {
+    await render();
+    await click(more("weekly-review"));
+    await act(async () => { more("weekly-review")!.focus(); });
+    expect(menu()).not.toBeNull();
+    await key(more("weekly-review"), "Escape");
+    expect(menu()).toBeNull();
+    expect(more("weekly-review")!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(more("weekly-review"));
+  });
+
+  it("closes when focus moves elsewhere on the page", async () => {
+    await render();
+    await click(more("weekly-review"));
+    await act(async () => { option("Operations")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: one('[data-kyoube-chip="all"]') })); });
+    expect(menu()).toBeNull();
   });
 
   it("closes on Escape from the new category field too", async () => {
@@ -306,6 +359,24 @@ describe("the category menu", () => {
     const css = document.getElementById("kyoube-apps-gallery")!.textContent ?? "";
     expect(css).toMatch(/\.ka-menu-name \{[^}]*text-overflow: ellipsis/);
     expect(css).toMatch(/\.ka-menu \{[^}]*width: 240px/);
+  });
+
+  it("puts focus on the selected chip when the moved app leaves what the chip shows", async () => {
+    await render();
+    await click(one('[data-kyoube-chip="category:Sales"]'));
+    await pick("systems-orders", "Marketing");
+    expect(slugsIn("[data-kyoube-shelf]")).toEqual(["sales-prospecting"]);
+    expect(document.activeElement).toBe(one('[data-kyoube-chip="category:Sales"]'));
+  });
+
+  it("puts focus on the selected chip when the moved app leaves the search results", async () => {
+    await render();
+    const search = one("[data-kyoube-search]") as HTMLInputElement;
+    await type(search, "sales");
+    expect(slugsIn("[data-kyoube-results]")).toEqual(["systems-orders", "sales-prospecting"]);
+    await pick("systems-orders", "Marketing", "[data-kyoube-results]");
+    expect(slugsIn("[data-kyoube-results]")).toEqual(["sales-prospecting"]);
+    expect(document.activeElement).toBe(one('[data-kyoube-chip="all"]'));
   });
 
   it("works from a Most used card as well", async () => {

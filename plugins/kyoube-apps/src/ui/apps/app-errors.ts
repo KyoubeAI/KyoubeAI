@@ -21,3 +21,16 @@ const KNOWN_CODES = [...DATA_ERROR_CODES, "declined"] as const;
 export function appErrorPayload(error: unknown): { code: string; message: string } {
   return { code: errorCodeFrom(error, KNOWN_CODES), message: bridgeErrorMessage(error) };
 }
+
+/**
+ * A refusal as a person reads it: the worker's own words without the `<code>: ` in front of them,
+ * and without anything the host put before that (such as "Plugin action failed: "). The code is
+ * found as `appErrorPayload` finds it; a message with no known code is shown whole.
+ */
+export function refusalText(error: unknown): string {
+  const message = bridgeErrorMessage(error);
+  const code = errorCodeFrom(error, KNOWN_CODES);
+  if (code === "error") return message;
+  const lead = new RegExp(`\\b${code}: `).exec(message);
+  return lead ? message.slice(lead.index + lead[0].length) : message;
+}
