@@ -213,9 +213,10 @@ describe("Publish dialog connection details (spec §2)", () => {
 });
 
 describe("Apps page", () => {
-  it("shows a Uses line for an app that declares connections", async () => {
+  it("shows a Connects to line for an app that declares connections", async () => {
     installBridge();
     await act(async () => root.render(createElement(AppsPage, { context: { ...context } as never })));
-    expect(container.textContent).toContain("Uses: stripe (read), crm (read-write)");
+    expect(container.textContent).toContain("Connects to stripe (read), crm (read-write)");
+    expect(container.querySelector('[data-kyoube-app="pay"] [data-kyoube-uses]')?.textContent).toBe("Connects to stripe (read), crm (read-write)");
   });
 });

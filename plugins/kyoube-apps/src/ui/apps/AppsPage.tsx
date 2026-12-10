@@ -5,6 +5,7 @@ import { appsPagePath } from "../../apps/page-route.js";
 import { errorText } from "../format.js";
 import { button, input } from "../forms.js";
 import { AppRunner } from "./AppRunner.js";
+import { Gallery } from "./Gallery.js";
 import { PublishDialog, connectionsOf, tasksChanged, type PublishPreviewData } from "./PublishDisclosure.js";
 import { appNameOf, ensurePhoneStyles } from "../phone.js";
 import { useBusy } from "@kyoube/plugin-kit/ui";
@@ -32,60 +33,6 @@ export function AppsPage({ context }: PluginPageProps) {
   // The host re-renders this page, it does not remount it, when the person switches company; keying
   // on the company makes a switch a fresh mount (no source panel, apps or uses left from the last one).
   return slug ? <Runner key={`${companyId}:${slug}`} companyId={companyId} userId={host.userId} slug={slug} /> : <Gallery key={companyId} companyId={companyId} userId={host.userId} />;
-}
-
-function Gallery(props: { companyId: string; userId: string | null }) {
-  const navigation = useHostNavigation();
-  const listApps = usePluginAction("apps.list");
-  // Ruling P2-R26: memoise the params object on its scalar inputs.
-  const accessParams = useMemo(() => ({ companyId: props.companyId, userId: props.userId }), [props.companyId, props.userId]);
-  const access = usePluginData<{ level: string }>("data.access", accessParams);
-  const usesAction = usePluginAction("apps.uses");
-  const usesRef = useRef(usesAction);
-  usesRef.current = usesAction;
-  const [uses, setUses] = useState<Record<string, Array<{ name: string; access: string }>>>({});
-  const [apps, setApps] = useState<AppRecord[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Ruling P1-R15: action functions from usePluginAction are not guaranteed
-  // referentially stable, so the load effect reads this ref instead of
-  // depending on `listApps` (which would re-run it on every render).
-  const listRef = useRef(listApps);
-  listRef.current = listApps;
-
-  useEffect(() => {
-    let cancelled = false;
-    listRef.current({})
-      .then((result) => { if (!cancelled) setApps(result as AppRecord[]); })
-      .catch((err: unknown) => { if (!cancelled) setError(errorText(err)); });
-    return () => { cancelled = true; };
-  }, [props.companyId]);
-
-  // The "Uses" line is a convenience: a failure leaves it out and the gallery still loads.
-  useEffect(() => {
-    let cancelled = false;
-    Promise.resolve(usesRef.current({})).then((result) => { if (!cancelled && result && typeof result === "object") setUses(result as typeof uses); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [props.companyId]);
-
-  const canWrite = access.data?.level === "write" || access.data?.level === "schema";
-  return (
-    <div className="flex flex-col gap-3 p-4" data-kyoube-page="apps">
-      <div className="flex items-center gap-2"><h1 className="text-base font-semibold">Apps</h1><span className="text-xs text-foreground/60">{canWrite ? "Ask an agent to build an app, or create one from the Data page's tables." : "Published apps for this company."}</span></div>
-      {error && <div className="text-sm text-red-600">{error}</div>}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {(apps ?? []).map((app) => (
-          <a key={app.slug} {...navigation.linkProps(appsPagePath(app.slug))} className="rounded border p-3 hover:bg-accent/40">
-            <div className="text-lg">{app.icon ?? "◫"} <strong>{app.name}</strong></div>
-            {/* An unpublished draft is only visible to (and only openable by) an editor, so only an editor is told one exists. */}
-            <div className="text-xs text-foreground/60">{app.status}{app.currentVersion ? ` · v${app.currentVersion}` : ""}{canWrite && app.latestVersion > (app.currentVersion ?? 0) ? ` · draft v${app.latestVersion}` : ""}</div>
-            {uses[app.slug]?.length ? <div className="text-xs text-foreground/60" data-kyoube-uses="">Uses: {uses[app.slug]!.map((entry) => `${entry.name} (${entry.access})`).join(", ")}</div> : null}
-            {app.description && <p className="mt-1 text-sm">{app.description}</p>}
-          </a>
-        ))}
-        {apps && apps.length === 0 && <div className="text-sm text-foreground/60">No apps yet.</div>}
-      </div>
-    </div>
-  );
 }
 
 function Runner(props: { companyId: string; userId: string | null; slug: string }) {
