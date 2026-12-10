@@ -696,6 +696,14 @@ on the next start.
 **List**, or `/agents/all`. The 1.15 workaround that pressed the core's "Org chart view" button is gone.
 Nothing to do, since the bootstrap installs 0.7.0 on the next start.
 
+## The org chart shows who reports to whom (Studio 0.9.0)
+
+On `/<company>/team`, each team box now has its lead's card on the top edge, the people who manage
+someone branch out sideways below each manager, and the people who manage nobody are stacked under their
+own manager, so every line runs from a manager to one of their own people. A folded team keeps its
+lead's card, and a head's office comes after the teams; the folds you saved carry over.
+Nothing to do, since the bootstrap installs 0.9.0 on the next start.
+
 ## Moving to 1.15
 
 1.15 moves from core 2026.1012.0 to 2026.1023.0. Read this before you rebuild.
