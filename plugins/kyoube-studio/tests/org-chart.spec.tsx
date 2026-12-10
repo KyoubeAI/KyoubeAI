@@ -110,11 +110,48 @@ describe("OrgChart", () => {
     expect(agents).toHaveLength(61);
     const html = render(agents);
     expect(count(html, "data-org-chip=")).toBe(10);
-    expect(count(html, "data-org-card=")).toBe(1);
+    expect(count(html, "data-org-card=")).toBe(11);
     expect(html).toContain('data-org-card="ceo"');
     expect(html).toContain("Team · Lead 0 · 6");
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("data-alert");
+  });
+
+  it("a folded team keeps its lead's card inside its chip box", () => {
+    expect(render(bigOrg())).toMatch(/data-org-chip="team:lead0"[^>]*>[\s\S]*?data-org-card="lead0"/);
+  });
+
+  it("selecting the head keeps folded teams folded", () => {
+    expect(count(render(bigOrg(), { selectedId: "ceo" }), "data-org-chip=")).toBe(10);
+  });
+
+  it("selecting a folded lead opens their team", () => {
+    const html = render(bigOrg(), { selectedId: "lead3" });
+    expect(count(html, "data-org-chip=")).toBe(9);
+    expect(html).toContain('data-org-card="m3-0"');
+    expect(html).not.toContain('data-org-chip="team:lead3"');
+  });
+
+  it("a team box shows its tally under the lead, not its name", () => {
+    const html = render(INDUSTRIAL);
+    expect(html).toContain('<span class="ko-tally">11 agents</span>');
+    expect(html).not.toMatch(/class="ko-panel-name">Team · Director Pat/);
+    expect(html).toContain('aria-label="Collapse Team · Director Pat"');
+  });
+
+  it("the office is named, dashed and last", () => {
+    const html = render(FIVE_ROOTS);
+    expect(html).toMatch(/data-org-panel="office:ava" data-kind="office"/);
+    expect(html).toContain("Ava&#x27;s office"); // the markup escapes the apostrophe
+    expect(html.indexOf('data-org-panel="office:ava"')).toBeGreaterThan(html.indexOf('data-org-panel="team:kai"'));
+  });
+
+  it("renders a team's cards in drawing order", () => {
+    const html = render(INDUSTRIAL);
+    const start = html.indexOf('data-org-panel="team:pat"');
+    const end = html.indexOf("</section>", start);
+    const ids = [...html.slice(start, end).matchAll(/data-org-card="([^"]*)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(["pat", "ana", "ana1", "ana2", "bo", "bo1", "bo2", "cy", "cy1", "cy2", "proto"]);
   });
 
   it("a collapsed team with someone stuck keeps a red dot", () => {

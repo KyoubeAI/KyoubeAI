@@ -123,11 +123,15 @@ const Stage = memo(function Stage({ tree, layout, focus, selectedId, playing, on
     if (!box) return null;
     const inside = cardsByPanel.get(p.id) ?? [];
     const dim = focus !== null && !inside.some((c) => focus.has(c.id));
+    const kind = p.id.startsWith("office:") ? "office" : "team";
+    const tint = kind === "team" ? p.tint : undefined;
+    const cards = inside.map((c) => card(c, box));
     if (box.collapsed) {
       const text = chipText(p);
       return (
-        <section key={p.id} className="ko-panel ko-chip" data-org-panel={p.id} data-org-chip={p.id} data-tint={p.tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
-          <div className="ko-panel-head">
+        <section key={p.id} className="ko-panel ko-chip" data-org-panel={p.id} data-kind={kind} data-org-chip={p.id} data-tint={tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
+          {cards}
+          <div className="ko-panel-head" style={boxStyle(box.label, box)}>
             <button type="button" className="ko-chev" aria-expanded="false" aria-label={p.attention ? `${text} · ${p.tally.attention} stuck` : text} onClick={() => onToggle(p.id)}>
               <Chevron /><span className="ko-chip-text">{text}</span>
             </button>
@@ -137,15 +141,19 @@ const Stage = memo(function Stage({ tree, layout, focus, selectedId, playing, on
       );
     }
     return (
-      <section key={p.id} className="ko-panel" data-org-panel={p.id} data-tint={p.tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
-        <div className="ko-panel-head">
+      <section key={p.id} className="ko-panel" data-org-panel={p.id} data-kind={kind} data-tint={tint} data-dim={dim ? "" : undefined} style={boxStyle(box)}>
+        {cards}
+        <div className="ko-panel-head" style={boxStyle(box.label, box)}>
           <button type="button" className="ko-chev" aria-expanded="true" aria-label={`Collapse ${p.name}`} onClick={() => onToggle(p.id)}><Chevron /></button>
-          <span className="ko-panel-label">
-            <span className="ko-panel-name">{p.name}</span>
+          {kind === "office" ? (
+            <span className="ko-panel-label">
+              <span className="ko-panel-name">{p.name}</span>
+              <span className="ko-tally">{tallyText(p.tally)}</span>
+            </span>
+          ) : (
             <span className="ko-tally">{tallyText(p.tally)}</span>
-          </span>
+          )}
         </div>
-        {inside.map((c) => card(c, box))}
       </section>
     );
   };

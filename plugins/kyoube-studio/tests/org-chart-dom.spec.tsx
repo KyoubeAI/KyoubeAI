@@ -69,4 +69,13 @@ describe("OrgChart, in a browser", () => {
     expect(card().textContent).not.toBe(before);
     expect(host!.querySelector('[data-org-card="bo"]')!.textContent).not.toContain("Drafting the launch post");
   });
+
+  it("the lead's card sits above its box", async () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await show();
+    const lead = host.querySelector<HTMLElement>('[data-org-panel="team:pat"] [data-org-card="pat"]')!;
+    expect(parseFloat(lead.style.top)).toBe(-32);
+  });
 });

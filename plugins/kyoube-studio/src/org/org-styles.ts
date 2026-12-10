@@ -71,7 +71,8 @@ const CSS = String.raw`
 
 .ko-panel { position: absolute; box-sizing: border-box; border-radius: 16px; box-shadow: inset 0 0 0 1px ${BORDER}; transition: opacity .2s; }
 ${tintRules}
-.ko-panel-head { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px 0 6px; box-sizing: border-box; min-width: 0; }
+.ko-panel[data-kind="office"] { background: color-mix(in oklab, ${FG} 3%, transparent); box-shadow: none; border: 1px dashed ${BORDER}; }
+.ko-panel-head { position: absolute; display: flex; align-items: center; gap: 6px; padding: 0 6px; box-sizing: border-box; min-width: 0; }
 .ko-chev { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 0; border-radius: 7px; background: transparent; color: ${FG}; font: inherit; cursor: pointer; }
 .ko-chev:hover { background: color-mix(in oklab, ${FG} 8%, transparent); }
 .ko-chev svg { flex: none; transition: transform .15s; }
