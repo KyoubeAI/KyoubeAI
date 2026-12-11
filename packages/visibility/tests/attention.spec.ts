@@ -9,8 +9,12 @@ import { ATTENTION_SOURCE_KINDS, ATTENTION_VIEWS, coreLookups, filterAttention, 
 // has to answer as the core does: the end of its list (every view, filter, count, sort, page and
 // answer, services/attention.js:2229-2392) runs over a list of cards the test makes, as the core's
 // feed for the person, and the filter's answer for a restricted person is held to what the same code
-// answers over the cards they may see.
+// answers over the cards they may see. tests/fixtures/core-attention-provider-limits-2026.1207.0.js is
+// server/dist/services/attention-provider-limits.js, copied the same way: its groupProviderLimits
+// chooses the card that leads each provider limit's cards in every list the tests run, so a list
+// without the cards the person may not see is led as the core would lead it.
 const CORE = await readFile(new URL("./fixtures/core-attention-2026.1207.0.js", import.meta.url), "utf8");
+const LIMITS = await readFile(new URL("./fixtures/core-attention-provider-limits-2026.1207.0.js", import.meta.url), "utf8");
 
 const C = "1111aaaa-1111-4111-8111-11111111aaaa";
 const NOW = Date.parse("2026-12-10T12:00:00.000Z"); // a Thursday
@@ -20,16 +24,17 @@ const ACTOR = { type: "board", userId: ME, source: "session" };
 type Item = Record<string, any>;
 type Route = "list" | "summary" | "taskIndex";
 
-/** A top-level declaration of the fixture (`function`, `export function` or `const`), to its closing line. */
-function coreSource(name: string): string {
-  const at = [`\nfunction ${name}(`, `\nexport function ${name}(`, `\nconst ${name} = `].map((head) => CORE.indexOf(head)).find((index) => index >= 0);
+/** A top-level declaration of a fixture (`function`, `export function` or `const`), to its closing line. */
+function sourceOf(text: string, name: string): string {
+  const at = [`\nfunction ${name}(`, `\nexport function ${name}(`, `\nconst ${name} = `].map((head) => text.indexOf(head)).find((index) => index >= 0);
   if (at === undefined) throw new Error(`the fixture has no ${name}`);
   const start = at + 1;
-  const firstLine = CORE.slice(start, CORE.indexOf("\n", start));
+  const firstLine = text.slice(start, text.indexOf("\n", start));
   if (firstLine.endsWith(";")) return firstLine;
-  const close = CORE.slice(start).search(/\n[}\]][^\n]*\n/);
-  return CORE.slice(start, CORE.indexOf("\n", start + close + 1)).replace(/^export /, "");
+  const close = text.slice(start).search(/\n[}\]][^\n]*\n/);
+  return text.slice(start, text.indexOf("\n", start + close + 1)).replace(/^export /, "");
 }
+const coreSource = (name: string) => sourceOf(CORE, name);
 /** The end of the core's list, from the activity bounds to its answer (services/attention.js:2229-2392). */
 const TAIL_START = '        const activitySince = parseActivityBoundary(options.activitySince, "activitySince");';
 const TAIL_END = "\n    }\n    return {\n        list: (companyId, options = {}) => list(companyId, options),";
@@ -58,9 +63,19 @@ const core = new Function(
     `${coreTail()}\n} };`,
 )(badRequest, Buffer, ATTENTION_PERSONAL_VIEWS, trainingDb, () => null, () => null, () => null, { companyId: "c", createdByUserId: "u", sourceId: "s" });
 
-/** The core's list over `cards`, its feed for the person (sorted as services/attention.js:2225 sorts it). */
+/** groupProviderLimits (attention-provider-limits.js:135-161): each provider limit's cards, one obligation per episode and placement, and its lead. */
+const groupProviderLimits: (items: Item[], legacyDismissals: Map<string, string>) => void = new Function(
+  `${sourceOf(LIMITS, "obligationKey")}\n${sourceOf(LIMITS, "groupProviderLimits")}\nreturn groupProviderLimits;`,
+)();
+/**
+ * The core's list over `cards`, its feed for the person: provider limits grouped and led over these
+ * cards in the order given, the order the core collects them in (services/attention.js:2201), then
+ * sorted as :2225 sorts them, then the end of the list.
+ */
 async function coreList(cards: Item[], options: Item): Promise<Item> {
-  const enriched = structuredClone(cards).sort(core.compareAttentionItems);
+  const current = structuredClone(cards);
+  groupProviderLimits(current, new Map());
+  const enriched = current.sort(core.compareAttentionItems);
   return core.listTail(enriched, options, C, NOW, options.summaryOnly === true || options.countsOnly === true);
 }
 /** The core's own answer for a route (services/attention.js:2394-2415), receipts as the route adds them (routes/attention.js:163-166). */
@@ -100,6 +115,9 @@ const mineAndCompany = { kind: "user", userId: ME, reason: "budget_owner", alsoI
 const archivedByMe = { kind: "dismiss", dismissedAt: "2026-12-09T00:00:00.000Z", snoozedUntil: null, isActive: true };
 const snoozedByMe = (until: string) => ({ kind: "snooze", dismissedAt: "2026-12-09T00:00:00.000Z", snoozedUntil: until, isActive: true });
 const providerLimit = (state: string, runId = "r") => ({ episode: `ep-${runId}`, grouping: "retry_chain", attempts: 1, resetAt: null, retryAt: null, state, runId, agentId: "ag", agentName: "Ag" });
+/** A provider limit in a shared episode (attention-provider-limits.js:57-70): an account's window across tasks, or one task's retry chain. */
+const sharedLimit = (state: string, runId: string, { episode = "window-1", grouping = "account_window", attempts = 1 }: { episode?: string; grouping?: string; attempts?: number } = {}) =>
+  ({ episode, grouping, attempts, resetAt: "2026-12-10T15:00:00.000Z", retryAt: state === "scheduled" ? "2026-12-10T15:00:00.000Z" : null, state, runId, agentId: "ag", agentName: "Ag" });
 
 const issue = (id: string) => ({
   kind: "issue", id, companyId: C, title: `Task ${id}`, identifier: `PAP-${id}`, status: "todo", href: `/PAP/issues/PAP-${id}`,
@@ -218,6 +236,10 @@ async function run(route: Route, cards: Item[], visible: string[], query: Item =
 const ids = (outcome: any) => (outcome.answer.items as Item[]).map((each) => each.id);
 const zeroCounts = () => Object.fromEntries(ATTENTION_SOURCE_KINDS.map((kind: string) => [kind, 0]));
 const zeroViews = () => ({ mine: 0, unassigned: 0, company: 0, archived: 0, all: 0 });
+/** The views the list route takes (routes/attention.js:19). */
+const ATTENTION_FEED_VIEWS = ["mine", "unassigned", "company", "archived", "all", "waiting"];
+/** The module's reads: every card, every view, dismissed and automatic ones included, no date or queue filter. */
+const EVERY_CARD = { view: "all", includeDismissed: true, activitySince: undefined, activityUntil: undefined, queue: undefined, sort: undefined };
 /** The filter's answer for `cards` equals the core's own answer over `seen`, the cards the person may see, but for the time it was made. */
 async function expectCoreOver(route: Route, cards: Item[], seen: Item[], visible: string[], query: Item = {}, receipts: { given?: Item[]; kept?: Item[] } = {}) {
   const { outcome } = await run(route, cards, visible, query, { receipts: receipts.given ?? [] });
@@ -318,19 +340,146 @@ describe("filterAttention: which items a restricted person gets", () => {
     expect(outcome.answer.items).toEqual([{ ...kept, rank: 1 }]);
   });
 
-  it("shows an obligation's evidence only with its lead: what goes with a lead the person does not get goes too", async () => {
+  it("shows an obligation's evidence only with its lead, and leads a provider limit's cards among those the person may see", async () => {
     // services/attention.js:2236-2246: evidence shows and hides with its lead (Rule 11). A review waiting on
     // an approval is the approval's evidence (:1924-1931); the approval is refused to restricted people.
     const byApproval = obligation("approval:ap-v1", [approval("v1"), review("v1", { audience: mine })]);
-    // A provider limit's cards across tasks, led by a hidden task's run (attention-provider-limits.js groupProviderLimits).
-    const byLimit = obligation("provider-limit:ep:user:me", [failedRun("h1", "1", { providerLimit: providerLimit("needs_retry"), audience: mine }), failedRun("v2", "1", { providerLimit: providerLimit("scheduled"), audience: mine })]);
     // A failed run on a visible task leads its blocked request on the same task: both are kept.
     const byBlock = obligation("blocked:v3", [failedRun("v3", "1", { audience: mine }), blockedOwner("v3", null, { audience: mine })]);
-    const cards = [...byApproval, ...byLimit, ...byBlock];
-    const { outcome } = await run("list", cards, ["v1", "v2", "v3"], { all: true, includeDismissed: true });
-    expect(ids(outcome)).toEqual([byBlock[0]!.id, byBlock[1]!.id]);
-    expect(outcome.answer.items.map((each: Item) => each.obligationLeadId)).toEqual([byBlock[0]!.id, byBlock[0]!.id]);
-    expect(outcome.answer.viewCounts).toEqual({ ...zeroViews(), mine: 1, all: 1 });
+    for (const placed of [mine, pool, company, bobs]) {
+      // A provider limit's cards (attention-provider-limits.js:135-161), which the core leads with the hidden
+      // task's run, the first that needs a retry: the person gets what the core answers without it, the
+      // visible run leading (waiting, unless placed on someone else).
+      const byLimit = [failedRun("h1", "1", { providerLimit: providerLimit("needs_retry"), audience: placed }), failedRun("v2", "1", { providerLimit: providerLimit("scheduled"), audience: placed })];
+      const cards = [...byApproval, ...byLimit, ...byBlock];
+      const seen = [byLimit[1]!, ...byBlock];
+      for (const query of [{ all: true }, { all: true, includeDismissed: true }, ...ATTENTION_FEED_VIEWS.map((view) => ({ view, all: true })), { view: "mine", includeDismissed: true }]) {
+        const answer = await expectCoreOver("list", cards, seen, ["v1", "v2", "v3"], query);
+        expect(JSON.stringify(answer), JSON.stringify(query)).not.toContain("h1");
+      }
+      for (const route of ["summary", "taskIndex"] as Route[]) {
+        const answer = await expectCoreOver(route, cards, seen, ["v1", "v2", "v3"]);
+        expect(answer.waitingCount, `${route} ${placed.kind} ${placed.userId}`).toBe(placed === bobs ? undefined : 1);
+        expect(answer.viewCounts, route).toEqual({ ...zeroViews(), mine: 1, all: 1 });
+      }
+      const { outcome } = await run("list", cards, ["v1", "v2", "v3"], { all: true, includeDismissed: true });
+      expect(ids(outcome).sort()).toEqual([byLimit[1]!.id, byBlock[0]!.id, byBlock[1]!.id].sort());
+      expect(outcome.answer.items.find((each: Item) => each.id === byLimit[1]!.id).obligationLeadId).toBe(byLimit[1]!.id);
+    }
+  });
+});
+
+describe("filterAttention: a provider limit's cards are led among the cards the person may see", () => {
+  // attention-provider-limits.js:135-161 (2026.1207.0) makes one obligation of a provider limit's cards per
+  // episode (an account's window, across tasks, or one task's retry chain) and placement, led by the first
+  // that needs a retry (else the first), and in a retry chain by the most attempts, then the latest
+  // activity. The core then shows, hides and counts every member by its lead (services/attention.js:2236-2309),
+  // so a lead on a hidden task would decide what the person gets for the cards they may see. The person
+  // gets what the core answers without the hidden cards, whose lead is chosen among the visible members.
+  const day = (n: number) => `2026-12-0${n}T00:00:00.000Z`;
+  const run_ = (task: string, n: string, state: string, extra: Item, limit: { episode?: string; grouping?: string; attempts?: number } = {}) =>
+    failedRun(task, n, { ...extra, providerLimit: sharedLimit(state, `run-${task}-${n}`, limit) });
+  const hold = (source: string, recovered: string, state: string, extra: Item, limit: { episode?: string; grouping?: string; attempts?: number }) =>
+    recovery(source, recovered, { ...extra, providerLimit: sharedLimit(state, `run-${source}-hold`, limit) });
+  const groups: Record<string, { hidden: Item[]; seen: Item[] }> = {
+    // An account's window led by a hidden task's run that needs a retry: the visible runs wait.
+    window: { hidden: [run_("h1", "w1", "needs_retry", { audience: mine, activityAt: day(7) })], seen: [run_("v2", "w1", "scheduled", { audience: mine, activityAt: day(6) }), run_("v3", "w1", "scheduled", { audience: mine, activityAt: day(5) })] },
+    // A retry chain led by a hold on a hidden recovery task with more attempts: the visible run needs a retry.
+    chain: {
+      hidden: [hold("v4", "h2", "scheduled", { audience: pool, activityAt: day(4) }, { episode: "chain-2", grouping: "retry_chain", attempts: 2 })],
+      seen: [run_("v4", "c2", "needs_retry", { audience: pool, activityAt: day(3) }, { episode: "chain-2", grouping: "retry_chain" })],
+    },
+    // Led by a hidden run archived by retention: the visible one is not archived.
+    retired: { hidden: [run_("h3", "w3", "needs_retry", { audience: company, archivedAt: day(1), activityAt: day(9) }, { episode: "window-3" })], seen: [run_("v5", "w3", "needs_retry", { audience: company, activityAt: day(2) }, { episode: "window-3" })] },
+    // Led by a hidden run that is not archived: the visible one is.
+    open: { hidden: [run_("h4", "w4", "needs_retry", { audience: mine, activityAt: day(9) }, { episode: "window-4" })], seen: [run_("v6", "w4", "needs_retry", { audience: mine, archivedAt: day(1), activityAt: day(1) }, { episode: "window-4" })] },
+    // The person's snooze covers the visible run (scheduled, as when they snoozed it), not the hidden lead (now needing a retry).
+    snoozed: {
+      hidden: [run_("h5", "w5", "needs_retry", { audience: mine, activityAt: day(8), dismissal: { ...snoozedByMe("2026-12-11T08:00:00.000Z"), isActive: false } }, { episode: "window-5" })],
+      seen: [run_("v7", "w5", "scheduled", { audience: mine, activityAt: day(7), dismissal: snoozedByMe("2026-12-11T08:00:00.000Z") }, { episode: "window-5" })],
+    },
+    // A retry chain whose two visible runs tie on attempts and activity: a hidden hold that needs a retry
+    // makes the scheduled one lead; without it the one that needs a retry leads.
+    tied: {
+      hidden: [hold("v8", "h6", "needs_retry", { audience: mine, activityAt: day(3) }, { episode: "chain-6", grouping: "retry_chain" })],
+      seen: [run_("v8", "L", "scheduled", { audience: mine, activityAt: day(4) }, { episode: "chain-6", grouping: "retry_chain", attempts: 2 }), run_("v8", "X", "needs_retry", { audience: mine, activityAt: day(4) }, { episode: "chain-6", grouping: "retry_chain", attempts: 2 })],
+    },
+    // Led by a hidden run outside the date filter and in a queue the visible run is not in.
+    filtered: {
+      hidden: [run_("h7", "w7", "needs_retry", { audience: pool, activityAt: day(2), queues: [{ key: "q1", title: "Q1" }] }, { episode: "window-7" })],
+      seen: [run_("v9", "w7", "needs_retry", { audience: pool, activityAt: day(8) }, { episode: "window-7" })],
+    },
+    // A retry chain led by a hidden hold with the most attempts: of the visible runs, the one with more
+    // attempts leads, though the other is the first that needs a retry.
+    longest: {
+      hidden: [hold("v12", "h9", "needs_retry", { audience: company, activityAt: day(6) }, { episode: "chain-9", grouping: "retry_chain", attempts: 3 })],
+      seen: [run_("v12", "a", "needs_retry", { audience: company, activityAt: day(5) }, { episode: "chain-9", grouping: "retry_chain" }), run_("v12", "b", "scheduled", { audience: company, activityAt: day(4) }, { episode: "chain-9", grouping: "retry_chain", attempts: 2 })],
+    },
+    // Likewise, of two visible runs with as many attempts, the later leads, though the other needs a retry.
+    later: {
+      hidden: [hold("v13", "h10", "needs_retry", { audience: pool, activityAt: day(3) }, { episode: "chain-10", grouping: "retry_chain", attempts: 2 })],
+      seen: [run_("v13", "s", "scheduled", { audience: pool, activityAt: day(5) }, { episode: "chain-10", grouping: "retry_chain" }), run_("v13", "n", "needs_retry", { audience: pool, activityAt: day(4) }, { episode: "chain-10", grouping: "retry_chain" })],
+    },
+    // Led by a visible run: a hidden member changes nothing.
+    visibleLead: { hidden: [run_("h8", "w8", "scheduled", { audience: mine, activityAt: day(5) }, { episode: "window-8" })], seen: [run_("v10", "w8", "needs_retry", { audience: mine, activityAt: day(6) }, { episode: "window-8" })] },
+  };
+  // The hidden members first, as the core may collect them; then the visible ones and a card of no provider limit.
+  const cards = [...Object.values(groups).flatMap(({ hidden, seen }) => [...hidden, ...seen]), interaction("v11", "1", { audience: mine, activityAt: day(5) })];
+  const seen = cards.filter((each) => !Object.values(groups).some(({ hidden }) => hidden.includes(each)));
+  const visible = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13"];
+  const hiddenNames = /\bh([1-9]|10)\b|run-h/;
+
+  it("answers every view, filter and page as the core does without the hidden cards", async () => {
+    const queries: Item[] = [
+      {}, ...ATTENTION_FEED_VIEWS.map((view) => ({ view })), ...ATTENTION_FEED_VIEWS.map((view) => ({ view, includeDismissed: true })),
+      { archived: true }, { archived: true, includeDismissed: true }, { archived: true, view: "archived" }, { activitySince: day(5) }, { activityUntil: day(3), includeDismissed: true },
+      { queue: "q1" }, { queue: "q1", includeDismissed: true }, { sort: "decide" }, { sort: "decide", includeDismissed: true, limit: 3 }, { all: true, includeDismissed: true }, { limit: 2 },
+    ];
+    for (const query of queries) {
+      const answer = await expectCoreOver("list", cards, seen, visible, query);
+      expect(JSON.stringify(answer), JSON.stringify(query)).not.toMatch(hiddenNames);
+    }
+    for (const route of ["summary", "taskIndex"] as Route[]) {
+      const answer = await expectCoreOver(route, cards, seen, visible);
+      expect(JSON.stringify(answer), route).not.toMatch(hiddenNames);
+    }
+  });
+
+  it("counts each group once, as its visible lead: the badge, each view, waiting and the next snooze", async () => {
+    const { outcome } = await run("summary", cards, visible);
+    expect(outcome.answer).toMatchObject({
+      waitingCount: 4, nextSnoozeAt: "2026-12-11T08:00:00.000Z", deskBadgeCount: 3,
+      viewCounts: { mine: 3, unassigned: 2, company: 1, archived: 1, all: 6 },
+    });
+    // With the hidden cards, the core counts other figures for the same visible cards.
+    const { generatedAt: _generatedAt, ...withHidden } = await coreAnswer("summary", cards, routeOptions("summary"));
+    expect(withHidden.viewCounts).not.toEqual(outcome.answer.viewCounts);
+  });
+
+  it("names only visible cards as leads, each group's members after their lead", async () => {
+    const { outcome } = await run("list", cards, visible, { all: true, includeDismissed: true, archived: false });
+    const items: Item[] = outcome.answer.items;
+    const byId = new Map(items.map((each) => [each.id, each]));
+    for (const each of items.filter((one) => one.providerLimit)) {
+      expect(byId.has(each.obligationLeadId), each.id).toBe(true);
+      const lead = items.findIndex((one) => one.id === each.obligationLeadId);
+      expect(items.indexOf(each), each.id).toBeGreaterThanOrEqual(lead);
+    }
+    expect(byId.get(groups.window!.seen[1]!.id)!.obligationLeadId).toBe(groups.window!.seen[0]!.id);
+    expect(byId.get(groups.tied!.seen[0]!.id)!.obligationLeadId).toBe(groups.tied!.seen[1]!.id);
+    expect(byId.get(groups.longest!.seen[0]!.id)!.obligationLeadId).toBe(groups.longest!.seen[1]!.id);
+    expect(byId.get(groups.later!.seen[1]!.id)!.obligationLeadId).toBe(groups.later!.seen[0]!.id);
+    expect(byId.get(groups.visibleLead!.seen[0]!.id)!.obligationLeadId).toBe(groups.visibleLead!.seen[0]!.id);
+  });
+
+  it("answers the same whatever hidden cards a group has, or none", async () => {
+    const without = await Promise.all((["list", "summary", "taskIndex"] as Route[]).map((route) => run(route, seen, visible, route === "list" ? { includeDismissed: true, all: true } : {})));
+    const withThem = await Promise.all((["list", "summary", "taskIndex"] as Route[]).map((route) => run(route, cards, visible, route === "list" ? { includeDismissed: true, all: true } : {})));
+    for (const [index, { outcome }] of withThem.entries()) {
+      const { generatedAt: _a, ...ours } = outcome.answer;
+      const { generatedAt: _b, ...theirs } = without[index]!.outcome.answer;
+      expect(ours).toEqual(theirs);
+    }
   });
 });
 
@@ -401,6 +550,15 @@ describe("filterAttention: the answer is the core's own answer over the items th
     }
   });
 
+  it("orders the kinds a restricted person gets, and their severities, as the core does when their activity ties", async () => {
+    const same = { activityAt: "2026-12-05T00:00:00.000Z", audience: mine };
+    const kinds = [review("v1", same), interaction("v1", "1", same), decision("v1", "1", [], same), blockedOwner("v1", null, same), recovery("v1", null, same), failedRun("v1", "1", same)];
+    const severities = ["low", "medium", "high", "critical"];
+    for (const cards of [kinds.map((each) => ({ ...each, severity: "medium" })), kinds.map((each, index) => ({ ...each, severity: severities[index % 4] }))]) {
+      for (const query of [{ all: true }, { all: true, sort: "decide" }]) await expectCoreOver("list", cards, cards, ["v1"], query);
+    }
+  });
+
   it("leaves out waitingCount and nextSnoozeAt as the core does when nothing waits", async () => {
     const plain = [interaction("v1", "1", { audience: mine }), interaction("h1", "1", { audience: mine, dismissal: snoozedByMe("2026-12-11T00:00:00.000Z") }), failedRun("h2", "1", { providerLimit: providerLimit("scheduled"), audience: mine })];
     for (const route of ["list", "summary", "taskIndex"] as Route[]) {
@@ -410,16 +568,14 @@ describe("filterAttention: the answer is the core's own answer over the items th
     }
   });
 
-  it("reads the view the person asked for and, once more, every card they have for the counts", async () => {
-    const { reads } = await run("list", cards, visible, { view: "unassigned", queue: "q1", sort: "decide", limit: 2, activitySince: "2026-12-03T00:00:00.000Z" });
-    const options = routeOptions("list", { view: "unassigned", queue: "q1", sort: "decide", limit: 2, activitySince: "2026-12-03T00:00:00.000Z" });
-    expect(reads).toEqual([
-      readOptions("list", options),
-      readOptions("list", options, { view: "all", includeDismissed: true, archived: false, activitySince: undefined, activityUntil: undefined, queue: undefined, sort: undefined, summaryOnly: true }),
-    ]);
+  it("reads every card the person has, in two reads the core's archive filter splits, and selects the view itself", async () => {
+    const query = { view: "unassigned", queue: "q1", sort: "decide", limit: 2, activitySince: "2026-12-03T00:00:00.000Z" };
+    const { reads } = await run("list", cards, visible, query);
+    const options = routeOptions("list", query);
+    expect(reads).toEqual([readOptions("list", options, { ...EVERY_CARD, archived: false }), readOptions("list", options, { ...EVERY_CARD, archived: true })]);
     for (const route of ["summary", "taskIndex"] as Route[]) {
       const { reads: summaryReads } = await run(route, cards, visible);
-      expect(summaryReads[1], route).toEqual(readOptions(route, routeOptions(route), { view: "all", includeDismissed: true, archived: false, activitySince: undefined, activityUntil: undefined, queue: undefined, sort: undefined, summaryOnly: true }));
+      expect(summaryReads, route).toEqual([readOptions(route, routeOptions(route), { ...EVERY_CARD, archived: false }), readOptions(route, routeOptions(route), { ...EVERY_CARD, archived: true })]);
     }
   });
 });
@@ -504,12 +660,16 @@ describe("filterAttention: nothing in an answer depends on hidden items", () => 
     interaction("v3", "2", { decideBy: "today", audience: mine, dismissal: snoozedByMe("2026-12-12T00:00:00.000Z"), activityAt: at(3) }), decision("v4", "2", [], { audience: mine, activityAt: at(2) }),
     decision("v1", "3", ["v2", "v3"], { audience: mine, dismissal: archivedByMe, activityAt: at(1) }),
     failedRun("v2", "w", { providerLimit: providerLimit("scheduled", "wv"), audience: mine, activityAt: at(10) }),
+    failedRun("v1", "lim", { providerLimit: sharedLimit("scheduled", "run-v1-lim", { episode: "two" }), audience: pool, activityAt: at(11) }),
+    failedRun("v3", "lim", { providerLimit: sharedLimit("needs_retry", "run-v3-lim", { episode: "two" }), audience: pool, activityAt: at(12) }),
   ];
-  const worldA = [interaction("h1", "1", { audience: mine, activityAt: at(9) }), terminalBlocker("v1", "h2", 9, { audience: mine }), ...shown.slice(0, 5), approval("v1"), decision("v1", "a", ["h7"], { audience: mine }), ...shown.slice(5),
+  const worldA = [interaction("h1", "1", { audience: mine, activityAt: at(9) }), terminalBlocker("v1", "h2", 9, { audience: mine }), ...shown.slice(0, 5), approval("v1"), decision("v1", "a", ["h7"], { audience: mine }),
+    failedRun("h9", "lim", { providerLimit: sharedLimit("needs_retry", "run-h9-lim", { episode: "two" }), audience: pool, activityAt: at(13) }), ...shown.slice(5),
     interaction("h2", "s", { audience: mine, dismissal: snoozedByMe("2026-12-10T13:00:00.000Z") })];
   const worldB = [decision("h3", "1", [], { audience: pool }), review("h4", { audience: company, activityAt: at(12) }), decision("v2", "b", ["v1", "h8"], { audience: mine }), ...shown.slice(0, 3), joinRequest(),
     recovery("v1", "h5", { audience: mine }), ...shown.slice(3), failedRun("h6", "1", { audience: mine, activityAt: at(2) }), decision("v3", "c", ["h9"], { audience: pool }), agentError(),
-    terminalBlocker("v2", "v3", 2), failedRun("h6", "w", { providerLimit: providerLimit("scheduled", "wh"), audience: mine }), interaction("h7", "x", { audience: mine, dismissal: archivedByMe })];
+    terminalBlocker("v2", "v3", 2), failedRun("h6", "w", { providerLimit: providerLimit("scheduled", "wh"), audience: mine }), interaction("h7", "x", { audience: mine, dismissal: archivedByMe }),
+    failedRun("h10", "lim", { providerLimit: sharedLimit("scheduled", "run-h10-lim", { episode: "two" }), audience: pool, activityAt: at(1) })];
 
   it("answers every route the same in both worlds: items, ranks, counts, views, the badge, waiting, task ids and cursors", async () => {
     const requests: Array<[Route, Item]> = [
@@ -712,14 +872,30 @@ describe("filterAttention: pages, cursors and the core's own checks", () => {
     }
   });
 
-  it("refuses what the core refuses: a limit out of range, all with a cursor or limit, a sort it does not know, and the core's own 400s while reading", async () => {
-    for (const limit of [0, 101, 1.5]) expect((await run("list", cards, visible, { limit })).outcome).toEqual({ badRequest: "limit must be an integer between 1 and 100" });
-    expect((await run("list", cards, visible, { all: true, limit: 5 })).outcome).toEqual({ badRequest: "all cannot be combined with cursor or limit" });
-    expect((await run("list", cards, visible, { all: true, cursor: "x" })).outcome).toEqual({ badRequest: "all cannot be combined with cursor or limit" });
-    expect((await run("list", cards, visible, { sort: "newest" })).outcome).toEqual({ badRequest: "sort must be 'activity' or 'decide'" });
-    // The core's own read refuses an activity bound it cannot read (services/attention.js:438-448).
-    expect((await run("list", cards, visible, { activitySince: "x" })).outcome).toEqual({ badRequest: "activitySince must be an ISO timestamp" });
-    expect((await run("list", cards, visible, { activitySince: "2026-12-09T00:00:00Z", activityUntil: "2026-12-01T00:00:00Z" })).outcome).toEqual({ badRequest: "activitySince must be before or equal to activityUntil" });
+  it("refuses what the core refuses, in its order and words, before reading anything: an activity bound, a sort, all with a cursor or limit, a limit out of range", async () => {
+    const refused: Array<[Item, string]> = [
+      ...[0, 101, 1.5].map((limit): [Item, string] => [{ limit }, "limit must be an integer between 1 and 100"]),
+      [{ all: true, limit: 5 }, "all cannot be combined with cursor or limit"],
+      [{ all: true, cursor: "x" }, "all cannot be combined with cursor or limit"],
+      [{ sort: "newest" }, "sort must be 'activity' or 'decide'"],
+      // services/attention.js:438-448 and :2229-2233.
+      [{ activitySince: "x" }, "activitySince must be an ISO timestamp"],
+      [{ activityUntil: "2026-12-01" }, "activityUntil must be an ISO timestamp"],
+      [{ activitySince: "2026-13-45T00:00:00Z" }, "activitySince must be an ISO timestamp"],
+      [{ activitySince: "2026-12-09T00:00:00Z", activityUntil: "2026-12-01T00:00:00Z" }, "activitySince must be before or equal to activityUntil"],
+      [{ activitySince: "x", sort: "newest", limit: 0 }, "activitySince must be an ISO timestamp"],
+      [{ sort: "newest", all: true, limit: 0 }, "sort must be 'activity' or 'decide'"],
+    ];
+    for (const [query, message] of refused) {
+      const { outcome, reads } = await run("list", cards, visible, query);
+      expect(outcome, JSON.stringify(query)).toEqual({ badRequest: message });
+      expect(reads, JSON.stringify(query)).toEqual([]);
+      // The core's own list refuses it with the same words.
+      await expect(coreList(cards, routeOptions("list", query)), JSON.stringify(query)).rejects.toThrow(message);
+    }
+    // Bounds the core reads: offsets, fractions of a second, the same instant twice.
+    await expectCoreOver("list", cards, cards, visible, { activitySince: "2026-12-06T00:00:00.5+00:00", activityUntil: "2026-12-08T01:00:00-01:00" });
+    await expectCoreOver("list", cards, cards, visible, { activitySince: "2026-12-07T00:00:00.000Z", activityUntil: "2026-12-07T00:00:00Z" });
   });
 });
 
@@ -735,10 +911,10 @@ describe("filterAttention: failures", () => {
     const failures: Array<[string, (extra?: Item) => Promise<unknown>, (action: string, resource: Record<string, unknown>) => Promise<{ allowed: boolean }>]> = [
       ["decision", feed, async () => { throw new Error("decide down"); }],
       ["read", async () => { throw new Error("db down"); }, allowing(["v1"]).decide],
-      ["the count read", async (extra?: Item) => { if (extra?.includeDismissed) throw new Error("db down"); return feed(); }, allowing(["v1"]).decide],
-      ["a 400 on the count read", async (extra?: Item) => { if (extra?.includeDismissed) throw badRequest("no"); return feed(); }, allowing(["v1"]).decide],
+      ["the read of archived cards", async (extra?: Item) => { if (extra?.archived === true) throw new Error("db down"); return feed(); }, allowing(["v1"]).decide],
+      ["a 400 on a read", async (extra?: Item) => { if (extra?.archived === false) throw badRequest("no"); return feed(); }, allowing(["v1"]).decide],
       ["no items", async () => ({ ...(await feed()), items: undefined }), allowing(["v1"]).decide],
-      ["no items to count", async (extra?: Item) => (extra?.includeDismissed ? { ...(await feed()), items: undefined } : feed()), allowing(["v1"]).decide],
+      ["no archived items", async (extra?: Item) => (extra?.archived === true ? { ...(await feed()), items: undefined } : feed()), allowing(["v1"]).decide],
       ["not an object", async () => null, allowing(["v1"]).decide],
       ["cut into pages", async () => ({ ...(await feed()), nextCursor: "abc" }), allowing(["v1"]).decide],
       ["a 403", async () => { throw Object.assign(new Error("no"), { status: 403 }); }, allowing(["v1"]).decide],

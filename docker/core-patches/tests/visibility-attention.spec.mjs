@@ -80,7 +80,8 @@ async function load({ scope, moduleMissing = false, filtered } = {}) {
       "export function coreLookups(input) { return {\n" +
       "  decisionTargets: async (ids) => { lookups.push({ input, ids }); return [{ decisionId: ids[0], issueId: \"t2\", companyId: \"c1\" }]; },\n" +
       "  findDecision: async (id) => { lookups.push({ input, id }); return { companyId: \"c1\", originIssueId: \"t1\", ruleKey: null, targets: [] }; } }; }\n" +
-      "export async function filterAttention(input) { given.push(input); const feed = await input.fetchFeed(); const counted = await input.fetchFeed({ view: \"all\", includeDismissed: true, summaryOnly: true });\n" +
+      "const EVERY_CARD = { view: \"all\", includeDismissed: true, activitySince: undefined, activityUntil: undefined, queue: undefined, sort: undefined };\n" +
+      "export async function filterAttention(input) { given.push(input); const feed = await input.fetchFeed({ ...EVERY_CARD, archived: false }); const counted = await input.fetchFeed({ ...EVERY_CARD, archived: true });\n" +
       "  const receipts = input.options.view === \"mine\" ? await input.fetchReceipts() : undefined;\n" +
       "  const decision = await input.decide(\"issue:read\", { type: \"issue\", companyId: input.companyId, issueId: \"t1\" });\n" +
       "  const targets = await input.decisionTargets([\"d1\"]);\n" +
@@ -143,6 +144,8 @@ const listOptions = (actor, query = {}) => ({
   allowUnscopedAll: query.all === "true", activitySince: query.activitySince, activityUntil: query.activityUntil, queue: query.queue, cursor: query.cursor,
   sort: query.sort, limit: query.limit === undefined ? undefined : Number(query.limit),
 });
+/** The module's reads (packages/visibility/src/attention.ts EVERY_CARD), each with `archived: false` and `archived: true`. */
+const EVERY_CARD = { view: "all", includeDismissed: true, activitySince: undefined, activityUntil: undefined, queue: undefined, sort: undefined };
 /** The response as Express sends it (res.json serialises the body). */
 const sent = (res) => JSON.parse(JSON.stringify(res.body));
 
@@ -220,9 +223,9 @@ describe("visibility-attention-filter", () => {
         const given = (await made.given()).at(-1);
         expect([given.route, given.companyId, given.options]).toEqual([route, "c1", routeOptions]);
         // Every item, no page, and for the summary and the task index the summary-only read the core's
-        // own summary makes; the module's second read lays its options over those.
+        // own summary makes; each of the module's reads lays its options over those.
         const read = { ...routeOptions, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }) };
-        expect(made.db.calls).toEqual([["list", "c1", read], ["list", "c1", { ...read, view: "all", includeDismissed: true, summaryOnly: true }]]);
+        expect(made.db.calls).toEqual([["list", "c1", { ...read, ...EVERY_CARD, archived: false }], ["list", "c1", { ...read, ...EVERY_CARD, archived: true }]]);
         // The module's questions go to the core's decision as the person.
         expect(made.db.decisions).toEqual([
           { actor: made.actor, action: "company_scope:read", resource: { type: "company", companyId: "c1" } },
@@ -255,7 +258,7 @@ describe("visibility-attention-filter", () => {
     expect(error).toBeUndefined();
     const read = { ...listOptions(made.actor, { view: "mine" }), all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined };
     // The module's receipts read, then the route's own, which the answer keeps out.
-    expect(made.db.calls).toEqual([["list", "c1", read], ["list", "c1", { ...read, view: "all", includeDismissed: true, summaryOnly: true }], ["receipts", "c1", { userId: "u1", actor: made.actor }], ["receipts", "c1", { userId: "u1", actor: made.actor }]]);
+    expect(made.db.calls).toEqual([["list", "c1", { ...read, ...EVERY_CARD, archived: false }], ["list", "c1", { ...read, ...EVERY_CARD, archived: true }], ["receipts", "c1", { userId: "u1", actor: made.actor }], ["receipts", "c1", { userId: "u1", actor: made.actor }]]);
     expect(sent(res)).toEqual({ filtered: "list", receipts: MODULE_RECEIPTS });
     expect(res.body.receipts).toEqual(MODULE_RECEIPTS);
     // An answer without receipts sends none: For you then has an empty list, never the core's.

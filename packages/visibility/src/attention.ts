@@ -1,12 +1,12 @@
 // The Inbox (core 2026.1207.0: routes/attention.js and services/attention.js, "Needs you") for a
 // restricted person in a need-to-know company, built only from the items whose every task they may
 // see. The core filters its feed with its own private-task SQL, which need-to-know does not reach, so
-// the patch (visibility-attention-filter) hands this file two of the core's reads of the person's
-// feed (the view they asked for, and every card they have, for the per-view counts), the core's
-// receipts for For you, and the core's decision. Hidden items are never counted, ranked, paged or
-// named: every figure, rank, page, cursor and receipt comes from the items the person may see (what
-// the core decides about those items is noted where it may rest on others: `withLeads`, `receiptTasks`).
-// No dependencies: bundled into decide.mjs.
+// the patch (visibility-attention-filter) hands this file the core's reads of every card the person
+// has, the core's receipts for For you, and the core's decision. Hidden items are never counted,
+// ranked, paged or named: the view, every figure, rank, page, cursor and receipt are worked out here,
+// by the core's own rules, from the items the person may see (what the core decides about those items
+// is noted where it may rest on others: `withLeads`, `receiptTasks`). No dependencies: bundled into
+// decide.mjs.
 
 import { decideEach, type Subject } from "./decide-each.js";
 import { toCanonicalUuid } from "./ids.js";
@@ -49,22 +49,30 @@ const PAGE_DEFAULT_LIMIT = 50;
 const PAGE_MAX_LIMIT = 100;
 
 /**
- * The second read: every card the person has, in every view, before the date and queue filters, as
- * the core counts its views (services/attention.js:2276-2309 counts over every card but the ones
- * archived by retention, whatever the request asked for). `includeDismissed` keeps the cards the
- * person archived or snoozed and the automatic ones; the cards a triage snooze hides stay in it too,
- * and `countsOf` skips them as the core does.
+ * The reads: every card the person has. The core shows, hides and counts each card by the card that
+ * leads its obligation (services/attention.js:2236-2309), and a provider limit's lead may be on a task
+ * the person may not see (`withLeads`), so this file selects the view itself, over every card: every
+ * view, the cards the person archived or snoozed, the automatic ones and those a triage snooze hides
+ * (`includeDismissed`), no date or queue filter. The one filter a read cannot leave out is retention's
+ * archive (:2260), also judged by the lead: one read with `archived: false` and one with `archived:
+ * true` hold every card between them.
  */
-const COUNT_READ = {
+const EVERY_CARD = {
   view: "all",
   includeDismissed: true,
-  archived: false,
   activitySince: undefined,
   activityUntil: undefined,
   queue: undefined,
   sort: undefined,
-  summaryOnly: true,
 } as const;
+
+/** services/attention.js:40-58: the core's order of severities and kinds. */
+const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+const SOURCE_RANK: Record<string, number> = {
+  failed_run: 0, recovery_action: 1, blocker_attention: 2, budget_alert: 3, agent_error_alert: 4, approval: 5, decision: 6,
+  issue_thread_interaction: 7, review: 8, productivity_review: 9, join_request: 10,
+};
+const DAY_MS = 24 * 60 * 60 * 1_000;
 
 /** The three routes the patch filters: GET /companies/:id/attention, /attention/summary and /attention/tasks. */
 export type AttentionRoute = "list" | "summary" | "taskIndex";
@@ -171,49 +179,135 @@ function timestamp(value: unknown): number {
   return Number.isFinite(time) ? time : 0;
 }
 
+/** compareAttentionItems (services/attention.js:327-338): the core's order, latest activity first. */
+function compareAttentionItems(left: Item, right: Item): number {
+  const timeDiff = timestamp(right.activityAt) - timestamp(left.activityAt);
+  if (timeDiff !== 0) return timeDiff;
+  const severityDiff = SEVERITY_RANK[left.severity]! - SEVERITY_RANK[right.severity]!;
+  if (severityDiff !== 0) return severityDiff;
+  const sourceDiff = SOURCE_RANK[left.sourceKind]! - SOURCE_RANK[right.sourceKind]!;
+  if (sourceDiff !== 0) return sourceDiff;
+  return left.dedupKey.localeCompare(right.dedupKey);
+}
+
+/** The core's decide order (services/attention.js:378-422): a deadline first, by UTC day and ISO week, then by expiry and severity. */
+function startOfUtcDay(now: number): number {
+  const value = new Date(now);
+  return Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate());
+}
+function endOfUtcDay(now: number): number {
+  return startOfUtcDay(now) + DAY_MS - 1;
+}
+function endOfUtcWeek(now: number): number {
+  const start = startOfUtcDay(now);
+  const weekday = new Date(start).getUTCDay();
+  return start + ((weekday === 0 ? 0 : 7 - weekday) + 1) * DAY_MS - 1;
+}
+function decideOrder(item: Item, now: number): [number, number] {
+  if (item.decideBy === "today") return [0, endOfUtcDay(now)];
+  if (item.decideBy === "this_week") return [0, endOfUtcWeek(now)];
+  if (item.decideBy && /^\d{4}-\d{2}-\d{2}$/.test(item.decideBy)) {
+    const deadline = Date.parse(`${item.decideBy}T23:59:59.999Z`);
+    if (Number.isFinite(deadline)) return [0, deadline];
+  }
+  if (item.decideBy === "whenever") return [1, Number.MAX_SAFE_INTEGER];
+  return [2, Number.MAX_SAFE_INTEGER];
+}
+function compareDecideItems(left: Item, right: Item, now: number): number {
+  const [leftBucket, leftDeadline] = decideOrder(left, now);
+  const [rightBucket, rightDeadline] = decideOrder(right, now);
+  if (leftBucket !== rightBucket) return leftBucket - rightBucket;
+  if (leftDeadline !== rightDeadline) return leftDeadline - rightDeadline;
+  const leftExpiry = left.expiresAt ? timestamp(left.expiresAt) : Number.MAX_SAFE_INTEGER;
+  const rightExpiry = right.expiresAt ? timestamp(right.expiresAt) : Number.MAX_SAFE_INTEGER;
+  if (leftExpiry !== rightExpiry) return leftExpiry - rightExpiry;
+  const severityDiff = SEVERITY_RANK[left.severity]! - SEVERITY_RANK[right.severity]!;
+  if (severityDiff !== 0) return severityDiff;
+  return compareAttentionItems(left, right);
+}
+
 /** isObligationEvidence (services/attention.js:1132-1134): a card that shows, hides and counts with its obligation's lead. */
 function isEvidence(item: Item): boolean {
   return item.obligationLeadId !== null && item.obligationLeadId !== undefined && item.obligationLeadId !== item.id;
 }
 
+/** A provider limit's state and attempts, as groupProviderLimits reads them. */
+function limitOf(item: Item): Record<string, any> | null {
+  return record(item.providerLimit);
+}
+
 /**
- * The kept items of one read: those `kept` marks, and of an obligation's evidence only what goes with
- * a lead the person gets. The core shows and hides evidence with its lead (services/attention.js:2236-2246,
- * Rule 11) and counts the obligation once, as its lead; without its lead the person would get evidence
- * whose action is on a card they may not open, counted in its own right. So a review waiting on an
- * approval goes with the approval (refused to restricted people), and a provider limit's cards across
- * tasks go with a lead run on a hidden task. What the core decides about a kept card from the members
- * left out is passed on as the core made it: which member leads, and the placement (`audience`) the
- * members share (services/attention.js:1107-1130; attention-provider-limits.js groupProviderLimits).
+ * groupProviderLimits' choice of a lead (attention-provider-limits.js:146-154, 2026.1207.0): the first
+ * card that needs a retry, else the first; in a retry chain, the most attempts, then the latest
+ * activity. `members` in the core's order (compareAttentionItems), which settles a tie.
  */
-function withLeads(items: unknown[], kept: boolean[]): Item[] {
-  const leads = new Set(items.flatMap((each, index) => (kept[index] && !isEvidence(each as Item) ? [(each as Item).id] : [])));
-  return items.filter((each, index) => kept[index] && (!isEvidence(each as Item) || leads.has((each as Item).obligationLeadId))) as Item[];
+function providerLead(members: Item[]): Item {
+  let lead = members.find((item) => limitOf(item)?.state === "needs_retry") ?? members[0]!;
+  if (limitOf(lead)?.grouping === "retry_chain") {
+    for (const item of members) {
+      const difference = limitOf(item)!.attempts - limitOf(lead)!.attempts;
+      if (difference > 0 || (difference === 0 && item.activityAt > lead.activityAt)) lead = item;
+    }
+  }
+  return lead;
+}
+
+/**
+ * The cards the person may see (`kept`, in the core's order), each obligation led as the core would
+ * lead it without the others (services/attention.js:2236-2246, Rule 11: evidence shows, hides and
+ * counts with its lead).
+ * - A provider limit's cards (attention-provider-limits.js:135-161: one obligation per episode, an
+ *   account's window across tasks or one task's retry chain, and per placement, which every member
+ *   shares) are led by the core's own rule over the visible members alone (`providerLead`), and each
+ *   member names that lead. The rule reads only what every member carries, so where the core's lead
+ *   is visible it is the same lead, unless two visible runs of a retry chain tie on attempts and
+ *   activity: then the core's pick can rest on a hidden member, and the tie is settled by the core's
+ *   order instead.
+ * - Any other obligation's evidence goes only with a lead the person gets: without it the person
+ *   would get evidence whose action is on a card they may not open, counted in its own right. So a
+ *   review waiting on an approval goes with the approval (refused to restricted people). What the
+ *   core decides about a kept card from the members left out is passed on as the core made it: the
+ *   placement (`audience`) such an obligation's members share (services/attention.js:1107-1130).
+ */
+function withLeads(kept: Item[]): Item[] {
+  const groups = new Map<string, Item[]>();
+  for (const item of kept) {
+    if (limitOf(item) === null || typeof item.obligationKey !== "string") continue;
+    groups.set(item.obligationKey, [...(groups.get(item.obligationKey) ?? []), item]);
+  }
+  const ledBy = new Map<string, string>();
+  for (const members of groups.values()) {
+    const coreLead = members.find((item) => !isEvidence(item));
+    const tied = coreLead !== undefined && limitOf(coreLead)?.grouping === "retry_chain"
+      && members.some((item) => item !== coreLead && limitOf(item)?.attempts === limitOf(coreLead)?.attempts && item.activityAt === coreLead.activityAt);
+    const lead = coreLead !== undefined && !tied ? coreLead : providerLead(members);
+    for (const member of members) ledBy.set(member.id, lead.id);
+  }
+  const leads = new Set(kept.flatMap((item) => (ledBy.has(item.id) ? (ledBy.get(item.id) === item.id ? [item.id] : []) : isEvidence(item) ? [] : [item.id])));
+  return kept.flatMap((item) => {
+    const lead = ledBy.get(item.id);
+    if (lead !== undefined) return [lead === item.obligationLeadId ? item : { ...item, obligationLeadId: lead }];
+    return !isEvidence(item) || leads.has(item.obligationLeadId) ? [item] : [];
+  });
 }
 
 /** audienceMatchesView (services/attention.js:986-1003): whether a card's placement belongs in a view. */
-function audienceMatchesView(audience: unknown, view: View, userId: unknown): boolean {
+function audienceMatchesView(audience: unknown, view: string, userId: unknown): boolean {
   if (view === "all" || view === "archived") return true;
-  const placed = record(audience);
-  if (placed === null) return false;
+  const placed = record(audience) ?? {};
   if (view === "mine") return placed.kind === "user" && placed.userId !== null && placed.userId !== undefined && placed.userId === userId;
   if (view === "unassigned") return placed.kind === "pool";
-  return placed.kind === "company" || placed.alsoInCompany === true;
+  if (view === "company") return placed.kind === "company" || placed.alsoInCompany === true;
+  return false;
 }
 
-/**
- * The per-view counts, the waiting count and the next snooze, by the core's rule
- * (services/attention.js:2235-2243 and :2276-2309) over the kept cards of the count read: each
- * obligation once, as its lead; none archived by retention or hidden by a triage snooze; a card the
- * person archived or snoozed counts in Archived, its snooze end in the next snooze, and in nothing
- * else; an automatic retry counts in nothing but waiting. For you is the badge.
- */
-function countsOf(items: Item[], userId: unknown, now: number): { waitingCount: number; nextSnoozeAt: string | null; viewCounts: Record<View, number> } {
-  const byId = new Map(items.map((item) => [item.id, item]));
+/** How the core reads a card for its views and counts (services/attention.js:2235-2243), the card's lead in `cards` (:2238-2239). */
+function viewer(cards: Item[], userId: unknown) {
+  const byId = new Map(cards.map((item) => [item.id, item]));
   const leadOf = (item: Item): Item => (isEvidence(item) ? byId.get(item.obligationLeadId) ?? item : item);
   const hidden = (item: Item): boolean => record(item.dismissal)?.isActive === true;
   const automatic = (item: Item): boolean => {
-    const limit = record(item.providerLimit);
+    const limit = limitOf(item);
     return limit !== null && limit.state !== "needs_retry";
   };
   const waiting = (item: Item): boolean => {
@@ -221,10 +315,22 @@ function countsOf(items: Item[], userId: unknown, now: number): { waitingCount: 
     const placed = record(item.audience);
     return automatic(item) && (placed?.kind !== "user" || placed.userId === userId);
   };
+  return { leadOf, hidden, automatic, waiting };
+}
+
+/**
+ * The per-view counts, the waiting count and the next snooze, by the core's rule
+ * (services/attention.js:2276-2309) over every kept card, whatever the request asked for: each
+ * obligation once, as its lead; none archived by retention or hidden by a triage snooze; a card the
+ * person archived or snoozed counts in Archived, its snooze end in the next snooze, and in nothing
+ * else; an automatic retry counts in nothing but waiting. For you is the badge.
+ */
+function countsOf(cards: Item[], userId: unknown, now: number): { waitingCount: number; nextSnoozeAt: string | null; viewCounts: Record<View, number> } {
+  const { leadOf, hidden, automatic, waiting } = viewer(cards, userId);
   let waitingCount = 0;
   let nextSnoozeAt: string | null = null;
   const viewCounts = Object.fromEntries(ATTENTION_VIEWS.map((view) => [view, 0])) as Record<View, number>;
-  for (const item of items) {
+  for (const item of cards) {
     if (leadOf(item) !== item) continue;
     if (item.archivedAt) continue;
     if (item.snoozedUntil && timestamp(item.snoozedUntil) > now) continue;
@@ -241,6 +347,65 @@ function countsOf(items: Item[], userId: unknown, now: number): { waitingCount: 
     }
   }
   return { waitingCount, nextSnoozeAt, viewCounts };
+}
+
+/** The request's own filters, as the core reads them. */
+type Filters = { view: string; includeDismissed: boolean; archived: boolean; since: number | null; until: number | null; queue: string | null };
+
+/**
+ * The cards of the view and filters asked for (services/attention.js:2244-2272), in the order given:
+ * each judged by its lead (waiting, archived by the person, the view's placement, dismissed and
+ * automatic cards, retention's archive, a triage snooze, the activity bounds, the queue).
+ */
+function selection(cards: Item[], filters: Filters, userId: unknown, now: number): Item[] {
+  const { leadOf, hidden, automatic, waiting } = viewer(cards, userId);
+  return cards.filter((member) => {
+    const item = leadOf(member);
+    if (filters.view === "waiting") {
+      if (!waiting(item)) return false;
+    } else if (filters.view === "archived") {
+      if (!hidden(item)) return false;
+    } else {
+      if (filters.view !== "all" && !audienceMatchesView(item.audience, filters.view, userId)) return false;
+      if (!filters.includeDismissed && (hidden(item) || automatic(item))) return false;
+    }
+    if (filters.archived ? !item.archivedAt : Boolean(item.archivedAt)) return false;
+    if (!filters.includeDismissed && item.snoozedUntil && timestamp(item.snoozedUntil) > now) return false;
+    const activity = timestamp(item.activityAt);
+    if (filters.since !== null && activity < filters.since) return false;
+    if (filters.until !== null && activity > filters.until) return false;
+    if (filters.queue !== null && !(Array.isArray(item.queues) && item.queues.some((queue: unknown) => record(queue)?.key === filters.queue))) return false;
+    return true;
+  });
+}
+
+/**
+ * keepObligationsTogether (services/attention.js:1139-1156): each obligation's evidence right after
+ * its lead, in the lead's place. The core first orders blockers by the tasks they hold up
+ * (orderBlockedAttentionByWeight, :348-359), which moves only terminal-blocker items, none of which a
+ * restricted person gets.
+ */
+function keepObligationsTogether(items: Item[]): Item[] {
+  const evidenceByLeadId = new Map<string, Item[]>();
+  for (const item of items) {
+    if (isEvidence(item)) evidenceByLeadId.set(item.obligationLeadId, [...(evidenceByLeadId.get(item.obligationLeadId) ?? []), item]);
+  }
+  if (evidenceByLeadId.size === 0) return items;
+  const ids = new Set(items.map((item) => item.id));
+  const ordered: Item[] = [];
+  for (const item of items) {
+    if (isEvidence(item) && ids.has(item.obligationLeadId)) continue;
+    ordered.push(item, ...(evidenceByLeadId.get(item.id) ?? []));
+  }
+  return ordered;
+}
+
+/** parseActivityBoundary (services/attention.js:438-448): a bound the core reads, or the words of its 400. */
+function activityBoundary(value: unknown, field: string): number | null | { badRequest: string } {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return { badRequest: `${field} must be an ISO timestamp` };
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : { badRequest: `${field} must be an ISO timestamp` };
 }
 
 /** The core's cursor (services/attention.js:423-437): the sort and the last item's id. */
@@ -290,12 +455,6 @@ export function emptyAttention(route: AttentionRoute, companyId: string, now: nu
     countsBySourceKind: Object.fromEntries(ATTENTION_SOURCE_KINDS.map((kind) => [kind, 0])),
   };
   return answerOf(route, counts, route === "list" && withReceipts ? { receipts: [] } : {});
-}
-
-/** A 400 the core's own read answers (an activity window it cannot read): depends on the request alone. */
-function badRequestOf(error: unknown): string | null {
-  const thrown = record(error);
-  return thrown !== null && thrown.status === 400 && typeof thrown.message === "string" ? thrown.message : null;
 }
 
 /** One of the core's reads, whole: its items, never cut into pages. */
@@ -362,10 +521,10 @@ export interface AttentionInput {
   /** What the route handed the core's service: the person, and for the list its view, filters, sort, cursor, limit and `all`. */
   options: Record<string, any>;
   /**
-   * The core's feed for the same person and filters, every item in one read (`all`, no cursor or
-   * limit; summaryOnly for the summary and the task index, as the core's own summary reads it), the
-   * options of `extra` over the route's: called once as it is, for the view asked for, and once with
-   * COUNT_READ, for the counts.
+   * The core's feed for the same person, every item in one read (`all`, no cursor or limit;
+   * summaryOnly for the summary and the task index, as the core's own summary reads it), the options
+   * of `extra` over the route's: called twice, with EVERY_CARD and each of `archived: false` and
+   * `archived: true`.
    */
   fetchFeed: (extra?: Record<string, unknown>) => Promise<unknown>;
   /** The core's receipts for the person (services/attention-receipts.js list), asked for the For you view only. */
@@ -384,36 +543,35 @@ export interface AttentionInput {
 }
 
 /**
- * The route's answer for a restricted person, in the core's shape: the items of the view asked for
- * whose every task the core's decision lets them read (attentionTasks; each distinct task of both
- * reads and the receipts asked once, a few at a time), with an obligation's evidence only beside a
- * lead they get, in the core's order, ranked among themselves and paged in their terms; the per-view
- * counts, the badge, the waiting count and the next snooze by the core's rule over the kept cards of
- * the count read; and on For you the receipts whose every task they may read. The core's own figures,
- * cursor and ranks are never passed on. The core's 400s for the same request come back as
- * `badRequest`; any other failure answers an empty Inbox. Never rejects.
+ * The route's answer for a restricted person, in the core's shape: the core's checks of the request,
+ * in its order and words; then, over every card the person has whose every task the core's decision
+ * lets them read (attentionTasks; each distinct task of the cards and the receipts asked once, a few
+ * at a time), each obligation led among those cards (`withLeads`), the core's own rules: the view and
+ * filters asked for (`selection`), its order, ranks and pages; the per-view counts, the badge, the
+ * waiting count and the next snooze (`countsOf`); the counts of each kind and the task index; and on
+ * For you the receipts whose every task they may read. The core's own figures, selection, order,
+ * cursor and ranks are never passed on. Any failure answers an empty Inbox. Never rejects.
  */
 export async function filterAttentionFeed(input: AttentionInput): Promise<AttentionOutcome> {
   const { route, companyId, options, fetchFeed, fetchReceipts, decide, decisionTargets, findDecision, now, report } = input;
   const withReceipts = route === "list" && options?.view === "mine";
   try {
-    // The view asked for, as the core selects it, and every card for the counts: two reads at once.
-    const [asked, counted] = await Promise.allSettled([fetchFeed(), fetchFeed({ ...COUNT_READ })]);
-    if (asked.status === "rejected") {
-      const message = badRequestOf(asked.reason);
-      if (message !== null) return { badRequest: message };
-      throw asked.reason;
-    }
-    if (counted.status === "rejected") throw counted.reason;
-    const shownRead = feedOf(asked.value);
-    const countRead = feedOf(counted.value);
-    const generatedAt = typeof shownRead.generatedAt === "string" ? shownRead.generatedAt : new Date(now()).toISOString();
-
-    // The list's checks, as services/attention.js list makes them once the feed is read.
+    // The list's checks, as services/attention.js list makes them (:2229-2233, :2315-2342), before reading.
+    const filters: Filters = {
+      view: options?.view ?? "all", includeDismissed: options?.includeDismissed === true, archived: options?.archived === true, since: null, until: null,
+      queue: typeof options?.queue === "string" ? options.queue.trim() || null : null,
+    };
     let sort = "activity";
     let limit = PAGE_DEFAULT_LIMIT;
     let after: string | null = null;
     if (route === "list") {
+      const since = activityBoundary(options?.activitySince, "activitySince");
+      if (since !== null && typeof since === "object") return since;
+      const until = activityBoundary(options?.activityUntil, "activityUntil");
+      if (until !== null && typeof until === "object") return until;
+      if (since !== null && until !== null && since > until) return { badRequest: "activitySince must be before or equal to activityUntil" };
+      filters.since = since;
+      filters.until = until;
       sort = options?.sort ?? "activity";
       if (sort !== "activity" && sort !== "decide") return { badRequest: "sort must be 'activity' or 'decide'" };
       if (options?.all) {
@@ -428,6 +586,17 @@ export async function filterAttentionFeed(input: AttentionInput): Promise<Attent
       }
     }
 
+    // Every card the person has: those led by a card retention has not archived, and those led by one it has.
+    const [open, retired] = (await Promise.all([fetchFeed({ ...EVERY_CARD, archived: false }), fetchFeed({ ...EVERY_CARD, archived: true })])).map(feedOf);
+    const generatedAt = typeof open!.generatedAt === "string" ? open!.generatedAt : new Date(now()).toISOString();
+    const known = new Set<unknown>();
+    const cards = [...open!.items, ...retired!.items].filter((each) => {
+      const cardId = record(each)?.id;
+      if (typeof cardId === "string" && known.has(cardId)) return false;
+      known.add(cardId);
+      return true;
+    });
+
     let receipts: unknown[] = [];
     if (withReceipts) {
       if (fetchReceipts === undefined) throw new Error("the Inbox filter has no receipts read");
@@ -436,37 +605,34 @@ export async function filterAttentionFeed(input: AttentionInput): Promise<Attent
       receipts = read;
     }
 
-    const reads = [shownRead.items, countRead.items];
-    const tasks = reads.map((items) => items.map(attentionTasks));
+    const tasks = cards.map(attentionTasks);
     // A decision is judged by its targets too (services/decisions.js lets its maker aim it only at
     // tasks they may read; decision-history.js refuses one with any target the reader may not): one
-    // read for every decision in both reads. A row of another company leaves its decision out.
-    const decisionAt = new Map<string, Array<[number, number]>>();
-    reads.forEach((items, read) =>
-      items.forEach((each, index) => {
-        if (tasks[read]![index] === null || (each as Item)?.sourceKind !== "decision") return;
-        const decision = toCanonicalUuid((each as Item).subject.id)!;
-        decisionAt.set(decision, [...(decisionAt.get(decision) ?? []), [read, index]]);
-      }),
-    );
+    // read for every decision. A row of another company leaves its decision out.
+    const decisionAt = new Map<string, number[]>();
+    cards.forEach((each, index) => {
+      if (tasks[index] === null || (each as Item)?.sourceKind !== "decision") return;
+      const decision = toCanonicalUuid((each as Item).subject.id)!;
+      decisionAt.set(decision, [...(decisionAt.get(decision) ?? []), index]);
+    });
     if (decisionAt.size > 0) {
       if (decisionTargets === undefined) throw new Error("the Inbox filter has no decision target lookup");
       const rows = await decisionTargets([...decisionAt.keys()]);
       if (!Array.isArray(rows)) throw new Error("the decision target lookup came back without rows");
       for (const row of rows) {
         const decision = toCanonicalUuid(row?.decisionId);
-        for (const [read, index] of (decision === null ? undefined : decisionAt.get(decision)) ?? []) {
+        for (const index of (decision === null ? undefined : decisionAt.get(decision)) ?? []) {
           const target = id(row.issueId);
           const sameCompany = typeof row.companyId === "string" && row.companyId.toLowerCase() === companyId.toLowerCase();
-          const each = tasks[read]![index];
-          tasks[read]![index] = each === null || each === undefined || target === null || !sameCompany ? null : [...new Set([...each, target])];
+          const each = tasks[index];
+          tasks[index] = each === null || each === undefined || target === null || !sameCompany ? null : [...new Set([...each, target])];
         }
       }
     }
     const receiptNeeds = await receiptTasks(receipts, companyId, findDecision);
 
     const subjects = new Map<string, Subject>();
-    for (const each of [...tasks.flat(), ...receiptNeeds]) {
+    for (const each of [...tasks, ...receiptNeeds]) {
       for (const issueId of each ?? []) {
         const key = `issue:read:${issueId}`;
         if (!subjects.has(key)) subjects.set(key, { key, action: "issue:read", resource: { type: "issue", companyId, issueId } });
@@ -474,26 +640,30 @@ export async function filterAttentionFeed(input: AttentionInput): Promise<Attent
     }
     const allowed = await decideEach([...subjects.values()], decide);
     const visible = (each: string[] | null | undefined): boolean => each !== null && each !== undefined && each.every((issueId) => allowed.get(`issue:read:${issueId}`) === true);
-    const kept = withLeads(shownRead.items, tasks[0]!.map(visible));
-    const counts = countsOf(withLeads(countRead.items, tasks[1]!.map(visible)), options?.userId, now());
+    const at = now();
+    // The cards the person may see, in the core's order (services/attention.js:2225), each obligation led among them.
+    const world = withLeads((cards.filter((_, index) => visible(tasks[index])) as Item[]).sort(compareAttentionItems));
+    const counts = countsOf(world, options?.userId, at);
+    const selected = selection(world, filters, options?.userId, at);
     const countsBySourceKind: Record<string, number> = Object.fromEntries(ATTENTION_SOURCE_KINDS.map((kind) => [kind, 0]));
-    for (const each of kept) countsBySourceKind[each.sourceKind] = (countsBySourceKind[each.sourceKind] ?? 0) + 1;
-    const figures = { companyId, generatedAt, totalCount: kept.length, ...counts, countsBySourceKind };
+    for (const each of selected) countsBySourceKind[each.sourceKind] = (countsBySourceKind[each.sourceKind] ?? 0) + 1;
+    const figures = { companyId, generatedAt, totalCount: selected.length, ...counts, countsBySourceKind };
 
     if (route === "summary") return { answer: answerOf(route, figures) };
     if (route === "taskIndex") {
-      const taskIds = [...new Set(kept.flatMap((each) => (record(each.relatedIssue) ? [each.relatedIssue.id] : each.subject.kind === "issue" ? [each.subject.id] : [])))];
+      const taskIds = [...new Set(selected.flatMap((each) => (record(each.relatedIssue) ? [each.relatedIssue.id] : each.subject.kind === "issue" ? [each.subject.id] : [])))];
       return { answer: answerOf(route, figures, { taskIds }) };
     }
-    // The core ranks its feed, then pages it; the kept items keep its order and are ranked among themselves.
-    const ranked = kept.map((each, index) => shown(each, index + 1));
+    // The core's order (:2317-2321), ranked, then paged.
+    const comparator = sort === "decide" ? (left: Item, right: Item) => compareDecideItems(left, right, at) : compareAttentionItems;
+    const ranked = keepObligationsTogether([...selected].sort(comparator)).map((each, index) => shown(each, index + 1));
     const keptReceipts = withReceipts ? receipts.filter((_, index) => visible(receiptNeeds[index])) : undefined;
     if (options?.all) return { answer: answerOf(route, figures, { nextCursor: null, items: ranked, receipts: keptReceipts }) };
     let start = 0;
     if (after !== null) {
-      const at = ranked.findIndex((each) => each.id === after);
-      if (at < 0) return { badRequest: "Attention cursor no longer matches the filtered feed" };
-      start = at + 1;
+      const position = ranked.findIndex((each) => each.id === after);
+      if (position < 0) return { badRequest: "Attention cursor no longer matches the filtered feed" };
+      start = position + 1;
     }
     const items = ranked.slice(start, start + limit);
     const nextCursor = start + items.length < ranked.length && items.length > 0 ? encodeCursor(sort, items[items.length - 1]!) : null;

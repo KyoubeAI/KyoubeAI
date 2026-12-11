@@ -1669,8 +1669,8 @@ export const PATCHES = [
     // person in a need-to-know company, or a policy that cannot be read) hands the request to the
     // module's filterAttention with `fetchFeed`, the core's own list for the same person and filters
     // with every item in one read (all, no cursor or limit; summary-only for the summary and the task
-    // index, as the core's own summary reads it), the options the module passes laid over those (its
-    // second read, every card for the per-view counts); `fetchReceipts`, the core's receipts for the
+    // index, as the core's own summary reads it), the options the module passes laid over those (it
+    // reads every card the person has, in two reads); `fetchReceipts`, the core's receipts for the
     // person (attentionReceiptService, which routes/attention.js imports at :7); the core's decision;
     // and `decisionTargets` and `findDecision`, the module's own lookups of decision_target_issues and
     // decisions over the routes' `db` (routes/attention.js imports neither the tables nor drizzle, so

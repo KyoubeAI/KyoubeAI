@@ -455,9 +455,9 @@ know about:
 - The Inbox leaves out approvals, which are refused to a restricted person everywhere, and what does
   not name a task the person may see: join requests, budget and agent-error alerts, decisions and
   failed runs of no task, stalled reviews, blockers holding up other tasks, and agents' proposals to
-  archive aging items (even one about their own items), nor what goes with a card it leaves out: a
-  review waiting on an approval, or a provider limit's cards when the run that leads them is on a
-  hidden task. Its history page refuses. It reads the person's whole feed twice each time, so how
+  archive aging items (even one about their own items), nor what goes with a card it leaves out,
+  such as a review waiting on an approval. A provider limit's cards are led by one the person may
+  see. Its history page refuses. It reads every card the person has, in two reads each time, so how
   long it takes to load grows with hidden items too.
 - An app's tasks (`kyoube.tasks.list`, `get` and `cancel` in an app, and the assistant's
   `apps_task_list`, `apps_task_get` and `apps_task_cancel`) show a restricted person only the tasks
