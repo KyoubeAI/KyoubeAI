@@ -375,7 +375,9 @@ describe("filterAttention: a provider limit's cards are led among the cards the 
   // that needs a retry (else the first), and in a retry chain by the most attempts, then the latest
   // activity. The core then shows, hides and counts every member by its lead (services/attention.js:2236-2309),
   // so a lead on a hidden task would decide what the person gets for the cards they may see. The person
-  // gets what the core answers without the hidden cards, whose lead is chosen among the visible members.
+  // gets what the core answers over the visible cards alone, collected in the core's sort order (the
+  // order the filter sees them in; the order the core collects them in, it cannot see): adding or
+  // removing a hidden card, or collecting the cards in another order, changes nothing.
   const day = (n: number) => `2026-12-0${n}T00:00:00.000Z`;
   const run_ = (task: string, n: string, state: string, extra: Item, limit: { episode?: string; grouping?: string; attempts?: number } = {}) =>
     failedRun(task, n, { ...extra, providerLimit: sharedLimit(state, `run-${task}-${n}`, limit) });
@@ -383,7 +385,8 @@ describe("filterAttention: a provider limit's cards are led among the cards the 
     recovery(source, recovered, { ...extra, providerLimit: sharedLimit(state, `run-${source}-hold`, limit) });
   const groups: Record<string, { hidden: Item[]; seen: Item[] }> = {
     // An account's window led by a hidden task's run that needs a retry: the visible runs wait.
-    window: { hidden: [run_("h1", "w1", "needs_retry", { audience: mine, activityAt: day(7) })], seen: [run_("v2", "w1", "scheduled", { audience: mine, activityAt: day(6) }), run_("v3", "w1", "scheduled", { audience: mine, activityAt: day(5) })] },
+    // Collected in another order than the core sorts them in: v3 first, v2 (later activity) sorting first.
+    window: { hidden: [run_("h1", "w1", "needs_retry", { audience: mine, activityAt: day(7) })], seen: [run_("v3", "w1", "scheduled", { audience: mine, activityAt: day(5) }), run_("v2", "w1", "scheduled", { audience: mine, activityAt: day(6) })] },
     // A retry chain led by a hold on a hidden recovery task with more attempts: the visible run needs a retry.
     chain: {
       hidden: [hold("v4", "h2", "scheduled", { audience: pool, activityAt: day(4) }, { episode: "chain-2", grouping: "retry_chain", attempts: 2 })],
@@ -426,21 +429,23 @@ describe("filterAttention: a provider limit's cards are led among the cards the 
   // The hidden members first, as the core may collect them; then the visible ones and a card of no provider limit.
   const cards = [...Object.values(groups).flatMap(({ hidden, seen }) => [...hidden, ...seen]), interaction("v11", "1", { audience: mine, activityAt: day(5) })];
   const seen = cards.filter((each) => !Object.values(groups).some(({ hidden }) => hidden.includes(each)));
+  /** The visible cards as the core would collect them in its sort order. */
+  const sorted = (list: Item[]) => [...list].sort(core.compareAttentionItems);
   const visible = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13"];
   const hiddenNames = /\bh([1-9]|10)\b|run-h/;
 
-  it("answers every view, filter and page as the core does without the hidden cards", async () => {
+  it("answers every view, filter and page as the core does over the visible cards alone, in its sort order", async () => {
     const queries: Item[] = [
       {}, ...ATTENTION_FEED_VIEWS.map((view) => ({ view })), ...ATTENTION_FEED_VIEWS.map((view) => ({ view, includeDismissed: true })),
       { archived: true }, { archived: true, includeDismissed: true }, { archived: true, view: "archived" }, { activitySince: day(5) }, { activityUntil: day(3), includeDismissed: true },
       { queue: "q1" }, { queue: "q1", includeDismissed: true }, { sort: "decide" }, { sort: "decide", includeDismissed: true, limit: 3 }, { all: true, includeDismissed: true }, { limit: 2 },
     ];
     for (const query of queries) {
-      const answer = await expectCoreOver("list", cards, seen, visible, query);
+      const answer = await expectCoreOver("list", cards, sorted(seen), visible, query);
       expect(JSON.stringify(answer), JSON.stringify(query)).not.toMatch(hiddenNames);
     }
     for (const route of ["summary", "taskIndex"] as Route[]) {
-      const answer = await expectCoreOver(route, cards, seen, visible);
+      const answer = await expectCoreOver(route, cards, sorted(seen), visible);
       expect(JSON.stringify(answer), route).not.toMatch(hiddenNames);
     }
   });
@@ -465,20 +470,68 @@ describe("filterAttention: a provider limit's cards are led among the cards the 
       const lead = items.findIndex((one) => one.id === each.obligationLeadId);
       expect(items.indexOf(each), each.id).toBeGreaterThanOrEqual(lead);
     }
-    expect(byId.get(groups.window!.seen[1]!.id)!.obligationLeadId).toBe(groups.window!.seen[0]!.id);
+    expect(byId.get(groups.window!.seen[0]!.id)!.obligationLeadId).toBe(groups.window!.seen[1]!.id);
     expect(byId.get(groups.tied!.seen[0]!.id)!.obligationLeadId).toBe(groups.tied!.seen[1]!.id);
     expect(byId.get(groups.longest!.seen[0]!.id)!.obligationLeadId).toBe(groups.longest!.seen[1]!.id);
     expect(byId.get(groups.later!.seen[1]!.id)!.obligationLeadId).toBe(groups.later!.seen[0]!.id);
     expect(byId.get(groups.visibleLead!.seen[0]!.id)!.obligationLeadId).toBe(groups.visibleLead!.seen[0]!.id);
   });
 
-  it("answers the same whatever hidden cards a group has, or none", async () => {
-    const without = await Promise.all((["list", "summary", "taskIndex"] as Route[]).map((route) => run(route, seen, visible, route === "list" ? { includeDismissed: true, all: true } : {})));
-    const withThem = await Promise.all((["list", "summary", "taskIndex"] as Route[]).map((route) => run(route, cards, visible, route === "list" ? { includeDismissed: true, all: true } : {})));
-    for (const [index, { outcome }] of withThem.entries()) {
-      const { generatedAt: _a, ...ours } = outcome.answer;
-      const { generatedAt: _b, ...theirs } = without[index]!.outcome.answer;
-      expect(ours).toEqual(theirs);
+  it("answers the same whatever hidden cards each group has, or none, in whatever order the core collects them", async () => {
+    const names = Object.keys(groups);
+    // A hidden run in every group that the core would make its lead: collected first, needing a retry, the most attempts.
+    const leader = (name: string, index: number, state = "needs_retry", attempts = 9) => {
+      const first = groups[name]!.seen[0]!;
+      return run_(`hx${index}`, "x", state, { audience: first.audience, activityAt: day(1) }, { episode: first.providerLimit.episode, grouping: first.providerLimit.grouping, attempts });
+    };
+    const worlds: Array<[string, Item[]]> = [
+      ["no hidden card", seen],
+      ["no hidden card, collected the other way round", [...seen].reverse()],
+      ["no hidden card, in sort order", sorted(seen)],
+      ["every hidden card", cards],
+      ...names.map((name): [string, Item[]] => [`no hidden card in ${name}`, cards.filter((each) => !groups[name]!.hidden.includes(each))]),
+      ["a hidden lead for every group", [...names.map((name, index) => leader(name, index)), ...cards]],
+      ["a hidden lead for every group, no other hidden card", [...names.map((name, index) => leader(name, index)), ...seen]],
+      ["a hidden scheduled run last in every group", [...cards, ...names.map((name, index) => leader(name, index + 20, "scheduled", 0))]],
+    ];
+    const requests: Array<[Route, Item]> = [
+      ...ATTENTION_FEED_VIEWS.map((view): [Route, Item] => ["list", { view, all: true }]), ["list", { all: true, includeDismissed: true }], ["list", { all: true, archived: true }],
+      ["list", { all: true, activitySince: day(5), includeDismissed: true }], ["list", { all: true, queue: "q1" }], ["list", { limit: 3 }], ["summary", {}], ["taskIndex", {}],
+    ];
+    for (const [route, query] of requests) {
+      const answers: Array<[string, unknown]> = [];
+      for (const [name, world] of worlds) {
+        const { outcome } = await run(route, world, visible, query);
+        const { generatedAt: _generatedAt, ...answer } = outcome.answer;
+        answers.push([name, answer]);
+      }
+      for (const [name, answer] of answers.slice(1)) expect(answer, `${route} ${JSON.stringify(query)}: ${name}`).toEqual(answers[0]![1]);
+    }
+  });
+
+  it("leads two visible runs of a window by its sort order, with or without a hidden run that needs a retry collected first", async () => {
+    // The re-review's case: v2 and v1 collected in that order, v1 (later activity) sorting first. The core
+    // leads them with v2 without the hidden run h1, and with h1 when it is collected first.
+    const v2 = run_("v2", "p", "scheduled", { audience: mine, activityAt: day(5) }, { episode: "probe" });
+    const h1 = run_("h1", "p", "needs_retry", { audience: mine, activityAt: day(1) }, { episode: "probe" });
+    for (const archived of [{}, { archivedAt: day(7) }]) {
+      const v1 = run_("v1", "p", "scheduled", { audience: mine, activityAt: day(6), ...archived }, { episode: "probe" });
+      const queries: Item[] = [
+        ...ATTENTION_FEED_VIEWS.flatMap((view) => [{ view }, { view, includeDismissed: true }]), { archived: true }, { archived: true, includeDismissed: true },
+        { activitySince: "2026-12-05T12:00:00.000Z", includeDismissed: true }, { activitySince: "2026-12-05T12:00:00.000Z", view: "waiting" },
+      ];
+      for (const [route, query] of [...queries.map((each): [Route, Item] => ["list", each]), ["summary", {}], ["taskIndex", {}]] as Array<[Route, Item]>) {
+        const label = `${route} ${JSON.stringify(query)} ${JSON.stringify(archived)}`;
+        const { outcome: withH1 } = await run(route, [h1, v2, v1], ["v1", "v2"], query);
+        const { outcome: without } = await run(route, [v2, v1], ["v1", "v2"], query);
+        const { generatedAt: _a, ...a } = withH1.answer;
+        const { generatedAt: _b, ...b } = without.answer;
+        expect(a, label).toEqual(b);
+        // The core's answer over the two visible runs collected in its sort order: v1 leads.
+        await expectCoreOver(route, [h1, v2, v1], [v1, v2], ["v1", "v2"], query);
+      }
+      const { outcome } = await run("list", [v2, v1], ["v1", "v2"], { all: true, includeDismissed: true, archived: "archivedAt" in archived });
+      expect(outcome.answer.items.map((each: Item) => [each.id, each.obligationLeadId])).toEqual([[v1.id, v1.id], [v2.id, v1.id]]);
     }
   });
 });

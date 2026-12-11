@@ -239,7 +239,7 @@ function limitOf(item: Item): Record<string, any> | null {
 /**
  * groupProviderLimits' choice of a lead (attention-provider-limits.js:146-154, 2026.1207.0): the first
  * card that needs a retry, else the first; in a retry chain, the most attempts, then the latest
- * activity. `members` in the core's order (compareAttentionItems), which settles a tie.
+ * activity. `members` in the core's sort order (compareAttentionItems), which settles which is first.
  */
 function providerLead(members: Item[]): Item {
   let lead = members.find((item) => limitOf(item)?.state === "needs_retry") ?? members[0]!;
@@ -253,16 +253,17 @@ function providerLead(members: Item[]): Item {
 }
 
 /**
- * The cards the person may see (`kept`, in the core's order), each obligation led as the core would
- * lead it without the others (services/attention.js:2236-2246, Rule 11: evidence shows, hides and
- * counts with its lead).
+ * The cards the person may see (`kept`, in the core's sort order), each obligation led among them
+ * alone (services/attention.js:2236-2246, Rule 11: evidence shows, hides and counts with its lead).
  * - A provider limit's cards (attention-provider-limits.js:135-161: one obligation per episode, an
  *   account's window across tasks or one task's retry chain, and per placement, which every member
- *   shares) are led by the core's own rule over the visible members alone (`providerLead`), and each
- *   member names that lead. The rule reads only what every member carries, so where the core's lead
- *   is visible it is the same lead, unless two visible runs of a retry chain tie on attempts and
- *   activity: then the core's pick can rest on a hidden member, and the tie is settled by the core's
- *   order instead.
+ *   shares) are led by the core's own rule over the visible members alone, taken in the core's sort
+ *   order (`providerLead`), and each member names that lead. The core's own lead is never kept: the
+ *   core takes "first" in the order it collects the cards in, which this file cannot see and in which
+ *   a hidden member's place decides which visible card leads. So the lead, and what the group shows
+ *   and counts, depend on the visible members alone; where every member is visible it can differ from
+ *   the core's own pick (in an account's window, the first in collection order; in a retry chain,
+ *   only between runs that tie on attempts and activity).
  * - Any other obligation's evidence goes only with a lead the person gets: without it the person
  *   would get evidence whose action is on a card they may not open, counted in its own right. So a
  *   review waiting on an approval goes with the approval (refused to restricted people). What the
@@ -277,10 +278,7 @@ function withLeads(kept: Item[]): Item[] {
   }
   const ledBy = new Map<string, string>();
   for (const members of groups.values()) {
-    const coreLead = members.find((item) => !isEvidence(item));
-    const tied = coreLead !== undefined && limitOf(coreLead)?.grouping === "retry_chain"
-      && members.some((item) => item !== coreLead && limitOf(item)?.attempts === limitOf(coreLead)?.attempts && item.activityAt === coreLead.activityAt);
-    const lead = coreLead !== undefined && !tied ? coreLead : providerLead(members);
+    const lead = providerLead(members);
     for (const member of members) ledBy.set(member.id, lead.id);
   }
   const leads = new Set(kept.flatMap((item) => (ledBy.has(item.id) ? (ledBy.get(item.id) === item.id ? [item.id] : []) : isEvidence(item) ? [] : [item.id])));

@@ -1292,9 +1292,18 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     evidence of another card's obligation (one card per obligation, from core 2026.1207.0) is kept
     only beside a lead the person gets: a review waiting on an approval goes with the approval. A
     provider limit's cards (one obligation for an AI account's limit window across tasks, or for one
-    task's retries) are led instead by the core's own rule over the cards the person may see, so a
-    run on a hidden task never decides which of them leads, which view they show in or what they
-    count. The view asked for, totals, the count of each kind, each view's count (For you is the
+    task's retries) are led instead by the core's own rule applied to the cards the person may see
+    alone, taken in the core's sort order, so a card on a hidden task never decides which of them
+    leads, and decides which view they show in or what they count only through the one thing the
+    core settles from all of a group's cards: which of the person's own archives or snoozes applies
+    to it (one made for a single retry of a task, before its retries were grouped, applies when any
+    card of the group, hidden or not, includes that retry). The core takes "first" in the order it
+    collects the cards in, which the filter cannot see, so a group whose cards are all visible can
+    be led by another card than the core's own pick: in an account's window the core leads with the
+    first it collected that needs a retry (else the first it collected), the filter with the first
+    in its sort order; in a task's retries the two can differ only between runs with as many
+    attempts and the same activity time. The view asked for, totals, the count of each kind, each
+    view's count (For you is the
     badge), the waiting count, the next snooze, ranks, pages and cursors are worked out from the kept
     items by the core's own rules, in the core's order. The placement the members of any other
     obligation share is the core's, and may come from a member left out. On For you, the receipts of
