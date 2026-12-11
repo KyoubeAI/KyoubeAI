@@ -336,8 +336,13 @@ chat).
 The core's headless API (core 2026.1207.0, used by scripts and agent tools, not by the web app) is
 refused to a restricted person where it reaches tasks across the company: its event stream, channels
 (with their members, threads and posts), scheduled messages, claiming a queue's next task, creating
-tasks in a batch, and its own form of the task list. A task named by its id keeps the same "not found"
-rule whichever part of the API answers it.
+tasks in a batch, and its own form of the task list. Its actions on one task (claiming and releasing
+it, assigning, handing off, cancelling or reopening it, its dependencies, asking, confirming, approving
+or rejecting on it, and changing its key-value labels) are refused to them too, for their own tasks as
+well, with one answer whatever task is named, because those actions answer a task that does not exist
+in other words than a hidden one. The web app uses one of them: a restricted person cannot change a
+task's key-value labels on its page. Reading, changing or commenting on a task through the API keeps
+the same "not found" rule as the web app.
 
 The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
 allow or decline a tool action there, including one for their own task. They can still do so from

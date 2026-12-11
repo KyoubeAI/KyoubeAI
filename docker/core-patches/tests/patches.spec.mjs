@@ -2298,10 +2298,15 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
   });
 
-  // The paths after the five task and project prefixes, each with the params its gate reads.
+  // Core 2026.1207.0's headless task actions, mounted first so they answer before the task gate: a
+  // person restricted in the task's company is refused them whatever the ref names.
+  const HEADLESS_TASK_PATHS = ["claim", "assign", "handoff", "cancel", "reopen", "dependencies", "ask", "confirm", "approve", "reject", "kv-labels"].map((action) => ["headless_issue_action", `/issues/:kyoubeRef/${action}`, { kyoubeRef: T }]);
+  const FIRST_WIDE = HEADLESS_TASK_PATHS.length + 5;
+
+  // The paths after the headless task actions and the five task and project prefixes, each with the params its gate reads.
   const WIDE_PATHS = [
     ["company", "/companies/:kyoubeCompanyId/artifacts", { kyoubeCompanyId: "c1" }],
     ["company", "/companies/:kyoubeCompanyId/tools/action-requests", { kyoubeCompanyId: "c1" }],
@@ -2368,19 +2373,21 @@ describe("visibility route gate patch", () => {
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
-    expect(ROUTE_GATE_PATHS.slice(5)).toEqual(WIDE_PATHS.map(([kind, at]) => [kind, at]));
+    expect(ROUTE_GATE_PATHS.slice(0, HEADLESS_TASK_PATHS.length)).toEqual(HEADLESS_TASK_PATHS.map(([kind, at]) => [kind, at]));
+    expect(ROUTE_GATE_PATHS.slice(HEADLESS_TASK_PATHS.length, FIRST_WIDE).map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project"]);
+    expect(ROUTE_GATE_PATHS.slice(FIRST_WIDE)).toEqual(WIDE_PATHS.map(([kind, at]) => [kind, at]));
     const { text, count } = applyToText(APP_API_2026_1117_0, gate);
     expect(count).toBe(1);
     expect(text.split("kyoube-visibility").length - 1).toBe(1);
-    for (const entry of ROUTE_GATE_PATHS.slice(5)) expect(text).toContain(JSON.stringify(entry).replaceAll(",", ", "));
+    for (const entry of [...ROUTE_GATE_PATHS.slice(0, HEADLESS_TASK_PATHS.length), ...ROUTE_GATE_PATHS.slice(FIRST_WIDE)]) expect(text).toContain(JSON.stringify(entry).replaceAll(",", ", "));
   });
 
   it("hands the gate each path's kind, and the lookups the core's tables and `and`", async () => {
     const { request, seen, kinds } = await run({ rows });
-    for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
+    for (const [at, params] of new Map([...HEADLESS_TASK_PATHS, ...WIDE_PATHS].map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
+    expect(await kinds()).toEqual(["headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });
@@ -2411,11 +2418,12 @@ describe("visibility route gate patch", () => {
         environment_lease: [404, "Environment lease not found"],
         environment_lease_list: [403, "Environment leases are outside this actor's authorization boundary"],
         headless_issue_list: [403, "Company scope is outside this actor's authorization boundary"],
+        headless_issue_action: [403, "Headless task actions are outside this actor's authorization boundary"],
       };
-      for (const [, at, params] of WIDE_PATHS) {
+      for (const [, at, params] of [...HEADLESS_TASK_PATHS, ...WIDE_PATHS]) {
         // The fallback answers without looking at the method: a write is refused as a read is, by the
         // first gate mounted at the path (where `company` and `company_write` share one, `company`).
-        const [kind] = WIDE_PATHS.find(([, path]) => path === at);
+        const [kind] = [...HEADLESS_TASK_PATHS, ...WIDE_PATHS].find(([, path]) => path === at);
         for (const method of ["GET", "POST", "DELETE"]) {
           const { res, nexts } = await request(at, { actor: person, method, params });
           expect(res, `${method} ${at}`).toMatchObject({ statusCode: answers[kind][0], sent: true, body: { error: answers[kind][1] } });

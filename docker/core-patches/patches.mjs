@@ -223,6 +223,13 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * anyone but an MCP OAuth client, list tasks by the core's SQL alone and are refused; every other
  * request goes on to routes/issues.js, which asks the decision about each task. While the module
  * cannot be loaded its fallback refuses every request under that path, as every task route's is.
+ * Mounted first, before the task entry, the headless API's task actions (`headless_issue_action` at
+ * /issues/:id/claim, /assign, /handoff, /cancel, /reopen, /dependencies, /ask, /confirm, /approve,
+ * /reject and /kv-labels, routes/headless-queues-events.js:190-286 and routes/headless-channels-
+ * schemas.js:255-265), which answer a ref they cannot resolve with their own `Issue '<ref>' not found`
+ * where the task entry answers a hidden task `Issue not found`, and a dependency in a private channel
+ * with the channel's path: a person restricted in the task's company is refused every one with one 403,
+ * whether the ref names a task they may see, a hidden one, another company's or none (route-gate.ts).
  * Each kind judges only the methods the core's routes under its paths
  * answer (route-gate.ts JUDGED_METHODS, measured from the route inventory), never OPTIONS or a method
  * no route is registered for, which the core answers alike for every id. Core
@@ -231,6 +238,17 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * /pipelines/:id/cases) are served by nothing and their entries are gone. Exported for the tests.
  */
 export const ROUTE_GATE_PATHS = [
+  ["headless_issue_action", "/issues/:kyoubeRef/claim"],
+  ["headless_issue_action", "/issues/:kyoubeRef/assign"],
+  ["headless_issue_action", "/issues/:kyoubeRef/handoff"],
+  ["headless_issue_action", "/issues/:kyoubeRef/cancel"],
+  ["headless_issue_action", "/issues/:kyoubeRef/reopen"],
+  ["headless_issue_action", "/issues/:kyoubeRef/dependencies"],
+  ["headless_issue_action", "/issues/:kyoubeRef/ask"],
+  ["headless_issue_action", "/issues/:kyoubeRef/confirm"],
+  ["headless_issue_action", "/issues/:kyoubeRef/approve"],
+  ["headless_issue_action", "/issues/:kyoubeRef/reject"],
+  ["headless_issue_action", "/issues/:kyoubeRef/kv-labels"],
   ["issue", "/issues/:kyoubeRef"],
   ["issue", "/companies/:kyoubeCompanyId/issues/:kyoubeRef"],
   ["issue", "/companies/:kyoubeCompanyId/email/tasks/:kyoubeRef"],
@@ -327,6 +345,7 @@ export const ROUTE_GATE_FALLBACK = {
   secret_usage: { status: 403, error: "Secret usage is outside this actor's authorization boundary" },
   environment_lease: { status: 404, error: "Environment lease not found" },
   environment_lease_list: { status: 403, error: "Environment leases are outside this actor's authorization boundary" },
+  headless_issue_action: { status: 403, error: "Headless task actions are outside this actor's authorization boundary" },
   headless_issue_list: { status: 403, error: "Company scope is outside this actor's authorization boundary" },
 };
 

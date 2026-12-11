@@ -44,7 +44,7 @@ export { toCanonicalUuid };
  * mounted before routes/issues.js), which lists tasks with the core's own task SQL alone; every other
  * request for the list goes on to routes/issues.js, which asks the decision about each task.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | "environment_lease_list" | "headless_issue_list" | RowCompanyKind;
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | "environment_lease_list" | "headless_issue_list" | "headless_issue_action" | RowCompanyKind;
 
 /**
  * The kinds that refuse a restricted person every request under a path that names one row, by the
@@ -127,6 +127,19 @@ export const ROW_TASK: Record<RowTaskKind, { table: string; idColumn: string; co
  * refused to a person the decision restricts in any company of theirs (the actor's `companyIds`, which
  * the core's auth middleware loads with the person's active memberships, middleware/auth.js:214), with
  * no read of its own.
+ * `headless_issue_action`: core 2026.1207.0's headless task actions under /issues/:id (routes/
+ * headless-queues-events.js:190-286: claim renew, release, complete and fail, assign, handoff, cancel,
+ * reopen, dependencies read and changed, ask, confirm, approve, reject; routes/headless-channels-
+ * schemas.js:255-265: kv-labels). None falls through to routes/issues.js, and each answers a ref it
+ * cannot resolve with its own `Issue '<ref>' not found` (services/headless-common.js:623-625), as the
+ * queue's actions answer a task of a company the person is not in (headless-queues-events.js:83-88),
+ * where the issue gate answers a hidden task with `Issue not found`; adding a dependency answers a task
+ * in a private channel with the channel's path (services/headless-task-dependencies.js:219-240). So a
+ * person the decision restricts is refused them with one 403 whatever the ref names: company scope is
+ * asked in the companies of the tasks the ref names when every one is the person's, and in every
+ * company of theirs otherwise (an unknown ref, a task of a company not theirs), as
+ * environment_lease_list asks. A person restricted
+ * nowhere among those keeps the core's route, and the issue gate, mounted after, still judges the task.
  */
 export type GateKind = "issue" | "project" | "tool_run" | "run_request" | "decision" | "decision_source" | "feedback_trace" | RowTaskKind | CompanyWideKind;
 
@@ -272,6 +285,8 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   agent_runtime: { error: "Agent runtime state is outside this actor's authorization boundary" },
   secret_usage: { error: "Secret usage is outside this actor's authorization boundary" },
   environment_lease_list: { error: "Environment leases are outside this actor's authorization boundary" },
+  // One answer for every headless task action, whatever task the ref names or whether it names one.
+  headless_issue_action: { error: "Headless task actions are outside this actor's authorization boundary" },
   // The answer for the company's task list refused as a company-wide page (as `company` answers).
   headless_issue_list: { error: "Company scope is outside this actor's authorization boundary" },
 };
@@ -314,7 +329,9 @@ const only = (...methods: string[]): ReadonlySet<string> => new Set(methods.flat
  * chat, checking only membership in the endpoint's company, and a restricted person loses every read
  * there already. The company kinds read no row (the path's company, or the person's companies), so a
  * method they judge answers every row alike; the headless task list judges reads, the one method the
- * headless API answers it on.
+ * headless API answers it on. The headless task actions judge GET, POST and PATCH, the methods their
+ * routes answer (GET only for a task's dependencies, PATCH only for its kv-labels), so one of them asked
+ * with another method of theirs gets the same refusal, never a task's answer.
  */
 const JUDGED_METHODS: Record<GateKind, ReadonlySet<string>> = {
   issue: STANDARD,
@@ -339,6 +356,7 @@ const JUDGED_METHODS: Record<GateKind, ReadonlySet<string>> = {
   environment_lease: READS,
   environment_lease_list: READS,
   headless_issue_list: READS,
+  headless_issue_action: only("GET", "POST", "PATCH"),
 };
 
 /**
@@ -501,14 +519,21 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       const found = await required(deps.rowTask, "row task lookup")("environment_lease", id);
       return found === null ? [] : tasksOrCompanyScope(deps, found.companyId, [found.issueId]);
     }
-    case "environment_lease_list": {
+    case "environment_lease_list":
       // Company scope in every company of the person's, whatever environment the path names, so every
       // environment answers a restricted person alike. A person of no company (the local board, or an
       // instance admin who belongs to none) is asked nothing; an instance admin with memberships is asked
       // once per company of theirs, and the decision allows them, being restricted nowhere.
-      const companyIds = Array.isArray(req.actor?.companyIds) ? req.actor.companyIds : [];
-      const companies = new Set(companyIds.map((companyId) => (typeof companyId === "string" ? toCanonicalUuid(companyId) : null)).filter((companyId): companyId is string => companyId !== null));
-      return [...companies].map(companyScope);
+      return [...personCompanies(req)].map(companyScope);
+    case "headless_issue_action": {
+      // Company scope in the companies of the tasks the ref names when every one is the person's, so a
+      // person keeps the actions in a company where they are restricted nowhere; otherwise (no task, or
+      // one of a company not theirs, which the core answers as no task) in every company of theirs, as
+      // environment_lease_list asks. A person restricted in the task's company is refused alike whether
+      // the ref names a task they may see, a hidden one, another company's or none.
+      const theirs = personCompanies(req);
+      const named = new Set((await deps.findIssues(ref)).map((task) => toCanonicalUuid(String(task.companyId)) ?? String(task.companyId).toLowerCase()));
+      return [...(named.size > 0 && [...named].every((companyId) => theirs.has(companyId)) ? named : theirs)].map(companyScope);
     }
     case "issue_company": {
       // The company of every task the ref names, each asked company scope; an unknown ref passes on.
@@ -571,6 +596,12 @@ async function decisionAsks(deps: RouteGateDeps, ref: string, inCompany: string 
   const company = String(found.companyId).toLowerCase();
   if (found.targets.some((target) => String(target.companyId).toLowerCase() !== company)) return [companyScope(found.companyId)];
   return tasksOrCompanyScope(deps, found.companyId, [found.originIssueId, ...found.targets.map((target) => target.issueId)]);
+}
+
+/** The person's companies as the core's auth middleware sets them (middleware/auth.js:214), each id in its canonical spelling. */
+function personCompanies(req: GateRequest): Set<string> {
+  const companyIds = Array.isArray(req.actor?.companyIds) ? req.actor.companyIds : [];
+  return new Set(companyIds.map((companyId) => (typeof companyId === "string" ? toCanonicalUuid(companyId) : null)).filter((companyId): companyId is string => companyId !== null));
 }
 
 /** A query value as the core's toStringArray reads it (routes/headless-channels-schemas.js:18-26): every string, split on commas, trimmed, none empty. */

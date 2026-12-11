@@ -1569,9 +1569,23 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       lists tasks by the core's private-task condition alone. Any other request for the list goes on to
       the core's own list, which asks the decision about each task, and so does the web app's, which
       sends none of those parameters. The reads get the 403 for a company-wide page ("Company scope is
-      outside this actor's authorization boundary"), the writes the 403 for company-wide settings. A
-      task named under `/issues/:issueId` keeps the task gate whichever router answers it, and the
-      headless API's company schemas (`/companies/:companyId/schemas`) carry no task and stay open.
+      outside this actor's authorization boundary"), the writes the 403 for company-wide settings. The
+      headless API's task actions under `/issues/:issueId` (claiming, renewing, releasing, completing
+      or failing a claim, assigning, handing off, cancelling, reopening, reading or changing its
+      dependencies, asking, confirming, approving, rejecting, `routes/headless-queues-events.js`, and
+      changing its key-value labels, `PATCH /issues/:issueId/kv-labels`) answer a ref they cannot
+      resolve with their own `Issue '<ref>' not found` (the queue's actions answer a task of a company
+      the person is not in so too), where the task gate answers a hidden task `Issue not found`, and adding a dependency answers a
+      task in a private channel with the channel's path. So the route gate refuses a person restricted
+      in the task's company every one of them before the task gate, with one 403 ("Headless task
+      actions are outside this actor's authorization boundary") whether the ref names a task they may
+      see, a hidden one, another company's or none: it asks company scope in the companies of the tasks
+      the ref names when they are all the person's, and in every company of theirs otherwise. Someone
+      restricted in none of those keeps the core's route, still behind the task gate. The headless
+      API's reads and changes of one task that it passes on to `routes/issues.js` when it cannot
+      resolve the ref (`GET` and `PATCH /issues/:issueId`, `POST /issues/:issueId/comments`) answer
+      that ref with the core's own `Issue not found`, so they keep the task gate, and the headless
+      API's company schemas (`/companies/:companyId/schemas`) carry no task and stay open.
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent, a
     secret), the
@@ -1906,7 +1920,9 @@ What is not covered:
   with a 403 too, in every form (the safe import routes, the upload and the chunked transfer). Creating an endpoint, the list of endpoints and chat identity
   links (`/chat-identity-links/…`) are not under the path and stay as the core has them. And it
   answers 403 to the headless API's channels, scheduled messages, event stream, queue claims, batch
-  task creation and headless task list (core 2026.1207.0), which the web app does not use.
+  task creation and headless task list (core 2026.1207.0), which the web app does not use, and to its
+  task actions, for their own tasks too. Of those the web app uses one: changing a task's key-value
+  labels on the task page, which is refused to them; the page shows the refusal's message.
 
   The Apps review queue ("Ask first") reads those action requests, so a restricted person cannot
   allow or decline a tool action there, including one for their own task. They can still act on
