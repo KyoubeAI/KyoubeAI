@@ -553,9 +553,13 @@ The core's uninstall archives every connection made from the plugin's connectors
 before it re-installs `kyoube.apps` the bootstrap keeps each company's Kyoube tools connection that is
 not archived (its status, the tools it turns on and asks first about, by name, and who it is for) in
 `/kyoubeai/.kyoube/kyoube-tools-kept.json`. The next agent-rules pass connects it again and finishes it
-the same way, paused or disabled again if it was (`docker/bootstrap/src/plugin-tools.ts`). A connection
-that was already archived stays removed, and `kyoube doctor`'s `kyoube tools` line names a company
-whose only Kyoube tools connections are archived.
+the same way, paused or disabled again if it was (`docker/bootstrap/src/plugin-tools.ts`). Agents the
+company no longer has are left out of who it is for, at the keep and again at the restore: purging an
+agent leaves its installs behind, and the core refuses a finish that names one. A connection for named
+agents none of whom is left comes back for no agent, as the core leaves such a connection. A connection
+that was already archived stays removed, and so does one the restore made that someone removes before
+the restore is done. `kyoube doctor`'s `kyoube tools` line names a company whose only Kyoube tools
+connections are archived.
 The pass then saves a version of each skill that has none (`docker/bootstrap/src/skill-versions.ts`), and
 asks `kyoube.apps` to install the Kyoube skills in every company and bring their texts up to date. Core 2026.1117.0 gives
 an agent a skill installed from its catalog (the Kyoube skills among them), GitHub, skills.sh or a URL

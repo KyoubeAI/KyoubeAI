@@ -35,7 +35,10 @@ interface Connection {
  *   list leaves its connections out (they count in `hiddenCount`);
  * - with `revive`, a connect brings back the company's most recently archived connection of the
  *   app as a draft, same id, as 1207's connectGalleryApp does (services/tool-access.js:1384-1420,
- *   :1503-1515); without it, a connect makes a new one.
+ *   :1503-1515); without it, a connect makes a new one;
+ * - a finish for named agents refuses 422 when any of them is not an agent of the company, as
+ *   1207's assertAgentsInCompany does. Purging an agent leaves its installs behind
+ *   (tool_connection_installs.target_id has no foreign key), so `seed` may name one that is gone.
  */
 export class FakeToolCore implements KyoubeToolsApi {
   connections: Connection[] = [];
@@ -45,6 +48,10 @@ export class FakeToolCore implements KyoubeToolsApi {
   /** Calls to refuse once each, e.g. "finish c1" or "connect c1"; "list c1" refuses until removed. */
   failOnce = new Set<string>();
   failAlways = new Set<string>();
+  /** The agents of each company; purging one is taking it out of here. */
+  agents: Record<string, string[]> = { c1: ["a1", "a2"], c2: ["a1", "a2"] };
+  /** Where the list and the finish look the agents up; a test can point it elsewhere. */
+  agentsOf: (companyId: string) => string[] = (companyId) => this.agents[companyId] ?? [];
   private next = 1;
 
   private refuse(call: string, route: string): void {
@@ -146,6 +153,10 @@ export class FakeToolCore implements KyoubeToolsApi {
     this.refuse(`finish ${companyId}`, `POST /api/companies/${companyId}/tools/apps/${connectionId}/finish`);
     const connection = this.find(connectionId);
     if (connection.status === "archived") throw new CoreApiError(409, { error: "Archived app connections cannot be finished" }, "Archived app connections cannot be finished");
+    if (body.access !== "all_agents" && body.access.agentIds.some((agentId) => !this.agentsOf(companyId).includes(agentId))) {
+      const message = "All app access agent ids must belong to the same company";
+      throw new CoreApiError(422, { error: message }, message, `POST /api/companies/${companyId}/tools/apps/${connectionId}/finish`);
+    }
     connection.profile = [...new Set([...body.enabledCatalogEntryIds, ...body.askFirstCatalogEntryIds])];
     connection.askFirst = [...body.askFirstCatalogEntryIds];
     connection.installs = body.access === "all_agents"
@@ -153,6 +164,11 @@ export class FakeToolCore implements KyoubeToolsApi {
       : body.access.agentIds.map((agentId) => ({ targetType: "agent", targetId: agentId }));
     connection.status = "active";
     connection.enabled = true;
+  }
+
+  async listAgents(companyId: string) {
+    this.calls.push(`agents ${companyId}`);
+    return this.agentsOf(companyId).map((id) => ({ id }));
   }
 
   async listEnabledEntries(connectionId: string) {

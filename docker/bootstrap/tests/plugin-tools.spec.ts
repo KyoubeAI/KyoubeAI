@@ -61,6 +61,7 @@ class FakeTools implements KyoubeToolsApi {
   async listEnabledEntries(): Promise<null> { throw new Error("not used"); }
   async listAskFirst(): Promise<[]> { throw new Error("not used"); }
   async updateConnection(): Promise<void> { throw new Error("not used"); }
+  async listAgents(): Promise<[]> { throw new Error("not used"); }
 }
 
 describe("KYOUBE_TOOLS_GALLERY_KEY", () => {
@@ -197,6 +198,17 @@ describe("keepKyoubeTools (before kyoube.apps is re-installed, which archives ev
     expect(lines).toEqual([]);
   });
 
+  it("keeps only the agents the company still has: a purged agent's install, which the core still lists, is left out", async () => {
+    const core = new FakeToolCore();
+    // a9 was purged; its install stays behind (tool_connection_installs.target_id has no foreign key).
+    const k1 = core.seed("c1", { access: { agentIds: ["a1", "a9"] } });
+    const k2 = core.seed("c2", { access: { agentIds: ["a9"] } });
+    const store = new MemoryKeptStore();
+    await keepKyoubeTools(bind(core), store, { listCompanies: companies("c1", "c2"), now: KEPT_AT, log: () => {} });
+    expect(store.companies.c1!.map(({ connectionId, access }) => ({ connectionId, access }))).toEqual([{ connectionId: k1, access: { agentIds: ["a1"] } }]);
+    expect(store.companies.c2!.map(({ connectionId, access }) => ({ connectionId, access }))).toEqual([{ connectionId: k2, access: { agentIds: [] } }]);
+  });
+
   it("leaves out other apps' connections", async () => {
     const core = new FakeToolCore();
     core.seed("c1");
@@ -232,7 +244,7 @@ describe("keepKyoubeTools (before kyoube.apps is re-installed, which archives ev
     expect(lines[0]).toMatch(/could not keep the Kyoube tools connection of "Company c1" .*listed the Kyoube tools connection k1 without its enabled flag or its installs/);
   });
 
-  it("adds to what is already kept, and never keeps a connection twice or one a restore is making", async () => {
+  it("adds to what is already kept, never keeps a connection twice, and hands the connection a restore is making back to that restore's entry", async () => {
     const core = new FakeToolCore();
     const k1 = core.seed("c1");
     const n9 = core.seed("c1", { status: "draft" });
@@ -242,7 +254,9 @@ describe("keepKyoubeTools (before kyoube.apps is re-installed, which archives ev
     delete store.companies.c9![0]!.restoring;
     await keepKyoubeTools(bind(core), store, { listCompanies: companies("c1"), now: KEPT_AT, log: () => {} });
     await keepKyoubeTools(bind(core), store, { listCompanies: companies("c1"), now: KEPT_AT, log: () => {} });
-    expect(store.companies.c1!.map((kept) => kept.connectionId)).toEqual(["k0", k1]);
+    // The re-install archives the half-made n9 too: the entry now waits for that, with what it kept.
+    const { restoring: _restoring, ...rest } = earlier;
+    expect(store.companies.c1).toEqual([{ ...rest, connectionId: n9, keptAt: KEPT_AT.toISOString() }, expect.objectContaining({ connectionId: k1 })]);
     expect(store.companies.c9!.map((kept) => kept.connectionId)).toEqual(["k8"]);
   });
 
@@ -266,6 +280,7 @@ function bind(core: FakeToolCore): KyoubeToolsApi {
     listEnabledEntries: (connectionId) => core.listEnabledEntries(connectionId),
     listAskFirst: (companyId) => core.listAskFirst(companyId),
     updateConnection: (connectionId, body) => core.updateConnection(connectionId, body),
+    listAgents: (companyId) => core.listAgents(companyId),
   };
 }
 
@@ -287,9 +302,29 @@ describe("restoreKyoubeTools (the agent-rules pass, after the re-install)", () =
   it("connects again and finishes with the same tools, ask-first tools and access, by name on the new catalog", async () => {
     const { core, kept, before } = await reinstalled({ tools: ["data_list_tables", "data_query", "data_delete"], askFirst: ["data_delete"], access: { agentIds: ["a1"] } });
     expect(await restoreKyoubeTools(core, "c1", kept, later)).toEqual({ restored: 1, remaining: [], pluginAbsent: false, error: null });
-    expect(core.calls).toEqual(["list c1", "connect c1", "catalog n2", "finish c1 n2"]);
+    expect(core.calls).toEqual(["list c1", "connect c1", "catalog n2", "agents c1", "finish c1 n2"]);
     expect(core.live("c1")).toEqual(before);
     expect(before).toEqual([{ status: "active", enabled: true, installs: [{ targetType: "agent", targetId: "a1" }], tools: ["data_delete", "data_list_tables", "data_query"], askFirst: ["data_delete"] }]);
+  });
+
+  it("finishes with the agents the company still has when one was purged before the keep or between the keep and the restore", async () => {
+    const agentInstall = (targetId: string) => ({ targetType: "agent", targetId });
+    // Purged before the keep: the core still lists its install.
+    const early = await reinstalled({ access: { agentIds: ["a1", "a9"] } });
+    expect(await restoreKyoubeTools(early.core, "c1", early.kept, later)).toEqual({ restored: 1, remaining: [], pluginAbsent: false, error: null });
+    expect(early.core.live("c1")[0]!.installs).toEqual([agentInstall("a1")]);
+    // Purged after the keep.
+    const late = await reinstalled({ access: { agentIds: ["a1", "a2"] } });
+    late.core.agents.c1 = ["a1"];
+    expect(await restoreKyoubeTools(late.core, "c1", late.kept, later)).toEqual({ restored: 1, remaining: [], pluginAbsent: false, error: null });
+    expect(late.core.live("c1")[0]!.installs).toEqual([agentInstall("a1")]);
+  });
+
+  it("gives a connection none of whose agents is left to no agent, as the core leaves such a connection, with its tools", async () => {
+    const { core, kept } = await reinstalled({ tools: ["data_query"], access: { agentIds: ["a2"] } });
+    core.agents.c1 = ["a1"];
+    expect(await restoreKyoubeTools(core, "c1", kept, later)).toEqual({ restored: 1, remaining: [], pluginAbsent: false, error: null });
+    expect(core.live("c1")).toEqual([{ status: "active", enabled: true, installs: [], tools: ["data_query"], askFirst: [] }]);
   });
 
   it("pauses again a connection that was paused, and disables again one that was disabled", async () => {
@@ -355,14 +390,21 @@ describe("restoreKyoubeTools (the agent-rules pass, after the re-install)", () =
     expect(core.live("c1")).toEqual(before);
   });
 
-  it("starts again when the half-made connection was removed, and lets go when someone finished it", async () => {
-    const { core, kept } = await reinstalled();
-    core.failOnce.add("finish c1");
-    const first = await restoreKyoubeTools(core, "c1", kept, later);
-    core.connections.find((row) => row.id === "n2")!.status = "archived";
-    expect((await restoreKyoubeTools(core, "c1", first.remaining, later)).restored).toBe(1);
-    expect(core.live("c1")).toHaveLength(1);
+  it("lets go, and makes nothing again, when someone removes the connection a restore made before it is done", async () => {
+    for (const [options, failing, finished] of [[{}, "finish c1", false], [{ enabled: false }, "patch n2", true]] as const) {
+      const { core, kept } = await reinstalled(options);
+      core.failOnce.add(failing);
+      const first = await restoreKyoubeTools(core, "c1", kept, later);
+      expect(first.remaining).toEqual([{ ...kept[0], restoring: { connectionId: "n2", finished } }]);
+      core.connections.find((row) => row.id === "n2")!.status = "archived";
+      core.calls = [];
+      expect(await restoreKyoubeTools(core, "c1", first.remaining, later)).toEqual({ restored: 0, remaining: [], pluginAbsent: false, error: null });
+      expect(core.calls).toEqual(["list c1"]);
+      expect(core.live("c1")).toEqual([]);
+    }
+  });
 
+  it("lets go when someone finished the connection a restore made", async () => {
     const again = await reinstalled();
     again.core.failOnce.add("finish c1");
     const half = await restoreKyoubeTools(again.core, "c1", again.kept, later);
@@ -377,13 +419,55 @@ describe("restoreKyoubeTools (the agent-rules pass, after the re-install)", () =
     core.revive = true;
     core.failOnce.add("finish c1");
     const first = await restoreKyoubeTools(core, "c1", kept, later);
-    expect(core.calls).toEqual(["list c1", "connect c1", "catalog k1", "finish c1 k1"]);
+    expect(core.calls).toEqual(["list c1", "connect c1", "catalog k1", "agents c1", "finish c1 k1"]);
     expect(first.remaining).toEqual([{ ...kept[0], restoring: { connectionId: "k1", finished: false } }]);
     core.calls = [];
     // The kept connection is live again (a draft): the restore it belongs to finishes it, it does not wait.
     expect(await restoreKyoubeTools(core, "c1", first.remaining, later)).toEqual({ restored: 1, remaining: [], pluginAbsent: false, error: null });
-    expect(core.calls).toEqual(["list c1", "catalog k1", "finish c1 k1"]);
+    expect(core.calls).toEqual(["list c1", "catalog k1", "agents c1", "finish c1 k1"]);
     expect(core.live("c1")).toEqual(before);
+  });
+
+  it("brings a connection back as it was when kyoube.apps is re-installed again while a restore is half done", async () => {
+    type Options = { enabled: boolean; tools?: string[]; askFirst?: string[] };
+    const cases: Array<[Options, string]> = [[{ enabled: false, tools: ["data_query"], askFirst: ["data_query"] }, "finish c1"], [{ enabled: false }, "patch n2"]];
+    for (const [options, failing] of cases) {
+      const core = new FakeToolCore();
+      core.seed("c1", options);
+      const store = new MemoryKeptStore();
+      const keep = (now: Date) => keepKyoubeTools(bind(core), store, { listCompanies: companies("c1"), now, log: () => {} });
+      await keep(KEPT_AT);
+      const before = core.live("c1");
+      core.uninstallKyoubeApps();
+      core.pluginReady = true;
+      core.failOnce.add(failing);
+      const first = await restoreKyoubeTools(core, "c1", store.companies.c1!, later);
+      await store.edit((companies) => settleKept(companies, "c1", store.companies.c1!, first.remaining));
+      // ensure-plugins re-installs kyoube.apps again: what the restore made is KyoubeAI's to archive, not a person's removal.
+      const again = new Date(later.getTime() + 60_000);
+      await keep(again);
+      expect(store.companies.c1).toEqual([{ ...kept(options), connectionId: "n2", keptAt: again.toISOString() }]);
+      // Until the re-install archives it, it waits.
+      expect((await restoreKyoubeTools(core, "c1", store.companies.c1!, again)).remaining).toEqual(store.companies.c1);
+      core.uninstallKyoubeApps();
+      core.pluginReady = true;
+      expect(await restoreKyoubeTools(core, "c1", store.companies.c1!, new Date(again.getTime() + 60_000))).toEqual({ restored: 1, remaining: [], pluginAbsent: false, error: null });
+      expect(core.live("c1")).toEqual(before);
+    }
+    function kept(options: Options) {
+      return { status: "active", enabled: options.enabled, tools: [...(options.tools ?? TOOL_NAMES)], askFirst: [...(options.askFirst ?? [])], access: "all_agents" };
+    }
+  });
+
+  it("keeps as it is now a connection a person finished before kyoube.apps is re-installed again, in place of the restore that made it", async () => {
+    const { core, kept } = await reinstalled({ tools: ["data_query", "data_delete"] });
+    const store = new MemoryKeptStore();
+    core.failOnce.add("finish c1");
+    store.companies.c1 = (await restoreKyoubeTools(core, "c1", kept, later)).remaining;
+    await core.finish("c1", "n2", { enabledCatalogEntryIds: ["n2-data_list_tables"], askFirstCatalogEntryIds: [], access: { agentIds: ["a2"] } });
+    const again = new Date(later.getTime() + 60_000);
+    await keepKyoubeTools(bind(core), store, { listCompanies: companies("c1"), now: again, log: () => {} });
+    expect(store.companies.c1).toEqual([{ connectionId: "n2", keptAt: again.toISOString(), status: "active", enabled: true, tools: ["data_list_tables"], askFirst: [], access: { agentIds: ["a2"] } }]);
   });
 
   it("keeps everything for the next try when the connection list cannot be read", async () => {

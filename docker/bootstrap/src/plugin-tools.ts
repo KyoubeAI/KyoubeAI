@@ -40,6 +40,8 @@ export interface KyoubeToolsApi {
   listAskFirst(companyId: string): Promise<Array<{ connectionId: string; catalogEntryId: string }>>;
   /** Pauses (`enabled: false`) or disables a connection. */
   updateConnection(connectionId: string, body: { enabled?: false; status?: "disabled" }): Promise<void>;
+  /** The company's agents, terminated ones left out, as the core lists them. Strict: an unreadable list throws. */
+  listAgents(companyId: string): Promise<Array<{ id: string }>>;
 }
 
 /**
@@ -146,6 +148,20 @@ function accessOf(companyId: string, installs: Array<{ targetType: string; targe
   return { agentIds: unique(installs.filter((install) => install.targetType === "agent").map((install) => install.targetId)) };
 }
 
+/**
+ * The access with only the agents the company still has. Purging an agent leaves its installs
+ * behind (core 2026.1207.0: agent-deletion.js deletes none, and tool_connection_installs.target_id
+ * has no foreign key), so the core lists them; a finish naming one refuses 422 "All app access agent
+ * ids must belong to the same company" (services/tool-access.js assertAgentsInCompany). A terminated
+ * agent is left out too: it never runs again. With none left the access names no agent, as the core
+ * leaves a connection whose agents are all gone: on, with nobody to use it.
+ */
+async function withAgentsLeft(api: KyoubeToolsApi, companyId: string, access: ToolsAccess): Promise<ToolsAccess> {
+  if (access === "all_agents" || access.agentIds.length === 0) return access;
+  const agents = new Set((await api.listAgents(companyId)).map((agent) => agent.id));
+  return { agentIds: access.agentIds.filter((agentId) => agents.has(agentId)) };
+}
+
 async function keepConnection(
   api: KyoubeToolsApi,
   companyId: string,
@@ -156,7 +172,8 @@ async function keepConnection(
   if (typeof row.enabled !== "boolean" || !Array.isArray(row.installs)) {
     throw new Error(`the core listed the Kyoube tools connection ${row.id} without its enabled flag or its installs`);
   }
-  const kept: KeptToolsConnection = { connectionId: row.id, keptAt: now.toISOString(), status: row.status, enabled: row.enabled, tools: [], askFirst: [], access: accessOf(companyId, row.installs) };
+  const access = await withAgentsLeft(api, companyId, accessOf(companyId, row.installs));
+  const kept: KeptToolsConnection = { connectionId: row.id, keptAt: now.toISOString(), status: row.status, enabled: row.enabled, tools: [], askFirst: [], access };
   if (row.status === "draft") return kept;
   const names = new Map((await api.listCatalog(row.id)).flatMap((entry) => (entry.toolName ? [[entry.id, entry.toolName] as const] : [])));
   const name = (catalogEntryId: string | null) => (catalogEntryId ? names.get(catalogEntryId) : undefined);
@@ -169,9 +186,14 @@ async function keepConnection(
  * Before `kyoube ensure-plugins` soft-uninstalls kyoube.apps to re-install it, which archives every
  * company's Kyoube tools connection (core 2026.1207.0: plugin-lifecycle.js unload →
  * retirePluginAppConnections), keeps each company's live ones, a draft included: status, paused or
- * not, the tools turned on and asking first by name, and who it is for. An archived one is not
- * kept: someone removed it, and it stays removed. The agent-rules pass brings the kept ones back
- * ({@link restoreKyoubeTools}).
+ * not, the tools turned on and asking first by name, and who it is for (the agents the company
+ * still has). An archived one is not kept: someone removed it, and it stays removed. The
+ * agent-rules pass brings the kept ones back ({@link restoreKyoubeTools}).
+ *
+ * A connection a restore made and has not finished bringing back is the re-install's to archive,
+ * not a person's to remove: its entry is handed it, keeping what it kept, and waits for the
+ * re-install again. One a person finished since is theirs: it is kept as it is now, in place of
+ * that entry.
  *
  * A company it cannot read is skipped and named in a log line, so one company never holds back the
  * re-install, which kyoube.apps needs to run again. It throws, and the re-install must not go on,
@@ -185,18 +207,30 @@ export async function keepKyoubeTools(
 ): Promise<number> {
   const companies = await options.listCompanies();
   const already = await store.read();
-  // A connection kept before and not yet brought back is archived now and not listed as live; a
-  // draft a restore made is live, and is that restore's to finish.
-  const skip = new Set(Object.values(already).flatMap((list) => list.flatMap((kept) => [kept.connectionId, ...(kept.restoring ? [kept.restoring.connectionId] : [])])));
   const found: KeptToolsCompanies = {};
+  /** By company: entries whose restore made a live connection, handed it (`back`) or giving way to it (`gone`). */
+  const made: Record<string, { back: MadeBy[]; gone: MadeBy[] }> = {};
   for (const company of companies) {
+    const entries = already[company.id] ?? [];
     try {
-      const rows = (await api.listConnections(company.id)).filter((row) => row.galleryKey === KYOUBE_TOOLS_GALLERY_KEY && row.status !== "archived" && !skip.has(row.id));
-      if (rows.length === 0) continue;
+      const rows: ToolConnectionRow[] = [];
+      const back: MadeBy[] = [];
+      const gone: MadeBy[] = [];
+      for (const row of await api.listConnections(company.id)) {
+        if (row.galleryKey !== KYOUBE_TOOLS_GALLERY_KEY || row.status === "archived") continue;
+        const maker = entries.find((entry) => entry.restoring?.connectionId === row.id);
+        if (maker && (maker.restoring!.finished || row.status === "draft")) back.push({ connectionId: maker.connectionId, made: row.id });
+        else if (maker) {
+          gone.push({ connectionId: maker.connectionId, made: row.id });
+          rows.push(row);
+        } else if (!entries.some((entry) => entry.connectionId === row.id)) rows.push(row);
+        // Otherwise kept before and still live: the entry for it is there.
+      }
       const askFirst = rows.some((row) => row.status !== "draft") ? await api.listAskFirst(company.id) : [];
       const kept: KeptToolsConnection[] = [];
       for (const row of rows) kept.push(await keepConnection(api, company.id, row, askFirst, options.now));
-      found[company.id] = kept;
+      if (kept.length > 0) found[company.id] = kept;
+      if (back.length > 0 || gone.length > 0) made[company.id] = { back, gone };
     } catch (error) {
       options.log(
         `kyoube: could not keep the Kyoube tools connection of "${company.name || company.id}" before re-installing kyoube.apps (${reason(error)}); ` +
@@ -204,13 +238,33 @@ export async function keepKyoubeTools(
       );
     }
   }
+  const keptAt = options.now.toISOString();
+  const touched = [...new Set([...Object.keys(found), ...Object.keys(made)])];
   await store.edit((companiesKept) => {
-    for (const [companyId, kept] of Object.entries(found)) {
-      const known = new Set((companiesKept[companyId] ?? []).map((entry) => entry.connectionId));
-      companiesKept[companyId] = [...(companiesKept[companyId] ?? []), ...kept.filter((entry) => !known.has(entry.connectionId))];
+    for (const companyId of touched) {
+      const is = (entry: KeptToolsConnection, by: MadeBy) => entry.connectionId === by.connectionId && entry.restoring?.connectionId === by.made;
+      let list = companiesKept[companyId] ?? [];
+      for (const by of made[companyId]?.back ?? []) {
+        const entry = list.find((candidate) => is(candidate, by));
+        if (!entry) continue;
+        // The restore starts again once the re-install has archived the connection it made.
+        Object.assign(entry, { connectionId: by.made, keptAt });
+        delete entry.restoring;
+      }
+      list = list.filter((entry) => !(made[companyId]?.gone ?? []).some((by) => is(entry, by)));
+      const known = new Set(list.map((entry) => entry.connectionId));
+      list = [...list, ...(found[companyId] ?? []).filter((entry) => !known.has(entry.connectionId))];
+      if (list.length > 0) companiesKept[companyId] = list;
+      else delete companiesKept[companyId];
     }
   });
-  return Object.keys(found).length;
+  return touched.length;
+}
+
+/** A kept entry (by the connection it kept) and the connection its restore made. */
+interface MadeBy {
+  connectionId: string;
+  made: string;
 }
 
 /** What {@link restoreKyoubeTools} did for one company. */
@@ -232,11 +286,9 @@ async function restoreConnection(api: KyoubeToolsApi, companyId: string, kept: K
     const made = rows.get(kept.restoring.connectionId);
     // Not listed: kyoube.apps is not ready, so the core leaves its connections out. It is listed again once it is.
     if (!made) return "waiting";
-    if (made.status === "archived") {
-      // Someone removed the connection this restore made: make it again.
-      delete kept.restoring;
-      return restoreConnection(api, companyId, kept, rows, now);
-    }
+    // Someone removed the connection this restore made: it stays removed, as any other removal. (A
+    // re-install of kyoube.apps archives it too, but keepKyoubeTools hands it to this entry first.)
+    if (made.status === "archived") return "dropped";
     // Someone finished it in the meantime: theirs now.
     if (!kept.restoring.finished && made.status !== "draft") return "dropped";
   } else {
@@ -258,7 +310,9 @@ async function restoreConnection(api: KyoubeToolsApi, companyId: string, kept: K
     const ids = new Map((await api.listCatalog(restoring.connectionId)).flatMap((entry) => (entry.status === "active" && entry.toolName ? [[entry.toolName, entry.id] as const] : [])));
     const enabled = kept.tools.flatMap((tool) => ids.get(tool) ?? []);
     const askFirst = kept.askFirst.flatMap((tool) => ids.get(tool) ?? []).filter((id) => enabled.includes(id));
-    await api.finish(companyId, restoring.connectionId, { enabledCatalogEntryIds: enabled, askFirstCatalogEntryIds: askFirst, access: kept.access });
+    // An agent can be purged after the keep too.
+    const access = await withAgentsLeft(api, companyId, kept.access);
+    await api.finish(companyId, restoring.connectionId, { enabledCatalogEntryIds: enabled, askFirstCatalogEntryIds: askFirst, access });
     restoring.finished = true;
   }
   // The finish leaves it active and enabled; put a pause or a disable back.
@@ -270,8 +324,9 @@ async function restoreConnection(api: KyoubeToolsApi, companyId: string, kept: K
 /**
  * Brings back a company's Kyoube tools connections that {@link keepKyoubeTools} kept before a
  * re-install of kyoube.apps: connects again, finishes with the same tools and ask-first tools (by
- * name, on the new catalog; a tool the new version no longer has is left out) and the same access,
- * then pauses or disables it again if it was. A draft comes back a draft. Core 2026.1207.0's
+ * name, on the new catalog; a tool the new version no longer has is left out) and the same access
+ * (less any agent purged since), then pauses or disables it again if it was. A draft comes back a
+ * draft. A connection a restore made that someone removes before it is done lets the entry go. Core 2026.1207.0's
  * connect revives the company's archived connection of the app as a draft, with its id
  * (services/tool-access.js connectGalleryApp), so the connection usually comes back as itself.
  *

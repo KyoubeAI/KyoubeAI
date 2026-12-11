@@ -540,11 +540,13 @@ describe("Kyoube tools kept across a re-install of kyoube.apps (which archives e
     api.access.c2 = [];
     api.levels.c2 = {};
     const core = new FakeToolCore();
+    // One company's agents for the rules, the keep, the restore and the core's finish alike.
+    core.agentsOf = (companyId) => (api.agents[companyId] ?? []).map((agent) => agent.id);
     const tools = Object.fromEntries(TOOL_METHODS.map((method) => [method, (core[method] as (...args: unknown[]) => unknown).bind(core)])) as unknown as KyoubeToolsApi;
     Object.assign(api, tools);
     const store = new MemoryKeptStore();
     const reinstall = async () => {
-      await keepKyoubeTools(tools, store, { listCompanies: async () => api.companies, now: NOW, log: () => {} });
+      await keepKyoubeTools(api, store, { listCompanies: async () => api.companies, now: NOW, log: () => {} });
       core.uninstallKyoubeApps();
       core.pluginReady = true;
     };
@@ -619,6 +621,47 @@ describe("Kyoube tools kept across a re-install of kyoube.apps (which archives e
     expect(core.live("c1")).toEqual(before);
     expect(core.connections.filter((row) => row.companyId === "c1" && row.status !== "archived")).toHaveLength(1);
     expect(store.companies).toEqual({});
+  });
+
+  it("an agent purged between the keep and the restore is left out, and the others get their tools back", async () => {
+    const { api, core, reinstall, pass } = world();
+    api.agents.c1 = [{ id: "a1", name: "Writer", status: "idle" }, { id: "a3", name: "Editor", status: "idle" }];
+    core.seed("c1", { tools: ["data_query"], access: { agentIds: ["a1", "a3"] } });
+    await reinstall();
+    api.agents.c1 = [{ id: "a1", name: "Writer", status: "idle" }];
+    const { report } = await pass();
+    expect(report.companies[0]!.tools).toBe("restored");
+    expect(failureLines(report)).toEqual([]);
+    expect(core.live("c1")).toEqual([{ status: "active", enabled: true, installs: [{ targetType: "agent", targetId: "a1" }], tools: ["data_query"], askFirst: [] }]);
+  });
+
+  it("a restore the core refuses says what the core answered", async () => {
+    const { core, reinstall, pass } = world();
+    core.seed("c1", { access: { agentIds: ["a1"] } });
+    await reinstall();
+    // The agent is gone by the time the finish runs, after the restore listed it.
+    core.agentsOf = () => [];
+    const { report } = await pass();
+    expect(report.companies[0]!.failures).toEqual([
+      { step: "tools", error: expect.stringMatching(/^could not bring back the Kyoube tools connection that re-installing kyoube\.apps removed: POST \/api\/companies\/c1\/tools\/apps\/\S+\/finish failed \(422\): All app access agent ids must belong to the same company$/) },
+    ]);
+  });
+
+  it("a connection a restore made and a person removed before it was done stays removed, and the entry goes", async () => {
+    const { core, store, reinstall, pass } = world();
+    core.seed("c1");
+    await reinstall();
+    core.failOnce.add("finish c1");
+    const first = await pass();
+    expect(first.report.companies[0]!.tools).toBe("failed");
+    for (const row of core.connections) if (row.companyId === "c1" && row.status !== "archived") row.status = "archived";
+    core.calls = [];
+    const second = await pass(first.state);
+    const third = await pass(second.state);
+    expect(store.companies).toEqual({});
+    expect(core.calls.filter((call) => call === "connect c1")).toEqual([]);
+    expect(core.live("c1")).toEqual([]);
+    expect([second, third].map(({ report }) => report.companies[0]!.tools)).toEqual(["removed", "removed"]);
   });
 
   it("the kept connection is cleared once brought back, so a person's later removal sticks", async () => {

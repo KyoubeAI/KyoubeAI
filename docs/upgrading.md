@@ -81,8 +81,8 @@ upgraded without board approval, so `ensure-plugins` soft-uninstalls the plugin 
 plugin data survives) and installs the same path again; the log line says so explicitly. Either way
 the end state is the plugin `ready` at the new version. For `kyoube.apps` the uninstall also removes
 each company's Kyoube tools connection, so `ensure-plugins` keeps them first, and within a minute the
-agent-rules loop connects them again as they were (`kyoube: Kyoube tools connection brought back in
-"<company>"` in the log).
+agent-rules loop connects them again as they were, less any agent deleted since (`kyoube: Kyoube tools
+connection brought back in "<company>"` in the log).
 
 `kyoube doctor` is the check that matters. Its `plugins` line lists every `kyoube.*` plugin as
 `key@version=status`; every one of them should read `=ready`, at the versions the new image ships.

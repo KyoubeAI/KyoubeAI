@@ -265,6 +265,16 @@ export function createKyoubeToolsApi(opts: CoreClientOptions): KyoubeToolsApi {
       // :2309.
       await request<unknown>(`/api/tool-connections/${id(connectionId)}`, { method: "PATCH", body });
     },
+    async listAgents(companyId) {
+      // routes/agents.js:3380, an array (the other agent lists here take { agents } too). Strict: an
+      // agent read as missing would lose its tools.
+      const raw: unknown = await request<unknown>(`/api/companies/${id(companyId)}/agents`);
+      const rows: unknown = Array.isArray(raw) ? raw : record(raw).agents;
+      if (!Array.isArray(rows) || rows.some((row: unknown) => typeof record(row).id !== "string")) {
+        throw new Error(`the core returned an unreadable agent list for ${companyId}`);
+      }
+      return rows.map((row: unknown) => ({ id: record(row).id as string }));
+    },
   };
 }
 
@@ -276,6 +286,8 @@ export function createRulesApi(opts: CoreClientOptions, rulesToken: string): Rul
   const core = createCoreClient(opts);
   const request = createJsonRequest(opts);
   const id = encodeURIComponent;
+  // The rules' own agent list (below) carries names, status and metadata; the tools' carries ids only.
+  const { listAgents: _idsOnly, ...tools } = createKyoubeToolsApi(opts);
   return {
     listCompanies: () => core.listCompanies(),
     async listAgents(companyId) {
@@ -374,7 +386,7 @@ export function createRulesApi(opts: CoreClientOptions, rulesToken: string): Rul
     async updateAgentMetadata(agentId, metadata) {
       await request<unknown>(`/api/agents/${id(agentId)}`, { method: "PATCH", body: { metadata } });
     },
-    ...createKyoubeToolsApi(opts),
+    ...tools,
     async pluginReady() {
       // The route takes POST only. The core checks the plugin's status and
       // worker before it matches a route, so a GET answers 503 until the worker

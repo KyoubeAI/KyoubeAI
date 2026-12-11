@@ -396,6 +396,15 @@ describe("createRulesApi", () => {
       expect(seen).toEqual([{ url: "http://app:3100/api/companies/c1/tools/connections", method: "GET", body: undefined }]);
     });
 
+    it("lists the company's agent ids for kyoube ensure-plugins, and throws on a list it cannot read", async () => {
+      const tools = (body: unknown) => createKyoubeToolsApi({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: fakeFetch(() => ({ status: 200, body })).impl });
+      expect(await tools([{ id: "a1", name: "Writer", status: "idle" }, { id: "a2" }]).listAgents("c1")).toEqual([{ id: "a1" }, { id: "a2" }]);
+      expect(await tools({ agents: [{ id: "a3" }] }).listAgents("c1")).toEqual([{ id: "a3" }]);
+      for (const body of [{}, [{ name: "No id" }], [null]]) {
+        await expect(tools(body).listAgents("c1")).rejects.toThrow("the core returned an unreadable agent list for c1");
+      }
+    });
+
     it("finishes the connection with the body it is given", async () => {
       const { impl, seen } = fakeFetch(() => ({ status: 200, body: { connection: { id: "n1", status: "active" } } }));
       await api(impl).finish("c1", "n1", { enabledCatalogEntryIds: ["e1"], askFirstCatalogEntryIds: [], access: "all_agents" });

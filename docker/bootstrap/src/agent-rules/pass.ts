@@ -41,6 +41,16 @@ export function describeError(error: unknown, company?: string): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * A restore failure as the core answered it: the route, the status and the core's own message. A 404
+ * or 422 here is the core refusing this connection's setup (an agent gone since the restore listed
+ * them, say), not a moved route, so it is not put as one.
+ */
+function describeRestoreError(error: unknown, company: string): string {
+  if (error instanceof CoreApiError && error.route && !isCompanyAccessRefusal(error)) return `${error.route} failed (${error.status}): ${error.message}`;
+  return describeError(error, company);
+}
+
 /** The core's own refusal of a key whose user is not a member of the company; it comes before any plugin runs. */
 function isCompanyAccessRefusal(error: unknown): boolean {
   return error instanceof CoreApiError && error.status === 403 && /does not have access to this company/i.test(error.message);
@@ -72,7 +82,7 @@ async function toolsStep(deps: PassDeps, companyId: string, entry: CompanyReport
     }
     if (outcome.error !== null) {
       entry.tools = "failed";
-      entry.failures.push({ step: "tools", error: `could not bring back the Kyoube tools connection that re-installing kyoube.apps removed: ${describeError(outcome.error, entry.name)}` });
+      entry.failures.push({ step: "tools", error: `could not bring back the Kyoube tools connection that re-installing kyoube.apps removed: ${describeRestoreError(outcome.error, entry.name)}` });
       return;
     }
     if (outcome.restored > 0) {

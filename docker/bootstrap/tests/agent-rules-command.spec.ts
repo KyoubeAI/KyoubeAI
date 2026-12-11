@@ -179,7 +179,11 @@ describe("runAgentRules", () => {
     const k1 = core.seed("c1", { tools: ["data_query"], access: { agentIds: ["a1"] } });
     const before = core.live("c1");
     const tools = { listConnections: core.listConnections, connect: core.connect, listCatalog: core.listCatalog, finish: core.finish, listEnabledEntries: core.listEnabledEntries, listAskFirst: core.listAskFirst, updateConnection: core.updateConnection };
-    const fake = api(Object.fromEntries(Object.entries(tools).map(([name, method]) => [name, method.bind(core)])) as Partial<KyoubeToolsApi>);
+    const fake = api({
+      ...(Object.fromEntries(Object.entries(tools).map(([name, method]) => [name, method.bind(core)])) as Partial<Omit<KyoubeToolsApi, "listAgents">>),
+      // The connection's agent is still there: the restore keeps it.
+      listAgents: async () => [{ id: "a1", name: "Writer", status: "idle" }],
+    });
     const { deps, lines, home } = await setup(fake);
     await createKeptToolsStore(resolveKeptToolsPath(home)).edit((companies) => {
       companies.c1 = [{ connectionId: k1, keptAt: "2026-10-01T09:59:30.000Z", status: "active", enabled: true, tools: ["data_query"], askFirst: [], access: { agentIds: ["a1"] } }];
