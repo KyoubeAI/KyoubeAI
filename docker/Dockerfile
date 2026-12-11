@@ -391,7 +391,7 @@ COPY --chown=node:node --from=kyoube-build /out/plugins /opt/kyoube/plugins
 COPY --chown=node:node --from=kyoube-build /out/adapters /opt/kyoube/adapters
 COPY --chown=node:node --from=kyoube-build /out/license /opt/kyoube/license
 COPY --chown=node:node --from=kyoube-build /out/visibility /opt/kyoube/visibility
-RUN gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/visibility/decide.mjs"); for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "routeGate", "coreLookups"]) if (typeof m[k] !== "function") process.exit(1); console.log("visibility ok")'
+RUN gosu node node --input-type=module -e 'const m = await import("/opt/kyoube/visibility/decide.mjs"); for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "attentionCard", "routeGate", "coreLookups"]) if (typeof m[k] !== "function") process.exit(1); console.log("visibility ok")'
 # The need-to-know decision starts a read nobody waits for only on the core's pooled database, never
 # on a transaction (`outsideTransaction` in packages/visibility/src/core-entry.ts), and tells them
 # apart by drizzle's shapes: `$client` on the database alone, `rollback` on a transaction alone.

@@ -102,7 +102,7 @@ Docs: [docs/groups.md](../docs/groups.md). Smoke: `visibility: a need-to-know co
 | `visibility-create-child-check` | work-object visibility: a person's unassigned subtask is checked against its parent | `server/dist/routes/issues.js` | [patches.spec.mjs](../docker/core-patches/tests/patches.spec.mjs) |
 | `visibility-create-plan-check` | work-object visibility: a person's unassigned plan subtasks are checked against where they go | `server/dist/routes/issues.js` | [patches.spec.mjs](../docker/core-patches/tests/patches.spec.mjs) |
 | `visibility-route-gate` | work-object visibility: a person's request addressed by a hidden task or project answers not found | `server/dist/app.js` | [patches.spec.mjs](../docker/core-patches/tests/patches.spec.mjs) |
-| `visibility-attention-filter` | work-object visibility: a restricted person's Inbox holds only the items whose tasks they may see | `server/dist/routes/attention.js` | [visibility-attention.spec.mjs](../docker/core-patches/tests/visibility-attention.spec.mjs) |
+| `visibility-attention-filter` | work-object visibility: a restricted person's Inbox holds only the items whose tasks they may see, and acts only on those | `server/dist/routes/attention.js` | [visibility-attention.spec.mjs](../docker/core-patches/tests/visibility-attention.spec.mjs) |
 | `visibility-import-check` | work-object visibility: a restricted person cannot import into their company | `server/dist/routes/companies.js` | [operator-import.spec.mjs](../docker/core-patches/tests/operator-import.spec.mjs), [visibility-import.spec.mjs](../docker/core-patches/tests/visibility-import.spec.mjs) |
 
 ### KyoubeAI MCP connector

@@ -31,7 +31,12 @@ type Mount = "api" | "api-before-gate" | "app" | "upgrade";
 interface CoreRoute { method: string; path: string; file: string; mount: Mount; line?: number }
 const CLASSES = ["decision", "gate", "filter", "none", "not-a-person", "own", "residual", "plugin", "finding"] as const;
 type RouteClass = (typeof CLASSES)[number];
-interface ClassifiedRoute extends CoreRoute { class: RouteClass; checked: "read" | "pattern"; evidence: string; rule?: string; security?: string }
+/**
+ * `query`: for a route that answers only requests with a query of its own shape (the headless API's
+ * task list, which passes every other request on to the core's own list), a query it answers; the gate
+ * kinds that judge by the query read it (readsRef).
+ */
+interface ClassifiedRoute extends CoreRoute { class: RouteClass; checked: "read" | "pattern"; evidence: string; rule?: string; security?: string; query?: Record<string, string> }
 interface RouteClasses { coreVersion: string; rules: Record<string, string>; routes: ClassifiedRoute[] }
 
 /**
@@ -63,17 +68,17 @@ export function gateMatch(gatePath: string, routePath: string): { aligned: boole
  * naming a source, as a POST to a decision queue's items does. Where the gate reads none it passes the
  * request on unjudged, so the entry covers the route without judging it.
  */
-export function readsRef(kind: GateKind, gatePath: string, method: string, routePath: string = gatePath): boolean {
+export function readsRef(kind: GateKind, gatePath: string, method: string, routePath: string = gatePath, query: Record<string, string> = {}): boolean {
   const params = Object.fromEntries(gatePath.split("/").filter((segment) => segment.startsWith(":")).map((segment) => [segment.slice(1), "x"]));
   const under = "/" + routePath.split("/").filter(Boolean).slice(gatePath.split("/").filter(Boolean).length).join("/");
-  return refOf(kind, { method, params, path: under, body: { sourceId: "x" } } as never) !== null;
+  return refOf(kind, { method, params, path: under, query, body: { sourceId: "x" } } as never) !== null;
 }
 
-/** The ROUTE_GATE_PATHS entries that judge every request this route answers, as `kind path`. */
-function gateEntriesFor(route: CoreRoute): string[] {
+/** The ROUTE_GATE_PATHS entries that judge every request this route answers (with its `query`, where it names one), as `kind path`. */
+function gateEntriesFor(route: CoreRoute & { query?: Record<string, string> }): string[] {
   if (route.mount !== "api") return [];
   return (ROUTE_GATE_PATHS as [GateKind, string][])
-    .filter(([kind, gatePath]) => gateMatch(gatePath, route.path)?.aligned === true && judgesMethod(kind, route.method) && readsRef(kind, gatePath, route.method, route.path))
+    .filter(([kind, gatePath]) => gateMatch(gatePath, route.path)?.aligned === true && judgesMethod(kind, route.method) && readsRef(kind, gatePath, route.method, route.path, route.query))
     .map(([kind, gatePath]) => `${kind} ${gatePath}`);
 }
 
@@ -192,7 +197,7 @@ describe("judgesMethod", () => {
     }
     const judged = (kind: GateKind) => STANDARD.filter((method) => judgesMethod(kind, method));
     // No row read here: the path's company, or the person's companies, so every row answers alike.
-    const noRow = new Set(["company", "company_write", "environment_lease_list"]);
+    const noRow = new Set(["company", "company_write", "environment_lease_list", "headless_issue_list"]);
     // Reads only by design: their writes keep the core's own checks (a case's own case access, a trust
     // rule made from an action request).
     const readsOnly = new Set(["case", "tool_connection", "tool_run", "issue_company"]);
@@ -220,6 +225,14 @@ describe("readsRef", () => {
     expect(readsRef("decision_source", items, "POST", "/companies/:companyId/decision-queues/:key/items/x")).toBe(false);
     expect(readsRef("decision_source", items, "POST", "/companies/:companyId/decision-queues/:key/items/:sourceKind/:sourceId")).toBe(false);
     expect(readsRef("decision_source", items, "POST", "/companies/:companyId/decision-queues/:key/items")).toBe(true);
+  });
+
+  it("reads, for the headless task list, the company only where the query is one the headless API answers, at the list itself", () => {
+    const list = "/companies/:kyoubeCompanyId/issues";
+    expect(readsRef("headless_issue_list", list, "GET")).toBe(false);
+    expect(readsRef("headless_issue_list", list, "GET", list, { q: "plan" })).toBe(false);
+    expect(readsRef("headless_issue_list", list, "GET", list, { headless: "1" })).toBe(true);
+    expect(readsRef("headless_issue_list", list, "GET", "/companies/:companyId/issues/chat-bootstrap", { headless: "1" })).toBe(false);
   });
 });
 

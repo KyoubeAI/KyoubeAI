@@ -201,7 +201,29 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * with no project, created by and the responsibility of whoever ran it (services/routines.js
  * dispatchRoutineRun), on which the Reflection coach reviews every agent's recent work and the
  * Summarizer summarizes every project; the built-in agents' list, status, reconcile, provision and
- * reset are not under the path. Each kind judges only the methods the core's routes under its paths
+ * reset are not under the path. New in 2026.1207.0, each found with membership and the core's own
+ * private-task SQL or check alone, refused to a restricted person rather than filtered: the headless
+ * API's event stream and its long poll (`company` at /companies/:companyId/events,
+ * routes/headless-queues-events.js: GET /events/stream and /events/wait, filtered only by the core's
+ * private-task check of each board event); its channels (`company`, `company_write` at
+ * /companies/:companyId/channels, routes/headless-channels-schemas.js: the channels with their task
+ * counts, members and threads of tasks, and creating or changing a channel, which dispatches its pool,
+ * its members, and posting a task into it, whose idempotent replay answers an earlier post's task);
+ * scheduled messages (`company`, `company_write` at /companies/:companyId/schedules: each with its
+ * message and target, and scheduling or cancelling one); claiming a queue's next ready task
+ * (`company_write` at /companies/:companyId/tasks/claim, chosen by the core's SQL alone); creating
+ * tasks in a batch (`company_write` at /companies/:companyId/issues/batch, whose needs resolve other
+ * tasks without a read check and whose idempotent replay answers a stored response); the Inbox's run
+ * history (`company` at /companies/:companyId/attention/run-history, routes/attention.js:70-91: failed
+ * and waiting runs with their tasks' titles and identifiers); and the assigned-work invariant
+ * (`company` at /companies/:companyId/assigned-work-invariant, routes/agents.js:6222-6228: counts and a
+ * sample of tasks' identifiers and statuses). And the company's task list where the headless API
+ * answers it (`headless_issue_list` at /companies/:companyId/issues, routes/headless-channels-schemas.js:
+ * 899-906, mounted before routes/issues.js): reads with a headless-shaped query at the list itself, by
+ * anyone but an MCP OAuth client, list tasks by the core's SQL alone and are refused; every other
+ * request goes on to routes/issues.js, which asks the decision about each task. While the module
+ * cannot be loaded its fallback refuses every request under that path, as every task route's is.
+ * Each kind judges only the methods the core's routes under its paths
  * answer (route-gate.ts JUDGED_METHODS, measured from the route inventory), never OPTIONS or a method
  * no route is registered for, which the core answers alike for every id. Core
  * 2026.1117.0 has no routes/pipelines.js, so the pipeline reads gated until 1.18.3
@@ -264,6 +286,16 @@ export const ROUTE_GATE_PATHS = [
   ["environment_lease", "/environment-leases/:kyoubeRef"],
   ["environment_lease_list", "/environments/:kyoubeRef/leases"],
   ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines"],
+  ["company", "/companies/:kyoubeCompanyId/events"],
+  ["company", "/companies/:kyoubeCompanyId/channels"],
+  ["company_write", "/companies/:kyoubeCompanyId/channels"],
+  ["company", "/companies/:kyoubeCompanyId/schedules"],
+  ["company_write", "/companies/:kyoubeCompanyId/schedules"],
+  ["company_write", "/companies/:kyoubeCompanyId/tasks/claim"],
+  ["company_write", "/companies/:kyoubeCompanyId/issues/batch"],
+  ["headless_issue_list", "/companies/:kyoubeCompanyId/issues"],
+  ["company", "/companies/:kyoubeCompanyId/attention/run-history"],
+  ["company", "/companies/:kyoubeCompanyId/assigned-work-invariant"],
 ];
 
 /**
@@ -295,6 +327,7 @@ export const ROUTE_GATE_FALLBACK = {
   secret_usage: { status: 403, error: "Secret usage is outside this actor's authorization boundary" },
   environment_lease: { status: 404, error: "Environment lease not found" },
   environment_lease_list: { status: 403, error: "Environment leases are outside this actor's authorization boundary" },
+  headless_issue_list: { status: 403, error: "Company scope is outside this actor's authorization boundary" },
 };
 
 /**
@@ -1656,7 +1689,7 @@ export const PATCHES = [
   },
   {
     id: "visibility-attention-filter",
-    title: "work-object visibility: a restricted person's Inbox holds only the items whose tasks they may see",
+    title: "work-object visibility: a restricted person's Inbox holds only the items whose tasks they may see, and acts only on those",
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/routes/attention.js"],
     // `const svc = attentionService(db);` occurs once in routes/attention.js (2026.1207.0), at the top
@@ -1681,11 +1714,25 @@ export const PATCHES = [
     // (`feed.receipts = …`, :163-166), so for the For you view the answer's `receipts` is a property
     // whose setter does nothing: the response carries the module's receipts, or none, never the
     // core's. Everyone else gets the core's method and answer as before. The history route uses its
-    // own service and is refused to a restricted person by the route gate (ROUTE_GATE_PATHS). Without
-    // the module a restricted person gets an empty Inbox (ATTENTION_FALLBACK_KINDS and
-    // ATTENTION_FALLBACK_VIEWS at zero) and nothing is read; the failure is logged at most once a
-    // minute. `db`, `badRequest` and `attentionReceiptService` are in scope there. Once patched, `const
-    // svc =` is followed by the wrapper, so a second apply matches nothing.
+    // own service and is refused to a restricted person by the route gate (ROUTE_GATE_PATHS), as is the
+    // run history (:70-91), which reads with the core's task SQL alone. The card actions are wrapped the
+    // same way: claim (:172-206), close (:211-290: withdrawTarget, alreadyClosedError after a 409, and
+    // hideForUser to archive or snooze) and transfer (:293-343) each look the card up in the person's
+    // own feed or by the core's task SQL, so a restricted person could claim, route, withdraw, archive
+    // or snooze a card on a hidden task, and tell from the answer that it exists. For a visibility
+    // denial the patch first asks the module's attentionCard with the same reads and lookups (and
+    // `findInteraction`, coreLookups' interactionTask over issue_thread_interactions, which
+    // @paperclipai/db exports in 2026.1207.0): `core` runs the core's method, with the input the module
+    // gives and the task it names in the answer (hideForUser: the card that leads its obligation among
+    // the cards the person may see, never a hidden lead); `closed` throws the core's own 409 for a
+    // source someone else closed (alreadyClosedError), or its 404 if the core finds it open; `missing`
+    // answers the core's own 404 for no card (`notFound("Card not found")`, built with `HttpError`, which
+    // routes/attention.js imports at :15), whatever the card, so a hidden card reads as one that does
+    // not exist. Without the module a restricted person gets an empty Inbox (ATTENTION_FALLBACK_KINDS
+    // and ATTENTION_FALLBACK_VIEWS at zero) and no card for any card action, and nothing is read; the
+    // failure is logged at most once a minute. `db`, `badRequest`, `HttpError` and
+    // `attentionReceiptService` are in scope there. Once patched, `const svc =` is followed by the
+    // wrapper, so a second apply matches nothing.
     pattern: /(\n( *))const svc = attentionService\(db\);(?=\n)/g,
     replacement:
       "$1/* kyoube-visibility (docs/groups.md) */ const svc = ((kyoubeCore) => { " +
@@ -1701,7 +1748,7 @@ export const PATCHES = [
       'const kyoubeScope = await kyoubeAccess.decide({ actor: options.actor, action: "company_scope:read", resource: { type: "company", companyId } }); ' +
       'if (kyoubeScope?.allowed === true || (kyoubeScope?.reason !== "deny_kyoube_visibility" && kyoubeScope?.reason !== "deny_kyoube_visibility_unavailable")) return kyoubeCore[route](companyId, options); ' +
       'const kyoubeOutcome = await Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeSchema, kyoubeOrm]) => { const kyoubeLookups = () => m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and, inArray: kyoubeOrm.inArray } }); " +
+      "([m, kyoubeSchema, kyoubeOrm]) => { const kyoubeLookups = () => m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, issueThreadInteractions: kyoubeSchema.issueThreadInteractions }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and, inArray: kyoubeOrm.inArray } }); " +
       "return m.filterAttention({ route, companyId, options, " +
       'fetchFeed: (kyoubeExtra = {}) => kyoubeCore.list(companyId, { ...options, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }), ...kyoubeExtra }), ' +
       "fetchReceipts: () => attentionReceiptService(db).list(companyId, { userId: options.userId, actor: options.actor }), " +
@@ -1712,7 +1759,27 @@ export const PATCHES = [
       "return { answer: kyoubeEmpty(route, companyId) }; }); " +
       'if (typeof kyoubeOutcome?.badRequest === "string") throw badRequest(kyoubeOutcome.badRequest); ' +
       "return kyoubeOwnReceipts(route, options, kyoubeOutcome?.answer ?? kyoubeEmpty(route, companyId)); }; " +
-      'return { ...kyoubeCore, list: kyoubeFiltered("list"), summary: kyoubeFiltered("summary"), taskIndex: kyoubeFiltered("taskIndex") }; })(attentionService(db));',
+      "const kyoubeCard = (method) => async (companyId, input = {}) => { " +
+      'const kyoubeAccess = (await import("../services/authorization.js")).authorizationService(db); ' +
+      'const kyoubeScope = await kyoubeAccess.decide({ actor: input.actor, action: "company_scope:read", resource: { type: "company", companyId } }); ' +
+      'if (kyoubeScope?.allowed === true || (kyoubeScope?.reason !== "deny_kyoube_visibility" && kyoubeScope?.reason !== "deny_kyoube_visibility_unavailable")) return kyoubeCore[method](companyId, input); ' +
+      'const kyoubeMissing = () => new HttpError(404, "Card not found"); ' +
+      'const kyoubeAnswer = await Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
+      "([m, kyoubeSchema, kyoubeOrm]) => { const kyoubeLookups = () => m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, issueThreadInteractions: kyoubeSchema.issueThreadInteractions }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and, inArray: kyoubeOrm.inArray } }); " +
+      "return m.attentionCard({ method, companyId, input, " +
+      "fetchFeed: (kyoubeExtra = {}) => kyoubeCore.list(companyId, { userId: input.userId ?? input.actor?.userId, actor: input.actor, all: true, allowUnscopedAll: true, ...kyoubeExtra }), " +
+      "decide: (action, resource) => kyoubeAccess.decide({ actor: input.actor, action, resource }), " +
+      "decisionTargets: (kyoubeIds) => kyoubeLookups().decisionTargets(kyoubeIds), " +
+      "findDecision: (kyoubeId) => kyoubeLookups().findDecision(kyoubeId), " +
+      "findInteraction: (kyoubeId) => kyoubeLookups().interactionTask(kyoubeId) }); }, " +
+      '(error) => { const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityAttentionLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityAttentionLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } ' +
+      'return { answer: "missing" }; }); ' +
+      'if (kyoubeAnswer?.answer === "core") { const kyoubeResult = await kyoubeCore[method](companyId, kyoubeAnswer.input ?? input); return kyoubeAnswer.issueId === undefined ? kyoubeResult : { ...kyoubeResult, issueId: kyoubeAnswer.issueId }; } ' +
+      'if (kyoubeAnswer?.answer === "closed") throw (await kyoubeCore.alreadyClosedError(companyId, { sourceKind: input.sourceKind, sourceId: input.sourceId, actor: input.actor })) ?? kyoubeMissing(); ' +
+      'if (method === "alreadyClosedError") return kyoubeMissing(); ' +
+      "throw kyoubeMissing(); }; " +
+      'return { ...kyoubeCore, list: kyoubeFiltered("list"), summary: kyoubeFiltered("summary"), taskIndex: kyoubeFiltered("taskIndex"), ' +
+      'claim: kyoubeCard("claim"), transfer: kyoubeCard("transfer"), withdrawTarget: kyoubeCard("withdrawTarget"), alreadyClosedError: kyoubeCard("alreadyClosedError"), hideForUser: kyoubeCard("hideForUser") }; })(attentionService(db));',
     expect: 1,
   },
   {

@@ -513,6 +513,63 @@ async function receiptTasks(receipts: unknown[], companyId: string, findDecision
   );
 }
 
+/** Every card the person has, in two reads: those led by a card retention has not archived, and those led by one it has. */
+async function readCards(fetchFeed: AttentionInput["fetchFeed"]): Promise<{ generatedAt: unknown; cards: unknown[] }> {
+  const [open, retired] = (await Promise.all([fetchFeed({ ...EVERY_CARD, archived: false }), fetchFeed({ ...EVERY_CARD, archived: true })])).map(feedOf);
+  const known = new Set<unknown>();
+  const cards = [...open!.items, ...retired!.items].filter((each) => {
+    const cardId = record(each)?.id;
+    if (typeof cardId === "string" && known.has(cardId)) return false;
+    known.add(cardId);
+    return true;
+  });
+  return { generatedAt: open!.generatedAt, cards };
+}
+
+/**
+ * The tasks each card needs (attentionTasks), a decision's with every task its options act on.
+ * services/decisions.js lets a decision's maker aim it only at tasks they may read, and
+ * decision-history.js refuses one with any target the reader may not: one read for every decision. A
+ * row of another company leaves its decision out.
+ */
+async function cardTasks(cards: unknown[], companyId: string, decisionTargets: AttentionInput["decisionTargets"]): Promise<Array<string[] | null>> {
+  const tasks = cards.map(attentionTasks);
+  const decisionAt = new Map<string, number[]>();
+  cards.forEach((each, index) => {
+    if (tasks[index] === null || (each as Item)?.sourceKind !== "decision") return;
+    const decision = toCanonicalUuid((each as Item).subject.id)!;
+    decisionAt.set(decision, [...(decisionAt.get(decision) ?? []), index]);
+  });
+  if (decisionAt.size > 0) {
+    if (decisionTargets === undefined) throw new Error("the Inbox filter has no decision target lookup");
+    const rows = await decisionTargets([...decisionAt.keys()]);
+    if (!Array.isArray(rows)) throw new Error("the decision target lookup came back without rows");
+    for (const row of rows) {
+      const decision = toCanonicalUuid(row?.decisionId);
+      for (const index of (decision === null ? undefined : decisionAt.get(decision)) ?? []) {
+        const target = id(row.issueId);
+        const sameCompany = typeof row.companyId === "string" && row.companyId.toLowerCase() === companyId.toLowerCase();
+        const each = tasks[index];
+        tasks[index] = each === null || each === undefined || target === null || !sameCompany ? null : [...new Set([...each, target])];
+      }
+    }
+  }
+  return tasks;
+}
+
+/** The core's issue:read about each distinct task of `needs`, a few at a time: whether a list of them is all the person may read (none: never). */
+async function judgeTasks(needs: Array<string[] | null | undefined>, companyId: string, decide: AttentionInput["decide"]): Promise<(each: string[] | null | undefined) => boolean> {
+  const subjects = new Map<string, Subject>();
+  for (const each of needs) {
+    for (const issueId of each ?? []) {
+      const key = `issue:read:${issueId}`;
+      if (!subjects.has(key)) subjects.set(key, { key, action: "issue:read", resource: { type: "issue", companyId, issueId } });
+    }
+  }
+  const allowed = await decideEach([...subjects.values()], decide);
+  return (each) => each !== null && each !== undefined && each.every((issueId) => allowed.get(`issue:read:${issueId}`) === true);
+}
+
 export interface AttentionInput {
   route: AttentionRoute;
   companyId: string;
@@ -584,16 +641,8 @@ export async function filterAttentionFeed(input: AttentionInput): Promise<Attent
       }
     }
 
-    // Every card the person has: those led by a card retention has not archived, and those led by one it has.
-    const [open, retired] = (await Promise.all([fetchFeed({ ...EVERY_CARD, archived: false }), fetchFeed({ ...EVERY_CARD, archived: true })])).map(feedOf);
-    const generatedAt = typeof open!.generatedAt === "string" ? open!.generatedAt : new Date(now()).toISOString();
-    const known = new Set<unknown>();
-    const cards = [...open!.items, ...retired!.items].filter((each) => {
-      const cardId = record(each)?.id;
-      if (typeof cardId === "string" && known.has(cardId)) return false;
-      known.add(cardId);
-      return true;
-    });
+    const { generatedAt: readAt, cards } = await readCards(fetchFeed);
+    const generatedAt = typeof readAt === "string" ? readAt : new Date(now()).toISOString();
 
     let receipts: unknown[] = [];
     if (withReceipts) {
@@ -603,41 +652,9 @@ export async function filterAttentionFeed(input: AttentionInput): Promise<Attent
       receipts = read;
     }
 
-    const tasks = cards.map(attentionTasks);
-    // A decision is judged by its targets too (services/decisions.js lets its maker aim it only at
-    // tasks they may read; decision-history.js refuses one with any target the reader may not): one
-    // read for every decision. A row of another company leaves its decision out.
-    const decisionAt = new Map<string, number[]>();
-    cards.forEach((each, index) => {
-      if (tasks[index] === null || (each as Item)?.sourceKind !== "decision") return;
-      const decision = toCanonicalUuid((each as Item).subject.id)!;
-      decisionAt.set(decision, [...(decisionAt.get(decision) ?? []), index]);
-    });
-    if (decisionAt.size > 0) {
-      if (decisionTargets === undefined) throw new Error("the Inbox filter has no decision target lookup");
-      const rows = await decisionTargets([...decisionAt.keys()]);
-      if (!Array.isArray(rows)) throw new Error("the decision target lookup came back without rows");
-      for (const row of rows) {
-        const decision = toCanonicalUuid(row?.decisionId);
-        for (const index of (decision === null ? undefined : decisionAt.get(decision)) ?? []) {
-          const target = id(row.issueId);
-          const sameCompany = typeof row.companyId === "string" && row.companyId.toLowerCase() === companyId.toLowerCase();
-          const each = tasks[index];
-          tasks[index] = each === null || each === undefined || target === null || !sameCompany ? null : [...new Set([...each, target])];
-        }
-      }
-    }
+    const tasks = await cardTasks(cards, companyId, decisionTargets);
     const receiptNeeds = await receiptTasks(receipts, companyId, findDecision);
-
-    const subjects = new Map<string, Subject>();
-    for (const each of [...tasks, ...receiptNeeds]) {
-      for (const issueId of each ?? []) {
-        const key = `issue:read:${issueId}`;
-        if (!subjects.has(key)) subjects.set(key, { key, action: "issue:read", resource: { type: "issue", companyId, issueId } });
-      }
-    }
-    const allowed = await decideEach([...subjects.values()], decide);
-    const visible = (each: string[] | null | undefined): boolean => each !== null && each !== undefined && each.every((issueId) => allowed.get(`issue:read:${issueId}`) === true);
+    const visible = await judgeTasks([...tasks, ...receiptNeeds], companyId, decide);
     const at = now();
     // The cards the person may see, in the core's order (services/attention.js:2225), each obligation led among them.
     const world = withLeads((cards.filter((_, index) => visible(tasks[index])) as Item[]).sort(compareAttentionItems));
@@ -677,5 +694,152 @@ export async function filterAttentionFeed(input: AttentionInput): Promise<Attent
     } catch {
       return { answer: emptyAttention(route, companyId, Date.now(), withReceipts) };
     }
+  }
+}
+
+/**
+ * The card actions the patch (visibility-attention-filter) asks about for a restricted person, as
+ * routes/attention.js (2026.1207.0) calls the service's methods: claim (:172-206), close (:211-290:
+ * withdrawTarget, alreadyClosedError after a 409, and hideForUser to archive or snooze) and transfer
+ * (:293-343).
+ */
+export type CardMethod = "claim" | "transfer" | "withdrawTarget" | "alreadyClosedError" | "hideForUser";
+
+/**
+ * What the patch does: run the core's method (`core`; for hideForUser with the input to give it and the
+ * task its answer names), throw the core's 409 for a source someone else closed, or its 404 if it finds
+ * the source open (`closed`), or answer the core's own 404 for no card (`missing`: `notFound("Card not
+ * found")`, as each method answers a card the person does not have).
+ */
+export type CardOutcome = { answer: "core"; input?: Record<string, unknown>; issueId?: string | null } | { answer: "closed" } | { answer: "missing" };
+
+export interface CardInput {
+  method: CardMethod;
+  companyId: string;
+  /** What the route handed the core's method: the source's kind and id, the person (`actor`, `userId`), and the action's own fields. */
+  input: Record<string, any>;
+  /** The core's feed for the person, read as filterAttentionFeed reads it (both reads, EVERY_CARD); only hideForUser reads it. */
+  fetchFeed: AttentionInput["fetchFeed"];
+  decide: AttentionInput["decide"];
+  decisionTargets?: AttentionInput["decisionTargets"];
+  findDecision?: AttentionInput["findDecision"];
+  /** An Inbox question's company and task (coreLookups.interactionTask). */
+  findInteraction?: (interactionId: string) => Promise<{ companyId: string; issueId: string } | null>;
+  now: () => number;
+  report: (error: unknown) => void;
+}
+
+/** ATTENTION_CLAIMABLE_SOURCE_KINDS (packages/shared/dist/types/attention.js:26, 2026.1207.0): the cards with an addressee to claim or transfer. */
+const CLAIMABLE: ReadonlySet<string> = new Set(["issue_thread_interaction"]);
+/** WITHDRAWABLE_SOURCE_KINDS (services/attention.js:2647-2651, 2026.1207.0): the cards with a request to withdraw. */
+const WITHDRAWABLE: ReadonlySet<string> = new Set(["issue_thread_interaction", "decision", "approval"]);
+const CORE: CardOutcome = { answer: "core" };
+const MISSING: CardOutcome = { answer: "missing" };
+
+/**
+ * Whether the person may see the source a card action names, by every task it is about, as the Inbox
+ * judges its card: a question by its task, a decision by its origin and every target (one of another
+ * company, or with no task, or an agent's proposal to archive aging items: never). `unknown` for a source
+ * that is not in the company, which the core does not find either and answers its own 404 for. An
+ * approval, refused to restricted people everywhere, and any other kind are never seen.
+ */
+async function sourceSeen(input: CardInput, sourceKind: unknown, sourceId: unknown): Promise<"visible" | "hidden" | "unknown"> {
+  const { companyId, decide, findDecision, findInteraction } = input;
+  const sameCompany = (value: unknown): boolean => typeof value === "string" && value.toLowerCase() === companyId.toLowerCase();
+  let needs: unknown[];
+  if (sourceKind === "issue_thread_interaction") {
+    if (findInteraction === undefined) throw new Error("the Inbox card check has no question lookup");
+    const found = typeof sourceId === "string" ? record(await findInteraction(sourceId)) : null;
+    if (found === null || !sameCompany(found.companyId)) return "unknown";
+    needs = [found.issueId];
+  } else if (sourceKind === "decision") {
+    if (findDecision === undefined) throw new Error("the Inbox card check has no decision lookup");
+    const decisionId = typeof sourceId === "string" ? toCanonicalUuid(sourceId) : null;
+    const found = decisionId === null ? null : record(await findDecision(decisionId));
+    if (found === null || !sameCompany(found.companyId)) return "unknown";
+    if (found.ruleKey === ATTENTION_ARCHIVE_RULE_KEY) return "hidden";
+    if (!Array.isArray(found.targets)) throw new Error("the decision lookup came back without its targets");
+    if (found.targets.some((target: unknown) => !sameCompany(record(target)?.companyId))) return "hidden";
+    needs = [...(found.originIssueId === null || found.originIssueId === undefined ? [] : [found.originIssueId]), ...found.targets.map((target: unknown) => record(target)?.issueId)];
+    if (needs.length === 0) return "hidden";
+  } else {
+    return "hidden";
+  }
+  const tasks = needs.map(id);
+  if (tasks.some((task) => task === null)) return "hidden";
+  return (await judgeTasks([tasks as string[]], companyId, decide))(tasks as string[]) ? "visible" : "hidden";
+}
+
+/** attentionItemIssueId (services/attention.js:2699-2706, 2026.1207.0): the task a closed card's answer and activity entry name. */
+function cardIssueId(item: Item): string | null {
+  if (item.relatedIssue) return item.relatedIssue.id;
+  if (item.subject?.kind === "issue") return item.subject.id;
+  const metadata = record(item.subject?.metadata);
+  const value = metadata?.issueId ?? metadata?.sourceIssueId;
+  return typeof value === "string" ? value : null;
+}
+
+/**
+ * hideForUser (services/attention.js:2491-2526) over the cards the person may see: the card is looked up
+ * in their own feed (every view, dismissed cards included, retention's archive left out), and archived
+ * or snoozed as the card that leads its obligation among those cards (`withLeads`), with that card's
+ * fingerprint, never a hidden lead's. The core's method then dismisses the obligation's key, which every
+ * member shares (attention-provider-limits.js:156; any other obligation's evidence is kept only with its
+ * own lead, `withLeads`), with that fingerprint, and the answer names the visible lead's task. A card the
+ * person does not have gets the core's 409 when someone else closed a question or decision they may see
+ * (:2504-2508), and no card otherwise.
+ */
+async function hideCard(input: CardInput): Promise<CardOutcome> {
+  const { companyId, input: action, fetchFeed, decide, decisionTargets, now } = input;
+  const { cards } = await readCards(fetchFeed);
+  const tasks = await cardTasks(cards, companyId, decisionTargets);
+  const visible = await judgeTasks(tasks, companyId, decide);
+  const world = withLeads((cards.filter((_, index) => visible(tasks[index])) as Item[]).sort(compareAttentionItems));
+  const feed = selection(world, { view: "all", includeDismissed: true, archived: false, since: null, until: null, queue: null }, action.userId, now());
+  const requested = feed.find((each) => each.sourceKind === action.sourceKind && record(each.subject)?.id === action.sourceId);
+  const item = requested !== undefined && isEvidence(requested) ? (feed.find((each) => each.id === requested.obligationLeadId) ?? requested) : requested;
+  if (requested === undefined || item === undefined) {
+    if (action.sourceKind !== "issue_thread_interaction" && action.sourceKind !== "decision") return MISSING;
+    return (await sourceSeen(input, action.sourceKind, action.sourceId)) === "visible" ? { answer: "closed" } : MISSING;
+  }
+  const fingerprint = item.providerLimit || item.id === requested.id ? (action.fingerprint ?? item.changeFingerprint) : item.changeFingerprint;
+  return { answer: "core", input: { ...action, fingerprint }, issueId: cardIssueId(item) };
+}
+
+/**
+ * A restricted person's card action: each method's own checks that come before it looks the card up
+ * are left to the core (a kind with no addressee or no request to withdraw, a claim for someone else),
+ * as is a source the core will not find in the company; a card on a task the person may not see is
+ * answered as no card, the core's own 404, so whether it exists is never told. Any failure is no card
+ * too. Never rejects.
+ */
+export async function attentionCardAction(input: CardInput): Promise<CardOutcome> {
+  const action = record(input.input) ?? {};
+  const kind = action.sourceKind;
+  try {
+    switch (input.method) {
+      case "claim":
+      case "transfer":
+        // services/attention.js:2423-2427 and :2575-2577, before lockAttentionRoutingSource looks the card up.
+        if (!CLAIMABLE.has(kind) || (input.method === "claim" && action.userId !== record(action.actor)?.userId)) return CORE;
+        return (await sourceSeen(input, kind, action.sourceId)) === "hidden" ? MISSING : CORE;
+      case "withdrawTarget":
+        // :2535-2540, the 422 for a card with no request to withdraw, before sourceCloseState.
+        if (!WITHDRAWABLE.has(kind)) return CORE;
+        return (await sourceSeen(input, kind, action.sourceId)) === "hidden" ? MISSING : CORE;
+      case "alreadyClosedError":
+        return (await sourceSeen(input, kind, action.sourceId)) === "hidden" ? MISSING : CORE;
+      case "hideForUser":
+        return await hideCard(input);
+      default:
+        return MISSING;
+    }
+  } catch (error) {
+    try {
+      input.report(error);
+    } catch {
+      // A failing logger changes nothing.
+    }
+    return MISSING;
   }
 }

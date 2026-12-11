@@ -243,6 +243,10 @@ them everywhere (below), nor the items that name no task and are addressed to no
 other tasks, the blocker named on a blocked task's request, an agent's proposal to archive aging
 Inbox items (it names items that may be hidden from them, with the agent's reason for each; opening
 it answers "Decision not found" too), or the Inbox history page.
+Claiming, routing ("Route to @x"), withdrawing, archiving or snoozing a card works only on a card of a
+task they may see. Any other card answers "Card not found", the same answer as for a card that does
+not exist, and nothing happens to it. Archiving or snoozing a card that stands for a group of cards
+(an AI account's limit across tasks, or one task's retries) acts on the group as their Inbox shows it.
 Live updates carry only a type and ids for a restricted person (and a run's status or an activity's
 action name), enough for the screen to know what to refresh. Anything addressed by one task or
 project follows it too: opening, changing or deleting a hidden task or project, or its documents,
@@ -258,7 +262,11 @@ the start of its text), which every role holds, viewers included, from core 2026
 channel's activity (its deliveries and publications, with their task links).
 
 Some lists that any member, viewers included, could read before are refused too:
-- the Inbox history page (resolved decisions and questions, with their tasks' titles);
+- the Inbox history page (resolved decisions and questions, with their tasks' titles), and the
+  Inbox page's run history (failed and waiting runs, with their tasks' titles), which shows its error
+  state;
+- the assigned-work check, a diagnostic the web app does not show (how many assigned tasks are
+  stalled, with some of their identifiers);
 - the company's list of agent decisions and its counts (every decision's body, options and target
   tasks); a restricted person finds their decisions in the Inbox;
 - every chat endpoint page: the endpoint, its setup, test status, resources, principals,
@@ -324,6 +332,12 @@ anything on a chat endpoint: set it up, test it, change its resources, GitHub se
 their own GitHub identity to it, replay or resolve its deliveries, publications and actions, or
 publish a task's comment to a chat conversation (which shows the comment and sends it to the external
 chat).
+
+The core's headless API (core 2026.1207.0, used by scripts and agent tools, not by the web app) is
+refused to a restricted person where it reaches tasks across the company: its event stream, channels
+(with their members, threads and posts), scheduled messages, claiming a queue's next task, creating
+tasks in a batch, and its own form of the task list. A task named by its id keeps the same "not found"
+rule whichever part of the API answers it.
 
 The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
 allow or decline a tool action there, including one for their own task. They can still do so from
@@ -564,7 +578,9 @@ core otherwise does not check. One, `visibility-route-gate`, puts the decision i
 addressed by a task or project id or task identifier, many of which check only that the person is in
 the company, in front of the company-wide lists that show hidden tasks' content to any member, and in
 front of a run's tool decisions. One, `visibility-attention-filter`, hands the Inbox's feed, its
-summary and badge, and its task index to the decision module's Inbox filter for a restricted person.
+summary and badge, and its task index to the decision module's Inbox filter for a restricted person,
+and asks the module about each card a restricted person claims, routes or closes before the core
+acts on it.
 One, `visibility-import-check`, makes the company import ask the same decision about the company it
 imports into, which the core checks only for membership.
 The core's own private tasks hide a single task or project from everyone not named on it, but the

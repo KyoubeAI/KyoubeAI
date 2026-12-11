@@ -38,9 +38,13 @@ export { toCanonicalUuid };
  * `issue_company`, a company-wide read under one task's path (GET /issues/:id/decision-receipts,
  * routes/issues.js:13095, the resolved decisions of the person's own conversation, judged by the
  * core's SQL only, with their titles, chosen options and origin tasks). Core 2026.1117.0 has no
- * pipeline routes, so the pipeline case and pipeline kinds of 1.18.3 are gone.
+ * pipeline routes, so the pipeline case and pipeline kinds of 1.18.3 are gone. One kind judges by the
+ * query: `headless_issue_list`, the company's task list where core 2026.1207.0's headless API answers it
+ * (GET /companies/:id/issues with a headless-shaped query, routes/headless-channels-schemas.js:899-906,
+ * mounted before routes/issues.js), which lists tasks with the core's own task SQL alone; every other
+ * request for the list goes on to routes/issues.js, which asks the decision about each task.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | "environment_lease_list" | RowCompanyKind;
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | "environment_lease_list" | "headless_issue_list" | RowCompanyKind;
 
 /**
  * The kinds that refuse a restricted person every request under a path that names one row, by the
@@ -199,13 +203,18 @@ export interface RouteGateDeps {
 }
 
 export interface GateRequest {
-  /** `companyIds`: the person's companies, as the core's auth middleware sets them (environment_lease_list). */
-  actor?: { type?: string; companyIds?: unknown } | null;
+  /**
+   * `companyIds`: the person's companies, as the core's auth middleware sets them (environment_lease_list).
+   * `source`: how the person signed in; the headless API leaves an MCP OAuth client's list to the core's
+   * own (headless_issue_list).
+   */
+  actor?: { type?: string; companyIds?: unknown; source?: unknown } | null;
   method?: string;
   /**
    * The path under the entry's mount path, as Express sets `req.path` in a `use`: "/" at the mount path
    * itself (a trailing slash included). Read only for a decision queue's items, whose POST takes its
-   * source in the body; a request without one is read as one at the mount path.
+   * source in the body, and for the headless task list, which is the mount path itself; a request
+   * without one is read as one at the mount path.
    */
   path?: string;
   params?: Record<string, unknown>;
@@ -263,6 +272,8 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   agent_runtime: { error: "Agent runtime state is outside this actor's authorization boundary" },
   secret_usage: { error: "Secret usage is outside this actor's authorization boundary" },
   environment_lease_list: { error: "Environment leases are outside this actor's authorization boundary" },
+  // The answer for the company's task list refused as a company-wide page (as `company` answers).
+  headless_issue_list: { error: "Company scope is outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -283,8 +294,9 @@ const only = (...methods: string[]): ReadonlySet<string> => new Set(methods.flat
  * reads a row judges only the methods its paths' routes answer in core 2026.1117.0, measured from the
  * route inventory (tests/core-routes.spec.ts holds every kind to it, and to the whole family where the
  * kind judges one): a task and a project, a chat endpoint, an Inbox source and a status card every
- * method a route answers; a decision and an approval reads and POST; a routine reads, POST and PATCH;
- * a routine trigger POST, PATCH and DELETE (no read is served there); an agent's runtime reads and
+ * method a route answers; a decision and an approval reads and POST; a routine reads, POST, PUT, PATCH
+ * and DELETE (2026.1207.0 adds PUT and DELETE of a reaction on a description annotation's comment,
+ * routes/routines.js:411-412); a routine trigger POST, PATCH and DELETE (no read is served there); an agent's runtime reads and
  * POST; a run's runtime requests POST (routes/agents.js:6160, resolving one); a feedback trace, a
  * secret's usage, one environment lease and an environment's lease list reads (each family serves
  * only GET). A core bump that adds a method to a family leaves it unjudged and its new route
@@ -301,7 +313,8 @@ const only = (...methods: string[]): ReadonlySet<string> => new Set(methods.flat
  * 544-558, publications/requests.js:47-94) answers any comment's body and posts it to the external
  * chat, checking only membership in the endpoint's company, and a restricted person loses every read
  * there already. The company kinds read no row (the path's company, or the person's companies), so a
- * method they judge answers every row alike.
+ * method they judge answers every row alike; the headless task list judges reads, the one method the
+ * headless API answers it on.
  */
 const JUDGED_METHODS: Record<GateKind, ReadonlySet<string>> = {
   issue: STANDARD,
@@ -318,13 +331,14 @@ const JUDGED_METHODS: Record<GateKind, ReadonlySet<string>> = {
   feedback_trace: only("GET"),
   issue_company: READS,
   approval: only("GET", "POST"),
-  routine: only("GET", "POST", "PATCH"),
+  routine: only("GET", "POST", "PUT", "PATCH", "DELETE"),
   routine_trigger: only("POST", "PATCH", "DELETE"),
   status_card: STANDARD,
   agent_runtime: only("GET", "POST"),
   secret_usage: READS,
   environment_lease: READS,
   environment_lease_list: READS,
+  headless_issue_list: READS,
 };
 
 /**
@@ -418,7 +432,8 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
         resource: { type: "project", companyId: project.companyId, projectId: project.id },
       }));
     case "company":
-    case "company_write": {
+    case "company_write":
+    case "headless_issue_list": {
       // The company is the path's; a ref that is not a UUID names none the core can serve.
       const companyId = toCanonicalUuid(ref);
       return companyId === null ? [] : [companyScope(companyId)];
@@ -558,6 +573,24 @@ async function decisionAsks(deps: RouteGateDeps, ref: string, inCompany: string 
   return tasksOrCompanyScope(deps, found.companyId, [found.originIssueId, ...found.targets.map((target) => target.issueId)]);
 }
 
+/** A query value as the core's toStringArray reads it (routes/headless-channels-schemas.js:18-26): every string, split on commas, trimmed, none empty. */
+function stringList(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  return (Array.isArray(value) ? value : [value]).filter((each): each is string => typeof each === "string").flatMap((each) => each.split(",")).map((each) => each.trim()).filter((each) => each !== "");
+}
+
+/**
+ * Whether the headless API answers this request for the company's task list, as it decides
+ * (routes/headless-channels-schemas.js:899-906, 2026.1207.0): anyone but an MCP OAuth client, with
+ * `headless` 1 or true, any `ready`, `after`, `assignee` or `project`, or a label filter with "=".
+ * Every other request goes on to routes/issues.js, which asks the decision about each task.
+ */
+function headlessList(req: GateRequest): boolean {
+  const query = req.query ?? {};
+  if (req.actor?.source === "mcp_oauth") return false;
+  return query.headless === "1" || query.headless === "true" || query.ready !== undefined || query.after !== undefined || query.assignee !== undefined || query.project !== undefined || stringList(query.label).some((label) => label.includes("="));
+}
+
 /**
  * The ref a request names for the kind: the company, or the row in the path (or, for an Inbox source, the body).
  * Null means the gate passes the request on unjudged. Exported for the tests: a route is classed `gate`
@@ -565,6 +598,7 @@ async function decisionAsks(deps: RouteGateDeps, ref: string, inCompany: string 
  */
 export function refOf(kind: GateKind, req: GateRequest): string | null {
   if (kind === "company" || kind === "company_write") return text(req.params?.kyoubeCompanyId);
+  if (kind === "headless_issue_list") return (req.path ?? "/") === "/" && headlessList(req) ? text(req.params?.kyoubeCompanyId) : null;
   const inPath = text(req.params?.kyoubeRef);
   // Only POST …/decision-queues/:key/items itself names its source in the body (routes/decision-queues.js:83).
   // Under it the core serves DELETE …/items/:sourceKind/:sourceId alone, so any other POST there gets the
@@ -654,7 +688,7 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
 export interface CoreLookupInput {
   db: any;
   /** Without a table (or `and`) a lookup that needs it fails, so the gate answers 503 where need-to-know may be on. */
-  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any; decisions?: any; decisionTargetIssues?: any; feedbackExports?: any; [rowTable: string]: any };
+  tables: { issues: any; projects: any; toolConnections?: any; heartbeatRuns?: any; toolInvocations?: any; cases?: any; chatEndpoints?: any; decisions?: any; decisionTargetIssues?: any; feedbackExports?: any; issueThreadInteractions?: any; [rowTable: string]: any };
   ops: { eq: any; and?: any; inArray?: any };
   /** projectService(db).resolveByReference; without it a project shortname finds nothing. */
   resolveProjectReference?: (companyId: string, reference: string) => Promise<{ project: { id: string; companyId: string } | null; ambiguous?: boolean } | null>;
@@ -674,8 +708,9 @@ export function coreLookups({
   resolveProjectReference,
 }: CoreLookupInput): Required<Pick<RouteGateDeps, "findIssues" | "findProjects" | "toolConnectionCompanies" | "runTasks" | "caseCompanies" | "chatEndpointCompanies" | "findDecision" | "findFeedbackTrace" | "rowCompanies" | "rowTask">> & {
   decisionTargets(decisionIds: string[]): Promise<Array<{ decisionId: string; issueId: string; companyId: string }>>;
+  interactionTask(interactionId: string): Promise<{ companyId: string; issueId: string } | null>;
 } {
-  const { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions, decisionTargetIssues, feedbackExports } = tables;
+  const { issues, projects, toolConnections, heartbeatRuns, toolInvocations, cases, chatEndpoints, decisions, decisionTargetIssues, feedbackExports, issueThreadInteractions } = tables;
   return {
     async findIssues(ref) {
       const select = (where: unknown): Promise<GateIssue[]> =>
@@ -793,6 +828,17 @@ export function coreLookups({
       const ids = [...new Set(decisionIds.map(toCanonicalUuid).filter((value): value is string => value !== null))];
       if (ids.length === 0) return [];
       return db.select({ decisionId: table.decisionId, issueId: table.issueId, companyId: table.companyId }).from(table).where(any(table.decisionId, ids));
+    },
+    async interactionTask(interactionId) {
+      // An Inbox question's company and task, for the Inbox's card actions (attention.ts attentionCardAction):
+      // one read by issue_thread_interactions.id, its primary key, which Postgres reads in any spelling
+      // of the UUID; .company_id and .issue_id are NOT NULL (packages/db/src/schema/
+      // issue_thread_interactions.ts:16-21, 2026.1207.0). An id that is no UUID names none.
+      const table = required(issueThreadInteractions, "issue thread interactions table");
+      const id = toCanonicalUuid(interactionId);
+      if (id === null) return null;
+      const [row]: Array<{ companyId: string; issueId: string }> = await db.select({ companyId: table.companyId, issueId: table.issueId }).from(table).where(eq(table.id, id));
+      return row === undefined ? null : { companyId: row.companyId, issueId: row.issueId };
     },
   };
 }

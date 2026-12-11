@@ -1310,7 +1310,17 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     cards someone else handled for the person are kept only for a question about a task they may read
     or a decision whose every task they may read (not a proposal to archive aging items); the core
     reads at most 20 before this, so a receipt left out can keep a later one off the list. A failure
-    answers an empty Inbox, never the core's;
+    answers an empty Inbox, never the core's. The Inbox's card actions are judged the same way:
+    claiming, routing ("Route to @x") and closing a card (withdrawing its request, archiving or
+    snoozing it: `POST /companies/:companyId/attention/:sourceKind/:sourceId/claim`, `/transfer` and
+    `/close`), which the core finds with its own private-task condition. For a restricted person the
+    module judges the card first: a question by its task, a decision by its origin task and every
+    task its options act on, an approval never. A card on a task they may not read gets the core's
+    own 404 for a card that does not exist (`Card not found`), and the core's action does not run.
+    Archiving or snoozing finds the card in their Inbox as the filter builds it and acts on the card
+    that leads its obligation there, with that card's version and task, never a hidden lead's; the
+    core's answer that someone else already answered a request (409) is given only for a question or
+    decision they may see. A failure, or the module missing, answers no card;
   - task creation by a person who names no assignee, which the core does not check
     (`visibility-create-check`, `visibility-create-child-check` and `visibility-create-plan-check`);
   - a company import into an existing company (`visibility-import-check`, in
@@ -1396,6 +1406,12 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       the slug names a member by id, name or email, so the gate cannot tell a person's own profile
       from another's cheaply; it refuses every profile, the person's own included. The account menu's
       profile link then shows "User profile not found for this organization."
+    - `GET /companies/:companyId/attention/run-history` (new in core 2026.1207.0,
+      `routes/attention.js`): the Inbox's history of failed and waiting runs, each with its task's
+      identifier, title and status, picked by the core's own private-task condition alone.
+    - `GET /companies/:companyId/assigned-work-invariant` (new in core 2026.1207.0, `routes/agents.js`):
+      how many open assigned tasks have nothing running, with a sample of up to 20 tasks' identifiers
+      and statuses, counted by the core's own private-task condition alone.
 
     There the gate asks the decision for company scope in the company the path names, or in the
     connection's, the case's, the chat endpoint's or the task's company. It answers a person it refuses
@@ -1535,7 +1551,27 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     - accounting, reads and writes (`/companies/:companyId/accounting/…`, `routes/costs.js`): the
       ledger's health and inspection, invoices and cost adjustments (run, agent and cost-event ids
       with token and cost amounts), which the core allows to any member while its Costs pages ask
-      company scope, and repairing, retrying, importing or adjusting them.
+      company scope, and repairing, retrying, importing or adjusting them;
+    - the headless API of core 2026.1207.0 (`routes/headless-queues-events.js` and
+      `routes/headless-channels-schemas.js`, which check membership and the caller's role alone), where
+      it reaches tasks across the company: its event stream and long poll, reads
+      (`GET /companies/:companyId/events/stream` and `/events/wait`, filtered only by the core's own
+      private-task check of each event); channels, reads and writes (every request under
+      `/companies/:companyId/channels`: the channels with their task counts, their members and threads
+      of tasks, and creating or changing a channel, its members, or posting a task into it, whose
+      repeated post answers the task an earlier post made); scheduled messages, reads and writes (every
+      request under `/companies/:companyId/schedules`); claiming a queue's next ready task, a write
+      (`POST /companies/:companyId/tasks/claim`, chosen by the core's private-task condition alone);
+      creating tasks in a batch, a write (`POST /companies/:companyId/issues/batch`, whose needs name
+      other tasks without a read check); and the company's task list where the headless API answers
+      it, a read (`GET /companies/:companyId/issues` with `headless=1` or `true`, `ready`, `after`,
+      `assignee` or `project`, or a `label` filter with `=`, from anyone but an MCP OAuth client), which
+      lists tasks by the core's private-task condition alone. Any other request for the list goes on to
+      the core's own list, which asks the decision about each task, and so does the web app's, which
+      sends none of those parameters. The reads get the 403 for a company-wide page ("Company scope is
+      outside this actor's authorization boundary"), the writes the 403 for company-wide settings. A
+      task named under `/issues/:issueId` keeps the task gate whichever router answers it, and the
+      headless API's company schemas (`/companies/:companyId/schemas`) carry no task and stay open.
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent, a
     secret), the
@@ -1777,7 +1813,9 @@ What is not covered:
   sections, which list the company's decisions through `GET /companies/:companyId/decisions`, refused
   to them (above). The core reads their whole feed for every Inbox request,
   every open decision included (a page of anyone else's feed reads the latest 500), so how long the
-  Inbox takes to load grows with the hidden items too.
+  Inbox takes to load grows with the hidden items too, and so does archiving or snoozing a card,
+  which reads their whole feed as well. The Inbox page's run history panel shows the core's error
+  state to them (the route gate refuses it, above).
 - **Residual: company-wide pages show an error state.** Activity, Approvals, Costs, Execution
   workspaces, Timeline and run telemetry show the core's error state to a restricted person rather
   than being hidden. The agent-action audit (`audit:view_agent_actions`) and the tool
@@ -1798,6 +1836,10 @@ What is not covered:
 
   The route gate answers 403 on reads that any member, viewers included, could make before:
   - the Inbox history page, which lists resolved decisions and questions with their tasks' titles;
+  - the Inbox's run history (failed and waiting runs with their tasks' titles), which the Inbox
+    page reads (new in core 2026.1207.0);
+  - the assigned-work invariant, a count of stalled assigned tasks with a sample of their
+    identifiers (new in core 2026.1207.0, a diagnostic the web app does not read);
   - the company's list of agent decisions and its counts, which show every decision's body, options
     and target tasks;
   - every chat endpoint page (the endpoint, its setup, test status, resources, principals,
@@ -1862,7 +1904,9 @@ What is not covered:
   publishing a task's comment to a chat conversation. The core lets any member publish a comment
   and see its body in the answer. A company import into their company, or its preview, is refused
   with a 403 too, in every form (the safe import routes, the upload and the chunked transfer). Creating an endpoint, the list of endpoints and chat identity
-  links (`/chat-identity-links/…`) are not under the path and stay as the core has them.
+  links (`/chat-identity-links/…`) are not under the path and stay as the core has them. And it
+  answers 403 to the headless API's channels, scheduled messages, event stream, queue claims, batch
+  task creation and headless task list (core 2026.1207.0), which the web app does not use.
 
   The Apps review queue ("Ask first") reads those action requests, so a restricted person cannot
   allow or decline a tool action there, including one for their own task. They can still act on

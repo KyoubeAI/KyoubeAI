@@ -184,6 +184,13 @@ const decided = (task: string | null, n: string, targets: string[] = [], ruleKey
   return id;
 };
 
+/** A decision with a target row of another company. */
+const decidedElsewhere = (task: string, n: string) => {
+  const id = decisionId(task, n);
+  DECISIONS.set(id, { companyId: C, originIssueId: task, ruleKey: null, targets: [{ issueId: "v2", companyId: "99990000-9999-4999-8999-999900000000" }] });
+  return id;
+};
+
 /** The core's decision: issue:read allowed for the `visible` tasks only. Records each question. */
 function allowing(visible: string[]) {
   const asked: Array<{ action: string; resource: Record<string, unknown> }> = [];
@@ -980,6 +987,173 @@ describe("filterAttention: failures", () => {
     }
     expect(errors).toHaveBeenCalledTimes(1);
     expect(errors).toHaveBeenCalledWith("[kyoube] visibility check failed", expect.anything());
+  });
+});
+
+describe("attentionCard: a restricted person's Inbox card actions", () => {
+  // routes/attention.js:172-343 (2026.1207.0): claiming, closing (withdraw, archive, snooze) and transferring
+  // a card. The service finds the card with the core's own task SQL, which need-to-know does not reach, so
+  // for a restricted person the patch (visibility-attention-filter) asks this file first. Its answer: go on
+  // to the core (`core`, with the input to give it and the task to name), the core's 409 for a source
+  // someone else closed (`closed`), or the core's own 404 for a card that does not exist (`missing`), so a
+  // card on a hidden task is answered as no card at all.
+  const Q_VISIBLE = "5555aaaa-5555-4555-8555-55555555aaaa";
+  const Q_HIDDEN = "6666bbbb-6666-4666-8666-66666666bbbb";
+  const Q_OTHER = "7777cccc-7777-4777-8777-77777777cccc";
+  const Q_UNKNOWN = "8888dddd-8888-4888-8888-88888888dddd";
+  const D_OTHER = "99990000-9999-4999-8999-999900000000";
+  /** issue_thread_interactions as coreLookups.interactionTask reads them, by id. */
+  const INTERACTIONS: Record<string, { companyId: string; issueId: string }> = {
+    [Q_VISIBLE]: { companyId: C, issueId: "v1" },
+    [Q_HIDDEN]: { companyId: C, issueId: "h1" },
+    [Q_OTHER]: { companyId: D_OTHER, issueId: "h2" },
+  };
+  async function card(method: string, input: Item, { cards = [], visible = ["v1", "v2", "v3"], lookupFails = false }: { cards?: Item[]; visible?: string[]; lookupFails?: boolean } = {}) {
+    const { attentionCard } = (await import("../dist/decide.mjs")) as any;
+    const { decide, asked } = allowing(visible);
+    const reads: Item[] = [];
+    const lookedUp: string[] = [];
+    const outcome = await attentionCard({
+      method, companyId: C, input: { actor: ACTOR, ...input }, decide,
+      fetchFeed: async (extra: Item = {}) => {
+        const read = { userId: ME, actor: ACTOR, all: true, allowUnscopedAll: true, ...extra };
+        reads.push(read);
+        return coreList(cards, read);
+      },
+      decisionTargets: targetsOf,
+      findDecision: async (decisionId: string) => {
+        lookedUp.push(`decision ${decisionId}`);
+        if (lookupFails) throw new Error("db down");
+        return structuredClone(DECISIONS.get(decisionId) ?? null);
+      },
+      findInteraction: async (interactionId: string) => {
+        lookedUp.push(`interaction ${interactionId}`);
+        if (lookupFails) throw new Error("db down");
+        return INTERACTIONS[interactionId] ?? null;
+      },
+    });
+    return { outcome, asked, reads, lookedUp };
+  }
+  const CORE_ANSWER = { answer: "core" };
+  const MISSING = { answer: "missing" };
+
+  it("is exported for the patch", async () => {
+    expect(typeof ((await import("../dist/decide.mjs")) as any).attentionCard).toBe("function");
+  });
+
+  it("claim and transfer: answer a question on a hidden task as no card, and pass one on a visible task, an unknown one and another company's to the core, asking issue:read on its task", async () => {
+    for (const method of ["claim", "transfer"]) {
+      const input = (sourceId: string) => ({ sourceKind: "issue_thread_interaction", sourceId, userId: ME, toUserId: "bob" });
+      const hidden = await card(method, input(Q_HIDDEN));
+      expect(hidden.outcome, method).toEqual(MISSING);
+      expect(hidden.asked).toEqual([{ action: "issue:read", resource: { type: "issue", companyId: C, issueId: "h1" } }]);
+      expect(hidden.lookedUp).toEqual([`interaction ${Q_HIDDEN}`]);
+      const shown = await card(method, input(Q_VISIBLE));
+      expect(shown.outcome, method).toEqual(CORE_ANSWER);
+      expect(shown.asked).toEqual([{ action: "issue:read", resource: { type: "issue", companyId: C, issueId: "v1" } }]);
+      // The core reads the question in the path's company only, and answers its own 404 for it.
+      for (const sourceId of [Q_UNKNOWN, Q_OTHER]) {
+        const made = await card(method, input(sourceId));
+        expect(made.outcome, `${method} ${sourceId}`).toEqual(CORE_ANSWER);
+        expect(made.asked).toEqual([]);
+      }
+      expect((await card(method, input(Q_HIDDEN))).reads).toEqual([]);
+    }
+  });
+
+  it("claim and transfer: leave to the core, unlooked-at, what it refuses before it looks the card up: a kind with no addressee, and a claim for someone else", async () => {
+    for (const [method, input] of [
+      ["claim", { sourceKind: "decision", sourceId: Q_HIDDEN, userId: ME }],
+      ["transfer", { sourceKind: "approval", sourceId: Q_HIDDEN, toUserId: "bob" }],
+      ["claim", { sourceKind: "issue_thread_interaction", sourceId: Q_HIDDEN, userId: "bob" }],
+    ] as Array<[string, Item]>) {
+      const made = await card(method, input);
+      expect(made.outcome, `${method} ${JSON.stringify(input)}`).toEqual(CORE_ANSWER);
+      expect(made.lookedUp).toEqual([]);
+      expect(made.asked).toEqual([]);
+    }
+  });
+
+  it("withdrawTarget and alreadyClosedError: answer a question or a decision on a hidden task, and every approval, as no card; pass visible and unknown ones to the core", async () => {
+    const shown = decided("v1", "w1", ["v2"]);
+    const aimedAtHidden = decided("v1", "w2", ["h1"]);
+    const fromHidden = decided("h1", "w3", ["v1"]);
+    const archive = decided("v1", "w4", [], "attention.bulk_archive");
+    const noTask = decided(null, "w5", []);
+    const otherTarget = decidedElsewhere("v1", "w6");
+    for (const method of ["withdrawTarget", "alreadyClosedError"]) {
+      const answer = async (sourceKind: string, sourceId: string) => (await card(method, { sourceKind, sourceId })).outcome;
+      expect(await answer("issue_thread_interaction", Q_HIDDEN), method).toEqual(MISSING);
+      expect(await answer("issue_thread_interaction", Q_VISIBLE), method).toEqual(CORE_ANSWER);
+      expect(await answer("issue_thread_interaction", Q_UNKNOWN), method).toEqual(CORE_ANSWER);
+      expect(await answer("decision", shown), method).toEqual(CORE_ANSWER);
+      for (const hidden of [aimedAtHidden, fromHidden, archive, noTask, otherTarget]) expect(await answer("decision", hidden), `${method} ${hidden}`).toEqual(MISSING);
+      // A decision the core does not find in the company: its own 404.
+      expect(await answer("decision", Q_UNKNOWN), method).toEqual(CORE_ANSWER);
+      // Approvals are refused to restricted people everywhere, so withdrawing one is too, unlooked-at.
+      const approvalCard = await card(method, { sourceKind: "approval", sourceId: Q_UNKNOWN });
+      expect(approvalCard.outcome, method).toEqual(MISSING);
+      expect(approvalCard.lookedUp).toEqual([]);
+    }
+    // A card with no request to withdraw: the core's own 422, whatever the card.
+    for (const sourceKind of ["failed_run", "review", "budget_alert", "join_request"]) {
+      const made = await card("withdrawTarget", { sourceKind, sourceId: Q_HIDDEN });
+      expect(made.outcome, sourceKind).toEqual(CORE_ANSWER);
+      expect(made.lookedUp).toEqual([]);
+    }
+  });
+
+  it("hideForUser: archives or snoozes a card only from the cards the person may see, and names that card's task", async () => {
+    const cards = [interaction("v1", "1", { audience: mine }), interaction("h1", "1", { audience: mine })];
+    const [shown, hidden] = cards.map((each) => each.subject.id as string);
+    const visibleCard = await card("hideForUser", { sourceKind: "issue_thread_interaction", sourceId: shown, userId: ME, mode: "archive", fingerprint: "seen" }, { cards });
+    expect(visibleCard.outcome).toEqual({ answer: "core", input: { actor: ACTOR, sourceKind: "issue_thread_interaction", sourceId: shown, userId: ME, mode: "archive", fingerprint: "seen" }, issueId: "v1" });
+    // Both of the module's reads: every card the person has.
+    expect(visibleCard.reads.map((read) => read.archived)).toEqual([false, true]);
+    // A card on a hidden task the core's own feed holds: no card. It is not a question the core finds in
+    // the company (its lookup is by id, not this test's subject ids), so no 409 either.
+    const hiddenCard = await card("hideForUser", { sourceKind: "issue_thread_interaction", sourceId: hidden, userId: ME, mode: "archive" }, { cards });
+    expect(hiddenCard.outcome).toEqual(MISSING);
+  });
+
+  it("hideForUser: archives a provider limit's card as its lead among the cards the person may see, with that lead's fingerprint and task, never a hidden lead's", async () => {
+    // The core leads with the hidden task's run, the first that needs a retry (attention-provider-limits.js:146).
+    const cards = [failedRun("h1", "1", { providerLimit: providerLimit("needs_retry"), audience: mine, changeFingerprint: "hidden-fp" }), failedRun("v2", "1", { providerLimit: providerLimit("scheduled"), audience: mine, changeFingerprint: "visible-fp" }), failedRun("v3", "1", { providerLimit: providerLimit("scheduled"), audience: mine, changeFingerprint: "other-fp", activityAt: "2026-11-01T00:00:00.000Z" })];
+    for (const [sourceId, fingerprint, expected] of [["run-v2-1", undefined, "visible-fp"], ["run-v3-1", undefined, "visible-fp"], ["run-v3-1", "seen", "seen"]] as Array<[string, string | undefined, string]>) {
+      const made = await card("hideForUser", { sourceKind: "failed_run", sourceId, userId: ME, mode: "snooze", until: "2026-12-11T00:00:00.000Z", fingerprint }, { cards });
+      expect(made.outcome, `${sourceId} ${fingerprint}`).toEqual({ answer: "core", input: { actor: ACTOR, sourceKind: "failed_run", sourceId, userId: ME, mode: "snooze", until: "2026-12-11T00:00:00.000Z", fingerprint: expected }, issueId: "v2" });
+    }
+    // The hidden lead itself: no card.
+    expect((await card("hideForUser", { sourceKind: "failed_run", sourceId: "run-h1-1", userId: ME, mode: "archive" }, { cards })).outcome).toEqual(MISSING);
+  });
+
+  it("hideForUser: for a card the person does not have, gives the core's 409 only for a question or decision they may see, and no card for anything else", async () => {
+    const closed = decided("v1", "h-closed", ["v2"]);
+    const hiddenDecision = decided("h1", "h-hidden", []);
+    for (const [sourceKind, sourceId, expected] of [
+      ["issue_thread_interaction", Q_VISIBLE, { answer: "closed" }],
+      ["issue_thread_interaction", Q_HIDDEN, MISSING],
+      ["issue_thread_interaction", Q_UNKNOWN, MISSING],
+      ["issue_thread_interaction", Q_OTHER, MISSING],
+      ["decision", closed, { answer: "closed" }],
+      ["decision", hiddenDecision, MISSING],
+      ["approval", Q_UNKNOWN, MISSING],
+      ["failed_run", Q_UNKNOWN, MISSING],
+      ["review", "v1", MISSING],
+    ] as Array<[string, string, Item]>) {
+      expect((await card("hideForUser", { sourceKind, sourceId, userId: ME, mode: "archive" })).outcome, `${sourceKind} ${sourceId}`).toEqual(expected);
+    }
+  });
+
+  it("answers no card, and logs, when a lookup, a read or the decision fails", async () => {
+    expect((await card("claim", { sourceKind: "issue_thread_interaction", sourceId: Q_VISIBLE, userId: ME }, { lookupFails: true })).outcome).toEqual(MISSING);
+    const { attentionCard } = (await import("../dist/decide.mjs")) as any;
+    const failing = async () => { throw new Error("down"); };
+    const base = { companyId: C, fetchFeed: failing, decide: failing, decisionTargets: targetsOf, findDecision: async () => null, findInteraction: async () => INTERACTIONS[Q_VISIBLE] };
+    expect(await attentionCard({ ...base, method: "claim", input: { actor: ACTOR, sourceKind: "issue_thread_interaction", sourceId: Q_VISIBLE, userId: ME } })).toEqual(MISSING);
+    expect(await attentionCard({ ...base, method: "hideForUser", input: { actor: ACTOR, sourceKind: "issue_thread_interaction", sourceId: Q_VISIBLE, userId: ME, mode: "archive" } })).toEqual(MISSING);
+    expect(await attentionCard({ ...base, decide: async () => ({ allowed: true }), method: "transfer", input: { actor: ACTOR, sourceKind: "issue_thread_interaction", sourceId: Q_VISIBLE }, findInteraction: undefined })).toEqual(MISSING);
+    expect(errors).toHaveBeenCalled();
   });
 });
 

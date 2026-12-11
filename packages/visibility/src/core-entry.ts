@@ -5,7 +5,7 @@
 // answers closed (the gate: 503 wherever need-to-know may be on) and is logged at most once a
 // minute, because the core patches only catch a failure to import this file.
 
-import { ATTENTION_SOURCE_KINDS, ATTENTION_VIEWS, filterAttentionFeed, type AttentionInput, type AttentionOutcome } from "./attention.js";
+import { ATTENTION_SOURCE_KINDS, ATTENTION_VIEWS, attentionCardAction, filterAttentionFeed, type AttentionInput, type AttentionOutcome, type CardInput, type CardOutcome } from "./attention.js";
 import { CLOSED, HIDDEN, isCoveredAction, isRestricted, MAX_ANCESTORS, projectVisible, taskVisible, type Denial, type Person, type TaskFacts } from "./decide.js";
 import { lowerCased } from "./ids.js";
 import { stripLiveEvent } from "./live-events.js";
@@ -475,6 +475,15 @@ export async function filterSearchResults(input: { companyId: string; request: S
  */
 export function filterAttention(input: Omit<AttentionInput, "now" | "report">): Promise<AttentionOutcome> {
   return filterAttentionFeed({ ...input, now: () => now(), report: reportFailure });
+}
+
+/**
+ * A restricted person's Inbox card action (attention.ts attentionCardAction): the patch
+ * (visibility-attention-filter) asks it before the core's claim, close (withdraw, archive, snooze) and
+ * transfer, for a person the decision refuses company scope for need-to-know. Never rejects.
+ */
+export function attentionCard(input: Omit<CardInput, "now" | "report">): Promise<CardOutcome> {
+  return attentionCardAction({ ...input, now: () => now(), report: reportFailure });
 }
 
 /** For the gate after a failure: whether need-to-know may be on for the company, or for any company. */

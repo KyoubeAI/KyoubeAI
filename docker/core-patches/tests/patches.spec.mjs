@@ -2298,7 +2298,7 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
   });
 
   // The paths after the five task and project prefixes, each with the params its gate reads.
@@ -2353,6 +2353,18 @@ describe("visibility route gate patch", () => {
     ["environment_lease", "/environment-leases/:kyoubeRef", { kyoubeRef: T }],
     ["environment_lease_list", "/environments/:kyoubeRef/leases", { kyoubeRef: T }],
     ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines", { kyoubeCompanyId: "c1", kyoubeKey: "summarizer" }],
+    // Core 2026.1207.0: the headless API's company-wide reads and writes, the Inbox's run history and the
+    // assigned-work invariant, and the headless API's task list.
+    ["company", "/companies/:kyoubeCompanyId/events", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/channels", { kyoubeCompanyId: "c1" }],
+    ["company_write", "/companies/:kyoubeCompanyId/channels", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/schedules", { kyoubeCompanyId: "c1" }],
+    ["company_write", "/companies/:kyoubeCompanyId/schedules", { kyoubeCompanyId: "c1" }],
+    ["company_write", "/companies/:kyoubeCompanyId/tasks/claim", { kyoubeCompanyId: "c1" }],
+    ["company_write", "/companies/:kyoubeCompanyId/issues/batch", { kyoubeCompanyId: "c1" }],
+    ["headless_issue_list", "/companies/:kyoubeCompanyId/issues", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/attention/run-history", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/assigned-work-invariant", { kyoubeCompanyId: "c1" }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
@@ -2368,7 +2380,7 @@ describe("visibility route gate patch", () => {
     for (const [at, params] of new Map(WIDE_PATHS.map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write"]);
+    expect(await kinds()).toEqual(["company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });
@@ -2398,6 +2410,7 @@ describe("visibility route gate patch", () => {
         secret_usage: [403, "Secret usage is outside this actor's authorization boundary"],
         environment_lease: [404, "Environment lease not found"],
         environment_lease_list: [403, "Environment leases are outside this actor's authorization boundary"],
+        headless_issue_list: [403, "Company scope is outside this actor's authorization boundary"],
       };
       for (const [, at, params] of WIDE_PATHS) {
         // The fallback answers without looking at the method: a write is refused as a read is, by the
@@ -2477,7 +2490,7 @@ describe("visibility route gate patch", () => {
     const dockerfile = await readFile(DOCKERFILE, "utf8");
     expect(dockerfile).toContain("test \"$(grep -c 'kyoube-visibility' /app/server/dist/app.js)\" -eq 1");
     expect(dockerfile).toContain("node --check dist/app.js");
-    expect(dockerfile).toContain('for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "routeGate", "coreLookups"])');
+    expect(dockerfile).toContain('for (const k of ["decideBoard", "liveEventFilter", "filterSearchResults", "filterAttention", "attentionCard", "routeGate", "coreLookups"])');
   });
 
   it("still parses", async () => {

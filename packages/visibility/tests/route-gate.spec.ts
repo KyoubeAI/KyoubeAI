@@ -271,7 +271,7 @@ describe("routeGate on the company-wide reads", () => {
    */
   /** The generic row lookup (ROW_COMPANY) for a row kind, answering from `rows`. */
   const rowLookup = (kind: string) => (rows: Rows, calls: Calls) => ({ rowCompanies: async (asked: string, id: string) => { calls.push([kind, id]); return asked === kind ? (rows[id] ?? []) : []; } });
-  const KINDS: Array<{ kind: string; params: (ref: string) => Record<string, string>; lookups: (rows: Rows, calls: Calls) => Record<string, unknown>; named: (companyId: string) => { ref: string; rows: Rows }; refused: string; method: string; judges?: string[] }> = [
+  const KINDS: Array<{ kind: string; params: (ref: string) => Record<string, string>; lookups: (rows: Rows, calls: Calls) => Record<string, unknown>; named: (companyId: string) => { ref: string; rows: Rows }; refused: string; method: string; judges?: string[]; extra?: Record<string, unknown> }> = [
     {
       kind: "company",
       params: (ref) => ({ kyoubeCompanyId: ref }),
@@ -332,7 +332,8 @@ describe("routeGate on the company-wide reads", () => {
       named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
       refused: "Routines are outside this actor's authorization boundary",
       method: "GET",
-      judges: ["GET", "HEAD", "POST", "PATCH"],
+      // PUT and DELETE: a description annotation comment's reaction (routes/routines.js:411-412, new in 2026.1207.0).
+      judges: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
     },
     {
       // Every request under /routine-triggers/:id (routes/routines.js), by the trigger's company.
@@ -376,9 +377,20 @@ describe("routeGate on the company-wide reads", () => {
       refused: "Secret usage is outside this actor's authorization boundary",
       method: "GET",
     },
+    {
+      // GET /companies/:id/issues where the headless API answers it (routes/headless-channels-schemas.js:
+      // 899-906, new in 2026.1207.0): a headless-shaped query, at the list itself; the company is the path's.
+      kind: "headless_issue_list",
+      params: (ref) => ({ kyoubeCompanyId: ref }),
+      lookups: () => ({}),
+      named: (companyId) => ({ ref: companyId, rows: {} }),
+      refused: "Company scope is outside this actor's authorization boundary",
+      method: "GET",
+      extra: { path: "/", query: { headless: "1" } },
+    },
   ];
   /** Kinds whose path names the company itself, so they need no lookup. */
-  const LOOKED_UP = KINDS.filter(({ kind }) => kind !== "company" && kind !== "company_write");
+  const LOOKED_UP = KINDS.filter(({ kind }) => kind !== "company" && kind !== "company_write" && kind !== "headless_issue_list");
   type Kind = (typeof KINDS)[number];
 
   const allowed = () => ({ allowed: true, reason: "allow_company_member" });
@@ -405,7 +417,7 @@ describe("routeGate on the company-wide reads", () => {
     /** A board actor's request of the kind's path naming `ref`, with the kind's method, unless `req` says otherwise. */
     const send = async (ref: string | undefined, req: Record<string, unknown> = {}) => {
       const { res, next, sent } = exchange();
-      await gate(spec.kind as never, { actor: person, method: spec.method, params: ref === undefined ? {} : spec.params(ref), query: {}, ...req } as never, res, next);
+      await gate(spec.kind as never, { actor: person, method: spec.method, params: ref === undefined ? {} : spec.params(ref), query: {}, ...(spec.extra ?? {}), ...req } as never, res, next);
       return { sent, nexts: next.mock.calls.length };
     };
     return { send, asked, calls, policyAsked };
@@ -575,6 +587,21 @@ describe("routeGate on the company-wide reads", () => {
       // last involved in and their latest activity, filtered only to leave out deleted and harness
       // tasks, membership only; refused, the person's own profile included.
       "/companies/:kyoubeCompanyId/users/:kyoubeUserSlug/profile",
+      // Core 2026.1207.0 (routes/headless-queues-events.js): the headless API's event stream and its long
+      // poll, filtered only by the core's private-task check of each board event.
+      "/companies/:kyoubeCompanyId/events",
+      // Core 2026.1207.0 (routes/headless-channels-schemas.js): channels, their members and their threads
+      // of tasks, by the core's SQL only; refused, with creating, changing and posting (company_write).
+      "/companies/:kyoubeCompanyId/channels",
+      // Core 2026.1207.0 (routes/headless-queues-events.js): scheduled messages and their targets, by the
+      // core's SQL only; refused, with scheduling and cancelling one (company_write).
+      "/companies/:kyoubeCompanyId/schedules",
+      // Core 2026.1207.0 (routes/attention.js:70-91): the Inbox's failed and waiting runs with their tasks'
+      // titles and identifiers, by the core's SQL only.
+      "/companies/:kyoubeCompanyId/attention/run-history",
+      // Core 2026.1207.0 (routes/agents.js:6222-6228): the assigned-work invariant, with a sample of tasks'
+      // identifiers and statuses, by the core's SQL only.
+      "/companies/:kyoubeCompanyId/assigned-work-invariant",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -647,12 +674,12 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "secret_usage", "environment_lease", "environment_lease_list"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "environment_lease", "environment_lease_list", "feedback_trace", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "status_card", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "environment_lease_list", "issue_company", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "secret_usage", "environment_lease", "environment_lease_list", "headless_issue_list"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "environment_lease", "environment_lease_list", "feedback_trace", "headless_issue_list", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "status_card", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "environment_lease_list", "headless_issue_list", "issue_company", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
-    // decisionTargets serves the Inbox filter (attention.ts), not the gate.
-    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "rowCompanies", "rowTask", "runTasks", "toolConnectionCompanies"]);
+    // decisionTargets and interactionTask serve the Inbox filter (attention.ts), not the gate.
+    expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "interactionTask", "rowCompanies", "rowTask", "runTasks", "toolConnectionCompanies"]);
     // The paths the removed entries named are mounted by nothing.
     expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([, at]) => /pipeline|case-events/.test(at))).toEqual([]);
   });
@@ -772,6 +799,11 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/skills/:kyoubeSkillRef/test-runs/:kyoubeRunRef"],
       ["company_write", "/companies/:kyoubeCompanyId/teams/catalog"],
       ["company_write", "/companies/:kyoubeCompanyId/built-in-agents/:kyoubeKey/routines"],
+      // Core 2026.1207.0's headless API (refused in the test of its routes above).
+      ["company_write", "/companies/:kyoubeCompanyId/channels"],
+      ["company_write", "/companies/:kyoubeCompanyId/schedules"],
+      ["company_write", "/companies/:kyoubeCompanyId/tasks/claim"],
+      ["company_write", "/companies/:kyoubeCompanyId/issues/batch"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
@@ -892,6 +924,8 @@ describe("routeGate on the company-wide reads", () => {
       ["routine", "GET", "/description/annotations"], ["routine", "POST", "/description/annotations"], ["routine", "GET", "/description/annotations/t1"],
       ["routine", "PATCH", "/description/annotations/t1"], ["routine", "POST", "/description/annotations/t1/comments"], ["routine", "GET", "/runs"],
       ["routine", "POST", "/run"], ["routine", "POST", "/triggers"],
+      // New in 2026.1207.0 (:411-412): a reaction on a description annotation's comment.
+      ["routine", "PUT", "/description/annotations/t1/comments/c1/reactions/thumbs_up"], ["routine", "DELETE", "/description/annotations/t1/comments/c1/reactions/thumbs_up"],
       ["routine_trigger", "PATCH", "/"], ["routine_trigger", "DELETE", "/"], ["routine_trigger", "POST", "/rotate-secret"],
     ];
     for (const [kind, method, rest] of served) {
@@ -1045,9 +1079,99 @@ describe("routeGate on the company-wide reads", () => {
         const { ref, rows } = spec.named(companyId);
         const gate = routeGate({ decide, findIssues: async () => [], findProjects: async () => [], ...spec.lookups(rows, []) });
         const { res, next, sent } = exchange();
-        await gate(spec.kind as never, { actor: { type: "board", userId }, method: spec.method, params: spec.params(ref), query: {} } as never, res, next);
+        await gate(spec.kind as never, { actor: { type: "board", userId }, method: spec.method, params: spec.params(ref), query: {}, ...(spec.extra ?? {}) } as never, res, next);
         expect(next.mock.calls.length === 1 ? "next" : sent, `${spec.kind} ${userId} in ${companyId === C ? "C" : "D"}`).toEqual(expected === "next" ? "next" : [{ status: 403, body: { error: spec.refused } }]);
       }
+    }
+  });
+
+  it("company and company_write: refuse a restricted person in a need-to-know company the 2026.1207.0 headless API's company-wide reads and writes, the Inbox's run history and the assigned-work invariant, and pass owners, admins and a person in an open company", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    // Each route of core 2026.1207.0 that shows or changes tasks with membership and the core's own
+    // private-task SQL alone, as Express hands it to the entry mounted in front of it: the method, the
+    // entry and the rest of the path under it.
+    const routes: Array<[string, string, string, string]> = [
+      // routes/headless-queues-events.js: the event stream and its long poll, filtered only by the core's private-task check.
+      ["GET", "company", "/companies/:kyoubeCompanyId/events", "/stream"],
+      ["GET", "company", "/companies/:kyoubeCompanyId/events", "/wait"],
+      // routes/headless-channels-schemas.js: channels with their task counts, members and threads of tasks; creating
+      // and changing one (which dispatches its pool), its members, and posting a task into it.
+      ["GET", "company", "/companies/:kyoubeCompanyId/channels", "/"],
+      ["GET", "company", "/companies/:kyoubeCompanyId/channels", "/members"],
+      ["GET", "company", "/companies/:kyoubeCompanyId/channels", "/threads"],
+      ["POST", "company_write", "/companies/:kyoubeCompanyId/channels", "/"],
+      ["PATCH", "company_write", "/companies/:kyoubeCompanyId/channels", "/"],
+      ["POST", "company_write", "/companies/:kyoubeCompanyId/channels", "/members"],
+      ["DELETE", "company_write", "/companies/:kyoubeCompanyId/channels", "/members"],
+      ["POST", "company_write", "/companies/:kyoubeCompanyId/channels", "/posts"],
+      // routes/headless-queues-events.js: scheduled messages and their targets; scheduling and cancelling one.
+      ["GET", "company", "/companies/:kyoubeCompanyId/schedules", "/"],
+      ["POST", "company_write", "/companies/:kyoubeCompanyId/schedules", "/"],
+      ["DELETE", "company_write", "/companies/:kyoubeCompanyId/schedules", "/s1"],
+      // routes/headless-queues-events.js: claiming the next ready task of a queue.
+      ["POST", "company_write", "/companies/:kyoubeCompanyId/tasks/claim", "/"],
+      // routes/headless-channels-schemas.js: creating tasks in a batch, whose needs name other tasks.
+      ["POST", "company_write", "/companies/:kyoubeCompanyId/issues/batch", "/"],
+      // routes/attention.js:70-91: the Inbox's run history.
+      ["GET", "company", "/companies/:kyoubeCompanyId/attention/run-history", "/"],
+      // routes/agents.js:6222-6228: the assigned-work invariant.
+      ["GET", "company", "/companies/:kyoubeCompanyId/assigned-work-invariant", "/"],
+    ];
+    for (const [, kind, at] of routes) expect(ROUTE_GATE_PATHS as Array<[string, string]>, `${kind} ${at}`).toContainEqual([kind, at]);
+    const dir = await mkdtemp(path.join(os.tmpdir(), "vis-gate-headless-"));
+    _internals.setReader(createPolicyReader({ dir, checkMs: 0 }));
+    const groups = [{ seesAll: true, members: ["boss"], projects: [] }, { seesAll: false, members: ["ann", "vic"], projects: ["p1"] }];
+    await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }, { companyId: D, mode: "open" }], "x"), companies: [compileCompanyPolicy({ companyId: C, mode: "need_to_know", groups, writtenAt: "x" })!] });
+    const roles: Record<string, string> = { ann: "operator", vic: "viewer", boss: "operator", own: "owner", adm: "admin" };
+    const helpers = { getActiveMembership: async (_companyId: string, _type: string, userId: string) => (userId in roles ? { membershipRole: roles[userId] } : null), db: {}, tables: { issues: {} }, ops: {} };
+    const decide = async ({ actor, action, resource }: { actor: unknown; action: string; resource: Record<string, unknown> }) => {
+      const denial = await decideBoard({ actor: actor as never, action, resource, companyId: resource.companyId as string, helpers: helpers as never });
+      return (denial ? { allowed: false, ...denial } : allowed()) as never;
+    };
+    const gate = routeGate({ decide, findIssues: async () => [], findProjects: async () => [] });
+    const people: Array<[string, string, "refused" | "next"]> = [["ann", C, "refused"], ["vic", C, "refused"], ["boss", C, "next"], ["own", C, "next"], ["adm", C, "next"], ["ann", D, "next"], ["vic", D, "next"]];
+    for (const [method, kind, at, rest] of routes) {
+      for (const [userId, companyId, expected] of people) {
+        const { res, next, sent } = exchange();
+        await gate(kind as never, { actor: { type: "board", userId }, method, params: { kyoubeCompanyId: companyId }, path: rest, query: {}, baseUrl: `/api${at.replace(":kyoubeCompanyId", companyId)}` } as never, res, next);
+        const answer = next.mock.calls.length === 1 ? "next" : sent;
+        expect(answer, `${method} ${at}${rest} for ${userId} in ${companyId === C ? "C" : "D"}`).toEqual(expected === "next" ? "next" : [{ status: 403, body: { error: GATE_REFUSED[kind as keyof typeof GATE_REFUSED].error } }]);
+      }
+    }
+  });
+
+  it("headless_issue_list: judges only a task list the headless API answers (a headless-shaped query at the list itself, from anyone but an MCP OAuth client), and passes every other request under the path on, unlooked-at", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    expect((ROUTE_GATE_PATHS as Array<[string, string]>).filter(([kind]) => kind === "headless_issue_list")).toEqual([["headless_issue_list", "/companies/:kyoubeCompanyId/issues"]]);
+    const spec = KINDS.find(({ kind }) => kind === "headless_issue_list")!;
+    const refused = { sent: [{ status: 403, body: { error: spec.refused } }], nexts: 0 };
+    // routes/headless-channels-schemas.js:900-906: each of these queries makes the headless API answer the list
+    // (a label is read as the core's toStringArray reads it, :18-26: every string, split on commas).
+    for (const query of [{ headless: "1" }, { headless: "true" }, { ready: "true" }, { ready: "" }, { after: "x" }, { assignee: "me" }, { project: "p" }, { label: "kind=bug" }, { label: ["bug", "kind=bug"] }, { label: "bug, kind=bug" }]) {
+      const made = wideGate(spec, { answer: restrictedIn(C) });
+      expect(await made.send(C, { query }), JSON.stringify(query)).toEqual(refused);
+      expect(made.asked).toEqual([{ actor: person, action: "company_scope:read", resource: { type: "company", companyId: C } }]);
+      expect(await wideGate(spec, { answer: allowed }).send(C, { query }), `${JSON.stringify(query)}, allowed`).toEqual({ sent: [], nexts: 1 });
+      expect(await wideGate(spec, { answer: restrictedIn(D) }).send(C, { query }), `${JSON.stringify(query)}, restricted elsewhere`).toEqual({ sent: [], nexts: 1 });
+    }
+    // Everything the headless API passes on to the core's own list (routes/issues.js), which asks the
+    // decision about each task, and every other route under the path.
+    const passed: Array<Record<string, unknown>> = [
+      { query: {} },
+      { query: { headless: "0" } },
+      { query: { headless: "yes" } },
+      { query: { label: "bug" } },
+      { query: { label: ["bug", 3] } },
+      { query: { status: "todo", q: "plan", limit: "5" } },
+      { query: { headless: "1" }, actor: { ...person, source: "mcp_oauth" } },
+      { query: { headless: "1" }, path: "/batch" },
+      { query: { headless: "1" }, path: "/labels" },
+      { query: { headless: "1" }, method: "POST" },
+    ];
+    for (const req of passed) {
+      const made = wideGate(spec, { answer: restrictedIn(C) });
+      expect(await made.send(C, req), JSON.stringify(req)).toEqual({ sent: [], nexts: 1 });
+      expect(made.asked).toEqual([]);
     }
   });
 
@@ -1979,6 +2103,24 @@ describe("coreLookups", () => {
     expect(queries).toEqual([]);
     expect(await coreLookups({ db: fakeDb([]).db, tables: traceTables, ops }).findFeedbackTrace(TRACE)).toBeNull();
     await expect(coreLookups({ db, tables, ops }).findFeedbackTrace(TRACE)).rejects.toThrow();
+  });
+
+  it("finds an Inbox question's company and task by the canonical spelling of its id, and reads nothing for a ref that is no UUID", async () => {
+    // issue_thread_interactions.id (uuid, primary key), .company_id and .issue_id, both NOT NULL
+    // (core 2026.1207.0 packages/db/src/schema/issue_thread_interactions.ts:16-21).
+    const ROW = "aaaa1111-aaaa-4111-8111-aaaaaaaa1111";
+    const rowTables = { ...tables, issueThreadInteractions: { id: "iti.id", companyId: "iti.companyId", issueId: "iti.issueId" } };
+    const { db, queries } = fakeDb([{ companyId: C, issueId: T_UUID }]);
+    for (const spelling of [ROW, ...respell(ROW)]) {
+      queries.length = 0;
+      expect(await coreLookups({ db, tables: rowTables, ops }).interactionTask(spelling), spelling).toEqual({ companyId: C, issueId: T_UUID });
+      expect(queries).toEqual([{ columns: ["companyId", "issueId"], table: rowTables.issueThreadInteractions, where: { eq: ["iti.id", ROW] } }]);
+    }
+    queries.length = 0;
+    expect(await coreLookups({ db, tables: rowTables, ops }).interactionTask("q-1")).toBeNull();
+    expect(queries).toEqual([]);
+    expect(await coreLookups({ db: fakeDb([]).db, tables: rowTables, ops }).interactionTask(ROW)).toBeNull();
+    await expect(coreLookups({ db, tables, ops }).interactionTask(ROW)).rejects.toThrow();
   });
 
   it("reads a row kind's company and task with one read by the table's primary key, in the canonical spelling, and nothing for a ref that is no UUID", async () => {
