@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  THINKING_PATH_LENGTH, jsxProps, markPathFrom, parseSvgElements, renderFaviconSvg, renderManifest,
-  renderThinkingSvg, replaceLockup, replaceThinkingIcon,
+  THINKING_PATH_LENGTH, jsxProps, markElementFrom, markPathFrom, parseSvgElements, renderFaviconSvg, renderManifest,
+  renderThinkingSvg, replaceLockup, replaceMark, replaceThinkingIcon,
 } from "../lib/svg.mjs";
 
 const MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -14,6 +14,9 @@ const LOCKUP = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 28" fil
 
 // The exact minified shape upstream 2026.831.1 ships (two of its ten paths, shortened).
 const UPSTREAM_LOCKUP = 'function DXn({decorative:e=!1,title:t="Paperclip",className:n,...r}){return(0,s.jsxs)("svg",{...r,className:n,viewBox:"22.5 22.5 121 27",fill:"currentColor",role:e?void 0:"img","aria-hidden":e?!0:void 0,"aria-label":e?void 0:t,focusable:"false",children:[(0,s.jsx)("path",{d:"M131.15 48.4902V31.9902H133.922Z"}),(0,s.jsx)("path",{d:"M46.2611 33.6556L34.7307 44.6408Z"})]})}';
+// Core 2026.1202 and later (verbatim shape from 2026.1207.0, paths shortened): the paperclip glyph is a
+// constant the lockup shares with PaperclipMark, the picture on the "star us on GitHub" dialog.
+const UPSTREAM_1207 = 'var o$e="M46.2611 33.6556L34.7307 44.6408Z";function bir({decorative:e=!1,title:t="Paperclip",className:n,...r}){return(0,c.jsxs)("svg",{...r,className:n,viewBox:"22.5 22.5 121 27",fill:"currentColor",role:e?void 0:"img","aria-hidden":e?!0:void 0,"aria-label":e?void 0:t,focusable:"false",children:[(0,c.jsx)("path",{d:"M131.15 48.4902V31.9902Z"}),(0,c.jsx)("path",{d:"M53.7939 44V27.9941Z"}),(0,c.jsx)("path",{d:o$e})]})}i(bir,"PaperclipLockup");function eYt({decorative:e=!1,title:t="Paperclip",className:n,...r}){return(0,c.jsx)("svg",{...r,className:n,viewBox:"22.5 22.5 26.5 26.5",fill:"currentColor",role:e?void 0:"img","aria-hidden":e?!0:void 0,"aria-label":e?void 0:t,focusable:"false",children:(0,c.jsx)("path",{d:o$e})})}i(eYt,"PaperclipMark");';
 const UPSTREAM_THINKING = 'function VXn({className:e,...t}){return(0,s.jsx)("svg",{viewBox:"-1 -1 26 26",className:U("paperclip-thinking-icon",e),"aria-hidden":"true",...t,children:(0,s.jsx)("path",{className:"paperclip-thinking-icon-path",d:"M16 6 l-8.414 8.586 a2.000 2.000 0 0 0 2.828 2.828",fill:"none",stroke:"currentColor",strokeWidth:"2",strokeLinecap:"round",strokeLinejoin:"round"})})}';
 
 describe("parseSvgElements / markPathFrom / jsxProps", () => {
@@ -54,6 +57,39 @@ describe("replaceLockup", () => {
   it("reports 0 matches on a file without the anchor and 2 on a doubled one", () => {
     expect(replaceLockup("nothing", parseSvgElements(LOCKUP)).matches).toBe(0);
     expect(replaceLockup(UPSTREAM_LOCKUP + UPSTREAM_LOCKUP, parseSvgElements(LOCKUP)).matches).toBe(2);
+  });
+
+  it("also takes a path whose d is the glyph constant the lockup shares with the mark (core 2026.1202 and later)", () => {
+    const { text, matches } = replaceLockup(UPSTREAM_1207, parseSvgElements(LOCKUP));
+    expect(matches).toBe(1);
+    const lockup = text.slice(0, text.indexOf('i(bir,"PaperclipLockup")'));
+    expect(lockup).toContain('viewBox:"0 0 124 28"');
+    expect(lockup).not.toContain("M131.15");
+    expect(lockup).not.toContain("d:o$e");
+    expect(lockup).toContain('children:"KyoubeAI"');
+    // The mark is a component of its own, left to replaceMark.
+    expect(text.slice(text.indexOf('i(bir,"PaperclipLockup")'))).toContain('viewBox:"22.5 22.5 26.5 26.5"');
+  });
+});
+
+describe("markElementFrom / replaceMark", () => {
+  it("reads the mark as one path carrying the presentation attributes of its <svg>", () => {
+    expect(markElementFrom(MARK)).toEqual({ viewBox: "0 0 24 24", attrs: { d: "M6 4v16M18 4l-11 8 11 8", fill: "none", stroke: "currentColor", "stroke-width": "2" } });
+  });
+
+  it("swaps PaperclipMark's viewBox and glyph for the kit's mark, through the same jsx helper, and leaves the lockup alone", () => {
+    const { text, matches } = replaceMark(UPSTREAM_1207, markElementFrom(MARK));
+    expect(matches).toBe(1);
+    const mark = text.slice(text.indexOf("function eYt"));
+    expect(mark).toContain('viewBox:"0 0 24 24",fill:"currentColor",role:e?void 0:"img"');
+    expect(mark).toContain('children:(0,c.jsx)("path",{d:"M6 4v16M18 4l-11 8 11 8",fill:"none",stroke:"currentColor",strokeWidth:"2"})})}');
+    expect(mark).not.toContain("d:o$e");
+    expect(text.slice(0, text.indexOf("function eYt"))).toBe(UPSTREAM_1207.slice(0, UPSTREAM_1207.indexOf("function eYt")));
+  });
+
+  it("reports 0 matches on a core without the mark and 2 on a doubled one", () => {
+    expect(replaceMark(UPSTREAM_LOCKUP, markElementFrom(MARK)).matches).toBe(0);
+    expect(replaceMark(UPSTREAM_1207 + UPSTREAM_1207, markElementFrom(MARK)).matches).toBe(2);
   });
 });
 

@@ -263,6 +263,14 @@ export const SWEEP_KNOWN_RESIDUALS = [
     reason:
       "owner decision pending: the bundled core skill tells every agent to see doc/CLI.md (skills/paperclip/SKILL.md, \"See `doc/CLI.md` for the full safe/unsafe matrix\"; references/company-skills.md), and that file's recommended installation downloads and runs upstream's installer from paperclip.ing/install.sh. An agent that follows the pointer may run it or quote it to a person. Changing it changes what agents are told",
   },
+  {
+    // 2026.1207: the privacy link in the Connect Google Workspace dialog, owner decision pending (docs/branding.md).
+    pattern: /^ui\/dist\/assets\/index-[A-Za-z0-9_-]+\.js$/,
+    host: "paperclip.ing",
+    text: /"https:\/\/paperclip\.ing\/privacy"/,
+    reason:
+      "owner decision pending: the Connect Google Workspace dialog links \"Read our privacy policy, including how we meet Google's Limited Use requirements\" to upstream's privacy policy, the statement upstream wrote for its own Google app. KyoubeAI has no page that says how an instance meets Google's Limited Use requirements (an instance signs in to Google through its operator's own client), so a URL rule would point the link at a page that does not say what the link promises",
+  },
 ];
 
 /**
@@ -319,6 +327,18 @@ export const HOST_ALLOWLIST = [
     host: "paperclip.ing",
     files: [".agents/skills/doc-maintenance/SKILL.md", ".agents/skills/paperclip-page/README.md", ".agents/skills/prepare-paperclip-pr/SKILL.md"],
     reason: "upstream's own development skills (its co-author line, its Cloudflare zone): the server reads .agents/skills only inside a project's workspace (PROJECT_SCAN_DIRECTORY_ROOTS), never at the image root, and bundled skills come from skills/, so no agent is handed these",
+  },
+  {
+    // 2026.1207: upstream's working notes on getting its Google connector approved.
+    host: "paperclip.ing",
+    files: ["doc/memory/google-connector-memory.md"],
+    reason: "upstream's working notes on its Google connector's approval, which say where its own privacy policy is published; the server serves no doc file, and nothing in server/dist, packages, skills or ui/dist names doc/memory, so no agent is handed it",
+  },
+  {
+    // 2026.1207: one more connector design doc, naming the sign-in service.
+    host: "id.paperclip.ing",
+    files: ["doc/connections/tracks/managed-oauth-suite.md"],
+    reason: "upstream's connector design doc (its managed OAuth track), which says its hosted sign-in service holds no connector tokens; nothing in the image calls the host, the server serves no doc file, and nothing in server/dist, packages, skills or ui/dist names doc/connections/tracks",
   },
   {
     host: "id.paperclip.ing",

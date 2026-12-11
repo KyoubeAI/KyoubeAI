@@ -1,6 +1,7 @@
 /**
- * The two SVGs that live *inside* the minified UI bundle (the sign-in lockup and
- * the loading animation) and the three static SVG/JSON artwork files. Anchored
+ * The three SVGs that live *inside* the minified UI bundle (the sign-in lockup,
+ * the mark it shares with the star prompt, and the loading animation) and the
+ * three static SVG/JSON artwork files. Anchored
  * on strings upstream's build does not minify (attribute values), never on
  * minified identifiers; the jsx helper name is captured from the match.
  */
@@ -38,9 +39,13 @@ export function jsxProps(attrs, extra = {}) {
   return `{${parts.join(",")}}`;
 }
 
+// A path's d: a string, or (since core 2026.1202) the name of the constant
+// holding the paperclip glyph, which PaperclipLockup shares with PaperclipMark.
+const PATH_D = '(?:"[^"]*"|[A-Za-z_$][\\w$]*)';
+
 // `viewBox:"22.5 22.5 121 27"`, then the remaining attributes (no brackets in
-// them), then a children array made only of ("path",{d:"…"}) elements.
-const LOCKUP_RE = /viewBox:"22\.5 22\.5 121 27"([^[\]]{0,600}?)children:\[((?:\(0,([A-Za-z_$][\w$]*)\.jsx\)\("path",\{d:"[^"]*"\}\),?)+)\]/g;
+// them), then a children array made only of ("path",{d:…}) elements.
+const LOCKUP_RE = new RegExp(`viewBox:"22\\.5 22\\.5 121 27"([^[\\]]{0,600}?)children:\\[((?:\\(0,([A-Za-z_$][\\w$]*)\\.jsx\\)\\("path",\\{d:${PATH_D}\\}\\),?)+)\\]`, "g");
 
 export function replaceLockup(js, lockup) {
   let matches = 0;
@@ -51,6 +56,38 @@ export function replaceLockup(js, lockup) {
       return `(0,${helper}.jsx)(${JSON.stringify(el.tag)},${jsxProps(el.attrs, extra)})`;
     });
     return `viewBox:${JSON.stringify(lockup.viewBox)}${between}children:[${children.join(",")}]`;
+  });
+  return { text, matches };
+}
+
+// PaperclipMark (core 2026.1202): the lockup's paperclip glyph on its own, the
+// picture at the top of the core's "star us on GitHub" dialog.
+// `viewBox:"22.5 22.5 26.5 26.5"`, the remaining attributes, then one ("path",{d:…}) child.
+const MARK_RE = new RegExp(`viewBox:"22\\.5 22\\.5 26\\.5 26\\.5"([^[\\]]{0,600}?)children:\\(0,([A-Za-z_$][\\w$]*)\\.jsx\\)\\("path",\\{d:${PATH_D}\\}\\)`, "g");
+
+/** SVG presentation attributes the <svg> element passes down to its paths. */
+const PRESENTATION_ATTR = /^(?:fill|stroke|stroke-[a-z-]+)$/;
+
+/**
+ * The kit's mark as one drawable path: its viewBox, and its path's attributes with the
+ * presentation attributes of the <svg> it sits in (fill, stroke, stroke-*) carried onto the
+ * path, so it draws the same inside upstream's <svg>, whose own fill is currentColor.
+ */
+export function markElementFrom(markSvg) {
+  const { viewBox, elements } = parseSvgElements(markSvg);
+  const d = markPathFrom(markSvg);
+  const root = /<svg\b([^>]*)>/.exec(markSvg)[1];
+  const inherited = {};
+  for (const attr of root.matchAll(ATTR_RE)) if (PRESENTATION_ATTR.test(attr[1])) inherited[attr[1]] = attr[2];
+  const own = elements.find((e) => e.tag === "path").attrs;
+  return { viewBox, attrs: { d, ...inherited, ...own } };
+}
+
+export function replaceMark(js, mark) {
+  let matches = 0;
+  const text = js.replace(MARK_RE, (_all, between, helper) => {
+    matches += 1;
+    return `viewBox:${JSON.stringify(mark.viewBox)}${between}children:(0,${helper}.jsx)("path",${jsxProps(mark.attrs)})`;
   });
   return { text, matches };
 }

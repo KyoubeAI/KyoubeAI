@@ -36,13 +36,14 @@ The Studio design (colours, sidebar, Home, label renames such as Dashboard → H
    `.sql` is deliberately excluded — see the residual record below.
 2. **Artwork.** Favicons and PWA icons come from `docker/brand/icons/`; `favicon.svg` and the
    loading animation (`/kyoubeai-thinking.svg`) are rendered from `docker/brand/mark.svg`; the
-   sign-in lockup inside the JS bundle is replaced with `docker/brand/lockup.svg`; `site.webmanifest`
-   is regenerated from `brand.json`.
+   sign-in lockup inside the JS bundle is replaced with `docker/brand/lockup.svg`, and the mark it
+   shares its glyph with (the picture on the core's "star us on GitHub" dialog) with
+   `docker/brand/mark.svg`; `site.webmanifest` is regenerated from `brand.json`.
 3. **Asset names.** Everything under `/assets` is served immutable for a year, so each file is
    renamed `name-<upstream hash>-<8 hex>.ext` and every reference is rewritten. A browser that
    cached an unbranded bundle fetches the branded one.
 4. **Verification.** After rewriting, the name rule must match nothing in the files it touched, the
-   two SVG anchors must have matched exactly once, `index.html` must carry the brand title and keep
+   three SVG anchors (lockup, mark, loading icon) must have matched exactly once, `index.html` must carry the brand title and keep
    upstream's runtime-branding marker block, `site.webmanifest` must carry the brand name, every
    file must survive a UTF-8 round trip, no text file may sniff as binary (a NUL byte in its first
    8000, which the rules cannot rewrite, so it fails rather than shipping unbranded), and every asset
@@ -84,11 +85,11 @@ served title, manifest, icon, bundle and plugin catalogue.
 |---|---|
 | `PAPERCLIP_*` environment variables inside the container (`PAPERCLIP_API_URL`, `PAPERCLIP_API_KEY`, `PAPERCLIP_HOME`, …) | The core's adapters, CLI, MCP server and skills read them. Operators never set them: `docker-compose.yml` maps the `KYOUBE_*` keys in `.env` onto them. |
 | Skill keys and slugs (`paperclipai/paperclip/paperclip`, `paperclip-board`), enum values (`paperclip_runner`, `paperclip_managed`), CSS classes, localStorage keys, package names, the `X-Paperclip-Run-Id` header | Lookup keys, not display text. Their labels are rebranded; the keys show only in URLs, API JSON and the Skills library's key column. |
-| The paperclip glyph used as an *attachment* icon | A generic icon in ~20 places; the brand instances (favicon, lockup, loading animation) are replaced. |
+| The paperclip glyph used as an *attachment* icon | A generic icon in ~20 places; the brand instances (favicon, lockup, mark, loading animation) are replaced. |
 | `FROM ghcr.io/paperclipai/paperclip:<version>`, `renovate.json`, `scripts/bump-core.sh` | Build inputs. |
 | `telemetry.paperclip.ing` endpoints | Never reached: the telemetry client is off (`DO_NOT_TRACK=1`), and the feedback upload is blocked by the standing core patches `feedback-share-off-*` (`SECURITY.md`, "Feedback votes stay on the instance"); pointing them at a host we do not run would only turn silence into errors. The vote dialog and the settings section that offered that upload still read "shared with KyoubeAI Labs" in the served bundle after the rebrand; since 1.19.0 neither is ever shown. |
 | The `pages.paperclip.ing` announcements feed | A URL the server fetches (overridable with `PAPERCLIP_ANNOUNCEMENTS_FEED_URL`; `docker-compose.yml` turns announcements off). Rewriting it would point at a feed that does not exist. |
-| `paperclip.ing`, `id.paperclip.ing`, `connect.paperclip.ing` in upstream's README, install, connector and development docs | No route serves them and no agent is handed them (except `doc/CLI.md`, see "Brand leaks left in place"); `HOST_ALLOWLIST` lists each file with its reason. |
+| `paperclip.ing`, `id.paperclip.ing`, `connect.paperclip.ing` in upstream's README, install, connector and development docs and its working notes | No route serves them and no agent is handed them (except `doc/CLI.md`, see "Brand leaks left in place"); `HOST_ALLOWLIST` lists each file with its reason. |
 | The Paperclip copyright notice in `NOTICE.md` and the "Built on" line in the README | The MIT license the core is distributed under requires the notice. |
 | Rows already stored in a database before the rebrand (old comments, run transcripts, agents' saved instructions, built-in agents created earlier) | Data, not code. New rows are branded. |
 
@@ -112,8 +113,8 @@ Four places outside the kit do name the brand literally, and a rename has to cha
 
 Read the `rebrand:` block in the build log, in this order:
 
-1. `residual 0`, `anchors lockup=1 thinking=1` and `binaries skipped 0` — the text rules and the two
-   SVG anchors held, and every text file was text.
+1. `residual 0`, `anchors lockup=1 mark=1 thinking=1` and `binaries skipped 0` — the text rules and
+   the three SVG anchors held, and every text file was text.
 2. **The sweep table.** Every row must be one of the `*`-marked allowlisted trees. An unmarked row
    fails the build and names the files; decide whether the new tree is executed (extend the file set
    in `docker/rebrand/lib/files.mjs`) or is more upstream source (extend `SWEEP_ALLOWLIST`, with the
@@ -124,11 +125,14 @@ Read the `rebrand:` block in the build log, in this order:
 4. **The `known residual` lines** — the hash-pinned `packages/db` migrations, the runner's pi inputs and the license notices,
    and the brand leaks waiting on an owner decision (below).
 5. **The `paperclip.ing hosts:` line** must end `on neither list 0`. The next core bump must classify
-   every new `paperclip.ing` host the build names (`? host <file>:<line>`):
+   every new `paperclip.ing` host the build names (`? host <file>:<line>: <host>: <text>`; the text is
+   the line's start, or, for a host further into a long line such as a minified bundle's, the text
+   around the host after a `…`):
    - a host the code calls, or one in a file no user sees (not served, not handed to an agent, not
      printed), goes on `HOST_ALLOWLIST` with its file and why no user sees it;
    - a host a user or an outside party can see is a brand leak: rewrite it with a URL rule when it
-     is only display text; when rewriting would change what the core does, add a host entry to
+     is only display text and KyoubeAI has a page that says what the link promises; when rewriting
+     would change what the core does, or there is no such page, add a host entry to
      `SWEEP_KNOWN_RESIDUALS` marked "owner decision pending", pinned to its file and text, and add it
      to the list below.
 
@@ -137,8 +141,8 @@ Read the `rebrand:` block in the build log, in this order:
 ### Brand leaks left in place (owner decision pending)
 
 These are printed as `known residual … owner decision pending` lines. A user or an outside party
-can see them, and changing them changes what the core does, so the transform leaves them as upstream
-ships them until the owner decides:
+can see them, and changing them changes what the core does or needs a page KyoubeAI does not have,
+so the transform leaves them as upstream ships them until the owner decides:
 
 | What a user sees | Where it comes from |
 |---|---|
@@ -146,6 +150,7 @@ ships them until the owner decides:
 | The workspace sync's own merge and graft commits authored as `KyoubeAI <noreply@paperclip.ing>` | `packages/adapter-utils/src/git-workspace-sync.ts` (`GIT_SYNC_COMMIT_IDENTITY_ARGS`) |
 | A `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>` line on agents' commits | the bundled core skill `skills/paperclip/SKILL.md` and its two frozen releases `skills-releases/paperclip/{v0,v7-roster}/SKILL.md`, which tell every agent to add it |
 | Agents told to install upstream's CLI from `https://paperclip.ing/install.sh`: the core skill sends every agent to `doc/CLI.md` ("See `doc/CLI.md` for the full safe/unsafe matrix"), and that file's recommended installation downloads and runs upstream's installer; an agent may run it or quote it to a person | `doc/CLI.md` (the installer lines), pointed to by `skills/paperclip/SKILL.md` and `skills/paperclip/references/company-skills.md` |
+| In the **Connect Google Workspace** dialog, "Read our privacy policy, including how we meet Google's Limited Use requirements" opens upstream's privacy policy (`https://paperclip.ing/privacy`), the statement upstream wrote for its own Google app. KyoubeAI has no page that says how an instance meets those requirements (an instance signs in to Google through its operator's own client), so the link is left until the owner decides where it should point | the core's main UI bundle (`ui/dist/assets/index-*.js`, core 2026.1207) |
 
 **A text file that sniffs as binary** (`binaries skipped` above 0, and the build stops with
 `N text file(s) sniff as binary (a NUL byte in the first 8000), so the transform could not rewrite
@@ -173,8 +178,8 @@ docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:<version> \
 Never strip the NUL bytes or re-encode the file in place to make the build pass: whatever reads it
 expects those bytes.
 
-A moved lockup or loading icon means updating the anchor in `docker/rebrand/lib/svg.mjs` (and its
-fixture in `docker/rebrand/tests/svg.spec.mjs`).
+A moved lockup, mark or loading icon means updating the anchor in `docker/rebrand/lib/svg.mjs` (and
+its fixture in `docker/rebrand/tests/svg.spec.mjs`).
 
 ## Residual identifiers
 
@@ -225,6 +230,17 @@ and one more known residual: the `LICENSE` notices under `packages/teams-catalog
 line stays as written. The reference check no longer reports `./name` strings that carry no build
 hash (module keys such as `./elk-api.js` inside the ELK chunk, or a regex's `i.test`); a hashed
 chunk name that does not exist, and any `/assets/<name>`, still fail the build.
+
+On core 2026.1207.0 the sign-in lockup's paperclip glyph is a constant it shares with a new
+component, the mark on the core's star prompt (self-hosted instances ask once, after five done
+tasks in a company, for a star on GitHub). The lockup anchor now also takes a path whose `d` names
+that constant, and the mark is replaced with `mark.svg` (`anchors lockup=1 mark=1 thinking=1`). The
+prompt therefore shows KyoubeAI's mark and name and its button opens KyoubeAI's repository (the
+core repository's URL rule). The sweep classified three new hosts: upstream's working notes on its
+Google connector (`doc/memory/google-connector-memory.md`) and a connector design doc
+(`doc/connections/tracks/managed-oauth-suite.md`) go on `HOST_ALLOWLIST`, as no route serves them and
+nothing hands them to an agent; the privacy link in the Connect Google Workspace dialog is a known
+residual, owner decision pending (above). No new sweep row, `residual 0` and code-shaped matches 0.
 
 The personal-Muse kit (`client.py`, `detector.sh` and `instructions.md` of each version under
 `server/dist/services/scripts/v*/`) keeps upstream's name and bytes: it is not rewritten and is listed

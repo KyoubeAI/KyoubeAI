@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generationHash, hashContent, planRenames, rewriteReferences } from "./lib/assets.mjs";
 import { PAPERCLIP_HOST_RE, SWEEP_ALLOWLIST, collectFiles, collectSweepFiles, hostAllowlisted, isBinary, isCodeFile, knownHostResidualReason, knownResidualReason, sweepArea } from "./lib/files.mjs";
-import { markPathFrom, parseSvgElements, renderFaviconSvg, renderManifest, renderThinkingSvg, replaceLockup, replaceThinkingIcon } from "./lib/svg.mjs";
+import { markElementFrom, markPathFrom, parseSvgElements, renderFaviconSvg, renderManifest, renderThinkingSvg, replaceLockup, replaceMark, replaceThinkingIcon } from "./lib/svg.mjs";
 import { NAME_RE, buildTextRules, displayMatches, findResidual, rewriteCode, rewriteText } from "./lib/text-rules.mjs";
 
 export class RebrandError extends Error {}
@@ -37,7 +37,19 @@ async function loadKit(brandDir) {
   const hash = createHash("sha256").update(JSON.stringify(brand)).update(markSvg).update(lockupSvg);
   for (const name of ICON_FILES) hash.update(icons[name]);
   const thinkingName = `${brand.name.toLowerCase()}-thinking.svg`;
-  return { brand, markD: markPathFrom(markSvg), lockup: parseSvgElements(lockupSvg), icons, thinkingName, hash: hash.digest("hex") };
+  return { brand, markD: markPathFrom(markSvg), mark: markElementFrom(markSvg), lockup: parseSvgElements(lockupSvg), icons, thinkingName, hash: hash.digest("hex") };
+}
+
+/**
+ * The text a host sits in, for the build log: the line's first 140 characters, or, where the host
+ * lies past them (a minified bundle is a few very long lines), the 140 around it.
+ */
+export function hostContext(line, index, length) {
+  const trimmed = line.trim();
+  const at = index - (line.length - line.trimStart().length);
+  if (at + length <= 140) return trimmed.slice(0, 140);
+  const from = at - 60;
+  return `…${trimmed.slice(from, from + 140)}`;
 }
 
 async function exists(file) {
@@ -54,7 +66,7 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   rules.unshift({ kind: "phrase", from: new RegExp(`/${OLD_THINKING.replace(".", "\\.")}`, "g"), to: `/${kit.thinkingName}` });
 
   const counts = {};
-  const anchors = { lockup: 0, thinking: 0 };
+  const anchors = { lockup: 0, mark: 0, thinking: 0 };
   const residual = [];
   const skippedBinary = [];
   const codeShaped = [];
@@ -77,7 +89,9 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
     if (file.startsWith(assetsDir) && file.endsWith(".js")) {
       const lockup = replaceLockup(text, kit.lockup);
       anchors.lockup += lockup.matches;
-      const thinking = replaceThinkingIcon(lockup.text, kit.markD);
+      const mark = replaceMark(lockup.text, kit.mark);
+      anchors.mark += mark.matches;
+      const thinking = replaceThinkingIcon(mark.text, kit.markD);
       anchors.thinking += thinking.matches;
       text = thinking.text;
     }
@@ -161,7 +175,7 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
             const key = `${host}\0${reason}`;
             known.set(key, (known.get(key) ?? 0) + 1);
           } else {
-            hostResiduals.push({ rel, line: index + 1, text: `${rel}:${index + 1}: ${host}: ${line.trim().slice(0, 140)}` });
+            hostResiduals.push({ rel, line: index + 1, text: `${rel}:${index + 1}: ${host}: ${hostContext(line, match.index, match[0].length)}` });
           }
         }
       }
@@ -194,6 +208,7 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   // 5. Verify.
   const problems = [];
   if (anchors.lockup !== 1) problems.push(`lockup anchor matched ${anchors.lockup} times (expected 1) — upstream moved or changed PaperclipLockup`);
+  if (anchors.mark !== 1) problems.push(`mark anchor matched ${anchors.mark} times (expected 1) — upstream moved or changed PaperclipMark`);
   if (anchors.thinking !== 1) problems.push(`loading-icon anchor matched ${anchors.thinking} times (expected 1) — upstream changed AnimatedPaperclipIcon`);
   if (residual.length > 0) problems.push(`the name rule still matches after rewriting:\n  ${residual.slice(0, 20).join("\n  ")}`);
   if (notUtf8.length > 0) problems.push(`not valid UTF-8, so the transform refused to rewrite it: ${notUtf8.join(", ")}`);
@@ -264,7 +279,7 @@ export async function runRebrand({ root, brandDir, verify = true, report = false
   };
   if (report) {
     log(`rebrand: ${filesTouched} files rewritten (${Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(", ")}), ${renames.size} assets renamed, ${references} references rewritten`);
-    log(`rebrand: anchors lockup=${anchors.lockup} thinking=${anchors.thinking}; residual ${residual.length}; binaries skipped ${skippedBinary.length}; symlinks skipped ${collected.skippedSymlinks.length}${collected.skippedSymlinks.length > 0 ? ` (${collected.skippedSymlinks.slice(0, 10).join(", ")})` : ""}`);
+    log(`rebrand: anchors lockup=${anchors.lockup} mark=${anchors.mark} thinking=${anchors.thinking}; residual ${residual.length}; binaries skipped ${skippedBinary.length}; symlinks skipped ${collected.skippedSymlinks.length}${collected.skippedSymlinks.length > 0 ? ` (${collected.skippedSymlinks.slice(0, 10).join(", ")})` : ""}`);
     log(`rebrand: code-shaped matches left alone: ${codeShaped.length}`);
     for (const context of codeShaped.slice(0, 20)) log(`rebrand:   ${context}`);
     log(`rebrand: whole-image sweep (name matches per tree; * = allowlisted source-only tree)`);

@@ -14,7 +14,8 @@ const BRAND_JSON = {
 };
 const MARK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 4v16M18 4l-11 8 11 8"/></svg>';
 const LOCKUP = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 28" fill="currentColor"><path d="M6 4v16M18 4l-11 8 11 8" fill="none" stroke="currentColor" stroke-width="2"/><text x="30" y="21" font-family="Inter" font-weight="600" font-size="19">KyoubeAI</text></svg>';
-const LOCKUP_JS = 'function DXn({decorative:e=!1,title:t="Paperclip",className:n,...r}){return(0,s.jsxs)("svg",{...r,className:n,viewBox:"22.5 22.5 121 27",fill:"currentColor",role:e?void 0:"img","aria-hidden":e?!0:void 0,"aria-label":e?void 0:t,focusable:"false",children:[(0,s.jsx)("path",{d:"M131.15 48.4902Z"})]})}';
+// The lockup and the mark it shares its glyph with (core 2026.1202 and later), shortened.
+const LOCKUP_JS = 'var o$e="M46.2611 33.6556Z";function DXn({decorative:e=!1,title:t="Paperclip",className:n,...r}){return(0,s.jsxs)("svg",{...r,className:n,viewBox:"22.5 22.5 121 27",fill:"currentColor",role:e?void 0:"img","aria-hidden":e?!0:void 0,"aria-label":e?void 0:t,focusable:"false",children:[(0,s.jsx)("path",{d:"M131.15 48.4902Z"}),(0,s.jsx)("path",{d:o$e})]})}function eYt({decorative:e=!1,title:t="Paperclip",className:n,...r}){return(0,s.jsx)("svg",{...r,className:n,viewBox:"22.5 22.5 26.5 26.5",fill:"currentColor",role:e?void 0:"img","aria-hidden":e?!0:void 0,"aria-label":e?void 0:t,focusable:"false",children:(0,s.jsx)("path",{d:o$e})})}';
 const THINKING_JS = '(0,s.jsx)("path",{className:"paperclip-thinking-icon-path",d:"M16 6 l-8.414 8.586",fill:"none",stroke:"currentColor"})';
 const INDEX_HTML = `<!DOCTYPE html><html><head><meta name="apple-mobile-web-app-title" content="Paperclip" /><title>Paperclip</title>
 <!-- PAPERCLIP_RUNTIME_BRANDING_START -->
@@ -200,7 +201,7 @@ describe("runRebrand", () => {
     expect(assets.some((n) => /^index-BU41-p9M-[0-9a-f]{8}\.css$/.test(n))).toBe(true);
     expect(assets).not.toContain("index-BHbrFFmp.js");
 
-    expect(result.anchors).toEqual({ lockup: 1, thinking: 1 });
+    expect(result.anchors).toEqual({ lockup: 1, mark: 1, thinking: 1 });
     expect(result.residual).toEqual([]);
     expect(result.counts.name).toBeGreaterThan(5);
     // The sweep sees the whole tree: only source-only rows may be non-zero.
@@ -419,7 +420,8 @@ describe("runRebrand", () => {
           'server/dist/services/mail.js:1: paperclip.ing: const FROM = "noreply@paperclip.ing";',
           'server/dist/services/other-upload.js:1: telemetry.paperclip.ing: const TRACES = "https://telemetry.paperclip.ing/feedback-traces";',
           "skills-releases/paperclip/v8/SKILL.md:1: paperclip.ing: - **Commit Co-author**: add EXACTLY `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: ",
-          "skills-releases/paperclip/v8/SKILL.md:1: paperclip.ing: - **Commit Co-author**: add EXACTLY `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`. Do not put in your agent name, put `Co-Authored-By: ",
+          // The second host on that line lies past the first 140 characters, so the text around it is shown.
+          "skills-releases/paperclip/v8/SKILL.md:1: paperclip.ing: … in your agent name, put `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>`.",
           "skills/other/SKILL.md:1: paperclip.ing: Add `Co-Authored-By: KyoubeAI <noreply@paperclip.ing>` to each commit.",
         ]);
         for (const [rel, content] of Object.entries(planted)) {
@@ -455,6 +457,15 @@ describe("runRebrand", () => {
         await runRebrand({ root, brandDir, verify: false, report: true, log: (line) => lines.push(line) });
         expect(lines).toContain("rebrand: paperclip.ing hosts: allowlisted 0, known residual 0, on neither list 1");
         expect(lines).toContain('rebrand:   ? host packages/shared/src/evil.ts:1: evil.paperclip.ing: export const SINK = "https://evil.paperclip.ing/collect";');
+      });
+
+      it("shows the text around a host that sits far into a long line, as in a minified bundle", async () => {
+        const line = `${'(0,c.jsx)("div",{className:"x"}),'.repeat(10)}var t_n="https://evil.paperclip.ing/privacy";function n_n(){}`;
+        const { root, brandDir } = await makeTree({ "ui/dist/assets/chunk-AAAAAAAA.js": line });
+        const result = await runRebrand({ root, brandDir, verify: false, report: false, log: () => {} });
+        expect(result.hostResiduals).toHaveLength(1);
+        expect(result.hostResiduals[0]).toMatch(/^ui\/dist\/assets\/chunk-AAAAAAAA-[0-9a-f]{8}\.js:1: evil\.paperclip\.ing: …/);
+        expect(result.hostResiduals[0]).toContain('var t_n="https://evil.paperclip.ing/privacy";function n_n(){}');
       });
 
       it("reads a host whole, and does not look in an allowlisted source-only tree or a whole-file known residual", async () => {
@@ -520,6 +531,12 @@ describe("runRebrand", () => {
     const { root, brandDir } = await makeTree({ "ui/dist/assets/index-BHbrFFmp.js": `${THINKING_JS};var a="Paperclip";\n//# sourceMappingURL=index-BHbrFFmp.js.map` });
     await expect(runRebrand({ root, brandDir, verify: true, report: false, log: () => {} })).rejects.toThrow(RebrandError);
     await expect(runRebrand({ root, brandDir, verify: true, report: false, log: () => {} })).rejects.toThrow(/lockup anchor matched 0 times/);
+  });
+
+  it("fails verification when the mark anchor is missing", async () => {
+    const lockupOnly = LOCKUP_JS.slice(0, LOCKUP_JS.indexOf("function eYt"));
+    const { root, brandDir } = await makeTree({ "ui/dist/assets/index-BHbrFFmp.js": `${lockupOnly};${THINKING_JS};\n//# sourceMappingURL=index-BHbrFFmp.js.map` });
+    await expect(runRebrand({ root, brandDir, verify: true, report: false, log: () => {} })).rejects.toThrow(/mark anchor matched 0 times \(expected 1\) — upstream moved or changed PaperclipMark/);
   });
 
   it("fails verification when the loading-icon anchor appears twice", async () => {
