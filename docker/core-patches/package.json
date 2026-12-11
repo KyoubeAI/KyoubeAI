@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Build-time fixes applied to the pristine core layer until the upstream fix ships (docker/Dockerfile runs apply.mjs before the rebrand)",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "register": "node register.mjs --write"
   },
   "devDependencies": {
     "@kyoube/license": "workspace:*",

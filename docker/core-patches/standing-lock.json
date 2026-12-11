@@ -1,0 +1,340 @@
+{
+  "about": "What a core update must keep. Every standing feature of docker/core-patches/patches.mjs with its entries, the files they change and its smoke steps; the four build transforms the Dockerfile runs; the theme's rules, anchors and sections. docker/core-patches/tests/standing-lock.spec.mjs holds the code to this list. Change an entry's files only where a new core moved the code. Removing a feature or an entry needs the owner's OK: move it to retired with the reason and the date. See CONTRIBUTING.md, \"Updating the core\".",
+  "features": [
+    {
+      "feature": "KyoubeAI task files: files added in the New task dialog are the task's first message",
+      "docs": "docs/architecture.md",
+      "smoke": [],
+      "noSmoke": "tests/task-files.spec.mjs runs the patched dialog code on slices of the core's bundle.",
+      "entries": {
+        "new-task-files-message": [
+          "ui/dist/assets/*.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI licensing: the user limit",
+      "docs": "docs/licensing.md",
+      "smoke": [
+        "licensing: five users free, the sixth refused, removing a user frees a seat, a key raises the limit"
+      ],
+      "entries": {
+        "license-seat-limit-import": [
+          "server/dist/auth/better-auth.js"
+        ],
+        "license-seat-limit-hook": [
+          "server/dist/auth/better-auth.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI user groups: agent chat honours assignment rules",
+      "docs": "docs/groups.md",
+      "smoke": [],
+      "noSmoke": "tests/patches.spec.mjs checks each entry applies once to the Agent Chat routes and adds the core's own assignment check before a chat or a message with a protected agent.",
+      "entries": {
+        "groups-chat-open-assign-check": [
+          "server/dist/routes/issues.js"
+        ],
+        "groups-chat-message-assign-check": [
+          "server/dist/routes/issues.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI agent working rules: agent questions",
+      "docs": "docs/agent-rules.md",
+      "smoke": [
+        "agent questions: a report asks its manager; refusals outside its line, at no agents, and past the limits"
+      ],
+      "entries": {
+        "agent-questions-ask-level": [
+          "server/dist/services/issue-thread-interactions.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI role boundaries: only company administrators delete a company",
+      "docs": "SECURITY.md#who-can-delete-a-company",
+      "smoke": [
+        "deleting a company: an operator is refused, the owner deletes it"
+      ],
+      "entries": {
+        "company-delete-owner-only": [
+          "server/dist/routes/companies.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI role boundaries: a person never runs a tool as an agent",
+      "docs": "SECURITY.md#who-can-run-an-agents-tools",
+      "smoke": [
+        "an agent's tools: a person is refused, whatever agent and run they name",
+        "an agent's API key: an operator is refused, the same person as an admin creates one"
+      ],
+      "entries": {
+        "tool-execute-agents-only": [
+          "server/dist/routes/plugins.js"
+        ],
+        "tool-session-agents-only": [
+          "server/dist/routes/tool-gateway.js"
+        ],
+        "agent-key-admins-only": [
+          "server/dist/routes/agents.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI role boundaries: operators don't set up agents",
+      "docs": "SECURITY.md#who-sets-up-agents",
+      "smoke": [
+        "operators don't set up agents: refused until an owner gives the permission, and a role change takes it back"
+      ],
+      "entries": {
+        "operator-defaults-no-agent-setup": [
+          "server/dist/services/company-member-roles.js"
+        ],
+        "operator-invite-no-agent-setup": [
+          "server/dist/services/invite-grants.js"
+        ],
+        "operator-role-change-grants": [
+          "server/dist/services/access.js"
+        ],
+        "hire-decision-agent-setup": [
+          "server/dist/routes/approvals.js"
+        ],
+        "agent-join-approval-agent-setup": [
+          "server/dist/routes/access.js"
+        ],
+        "agent-join-grants-within-inviter": [
+          "server/dist/routes/access.js"
+        ],
+        "plugin-hire-decision-agent-setup": [
+          "server/dist/services/plugin-host-services.js"
+        ],
+        "import-agent-setup": [
+          "server/dist/routes/companies.js"
+        ],
+        "import-agent-update-hook": [
+          "server/dist/services/company-portability.js"
+        ],
+        "safe-import-agent-setup": [
+          "server/dist/routes/companies.js"
+        ],
+        "skill-changes-need-skills-create": [
+          "server/dist/routes/company-skills.js"
+        ],
+        "import-skill-changes-need-skills-create": [
+          "server/dist/services/company-portability.js"
+        ],
+        "onboarding-seed-agent-setup": [
+          "server/dist/routes/onboarding-seed.js"
+        ],
+        "operator-setup-cleanup": [
+          "server/dist/services/principal-access-compatibility.js"
+        ],
+        "agent-invite-needs-agents-create": [
+          "server/dist/routes/access.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI privacy: feedback votes stay on the instance",
+      "docs": "SECURITY.md#feedback-votes-stay-on-the-instance",
+      "smoke": [
+        "feedback votes stay on the instance, whatever is stored"
+      ],
+      "entries": {
+        "feedback-share-off-vote": [
+          "server/dist/services/feedback.js"
+        ],
+        "feedback-share-off-upload": [
+          "server/dist/services/feedback-share-client.js"
+        ],
+        "feedback-share-off-ui": [
+          "ui/dist/assets/*.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI work-object visibility: need-to-know companies",
+      "docs": "docs/groups.md",
+      "smoke": [
+        "visibility: a need-to-know company shows a restricted operator only their projects and tasks"
+      ],
+      "entries": {
+        "visibility-board-decide": [
+          "server/dist/services/authorization.js"
+        ],
+        "visibility-live-events": [
+          "server/dist/realtime/live-events-ws.js"
+        ],
+        "visibility-search-scope": [
+          "server/dist/routes/issues.js"
+        ],
+        "visibility-search-filter": [
+          "server/dist/routes/issues.js"
+        ],
+        "visibility-create-check": [
+          "server/dist/routes/issues.js"
+        ],
+        "visibility-create-child-check": [
+          "server/dist/routes/issues.js"
+        ],
+        "visibility-create-plan-check": [
+          "server/dist/routes/issues.js"
+        ],
+        "visibility-route-gate": [
+          "server/dist/app.js"
+        ],
+        "visibility-attention-filter": [
+          "server/dist/routes/attention.js"
+        ],
+        "visibility-import-check": [
+          "server/dist/routes/companies.js"
+        ]
+      }
+    },
+    {
+      "feature": "KyoubeAI MCP connector",
+      "docs": "docs/mcp.md",
+      "smoke": [
+        "assistant connections (MCP): sign in as a person, the directory rules, the table tools, files and app tasks"
+      ],
+      "entries": {
+        "mcp-path-shared": [
+          "packages/shared/src/public-mcp.ts",
+          "packages/shared/dist/public-mcp.js"
+        ],
+        "mcp-path-events": [
+          "server/dist/services/public-mcp/events.js"
+        ],
+        "mcp-path-discovery": [
+          "server/dist/services/public-mcp/discovery.js"
+        ],
+        "mcp-tool-names": [
+          "server/dist/services/public-mcp/*.js",
+          "packages/shared/src/mcp-setup.ts",
+          "packages/shared/dist/mcp-setup.js",
+          "ui/dist/assets/AssistantConnection-*.js"
+        ],
+        "mcp-setup-server-name": [
+          "packages/shared/src/mcp-setup.ts",
+          "packages/shared/dist/mcp-setup.js",
+          "ui/dist/assets/AssistantConnection-*.js"
+        ],
+        "mcp-setup-client-names": [
+          "packages/shared/src/mcp-setup.ts",
+          "packages/shared/dist/mcp-setup.js",
+          "ui/dist/assets/AssistantConnection-*.js"
+        ],
+        "mcp-setup-claude-web": [
+          "packages/shared/src/mcp-setup.ts",
+          "packages/shared/dist/mcp-setup.js",
+          "ui/dist/assets/AssistantConnection-*.js"
+        ],
+        "mcp-setup-after-approval": [
+          "packages/shared/src/mcp-setup.ts",
+          "packages/shared/dist/mcp-setup.js"
+        ],
+        "mcp-setup-no-headless": [
+          "packages/shared/src/mcp-setup.ts",
+          "packages/shared/dist/mcp-setup.js",
+          "ui/dist/assets/AssistantConnection-*.js"
+        ],
+        "mcp-ui-configure-label": [
+          "ui/dist/assets/AssistantConnection-*.js",
+          "ui/dist/assets/McpConnect-*.js"
+        ],
+        "mcp-server-info-name": [
+          "server/dist/routes/public-mcp.js"
+        ],
+        "mcp-bridge-register": [
+          "server/dist/app.js"
+        ],
+        "mcp-bridge-import-capabilities": [
+          "server/dist/services/public-mcp/capabilities.js"
+        ],
+        "mcp-bridge-executor-removed": [
+          "server/dist/services/public-mcp/capabilities.js"
+        ],
+        "mcp-bridge-executor-find": [
+          "server/dist/services/public-mcp/capabilities.js"
+        ],
+        "mcp-bridge-import-routes": [
+          "server/dist/routes/public-mcp.js"
+        ],
+        "mcp-bridge-list": [
+          "server/dist/routes/public-mcp.js"
+        ]
+      }
+    }
+  ],
+  "transforms": {
+    "core-patches": "docker/core-patches/apply.mjs",
+    "theme": "docker/theme/theme.mjs",
+    "rebrand": "docker/rebrand/rebrand.mjs",
+    "pwa": "docker/pwa/pwa.mjs"
+  },
+  "theme": {
+    "docs": "docs/theme.md",
+    "smoke": [
+      "the served UI carries the Studio theme",
+      "the Studio design renders, signed in, and falls back without its plugin"
+    ],
+    "textRules": [
+      "home-sidebar-label",
+      "home-breadcrumb",
+      "home-live-runs-breadcrumb",
+      "home-live-runs-backlink",
+      "home-command-palette",
+      "connectors-breadcrumbs",
+      "plugin-page-title",
+      "dark-by-default"
+    ],
+    "anchors": [
+      "nav-search-link",
+      "nav-home-link",
+      "nav-new-task",
+      "icon-square-pen",
+      "icon-class-names",
+      "nav-work-section",
+      "nav-org-section",
+      "nav-agents-section-menu",
+      "nav-agents-see-all",
+      "slot-sidebar",
+      "slot-sidebar-panel",
+      "slot-dashboard-widget",
+      "dashboard-live-runs-heading",
+      "plugin-page-back-link",
+      "agent-page-content",
+      "agent-page-view-class",
+      "agent-avatar-label",
+      "live-ping-dot",
+      "agent-header-title",
+      "agent-header-name",
+      "toast-viewport",
+      "toast-list",
+      "theme-boot-script"
+    ],
+    "sections": [
+      "top",
+      "work",
+      "org"
+    ]
+  },
+  "rebrand": {
+    "docs": "docs/branding.md",
+    "smoke": [
+      "the served UI is branded",
+      "the plugin catalogue is branded"
+    ]
+  },
+  "pwa": {
+    "docs": "docs/mobile.md",
+    "smoke": [
+      "the app installs as a standalone PWA with KyoubeAI's push handlers"
+    ]
+  },
+  "retired": []
+}
