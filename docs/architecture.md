@@ -365,8 +365,10 @@ the meantime. Every mutation goes to the company's activity log as one line with
 
 The `kyoube` database is separate from the core's own `kyoubeai` database — a runtime plugin cannot run
 DDL through the core's plugin database API, so Kyoube connects to its own database directly. Its
-`kyoube_meta` schema, created by `plugins/kyoube-apps/migrations/0001_meta.sql` and
-`0002_apps.sql`, holds:
+`kyoube_meta` schema is built by the numbered migrations in `plugins/kyoube-apps/migrations/`, applied
+in order. The data layer's and the apps' tables, from `0001_meta.sql`, `0002_apps.sql`,
+`0008_app_tasks.sql` and `0010_app_store.sql`, are below; the other migrations add the tables for
+decisions, guardrail holds, user groups, connection grants and visibility.
 
 | Table | What it is |
 |---|---|

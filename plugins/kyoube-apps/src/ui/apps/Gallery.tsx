@@ -102,17 +102,26 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
     else setSearchOpen(true);
   };
   const link = (app: StoreApp) => navigation.linkProps(appsPagePath(app.slug));
-  // Only a pick that went through gets here; the menu shows a refusal itself. The record's own
-  // count is not taken, so the app keeps the opens it was listed with.
+  // The open menu's slot holds its ⋯ button and the menu; a chip or the search can take it off the page.
+  const openSlot = () => storeRef.current?.querySelector("[data-kyoube-category-menu]")?.parentElement ?? null;
+  // The record's own count is not taken, so the app keeps the opens it was listed with. Focus goes
+  // back to the ⋯ only from the menu, or from nowhere; focus the person put elsewhere stays there.
+  // A refusal shows in the menu. A menu no longer on the page cannot show it, so it is closed
+  // rather than left to open again by itself when its app comes back into view.
   const pick = async (slug: string, category: string | null, key: string) => {
     pendingRef.current = key;
     try {
       const result = await setCategoryRef.current({ slug, category }) as { category?: string | null } | null;
+      const at = document.activeElement;
+      const refocus = !at || at === document.body || openSlot()?.contains(at) === true;
       setApps((list) => list && list.map((app) => (app.slug === slug ? { ...app, category: result?.category ?? null } : app)));
       if (menuRef.current === key) {
         setMenu(null);
-        setFocusKey(key);
+        if (refocus) setFocusKey(key);
       }
+    } catch (err) {
+      if (menuRef.current === key && openSlot() === null) setMenu(null);
+      throw err;
     } finally {
       pendingRef.current = null;
     }

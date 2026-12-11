@@ -96,7 +96,7 @@ const CSS = String.raw`
 .ka-item:hover .ka-more, .ka-item:focus-within .ka-more, .ka-more[aria-expanded="true"] { opacity: 1; }
 
 /* The category menu hangs from its ⋯ button, right edges lined up: it keeps its static position, just under the button. */
-.ka-menu { position: absolute; z-index: 30; width: 240px; margin: 4px 0 0 calc(var(--ka-more) - 240px); padding: 8px; border: 1px solid ${INPUT}; border-radius: 12px; background: ${CARD}; color: ${FG}; box-shadow: 0 10px 30px rgb(24 24 27 / .14); font-size: 13px; line-height: 1.4; text-align: left; }
+.ka-menu { position: absolute; z-index: 30; box-sizing: border-box; width: 240px; margin: 4px 0 0 calc(var(--ka-more) - 240px); padding: 8px; border: 1px solid ${INPUT}; border-radius: 12px; background: ${CARD}; color: ${FG}; box-shadow: 0 10px 30px rgb(24 24 27 / .14); font-size: 13px; line-height: 1.4; text-align: left; }
 .ka-menu-label { margin: 2px 6px 6px; font-size: 12px; color: ${MUTED}; }
 .ka-menu-list { display: flex; flex-direction: column; gap: 1px; max-height: 280px; overflow-y: auto; }
 .ka-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; margin: 0; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }

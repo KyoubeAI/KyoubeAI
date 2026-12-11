@@ -262,6 +262,37 @@ describe("the category menu", () => {
     expect(menu()).toBeNull();
   });
 
+  it("leaves focus where the person put it while a pick was in flight", async () => {
+    let accept: () => void = () => {};
+    await render({ setCategory: (params) => new Promise((resolve) => { accept = () => resolve(record(ALL, params)); }) });
+    await click(more("weekly-review"));
+    await click(option("Sales"));
+    const search = one("[data-kyoube-search]") as HTMLInputElement;
+    await act(async () => { search.focus(); });
+    expect(menu()).not.toBeNull();
+    await act(async () => { accept(); });
+    expect(menu()).toBeNull();
+    expect(slugsIn('[data-kyoube-shelf="category:Sales"]')).toContain("weekly-review");
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("closes a menu a chip took off the page while its pick was in flight, so a refusal does not bring it back", async () => {
+    let refuse: (reason: unknown) => void = () => {};
+    await render({ setCategory: () => new Promise((_resolve, reject) => { refuse = reject; }) });
+    await click(more("weekly-review"));
+    await click(option("Sales"));
+    await click(one('[data-kyoube-chip="category:Sales"]'));
+    expect(menu()).toBeNull();
+    await act(async () => { refuse({ code: "WORKER_ERROR", message: "forbidden: You don't have access to this app. Ask a company admin." }); });
+    await click(one('[data-kyoube-chip="all"]'));
+    expect(slugsIn('[data-kyoube-shelf="category:Operations"]')).toEqual(["weekly-review"]);
+    expect(menu()).toBeNull();
+    expect(more("weekly-review")!.getAttribute("aria-expanded")).toBe("false");
+    // The ⋯ opens it again as usual.
+    await click(more("weekly-review"));
+    expect(menu()).not.toBeNull();
+  });
+
   it("holds every option while a pick is in flight, so a second click sends nothing", async () => {
     let release: (value: unknown) => void = () => {};
     await render({ setCategory: (params) => new Promise((resolve) => { release = () => resolve(record(ALL, params)); }) });
@@ -359,6 +390,12 @@ describe("the category menu", () => {
     const css = document.getElementById("kyoube-apps-gallery")!.textContent ?? "";
     expect(css).toMatch(/\.ka-menu-name \{[^}]*text-overflow: ellipsis/);
     expect(css).toMatch(/\.ka-menu \{[^}]*width: 240px/);
+  });
+
+  it("is 240px wide with its padding and border, so its right edge lines up with its ⋯ on any page", async () => {
+    await render();
+    const css = document.getElementById("kyoube-apps-gallery")!.textContent ?? "";
+    expect(css).toMatch(/\.ka-menu \{[^}]*box-sizing: border-box/);
   });
 
   it("puts focus on the selected chip when the moved app leaves what the chip shows", async () => {
