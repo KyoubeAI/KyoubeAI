@@ -111,6 +111,23 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 - **For maintainers:** adding a major version is a code change with its own tests
   (`plugins/kyoube-apps/scripts/sql-node-inventory.mjs` says how).
 
+## Moving to 1.22
+
+1.22 keeps the core at 2026.1117.0, and there is nothing to change before you update. From 1.21.4, run
+`./update.sh`; `./update.sh --rollback` returns to 1.21.4. From 1.20.2 or earlier, read
+[Moving to 1.21](#moving-to-121) first: 1.21 changes what operators may do.
+
+- **The org chart shows who reports to whom.** Kyoube Studio moves to 0.9.0 on the next start, and
+  nothing in the core, your data or your settings changes
+  ([Studio 0.9.0](#the-org-chart-shows-who-reports-to-whom-studio-090)).
+- **The Apps page is a store.** `kyoube.apps` moves to 0.18.0 on the next start, and its first start
+  adds a `category` column to `kyoube_meta.apps` and the tables `app_open_marks` and `app_open_days`
+  (`0010_app_store.sql`). Opens count from the update on, and existing apps sit under "Other" until
+  someone gives them a category ([`kyoube.apps` 0.18.0](#the-apps-page-is-a-store-kyoubeapps-0180)).
+- **Rolling back.** `./update.sh --rollback` restores the backup the update took, the whole database,
+  so the column and the tables go, and with them the categories given and the opens counted since the
+  update.
+
 ## Moving to 1.21
 
 **Before you update, make admins of the operators who set up agents.** From 1.21 operators do not

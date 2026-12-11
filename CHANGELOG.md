@@ -4,7 +4,17 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
-## Unreleased
+## 1.22.0 - 2026-12-11
+
+KyoubeAI 1.22.0 draws the org chart by who reports to whom and makes the Apps page a store, on the
+same core, Paperclip 2026.1117.0.
+
+### Upgrading
+
+- **Nothing to change before you update.** Run `./update.sh`; `./update.sh --rollback` returns to
+  1.21.4. The core is unchanged. Kyoube Studio moves to 0.9.0 and `kyoube.apps` to 0.18.0, whose first
+  start adds a `category` column and two tables of opens to `kyoube_meta`
+  ([Moving to 1.22](docs/upgrading.md#moving-to-122)).
 
 ### Changed
 
