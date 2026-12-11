@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@paperclipai/plugin-sdk": "2026.1117.0",
+    "@paperclipai/plugin-sdk": "2026.1207.0",
     "@types/node": "^24.0.0",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",
