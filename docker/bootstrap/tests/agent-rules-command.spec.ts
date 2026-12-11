@@ -9,7 +9,9 @@ import { NO_KEY_EXIT_CODE } from "../src/commands/ensure-plugins.js";
 import type { KyoubeConfig } from "../src/config.js";
 import { RENEWAL_CHECK_MS, type BoardKeyApi } from "../src/board-key-renewal.js";
 import { readBoardKey, resolveBoardKeyPath, writeBoardKey } from "../src/key-store.js";
-import { KYOUBE_TOOLS_GALLERY_KEY } from "../src/plugin-tools.js";
+import { KYOUBE_TOOLS_GALLERY_KEY, type KyoubeToolsApi } from "../src/plugin-tools.js";
+import { createKeptToolsStore, resolveKeptToolsPath } from "../src/plugin-tools-kept.js";
+import { FakeToolCore } from "./fake-tool-core.js";
 
 const QUIET_GUARD: GuardReport = { managers: [], updated: [], skipped: [], failures: [], selfTest: { status: "not_applicable", detail: "" } };
 
@@ -37,6 +39,9 @@ function api(overrides: Partial<RulesApi> = {}): RulesApi & { calls: string[] } 
     connect: async () => { calls.push("connect"); return { connectionId: "n1" }; },
     listCatalog: async () => [{ id: "e1", status: "active" }],
     finish: async () => { calls.push("finish"); },
+    listEnabledEntries: async () => null,
+    listAskFirst: async () => [],
+    updateConnection: async () => {},
     ...overrides,
   };
 }
@@ -167,6 +172,24 @@ describe("runAgentRules", () => {
       expect(fake.calls.filter((call) => call === "connect" || call === "finish")).toEqual(["connect", "finish"]);
       expect(lines.filter((line) => line.includes("Kyoube tools"))).toEqual(['kyoube: Kyoube tools connected in "Acme": every agent there can use them']);
     }
+  });
+
+  it("brings back, from the kept file on the home volume, a connection a re-install of kyoube.apps archived, and says so once", async () => {
+    const core = new FakeToolCore();
+    const k1 = core.seed("c1", { tools: ["data_query"], access: { agentIds: ["a1"] } });
+    const before = core.live("c1");
+    const tools = { listConnections: core.listConnections, connect: core.connect, listCatalog: core.listCatalog, finish: core.finish, listEnabledEntries: core.listEnabledEntries, listAskFirst: core.listAskFirst, updateConnection: core.updateConnection };
+    const fake = api(Object.fromEntries(Object.entries(tools).map(([name, method]) => [name, method.bind(core)])) as Partial<KyoubeToolsApi>);
+    const { deps, lines, home } = await setup(fake);
+    await createKeptToolsStore(resolveKeptToolsPath(home)).edit((companies) => {
+      companies.c1 = [{ connectionId: k1, keptAt: "2026-10-01T09:59:30.000Z", status: "active", enabled: true, tools: ["data_query"], askFirst: [], access: { agentIds: ["a1"] } }];
+    });
+    core.uninstallKyoubeApps();
+    core.pluginReady = true;
+    expect(await runAgentRules([], { watch: true }, ENV, { ...deps, maxPasses: 2 })).toBe(0);
+    expect(core.live("c1")).toEqual(before);
+    expect(await createKeptToolsStore(resolveKeptToolsPath(home)).read()).toEqual({});
+    expect(lines.filter((line) => line.includes("Kyoube tools"))).toEqual(['kyoube: Kyoube tools connection brought back in "Acme" as it was before kyoube.apps was re-installed']);
   });
 
   it("--once exits 1 and prints each failure", async () => {

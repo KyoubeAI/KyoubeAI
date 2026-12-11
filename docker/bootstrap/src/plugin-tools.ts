@@ -1,4 +1,4 @@
-import { CoreApiError } from "./core-api.js";
+import { CoreApiError, type CompanySummary } from "./core-api.js";
 
 /**
  * The gallery key of kyoube.apps' implicit connector: the core's `pluginAppSlug("kyoube.apps",
@@ -8,13 +8,38 @@ import { CoreApiError } from "./core-api.js";
  */
 export const KYOUBE_TOOLS_GALLERY_KEY = "plugin-6b796f7562652e61707073-default";
 
-/** What the Kyoube tools step asks of the core's tool-access routes, with the board key. */
+/** The plugin whose re-install archives the Kyoube tools connections (ensure-plugins.ts keeps them first). */
+export const KYOUBE_APPS_PLUGIN_KEY = "kyoube.apps";
+
+/** Who a connection is for, as the core's finish takes it: the whole company, or these agents (possibly none). */
+export type ToolsAccess = "all_agents" | { agentIds: string[] };
+
+/** A row of the company's connection list, reduced to what the Kyoube tools steps read. */
+export interface ToolConnectionRow {
+  id: string;
+  /** The gallery app it was made from; null when the row names none. */
+  galleryKey: string | null;
+  status: string;
+  /** Absent when the core's row has no boolean `enabled` (false: paused). */
+  enabled?: boolean;
+  /** Who it is installed for (the core gives an agent the tools through these); absent when the row has no readable list. */
+  installs?: Array<{ targetType: string; targetId: string }>;
+}
+
+/** What the Kyoube tools steps ask of the core's tool-access routes, with the board key. */
 export interface KyoubeToolsApi {
   /** Every connection of the company, archived ones included, with the gallery key it was made from (null when none). Strict: an unreadable list throws. */
-  listConnections(companyId: string): Promise<{ id: string; galleryKey: string | null; status: string }[]>;
+  listConnections(companyId: string): Promise<ToolConnectionRow[]>;
   connect(companyId: string, galleryKey: string, connectionMethodKey: "default"): Promise<{ connectionId: string }>;
-  listCatalog(connectionId: string): Promise<{ id: string; status: string }[]>;
-  finish(companyId: string, connectionId: string, body: { enabledCatalogEntryIds: string[]; askFirstCatalogEntryIds: []; access: "all_agents" }): Promise<void>;
+  /** The connection's catalog; `toolName` is the tool's stable name, the same in every connection's catalog. */
+  listCatalog(connectionId: string): Promise<Array<{ id: string; status: string; toolName?: string }>>;
+  finish(companyId: string, connectionId: string, body: { enabledCatalogEntryIds: string[]; askFirstCatalogEntryIds: string[]; access: ToolsAccess }): Promise<void>;
+  /** The entries the connection's own profile (`app:<id>`, which its finish writes) turns on; null when it has none. */
+  listEnabledEntries(connectionId: string): Promise<Array<{ catalogEntryId: string | null; toolName: string | null }> | null>;
+  /** The company's ask-first choices made at a finish, each with the connection and catalog entry it is for. */
+  listAskFirst(companyId: string): Promise<Array<{ connectionId: string; catalogEntryId: string }>>;
+  /** Pauses (`enabled: false`) or disables a connection. */
+  updateConnection(connectionId: string, body: { enabled?: false; status?: "disabled" }): Promise<void>;
 }
 
 /**
@@ -27,7 +52,9 @@ export interface KyoubeToolsApi {
  * Kyoube tools at all: company-wide, with every active tool enabled and none asking first. A
  * company with one in any status is left alone: active or disabled (perhaps restricted since), a
  * draft (the core's own job mid-way, or a person's unfinished setup) or archived (someone removed
- * it). So a removal or a restriction is never undone.
+ * it). So a removal or a restriction is never undone. "removed" says a company has only archived
+ * ones, for `kyoube doctor` to name. A re-install of kyoube.apps archives them too; those are kept
+ * before it and brought back by {@link restoreKyoubeTools}, never by this.
  *
  * "plugin-absent" when the core has no such gallery app: kyoube.apps is not installed or not
  * ready (the core lists only ready plugins' connectors), which it answers with a 404 `Tool app
@@ -35,9 +62,9 @@ export interface KyoubeToolsApi {
  * way; 1207's connect answers 422 only for Vercel Connect and Google Sheets methods, which this
  * connector never reaches. Any other refusal throws, for the pass to report.
  */
-export async function ensureKyoubeTools(api: KyoubeToolsApi, companyId: string): Promise<"connected" | "present" | "plugin-absent"> {
-  const connections = await api.listConnections(companyId);
-  if (connections.some((connection) => connection.galleryKey === KYOUBE_TOOLS_GALLERY_KEY)) return "present";
+export async function ensureKyoubeTools(api: KyoubeToolsApi, companyId: string): Promise<"connected" | "present" | "removed" | "plugin-absent"> {
+  const connections = (await api.listConnections(companyId)).filter((connection) => connection.galleryKey === KYOUBE_TOOLS_GALLERY_KEY);
+  if (connections.length > 0) return connections.every((connection) => connection.status === "archived") ? "removed" : "present";
   let connectionId: string;
   try {
     ({ connectionId } = await api.connect(companyId, KYOUBE_TOOLS_GALLERY_KEY, "default"));
@@ -54,9 +81,8 @@ export async function ensureKyoubeTools(api: KyoubeToolsApi, companyId: string):
     });
   } catch (error) {
     // The connection stays, unfinished, and the next pass leaves it like any other: say what is left to do.
-    const reason = error instanceof CoreApiError && error.route ? `${error.route} → ${error.status}: ${error.message}` : error instanceof Error ? error.message : String(error);
     throw new Error(
-      `made the Kyoube tools connection ${connectionId}, but could not finish its setup (${reason}): ${UNFINISHED_ADVICE}`,
+      `made the Kyoube tools connection ${connectionId}, but could not finish its setup (${reason(error)}): ${UNFINISHED_ADVICE}`,
       { cause: error },
     );
   }
@@ -65,3 +91,231 @@ export async function ensureKyoubeTools(api: KyoubeToolsApi, companyId: string):
 
 /** What a person does about a connection this step made but could not finish; the core's UI lists it under Plugins. */
 const UNFINISHED_ADVICE = "an owner or admin finishes it in that company under Plugins, Kyoube Data & Apps; until then its agents have no Kyoube tools";
+
+/** The route, status and message of a refused call, else the error's message. */
+function reason(error: unknown): string {
+  if (error instanceof CoreApiError && error.route) return `${error.route} → ${error.status}: ${error.message}`;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * One connection of the Kyoube tools as it was before a re-install of kyoube.apps archived it, by
+ * tool name rather than catalog entry id: a new connection gets a catalog of its own, with new ids.
+ */
+export interface KeptToolsConnection {
+  /** The connection the re-install archives. */
+  connectionId: string;
+  /** When it was kept (ISO), to tell a re-install under way from one that never archived it. */
+  keptAt: string;
+  /** "active", "disabled", or "draft" for an unfinished setup, which comes back unfinished. */
+  status: string;
+  /** False when it was paused. */
+  enabled: boolean;
+  /** The tools it turned on and the ones that asked first, by name. */
+  tools: string[];
+  askFirst: string[];
+  access: ToolsAccess;
+  /**
+   * The connection a restore made: not finished yet, or finished but not yet paused or disabled
+   * again. The next try carries on with it rather than making another.
+   */
+  restoring?: { connectionId: string; finished: boolean };
+}
+
+/** Kept connections by company id. */
+export type KeptToolsCompanies = Record<string, KeptToolsConnection[]>;
+
+/** Where the kept connections wait across restarts (plugin-tools-kept.ts keeps them in a file on the home volume). */
+export interface KeptToolsStore {
+  read(): Promise<KeptToolsCompanies>;
+  /** Reads them again, applies `change` and writes them back, so what another process wrote in between stays. */
+  edit(change: (companies: KeptToolsCompanies) => void): Promise<void>;
+}
+
+/**
+ * How long a kept connection may stay live before it is forgotten. A re-install archives it within
+ * seconds of being kept; one still live after this was never archived (the uninstall failed), and
+ * restoring it later would undo the removal of a person who archives it.
+ */
+export const KEPT_STALE_MS = 10 * 60_000;
+
+const unique = (values: string[]) => [...new Set(values)];
+
+function accessOf(companyId: string, installs: Array<{ targetType: string; targetId: string }>): ToolsAccess {
+  if (installs.some((install) => install.targetType === "company" && install.targetId === companyId)) return "all_agents";
+  return { agentIds: unique(installs.filter((install) => install.targetType === "agent").map((install) => install.targetId)) };
+}
+
+async function keepConnection(
+  api: KyoubeToolsApi,
+  companyId: string,
+  row: ToolConnectionRow,
+  askFirst: Array<{ connectionId: string; catalogEntryId: string }>,
+  now: Date,
+): Promise<KeptToolsConnection> {
+  if (typeof row.enabled !== "boolean" || !Array.isArray(row.installs)) {
+    throw new Error(`the core listed the Kyoube tools connection ${row.id} without its enabled flag or its installs`);
+  }
+  const kept: KeptToolsConnection = { connectionId: row.id, keptAt: now.toISOString(), status: row.status, enabled: row.enabled, tools: [], askFirst: [], access: accessOf(companyId, row.installs) };
+  if (row.status === "draft") return kept;
+  const names = new Map((await api.listCatalog(row.id)).flatMap((entry) => (entry.toolName ? [[entry.id, entry.toolName] as const] : [])));
+  const name = (catalogEntryId: string | null) => (catalogEntryId ? names.get(catalogEntryId) : undefined);
+  kept.tools = unique(((await api.listEnabledEntries(row.id)) ?? []).flatMap((entry) => entry.toolName ?? name(entry.catalogEntryId) ?? []));
+  kept.askFirst = unique(askFirst.filter((choice) => choice.connectionId === row.id).flatMap((choice) => name(choice.catalogEntryId) ?? []));
+  return kept;
+}
+
+/**
+ * Before `kyoube ensure-plugins` soft-uninstalls kyoube.apps to re-install it, which archives every
+ * company's Kyoube tools connection (core 2026.1207.0: plugin-lifecycle.js unload →
+ * retirePluginAppConnections), keeps each company's live ones, a draft included: status, paused or
+ * not, the tools turned on and asking first by name, and who it is for. An archived one is not
+ * kept: someone removed it, and it stays removed. The agent-rules pass brings the kept ones back
+ * ({@link restoreKyoubeTools}).
+ *
+ * A company it cannot read is skipped and named in a log line, so one company never holds back the
+ * re-install, which kyoube.apps needs to run again. It throws, and the re-install must not go on,
+ * when the companies cannot be listed or the store cannot be written. Returns how many companies
+ * have a connection kept.
+ */
+export async function keepKyoubeTools(
+  api: KyoubeToolsApi,
+  store: KeptToolsStore,
+  options: { listCompanies: () => Promise<CompanySummary[]>; now: Date; log: (line: string) => void },
+): Promise<number> {
+  const companies = await options.listCompanies();
+  const already = await store.read();
+  // A connection kept before and not yet brought back is archived now and not listed as live; a
+  // draft a restore made is live, and is that restore's to finish.
+  const skip = new Set(Object.values(already).flatMap((list) => list.flatMap((kept) => [kept.connectionId, ...(kept.restoring ? [kept.restoring.connectionId] : [])])));
+  const found: KeptToolsCompanies = {};
+  for (const company of companies) {
+    try {
+      const rows = (await api.listConnections(company.id)).filter((row) => row.galleryKey === KYOUBE_TOOLS_GALLERY_KEY && row.status !== "archived" && !skip.has(row.id));
+      if (rows.length === 0) continue;
+      const askFirst = rows.some((row) => row.status !== "draft") ? await api.listAskFirst(company.id) : [];
+      const kept: KeptToolsConnection[] = [];
+      for (const row of rows) kept.push(await keepConnection(api, company.id, row, askFirst, options.now));
+      found[company.id] = kept;
+    } catch (error) {
+      options.log(
+        `kyoube: could not keep the Kyoube tools connection of "${company.name || company.id}" before re-installing kyoube.apps (${reason(error)}); ` +
+          "the re-install removes it, and an owner or admin connects Kyoube Data & Apps there again",
+      );
+    }
+  }
+  await store.edit((companiesKept) => {
+    for (const [companyId, kept] of Object.entries(found)) {
+      const known = new Set((companiesKept[companyId] ?? []).map((entry) => entry.connectionId));
+      companiesKept[companyId] = [...(companiesKept[companyId] ?? []), ...kept.filter((entry) => !known.has(entry.connectionId))];
+    }
+  });
+  return Object.keys(found).length;
+}
+
+/** What {@link restoreKyoubeTools} did for one company. */
+export interface RestoreOutcome {
+  /** Connections brought back as they were. */
+  restored: number;
+  /** The kept connections still to bring back, with how far a restore got; empty when done. */
+  remaining: KeptToolsConnection[];
+  /** kyoube.apps is not back yet (connect answered 404 or 422): nothing failed, the next pass tries again. */
+  pluginAbsent: boolean;
+  /** The first failure; the connections after it wait in `remaining` too. */
+  error: unknown;
+}
+
+type Step = "done" | "dropped" | "waiting" | "plugin-absent";
+
+async function restoreConnection(api: KyoubeToolsApi, companyId: string, kept: KeptToolsConnection, rows: Map<string, ToolConnectionRow>, now: Date): Promise<Step> {
+  if (kept.restoring) {
+    const made = rows.get(kept.restoring.connectionId);
+    // Not listed: kyoube.apps is not ready, so the core leaves its connections out. It is listed again once it is.
+    if (!made) return "waiting";
+    if (made.status === "archived") {
+      // Someone removed the connection this restore made: make it again.
+      delete kept.restoring;
+      return restoreConnection(api, companyId, kept, rows, now);
+    }
+    // Someone finished it in the meantime: theirs now.
+    if (!kept.restoring.finished && made.status !== "draft") return "dropped";
+  } else {
+    const source = rows.get(kept.connectionId);
+    if (source && source.status !== "archived") {
+      return now.getTime() - Date.parse(kept.keptAt) > KEPT_STALE_MS ? "dropped" : "waiting";
+    }
+    try {
+      const { connectionId } = await api.connect(companyId, KYOUBE_TOOLS_GALLERY_KEY, "default");
+      kept.restoring = { connectionId, finished: false };
+    } catch (error) {
+      if (error instanceof CoreApiError && (error.status === 404 || error.status === 422)) return "plugin-absent";
+      throw error;
+    }
+  }
+  if (kept.status === "draft") return "done";
+  const restoring = kept.restoring!;
+  if (!restoring.finished) {
+    const ids = new Map((await api.listCatalog(restoring.connectionId)).flatMap((entry) => (entry.status === "active" && entry.toolName ? [[entry.toolName, entry.id] as const] : [])));
+    const enabled = kept.tools.flatMap((tool) => ids.get(tool) ?? []);
+    const askFirst = kept.askFirst.flatMap((tool) => ids.get(tool) ?? []).filter((id) => enabled.includes(id));
+    await api.finish(companyId, restoring.connectionId, { enabledCatalogEntryIds: enabled, askFirstCatalogEntryIds: askFirst, access: kept.access });
+    restoring.finished = true;
+  }
+  // The finish leaves it active and enabled; put a pause or a disable back.
+  const pause = { ...(kept.enabled ? {} : { enabled: false as const }), ...(kept.status === "disabled" ? { status: "disabled" as const } : {}) };
+  if (Object.keys(pause).length > 0) await api.updateConnection(restoring.connectionId, pause);
+  return "done";
+}
+
+/**
+ * Brings back a company's Kyoube tools connections that {@link keepKyoubeTools} kept before a
+ * re-install of kyoube.apps: connects again, finishes with the same tools and ask-first tools (by
+ * name, on the new catalog; a tool the new version no longer has is left out) and the same access,
+ * then pauses or disables it again if it was. A draft comes back a draft. Core 2026.1207.0's
+ * connect revives the company's archived connection of the app as a draft, with its id
+ * (services/tool-access.js connectGalleryApp), so the connection usually comes back as itself.
+ *
+ * A kept connection still live is left waiting (the re-install is under way), and forgotten after
+ * {@link KEPT_STALE_MS}. It never throws: a failure is returned with what is left, and a half-made
+ * connection is carried on with by the next try instead of a second one being made.
+ */
+export async function restoreKyoubeTools(api: KyoubeToolsApi, companyId: string, kept: KeptToolsConnection[], now: Date): Promise<RestoreOutcome> {
+  let rows: Map<string, ToolConnectionRow>;
+  try {
+    rows = new Map((await api.listConnections(companyId)).map((row) => [row.id, row]));
+  } catch (error) {
+    return { restored: 0, remaining: kept, pluginAbsent: false, error };
+  }
+  const outcome: RestoreOutcome = { restored: 0, remaining: [], pluginAbsent: false, error: null };
+  for (const entry of kept) {
+    if (outcome.error !== null || outcome.pluginAbsent) {
+      outcome.remaining.push(entry);
+      continue;
+    }
+    const working = structuredClone(entry);
+    try {
+      const step = await restoreConnection(api, companyId, working, rows, now);
+      if (step === "done") outcome.restored += 1;
+      if (step === "waiting") outcome.remaining.push(entry);
+      if (step === "plugin-absent") {
+        outcome.pluginAbsent = true;
+        outcome.remaining.push(entry);
+      }
+    } catch (error) {
+      outcome.error = error;
+      outcome.remaining.push(working);
+    }
+  }
+  return outcome;
+}
+
+/**
+ * The store's side of a restore: the connections it handled (`before`) give way to what is left of
+ * them (`after`); any another run kept for the company since stay. A company with none left goes.
+ */
+export function settleKept(companies: KeptToolsCompanies, companyId: string, before: KeptToolsConnection[], after: KeptToolsConnection[]): void {
+  const handled = new Set(before.map((entry) => entry.connectionId));
+  const next = [...(companies[companyId] ?? []).filter((entry) => !handled.has(entry.connectionId)), ...after];
+  if (next.length > 0) companies[companyId] = next;
+  else delete companies[companyId];
+}

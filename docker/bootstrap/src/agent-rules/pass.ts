@@ -4,13 +4,18 @@ import { applyRules, removeRules, type RulesEdit } from "./block.js";
 import { isBuiltInAgent } from "@kyoube/plugin-kit/worker";
 import { askLevelOf, hasAskLevel, withAskLevel, type AskLevel } from "./ask-levels.js";
 import { planGovernance, revertGovernance } from "./governance.js";
-import { ensureKyoubeTools } from "../plugin-tools.js";
+import { ensureKyoubeTools, restoreKyoubeTools, settleKept, type KeptToolsCompanies, type KeptToolsConnection, type KeptToolsStore } from "../plugin-tools.js";
 import type { CompanyReport, Failure, PassReport } from "./report.js";
 import type { AgentRulesState } from "./state.js";
 
 export interface PassDeps {
   api: RulesApi;
   now: () => Date;
+  /**
+   * The Kyoube tools connections `kyoube ensure-plugins` kept before re-installing kyoube.apps
+   * (plugin-tools-kept.ts), which the tools step brings back. Without it nothing is brought back.
+   */
+  keptTools?: KeptToolsStore;
 }
 
 /**
@@ -51,17 +56,52 @@ function companyReport(company: CompanySummary): CompanyReport {
 }
 
 /**
- * The Kyoube tools (plugin-tools.ts): connected once in a company that has no connection of them,
- * left alone in one that has any. Runs with the rules on or off; a failure is this company's and
- * never stops the pass.
+ * The Kyoube tools (plugin-tools.ts). A company with connections kept before a re-install of
+ * kyoube.apps gets them back as they were; any other is connected once when it has no connection of
+ * them, and left alone when it has any. Runs with the rules on or off; a failure is this company's
+ * and never stops the pass.
  */
-async function toolsStep(deps: PassDeps, companyId: string, entry: CompanyReport): Promise<void> {
+async function toolsStep(deps: PassDeps, companyId: string, entry: CompanyReport, kept: KeptToolsConnection[] | undefined): Promise<void> {
+  if (kept && kept.length > 0 && deps.keptTools) {
+    const outcome = await restoreKyoubeTools(deps.api, companyId, kept, deps.now());
+    entry.writes += outcome.restored;
+    try {
+      await deps.keptTools.edit((companies) => settleKept(companies, companyId, kept, outcome.remaining));
+    } catch (error) {
+      entry.failures.push({ step: "tools", error: `could not record which Kyoube tools connections are still to be brought back: ${describeError(error)}` });
+    }
+    if (outcome.error !== null) {
+      entry.tools = "failed";
+      entry.failures.push({ step: "tools", error: `could not bring back the Kyoube tools connection that re-installing kyoube.apps removed: ${describeError(outcome.error, entry.name)}` });
+      return;
+    }
+    if (outcome.restored > 0) {
+      entry.tools = "restored";
+      return;
+    }
+    if (outcome.remaining.length > 0) {
+      // Still live (the re-install is under way) or kyoube.apps not back yet: the next pass looks again.
+      entry.tools = outcome.pluginAbsent ? "plugin-absent" : "present";
+      return;
+    }
+  }
   try {
     entry.tools = await ensureKyoubeTools(deps.api, companyId);
     if (entry.tools === "connected") entry.writes += 1;
   } catch (error) {
     entry.tools = "failed";
     entry.failures.push({ step: "tools", error: `could not connect the Kyoube tools: ${describeError(error, entry.name)}` });
+  }
+}
+
+/** The connections waiting to be brought back, read once per pass; an unreadable store is the pass's failure and brings nothing back. */
+async function readKept(deps: PassDeps, report: PassReport): Promise<KeptToolsCompanies> {
+  if (!deps.keptTools) return {};
+  try {
+    return await deps.keptTools.read();
+  } catch (error) {
+    report.failures.push({ step: "tools", error: `could not read which Kyoube tools connections are waiting to be brought back: ${describeError(error)}` });
+    return {};
   }
 }
 
@@ -268,24 +308,27 @@ async function clearAskLevels(api: RulesApi, companyId: string, entry: CompanyRe
  */
 export async function groupsPass(deps: PassDeps, state: AgentRulesState): Promise<{ report: PassReport; state: AgentRulesState }> {
   const report: PassReport = { at: deps.now().toISOString(), mode: "groups", companies: [], failures: [] };
-  for (const company of (await listCompanies(deps, report)) ?? []) {
+  const companies = (await listCompanies(deps, report)) ?? [];
+  const kept = await readKept(deps, report);
+  for (const company of companies) {
     const entry = companyReport(company);
-    await toolsStep(deps, company.id, entry);
+    await toolsStep(deps, company.id, entry, kept[company.id]);
     await groupsStep(deps, company.id, entry);
     report.companies.push(entry);
   }
   return { report, state: { ...state, lastGroupsPass: report } };
 }
 
-/** One pass: in every company, the Kyoube tools, G1, then G2 through the plugin, then groups, ask levels and the rules block. Each step and each agent fails on its own. */
+/** One pass: in every company, the Kyoube tools (brought back after a re-install, else connected once), G1, then G2 through the plugin, then groups, ask levels and the rules block. Each step and each agent fails on its own. */
 export async function applyPass(deps: PassDeps, state: AgentRulesState): Promise<{ report: PassReport; state: AgentRulesState }> {
   const report: PassReport = { at: deps.now().toISOString(), mode: "apply", companies: [], failures: [] };
   const governancePrevious = { ...state.governancePrevious };
   const companies = (await listCompanies(deps, report)) ?? [];
+  const kept = await readKept(deps, report);
 
   for (const company of companies) {
     const entry = companyReport(company);
-    await toolsStep(deps, company.id, entry);
+    await toolsStep(deps, company.id, entry, kept[company.id]);
     try {
       const plan = planGovernance(await deps.api.getGovernance(company.id));
       // Record governance even when unchanged, to preserve pre-existing people-only settings.

@@ -9,7 +9,7 @@ import { describeHarness, harnessesForAdapterTypes, missingHarnesses, probeHarne
 import { describeMissing, KYOUBE_SKILLS, missingKyoubeSkills } from "../skills.js";
 import { byCompany, needsVersion } from "../skill-versions.js";
 import { readState, resolveStatePath, type AgentRulesState } from "../agent-rules/state.js";
-import { failureLines } from "../agent-rules/report.js";
+import { failureLines, type PassReport } from "../agent-rules/report.js";
 import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle } from "../plugins.js";
 import { readQuestionSummaries, type QuestionSummary } from "../agent-rules/questions-db.js";
 import { agentRulesEnabled } from "./agent-rules.js";
@@ -296,6 +296,24 @@ export const AGENT_RULES_STALE_MS = 5 * 60_000;
  * ok: they are left alone on purpose, but someone should know.
  */
 export function agentRulesChecks(env: NodeJS.ProcessEnv, state: AgentRulesState, now: number): Check[] {
+  const checks = rulesChecks(env, state, now);
+  const tools = kyoubeToolsCheck(agentRulesEnabled(env) ? state.lastPass : state.lastGroupsPass);
+  return tools ? [...checks, tools] : checks;
+}
+
+/**
+ * The companies where the last pass found only archived connections of the Kyoube tools: someone
+ * removed them, and every pass leaves that alone (plugin-tools.ts). Ok, because it was chosen, but
+ * named, because those companies' agents have none of the Kyoube tools. No line when there is none.
+ */
+function kyoubeToolsCheck(pass: PassReport | null | undefined): Check | null {
+  const removed = (Array.isArray(pass?.companies) ? pass.companies : []).filter((company) => company.tools === "removed");
+  if (removed.length === 0) return null;
+  const names = removed.map((company) => `"${company.name}"`).join(", ");
+  return { name: "kyoube tools", ok: true, detail: `removed in ${names}: agents there have no Kyoube tools until an owner or admin connects Kyoube Data & Apps there again` };
+}
+
+function rulesChecks(env: NodeJS.ProcessEnv, state: AgentRulesState, now: number): Check[] {
   if (!agentRulesEnabled(env)) {
     // Switched off without `kyoube agent-rules off`: the last pass's changes are all still in place.
     if (state.lastPass?.mode === "apply") {

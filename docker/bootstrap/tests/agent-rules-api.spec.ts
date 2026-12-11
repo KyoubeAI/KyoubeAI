@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRulesApi, GROUP_ROUTES, GUARD_PLUGIN_ROUTES, STUDIO_ROUTES } from "../src/agent-rules/api.js";
+import { createKyoubeToolsApi, createRulesApi, GROUP_ROUTES, GUARD_PLUGIN_ROUTES, STUDIO_ROUTES } from "../src/agent-rules/api.js";
 import { CoreApiError } from "../src/core-api.js";
 
 interface Seen { url: string; method: string; body: unknown }
@@ -242,17 +242,27 @@ describe("createRulesApi", () => {
         status: 200,
         body: {
           connections: [
-            { id: "k1", status: "archived", config: { sourceTemplateKey: KEY, legacyPluginTools: true }, transportConfig: { sourceTemplateKey: KEY } },
-            { id: "k2", status: "active", config: {}, transportConfig: { sourceTemplateKey: "github" } },
+            { id: "k1", status: "archived", enabled: true, installs: [], config: { sourceTemplateKey: KEY, legacyPluginTools: true }, transportConfig: { sourceTemplateKey: KEY } },
+            {
+              id: "k2",
+              status: "active",
+              enabled: false,
+              installs: [{ id: "i1", targetType: "company", targetId: "c 1", connectionId: "k2" }, { targetType: "agent", targetId: "a1" }],
+              config: {},
+              transportConfig: { sourceTemplateKey: "github" },
+            },
             { id: "k3", status: "draft", config: null },
+            // Unreadable enabled flag or installs: left out, and the keep step refuses such a row.
+            { id: "k4", status: "active", enabled: "no", installs: [{ targetType: "company" }], config: { sourceTemplateKey: KEY } },
           ],
           hiddenCount: 0,
         },
       }));
       expect(await api(impl).listConnections("c 1")).toEqual([
-        { id: "k1", galleryKey: KEY, status: "archived" },
-        { id: "k2", galleryKey: "github", status: "active" },
+        { id: "k1", galleryKey: KEY, status: "archived", enabled: true, installs: [] },
+        { id: "k2", galleryKey: "github", status: "active", enabled: false, installs: [{ targetType: "company", targetId: "c 1" }, { targetType: "agent", targetId: "a1" }] },
         { id: "k3", galleryKey: null, status: "draft" },
+        { id: "k4", galleryKey: KEY, status: "active" },
       ]);
       expect(seen).toEqual([{ url: "http://app:3100/api/companies/c%201/tools/connections", method: "GET", body: undefined }]);
     });
@@ -286,9 +296,9 @@ describe("createRulesApi", () => {
       await expect(api(impl).connect("c1", KEY, "default")).rejects.toMatchObject({ status: 404, message: "Tool app gallery entry not found", route: "POST /api/companies/c1/tools/apps/connect" });
     });
 
-    it("reads the connection's catalog, each entry's id and status", async () => {
+    it("reads the connection's catalog, each entry's id, status and tool name", async () => {
       const { impl, seen } = fakeFetch(() => ({ status: 200, body: { catalog: [{ id: "e1", status: "active", toolName: "data_list_tables" }, { id: "e2", status: "quarantined" }] } }));
-      expect(await api(impl).listCatalog("n 1")).toEqual([{ id: "e1", status: "active" }, { id: "e2", status: "quarantined" }]);
+      expect(await api(impl).listCatalog("n 1")).toEqual([{ id: "e1", status: "active", toolName: "data_list_tables" }, { id: "e2", status: "quarantined" }]);
       expect(seen).toEqual([{ url: "http://app:3100/api/tool-connections/n%201/catalog", method: "GET", body: undefined }]);
     });
 
@@ -299,6 +309,91 @@ describe("createRulesApi", () => {
     ])("refuses an unreadable catalog (%s)", async (_name, body) => {
       const { impl } = fakeFetch(() => ({ status: 200, body }));
       await expect(api(impl).listCatalog("n1")).rejects.toThrow(/unreadable catalog/);
+    });
+
+    it("reads the tools the connection's own profile turns on, and none of another profile's", async () => {
+      const { impl, seen } = fakeFetch(() => ({
+        status: 200,
+        body: {
+          profiles: [
+            { profileKey: "connection-intent:n 1:a1", entries: [{ effect: "include", catalogEntryId: "e9", toolName: null }] },
+            {
+              profileKey: "app:n 1",
+              entries: [
+                { effect: "include", selectorType: "catalog_entry", catalogEntryId: "e1", toolName: null },
+                { effect: "include", selectorType: "tool_name", catalogEntryId: null, toolName: "data_query" },
+                { effect: "exclude", catalogEntryId: "e2", toolName: null },
+              ],
+              bindings: [{ targetType: "company", targetId: "c1" }],
+            },
+          ],
+        },
+      }));
+      expect(await api(impl).listEnabledEntries("n 1")).toEqual([{ catalogEntryId: "e1", toolName: null }, { catalogEntryId: null, toolName: "data_query" }]);
+      expect(seen).toEqual([{ url: "http://app:3100/api/tool-connections/n%201/profile-configuration", method: "GET", body: undefined }]);
+    });
+
+    it("answers null for a connection without its own profile (never finished)", async () => {
+      const { impl } = fakeFetch(() => ({ status: 200, body: { profiles: [] } }));
+      expect(await api(impl).listEnabledEntries("n1")).toBeNull();
+    });
+
+    it.each([
+      ["no profiles key", {}],
+      ["entries not a list", { profiles: [{ profileKey: "app:n1", entries: null }] }],
+      ["an entry that is not an object", { profiles: [{ profileKey: "app:n1", entries: ["e1"] }] }],
+    ])("refuses an unreadable profile configuration (%s)", async (_name, body) => {
+      const { impl } = fakeFetch(() => ({ status: 200, body }));
+      await expect(api(impl).listEnabledEntries("n1")).rejects.toThrow(/unreadable profile configuration/);
+    });
+
+    it("reads the ask-first choices made when connections were finished, and no other policy", async () => {
+      const finishPolicy = (connectionId: string, catalogEntryId: string, extra: Record<string, unknown> = {}) => ({
+        policyType: "require_approval",
+        enabled: true,
+        config: { source: "app_gallery_finish", connectionId, catalogEntryId },
+        ...extra,
+      });
+      const { impl, seen } = fakeFetch(() => ({
+        status: 200,
+        body: {
+          policies: [
+            finishPolicy("n1", "e3"),
+            finishPolicy("n2", "e7"),
+            finishPolicy("n1", "e4", { enabled: false }),
+            finishPolicy("n1", "e5", { policyType: "deny" }),
+            { policyType: "require_approval", enabled: true, config: { source: "rules", connectionId: "n1", catalogEntryId: "e6" } },
+            { policyType: "require_approval", enabled: true, config: null },
+          ],
+        },
+      }));
+      expect(await api(impl).listAskFirst("c 1")).toEqual([{ connectionId: "n1", catalogEntryId: "e3" }, { connectionId: "n2", catalogEntryId: "e7" }]);
+      expect(seen).toEqual([{ url: "http://app:3100/api/companies/c%201/tools/policies", method: "GET", body: undefined }]);
+    });
+
+    it.each([
+      ["no policies key", {}],
+      ["a policy that is not an object", { policies: [null] }],
+    ])("refuses an unreadable policy list (%s)", async (_name, body) => {
+      const { impl } = fakeFetch(() => ({ status: 200, body }));
+      await expect(api(impl).listAskFirst("c1")).rejects.toThrow(/unreadable policy list/);
+    });
+
+    it("pauses or disables a connection", async () => {
+      const { impl, seen } = fakeFetch(() => ({ status: 200, body: { id: "n1" } }));
+      await api(impl).updateConnection("n 1", { enabled: false });
+      await api(impl).updateConnection("n 1", { status: "disabled" });
+      expect(seen).toEqual([
+        { url: "http://app:3100/api/tool-connections/n%201", method: "PATCH", body: { enabled: false } },
+        { url: "http://app:3100/api/tool-connections/n%201", method: "PATCH", body: { status: "disabled" } },
+      ]);
+    });
+
+    it("makes the same calls without the rules token, for kyoube ensure-plugins", async () => {
+      const { impl, seen } = fakeFetch(() => ({ status: 200, body: { connections: [] } }));
+      const tools = createKyoubeToolsApi({ apiBase: "http://app:3100", apiKey: "k", fetchImpl: impl });
+      expect(await tools.listConnections("c1")).toEqual([]);
+      expect(seen).toEqual([{ url: "http://app:3100/api/companies/c1/tools/connections", method: "GET", body: undefined }]);
     });
 
     it("finishes the connection with the body it is given", async () => {

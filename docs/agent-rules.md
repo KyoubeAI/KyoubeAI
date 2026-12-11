@@ -188,6 +188,9 @@ before.
     refuses everyone assignment to it; the chat check does not cover it)
   - a person whose assignment grant someone scoped by hand
   - an instructions bundle with no `AGENTS.md`
+- `kyoube tools` shows only when a company's only Kyoube tools connections are archived, and names
+  it. Someone removed them there, and the loop leaves that alone, so agents there have no Kyoube
+  tools until an owner or admin connects Kyoube Data & Apps in that company again.
 
 Run a pass by hand and see every message with `docker compose exec app kyoube agent-rules --once`.
 

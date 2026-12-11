@@ -325,6 +325,19 @@ describe("agentRulesChecks", () => {
   it("fails after off while the switch is still on", () => {
     expect(agentRulesChecks({}, state(pass({ mode: "revert" })), NOW)[0]?.detail).toContain("removed at");
   });
+
+  it("names, on a line of its own, each company whose only Kyoube tools connections are archived, with the rules on or off", () => {
+    const company = (companyId: string, name: string, tools: NonNullable<PassReport["companies"][number]["tools"]>) => ({
+      companyId, name, governance: "already" as const, guard: null, rulesUpdated: [], writes: 0, failures: [], skipped: [], tools,
+    });
+    const companies = [company("c1", "Acme", "removed"), company("c2", "Beta", "present"), company("c3", "Gamma", "removed"), company("c4", "Delta", "restored")];
+    const line = { name: "kyoube tools", ok: true, detail: 'removed in "Acme", "Gamma": agents there have no Kyoube tools until an owner or admin connects Kyoube Data & Apps there again' };
+    expect(agentRulesChecks({}, state(pass({ companies })), NOW).at(-1)).toEqual(line);
+    expect(agentRulesChecks({ KYOUBE_AGENT_RULES: "off" }, { ...EMPTY_STATE, lastGroupsPass: pass({ mode: "groups", companies }) }, NOW).at(-1)).toEqual(line);
+    // Only the pass that is running counts: an "off" left over from before is not shown with the rules on.
+    expect(agentRulesChecks({}, { ...EMPTY_STATE, lastPass: pass(), lastGroupsPass: pass({ mode: "groups", companies }) }, NOW).map((check) => check.name)).toEqual(["agent rules", "agent rules skipped"]);
+    expect(agentRulesChecks({}, state(pass({ companies: [company("c2", "Beta", "present")] })), NOW).map((check) => check.name)).toEqual(["agent rules", "agent rules skipped"]);
+  });
 });
 
 describe("agentRulesDoctorChecks", () => {

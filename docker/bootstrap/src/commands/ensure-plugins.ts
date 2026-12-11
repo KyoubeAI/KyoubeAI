@@ -9,6 +9,9 @@ import {
   type CoreClientOptions,
 } from "../core-api.js";
 import { planPluginInstalls, scanPluginRoot, type LocalPluginBundle, type PluginPlan } from "../plugins.js";
+import { createKyoubeToolsApi } from "../agent-rules/api.js";
+import { keepKyoubeTools, KYOUBE_APPS_PLUGIN_KEY, type KyoubeToolsApi } from "../plugin-tools.js";
+import { createKeptToolsStore, resolveKeptToolsPath } from "../plugin-tools-kept.js";
 import { ensureKyoubeSkills } from "../skills.js";
 import { harnessSkillFolders, removeLeftoverSkillLinks } from "../skill-links.js";
 import { ensureSkillVersions } from "../skill-versions.js";
@@ -18,6 +21,13 @@ export interface EnsurePluginsDeps {
   client: CoreClient;
   scan: () => Promise<LocalPluginBundle[]>;
   log: (line: string) => void;
+  /**
+   * Called just before kyoube.apps is soft-uninstalled for a re-install, which archives every
+   * company's Kyoube tools connection (core 2026.1207.0: plugin-lifecycle.js unload): keeps them
+   * for the agent-rules pass to bring back (plugin-tools.ts). When it throws, the re-install does
+   * not happen. {@link runEnsurePlugins} always gives it.
+   */
+  keepKyoubeTools?: () => Promise<void>;
 }
 
 export interface EnsurePluginsResult {
@@ -63,11 +73,18 @@ function isCapabilityEscalation(error: unknown): boolean {
  * throws `conflict("Plugin already installed: <key>")` (HTTP 400) for any
  * existing row whose status is not `uninstalled`.
  *
- * A capability escalation cannot be approved from here — approving is a board
- * action in the UI — so for Kyoube's own bundled plugins we soft-uninstall
- * (`DELETE`, no `purge`, so plugin-scoped data survives) and install the same
- * path again; upstream's registry reactivates the existing row with the new
- * manifest. Any other upgrade failure propagates.
+ * A capability escalation cannot be approved from here. In core 2026.1207.0 the
+ * upgrade route takes only a `version` (routes/plugins.js:1836), and the loader
+ * refuses any added capability before it updates the row
+ * (plugin-loader.js:1140-1149); no route approves one. So for Kyoube's own
+ * bundled plugins we soft-uninstall (`DELETE`, no `purge`, so plugin-scoped
+ * data survives) and install the same path again; upstream's registry
+ * reactivates the existing row with the new manifest. Any other upgrade
+ * failure propagates.
+ *
+ * The uninstall archives every connection of the plugin's connectors in every
+ * company. For kyoube.apps those are the Kyoube tools connections, which are
+ * kept first (`keepKyoubeTools`) for the agent-rules pass to bring back.
  */
 async function upgradeBundledPlugin(
   deps: EnsurePluginsDeps,
@@ -80,6 +97,7 @@ async function upgradeBundledPlugin(
       `kyoube: ${key} upgrade needs board approval for new capabilities (${why}); ` +
         `re-installing from ${dir} via soft uninstall (plugin state is kept)`,
     );
+    if (key === KYOUBE_APPS_PLUGIN_KEY && deps.keepKyoubeTools) await deps.keepKyoubeTools();
     await deps.client.uninstallPlugin(pluginId);
     return deps.client.installLocalPlugin(dir);
   };
@@ -166,6 +184,8 @@ export const NO_KEY_EXIT_CODE = 2;
 export interface RunEnsurePluginsDeps {
   readConfig: (filePath: string) => Promise<KyoubeConfig>;
   createClient: (opts: CoreClientOptions) => CoreClient;
+  /** The tool-access calls that keep the Kyoube tools connections before a re-install of kyoube.apps. */
+  createToolsApi: (opts: CoreClientOptions) => KyoubeToolsApi;
   sleep: (ms: number) => Promise<void>;
   log: (line: string) => void;
 }
@@ -173,6 +193,7 @@ export interface RunEnsurePluginsDeps {
 const defaultRunEnsurePluginsDeps: RunEnsurePluginsDeps = {
   readConfig,
   createClient: createCoreClient,
+  createToolsApi: createKyoubeToolsApi,
   sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
   log: (line: string) => console.log(line),
 };
@@ -191,7 +212,7 @@ export async function runEnsurePlugins(
   env: NodeJS.ProcessEnv,
   deps: Partial<RunEnsurePluginsDeps> = {},
 ): Promise<number> {
-  const { readConfig: loadConfig, createClient, sleep, log } = { ...defaultRunEnsurePluginsDeps, ...deps };
+  const { readConfig: loadConfig, createClient, createToolsApi, sleep, log } = { ...defaultRunEnsurePluginsDeps, ...deps };
   const config = await loadConfig(resolveConfigPath(env));
   const apiBase = typeof flags["api-base"] === "string" ? flags["api-base"] : config.paperclipApiUrl;
   const watching = flags.watch === true;
@@ -211,6 +232,14 @@ export async function runEnsurePlugins(
         client,
         scan: () => scanPluginRoot(config.pluginRoot),
         log,
+        keepKyoubeTools: async () => {
+          const companies = await keepKyoubeTools(createToolsApi({ apiBase, apiKey }), createKeptToolsStore(resolveKeptToolsPath(config.home), log), {
+            listCompanies: () => client.listCompanies(),
+            now: new Date(),
+            log,
+          });
+          log(`kyoube: kept the Kyoube tools connections of ${companies} ${companies === 1 ? "company" : "companies"}; the agent-rules loop brings them back once kyoube.apps is installed again`);
+        },
       });
       // A row that has not settled cannot be upgraded yet. Watching looks again shortly, a bounded
       // number of times per plugin; a one-shot run says so and exits non-zero.

@@ -549,6 +549,13 @@ goes through `POST /api/plugins/:id/upgrade`; a manifest that adds a new **capab
 upgraded that way (upstream requires board approval for a capability escalation), so for Kyoube's own
 bundled plugins the bootstrap instead soft-uninstalls (`DELETE`, no `purge`, so plugin-scoped data
 survives) and re-installs the same path, which reactivates the same row under the new manifest.
+The core's uninstall archives every connection made from the plugin's connectors in every company, so
+before it re-installs `kyoube.apps` the bootstrap keeps each company's Kyoube tools connection that is
+not archived (its status, the tools it turns on and asks first about, by name, and who it is for) in
+`/kyoubeai/.kyoube/kyoube-tools-kept.json`. The next agent-rules pass connects it again and finishes it
+the same way, paused or disabled again if it was (`docker/bootstrap/src/plugin-tools.ts`). A connection
+that was already archived stays removed, and `kyoube doctor`'s `kyoube tools` line names a company
+whose only Kyoube tools connections are archived.
 The pass then saves a version of each skill that has none (`docker/bootstrap/src/skill-versions.ts`), and
 asks `kyoube.apps` to install the Kyoube skills in every company and bring their texts up to date. Core 2026.1117.0 gives
 an agent a skill installed from its catalog (the Kyoube skills among them), GitHub, skills.sh or a URL

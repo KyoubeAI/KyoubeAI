@@ -173,6 +173,101 @@ function idAndStatusRows(raw: unknown, key: string, unreadable: (why: string) =>
   });
 }
 
+/** Who a listed connection is installed for, or undefined when the row's list is not readable. */
+function connectionInstalls(row: Record<string, unknown>): Array<{ targetType: string; targetId: string }> | undefined {
+  if (!Array.isArray(row.installs)) return undefined;
+  const installs = row.installs.map((install: unknown) => record(install));
+  if (!installs.every((install) => typeof install.targetType === "string" && typeof install.targetId === "string")) return undefined;
+  return installs.map((install) => ({ targetType: install.targetType as string, targetId: install.targetId as string }));
+}
+
+/**
+ * The Kyoube tools calls (plugin-tools.ts) on core 2026.1207.0's tool-access routes
+ * (routes/tool-access.js), with the board key and nothing else: `kyoube ensure-plugins` uses them
+ * without the rules token, and the agent-rules pass as part of {@link createRulesApi}.
+ */
+export function createKyoubeToolsApi(opts: CoreClientOptions): KyoubeToolsApi {
+  const request = createJsonRequest(opts);
+  const id = encodeURIComponent;
+  return {
+    async listConnections(companyId) {
+      // :1757. The list has no status filter: archived connections are in it (services/tool-access.js
+      // listConnections); a connector whose plugin is not ready is left out. Strict: an unreadable
+      // list read as "none" would connect again every minute.
+      const raw: unknown = await request<unknown>(`/api/companies/${id(companyId)}/tools/connections`);
+      const unreadable = (why: string) => new Error(`the core returned an unreadable connection list for ${companyId}: ${why}`);
+      return idAndStatusRows(raw, "connections", unreadable).map((row) => {
+        const installs = connectionInstalls(row);
+        return {
+          id: row.id,
+          galleryKey: connectionGalleryKey(row),
+          status: row.status,
+          ...(typeof row.enabled === "boolean" ? { enabled: row.enabled } : {}),
+          ...(installs ? { installs } : {}),
+        };
+      });
+    },
+    async connect(companyId, galleryKey, connectionMethodKey) {
+      // :842. The body the core's own legacy-access job gives connectGalleryApp.
+      const raw = record(await request<unknown>(`/api/companies/${id(companyId)}/tools/apps/connect`, { method: "POST", body: { galleryKey, connectionMethodKey } }));
+      if (typeof raw.connectionId !== "string" || raw.connectionId.length === 0) throw new Error(`the core answered the Kyoube tools connect in ${companyId} with no connection id`);
+      return { connectionId: raw.connectionId };
+    },
+    async listCatalog(connectionId) {
+      // :2517, the route over the service's listCatalog, which the legacy-access job reads before it finishes.
+      const raw: unknown = await request<unknown>(`/api/tool-connections/${id(connectionId)}/catalog`);
+      const unreadable = (why: string) => new Error(`the core returned an unreadable catalog for connection ${connectionId}: ${why}`);
+      return idAndStatusRows(raw, "catalog", unreadable).map((entry) => ({
+        id: entry.id,
+        status: entry.status,
+        ...(typeof entry.toolName === "string" && entry.toolName.length > 0 ? { toolName: entry.toolName } : {}),
+      }));
+    },
+    async finish(companyId, connectionId, body) {
+      // :1595.
+      await request<unknown>(`/api/companies/${id(companyId)}/tools/apps/${id(connectionId)}/finish`, { method: "POST", body });
+    },
+    async listEnabledEntries(connectionId) {
+      // :2559, over profiles/connection-configuration.js: the connection's own profile `app:<id>`,
+      // which its finish writes, and any per-agent intent profiles, which are left out here.
+      const raw = record(await request<unknown>(`/api/tool-connections/${id(connectionId)}/profile-configuration`));
+      const unreadable = (why: string) => new Error(`the core returned an unreadable profile configuration for connection ${connectionId}: ${why}`);
+      if (!Array.isArray(raw.profiles)) throw unreadable("no profiles array");
+      const profile = raw.profiles.map((item: unknown) => record(item)).find((item) => item.profileKey === `app:${connectionId}`);
+      if (!profile) return null;
+      if (!Array.isArray(profile.entries)) throw unreadable("its entries are not a list");
+      return profile.entries.flatMap((item: unknown) => {
+        if (typeof item !== "object" || item === null || Array.isArray(item)) throw unreadable("an entry is not an object");
+        const entry = item as Record<string, unknown>;
+        if (entry.effect !== "include") return [];
+        return [{
+          catalogEntryId: typeof entry.catalogEntryId === "string" ? entry.catalogEntryId : null,
+          toolName: typeof entry.toolName === "string" ? entry.toolName : null,
+        }];
+      });
+    },
+    async listAskFirst(companyId) {
+      // :2810. A finish's ask-first choice is a require_approval policy with config
+      // { source: "app_gallery_finish", connectionId, catalogEntryId } (catalog/default-access.js).
+      const raw = record(await request<unknown>(`/api/companies/${id(companyId)}/tools/policies`));
+      const unreadable = (why: string) => new Error(`the core returned an unreadable policy list for ${companyId}: ${why}`);
+      if (!Array.isArray(raw.policies)) throw unreadable("no policies array");
+      return raw.policies.flatMap((item: unknown) => {
+        if (typeof item !== "object" || item === null || Array.isArray(item)) throw unreadable("a policy is not an object");
+        const policy = item as Record<string, unknown>;
+        const config = record(policy.config);
+        if (policy.policyType !== "require_approval" || policy.enabled === false || config.source !== "app_gallery_finish") return [];
+        if (typeof config.connectionId !== "string" || typeof config.catalogEntryId !== "string") return [];
+        return [{ connectionId: config.connectionId, catalogEntryId: config.catalogEntryId }];
+      });
+    },
+    async updateConnection(connectionId, body) {
+      // :2309.
+      await request<unknown>(`/api/tool-connections/${id(connectionId)}`, { method: "PATCH", body });
+    },
+  };
+}
+
 /**
  * `rulesToken` is the kyoube CLI's rules token (key-store.ts, ruling R18). It goes in the body of
  * every call to the agent-rules and group routes, never in a URL, and is never logged.
@@ -279,30 +374,7 @@ export function createRulesApi(opts: CoreClientOptions, rulesToken: string): Rul
     async updateAgentMetadata(agentId, metadata) {
       await request<unknown>(`/api/agents/${id(agentId)}`, { method: "PATCH", body: { metadata } });
     },
-    // The Kyoube tools (plugin-tools.ts), on core 2026.1207.0's tool-access routes (routes/tool-access.js).
-    async listConnections(companyId) {
-      // :1757. The list has no status filter: archived connections are in it (services/tool-access.js
-      // listConnections). Strict: an unreadable list read as "none" would connect again every minute.
-      const raw: unknown = await request<unknown>(`/api/companies/${id(companyId)}/tools/connections`);
-      const unreadable = (why: string) => new Error(`the core returned an unreadable connection list for ${companyId}: ${why}`);
-      return idAndStatusRows(raw, "connections", unreadable).map((row) => ({ id: row.id, galleryKey: connectionGalleryKey(row), status: row.status }));
-    },
-    async connect(companyId, galleryKey, connectionMethodKey) {
-      // :842. The body the core's own legacy-access job gives connectGalleryApp.
-      const raw = record(await request<unknown>(`/api/companies/${id(companyId)}/tools/apps/connect`, { method: "POST", body: { galleryKey, connectionMethodKey } }));
-      if (typeof raw.connectionId !== "string" || raw.connectionId.length === 0) throw new Error(`the core answered the Kyoube tools connect in ${companyId} with no connection id`);
-      return { connectionId: raw.connectionId };
-    },
-    async listCatalog(connectionId) {
-      // :2517, the route over the service's listCatalog, which the legacy-access job reads before it finishes.
-      const raw: unknown = await request<unknown>(`/api/tool-connections/${id(connectionId)}/catalog`);
-      const unreadable = (why: string) => new Error(`the core returned an unreadable catalog for connection ${connectionId}: ${why}`);
-      return idAndStatusRows(raw, "catalog", unreadable).map((entry) => ({ id: entry.id, status: entry.status }));
-    },
-    async finish(companyId, connectionId, body) {
-      // :1595.
-      await request<unknown>(`/api/companies/${id(companyId)}/tools/apps/${id(connectionId)}/finish`, { method: "POST", body });
-    },
+    ...createKyoubeToolsApi(opts),
     async pluginReady() {
       // The route takes POST only. The core checks the plugin's status and
       // worker before it matches a route, so a GET answers 503 until the worker

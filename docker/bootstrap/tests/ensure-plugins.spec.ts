@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { ensurePlugins, NO_KEY_EXIT_CODE, runEnsurePlugins } from "../src/commands/ensure-plugins.js";
 import type { KyoubeConfig } from "../src/config.js";
 import { CoreApiError, type InstalledPlugin, type CoreClient } from "../src/core-api.js";
+import { createKeptToolsStore, resolveKeptToolsPath } from "../src/plugin-tools-kept.js";
+import { FakeToolCore } from "./fake-tool-core.js";
 
 interface BundleOnDisk {
   pluginKey: string;
@@ -253,6 +255,51 @@ describe("ensurePlugins", () => {
     });
     expect(calls).toEqual(["upgrade id-1", "uninstall id-1", `install ${TERMINAL_DIR}`]);
     expect(result.upgraded).toEqual(["kyoube.terminal"]);
+  });
+});
+
+describe("ensurePlugins re-installing kyoube.apps (which archives every company's Kyoube tools connection)", () => {
+  /** kyoube.apps installed at 0.1.0; the bundle on disk is 0.2.0 and adds `added` to its capabilities. */
+  function appsNeedingReinstall(added: string[] = ["activity.log.write"]) {
+    return registryClient({
+      rows: [{ id: "id-1", pluginKey: "kyoube.apps", version: "0.1.0", status: "ready", packagePath: APPS_DIR }],
+      installedCapabilities: { "kyoube.apps": ["plugin.state.read"] },
+      disk: { [APPS_DIR]: { pluginKey: "kyoube.apps", version: "0.2.0", capabilities: ["plugin.state.read", ...added] } },
+    });
+  }
+  const appsBundle = async () => [{ dir: APPS_DIR, name: "apps", pluginKey: "kyoube.apps", version: "0.2.0" }];
+
+  it("keeps the Kyoube tools connections first, then soft-uninstalls and installs", async () => {
+    const { client, calls } = appsNeedingReinstall();
+    const result = await ensurePlugins({ client, log: () => {}, scan: appsBundle, keepKyoubeTools: async () => { calls.push("keep"); } });
+    expect(calls).toEqual(["upgrade id-1", "keep", "uninstall id-1", `install ${APPS_DIR}`]);
+    expect(result.upgraded).toEqual(["kyoube.apps"]);
+  });
+
+  it("does not re-install kyoube.apps when they cannot be kept", async () => {
+    const { client, calls, rows } = appsNeedingReinstall();
+    await expect(ensurePlugins({ client, log: () => {}, scan: appsBundle, keepKyoubeTools: async () => { throw new Error("could not list the companies"); } })).rejects.toThrow("could not list the companies");
+    expect(calls).toEqual(["upgrade id-1"]);
+    expect(rows[0]).toMatchObject({ status: "ready", version: "0.1.0" });
+  });
+
+  it("keeps nothing for a plain upgrade of kyoube.apps, or for another plugin's re-install", async () => {
+    const plain = appsNeedingReinstall([]);
+    await ensurePlugins({ client: plain.client, log: () => {}, scan: appsBundle, keepKyoubeTools: async () => { plain.calls.push("keep"); } });
+    expect(plain.calls).toEqual(["upgrade id-1"]);
+
+    const terminal = registryClient({
+      rows: [{ id: "id-1", pluginKey: "kyoube.terminal", version: "0.1.1", status: "ready", packagePath: TERMINAL_DIR }],
+      installedCapabilities: { "kyoube.terminal": ["plugin.state.read"] },
+      disk: { [TERMINAL_DIR]: { pluginKey: "kyoube.terminal", version: "0.1.2", capabilities: ["plugin.state.read", "activity.log.write"] } },
+    });
+    await ensurePlugins({
+      client: terminal.client,
+      log: () => {},
+      scan: async () => [{ dir: TERMINAL_DIR, name: "terminal", pluginKey: "kyoube.terminal", version: "0.1.2" }],
+      keepKyoubeTools: async () => { terminal.calls.push("keep"); },
+    });
+    expect(terminal.calls).toEqual(["upgrade id-1", "uninstall id-1", `install ${TERMINAL_DIR}`]);
   });
 });
 
@@ -611,6 +658,53 @@ describe("runEnsurePlugins with a row still in status installed at another versi
     expect(code).toBe(1);
     expect(lines.some((line) => line.includes("kyoube.terminal") && line.includes("0.1.0") && line.includes("0.2.0") && line.includes("not ready"))).toBe(true);
     expect(sleeps.filter((ms) => ms === 10_000)).toHaveLength(0);
+  });
+});
+
+describe("runEnsurePlugins keeping the Kyoube tools before it re-installs kyoube.apps", () => {
+  it("writes each company's connection to the kept file on the home volume before the uninstall, and says so", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "kyoube-ensure-kept-"));
+    const root = path.join(home, "plugins");
+    await mkdir(path.join(root, "apps", "dist"), { recursive: true });
+    await writeFile(path.join(root, "apps", "dist", "manifest.js"), 'export default { id: "kyoube.apps", version: "0.2.0" };\n');
+    const config = { ...fakeConfig(), home, pluginRoot: root };
+    const core = new FakeToolCore();
+    const k1 = core.seed("c1", { askFirst: ["data_delete"] });
+    const order: string[] = [];
+    const escalation = 'Upgrade for "id-1" introduces new capabilities that require approval: activity.log.write. The previous version declared [plugin.state.read]. Please review and approve the capability escalation before upgrading.';
+    const client: CoreClient = {
+      ...fakeRunClient(async () => ({ status: "ok" }), {
+        listCompanies: async () => [{ id: "c1", name: "Acme" }],
+        installPluginSkills: async () => ({ data: { status: "resolved" }, apps: { status: "resolved" }, texts: {} }),
+      }),
+      listPlugins: async () => [{ id: "id-1", pluginKey: "kyoube.apps", version: "0.1.0", status: "ready", packagePath: path.join(root, "apps") }],
+      upgradePlugin: async () => { throw new CoreApiError(400, { error: escalation }, escalation); },
+      uninstallPlugin: async () => {
+        order.push("uninstall");
+        core.uninstallKyoubeApps();
+      },
+      installLocalPlugin: async (localPath) => {
+        order.push("install");
+        return { id: "id-1", pluginKey: "kyoube.apps", version: "0.2.0", status: "ready", packagePath: localPath };
+      },
+    };
+    const listConnections = core.listConnections.bind(core);
+    core.listConnections = async (companyId) => { order.push(`list ${companyId}`); return listConnections(companyId); };
+    const toolsKeys: Array<string | undefined> = [];
+    const lines: string[] = [];
+    const code = await runEnsurePlugins({ "api-key": "board-key" }, {}, {
+      readConfig: async () => config,
+      createClient: () => client,
+      createToolsApi: (opts) => { toolsKeys.push(opts.apiKey); return core; },
+      sleep: async () => {},
+      log: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(order).toEqual(["list c1", "uninstall", "install"]);
+    expect(toolsKeys).toEqual(["board-key"]);
+    const kept = await createKeptToolsStore(resolveKeptToolsPath(home)).read();
+    expect(kept).toEqual({ c1: [expect.objectContaining({ connectionId: k1, status: "active", enabled: true, askFirst: ["data_delete"], access: "all_agents" })] });
+    expect(lines).toContain("kyoube: kept the Kyoube tools connections of 1 company; the agent-rules loop brings them back once kyoube.apps is installed again");
   });
 });
 

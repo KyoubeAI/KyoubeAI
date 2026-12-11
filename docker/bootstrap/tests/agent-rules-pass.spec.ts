@@ -7,7 +7,8 @@ import { applyPass, describeError, groupsPass, revertPass, syncReportError } fro
 import { failureLines, toolsLines } from "../src/agent-rules/report.js";
 import { EMPTY_STATE } from "../src/agent-rules/state.js";
 import { CoreApiError } from "../src/core-api.js";
-import { KYOUBE_TOOLS_GALLERY_KEY } from "../src/plugin-tools.js";
+import { keepKyoubeTools, KYOUBE_TOOLS_GALLERY_KEY, type KyoubeToolsApi } from "../src/plugin-tools.js";
+import { FakeToolCore, MemoryKeptStore, TOOL_NAMES } from "./fake-tool-core.js";
 
 const NOW = new Date("2026-10-01T10:00:00Z");
 const MANAGED: InstructionsBundle = { mode: "managed", entryFile: "AGENTS.md", hasEntryFile: true, editable: true, legacyPromptTemplateActive: false };
@@ -94,6 +95,9 @@ class FakeApi implements RulesApi {
     this.toolCalls.push(`finish ${companyId}`);
     for (const row of this.toolConnections[companyId] ?? []) if (row.id === connectionId) row.status = "active";
   }
+  async listEnabledEntries(): Promise<null> { throw new Error("not used"); }
+  async listAskFirst(): Promise<[]> { throw new Error("not used"); }
+  async updateConnection(): Promise<void> { throw new Error("not used"); }
 }
 
 const deps = (api: RulesApi) => ({ api, now: () => NOW });
@@ -520,6 +524,162 @@ describe("Kyoube tools step (core 2026.1207.0: plugin tools reach agents only th
     const api = twoCompanies();
     await revertPass(deps(api), EMPTY_STATE);
     expect(api.toolCalls).toEqual([]);
+  });
+});
+
+describe("Kyoube tools kept across a re-install of kyoube.apps (which archives every connection of it)", () => {
+  const LATER = new Date(NOW.getTime() + 60_000);
+  const TOOL_METHODS = ["listConnections", "connect", "listCatalog", "finish", "listEnabledEntries", "listAskFirst", "updateConnection"] as const;
+
+  /** Acme (c1) and Beta (c2), whose tool routes are the fake core's; `reinstall` is what ensure-plugins does to kyoube.apps. */
+  function world() {
+    const api = new FakeApi();
+    api.companies = [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }];
+    api.agents.c2 = [];
+    api.governance.c2 = {};
+    api.access.c2 = [];
+    api.levels.c2 = {};
+    const core = new FakeToolCore();
+    const tools = Object.fromEntries(TOOL_METHODS.map((method) => [method, (core[method] as (...args: unknown[]) => unknown).bind(core)])) as unknown as KyoubeToolsApi;
+    Object.assign(api, tools);
+    const store = new MemoryKeptStore();
+    const reinstall = async () => {
+      await keepKyoubeTools(tools, store, { listCompanies: async () => api.companies, now: NOW, log: () => {} });
+      core.uninstallKyoubeApps();
+      core.pluginReady = true;
+    };
+    const pass = (state = EMPTY_STATE) => applyPass({ api, now: () => LATER, keptTools: store }, state);
+    return { api, core, store, reinstall, pass };
+  }
+
+  it("an active connection survives a re-install with the same tools, ask-first tools and access, and is said once", async () => {
+    const { core, store, reinstall, pass } = world();
+    core.seed("c1", { tools: ["data_list_tables", "data_query", "data_delete"], askFirst: ["data_delete"], access: { agentIds: ["a1"] } });
+    core.seed("c2");
+    const before = [core.live("c1"), core.live("c2")];
+    await reinstall();
+    expect([core.live("c1"), core.live("c2")]).toEqual([[], []]);
+    const { report } = await pass();
+    expect([core.live("c1"), core.live("c2")]).toEqual(before);
+    expect(report.companies.map((company) => company.tools)).toEqual(["restored", "restored"]);
+    expect(report.companies.every((company) => company.writes >= 1)).toBe(true);
+    expect(failureLines(report)).toEqual([]);
+    expect(toolsLines(report)).toEqual([
+      'kyoube: Kyoube tools connection brought back in "Acme" as it was before kyoube.apps was re-installed',
+      'kyoube: Kyoube tools connection brought back in "Beta" as it was before kyoube.apps was re-installed',
+    ]);
+    expect(store.companies).toEqual({});
+    const second = await pass();
+    expect(second.report.companies.map((company) => company.tools)).toEqual(["present", "present"]);
+    expect(toolsLines(second.report)).toEqual([]);
+  });
+
+  it("a paused or disabled connection comes back paused or disabled", async () => {
+    const { core, reinstall, pass } = world();
+    core.seed("c1", { enabled: false, tools: ["data_query"] });
+    core.seed("c2", { status: "disabled" });
+    const before = [core.live("c1"), core.live("c2")];
+    await reinstall();
+    await pass();
+    expect([core.live("c1"), core.live("c2")]).toEqual(before);
+    expect(before.map((company) => [company[0]!.status, company[0]!.enabled])).toEqual([["active", false], ["disabled", true]]);
+  });
+
+  it("a company that had an archived connection, or none, gets nothing from the restore", async () => {
+    const { core, store, reinstall, pass } = world();
+    core.seed("c1", { status: "archived" });
+    await reinstall();
+    expect(store.companies).toEqual({});
+    core.calls = [];
+    const { report } = await pass();
+    // Acme's removal stands; Beta, which had none, gets the one connection every pass gives a company without any (plugin-tools.ts).
+    expect(core.live("c1")).toEqual([]);
+    expect(core.live("c2")).toEqual([{ status: "active", enabled: true, installs: [{ targetType: "company", targetId: "c2" }], tools: [...TOOL_NAMES].sort(), askFirst: [] }]);
+    expect(core.calls.filter((call) => call.startsWith("connect"))).toEqual(["connect c2"]);
+    expect(report.companies.map((company) => company.tools)).toEqual(["removed", "connected"]);
+  });
+
+  it("a restore that fails is retried on the next pass, finishing the same connection, and never stops the pass", async () => {
+    const { api, core, store, reinstall, pass } = world();
+    core.seed("c1");
+    core.seed("c2");
+    const before = core.live("c1");
+    await reinstall();
+    core.failOnce.add("finish c1");
+    const first = await pass();
+    const [acme, beta] = first.report.companies;
+    expect(acme!.tools).toBe("failed");
+    expect(acme!.failures).toEqual([{ step: "tools", error: expect.stringMatching(/^could not bring back the Kyoube tools connection that re-installing kyoube\.apps removed: POST \/api\/companies\/c1\/tools\/apps\/\S+\/finish failed \(500\): boom$/) }]);
+    expect(beta!.tools).toBe("restored");
+    expect(api.calls).toEqual(["governance c1", "guard c1", "groups c1 0", "write a1", "governance c2", "guard c2", "groups c2 0"]);
+    expect(store.companies.c1).toEqual([expect.objectContaining({ restoring: { connectionId: expect.any(String), finished: false } })]);
+
+    const second = await pass(first.state);
+    expect(second.report.companies[0]!.tools).toBe("restored");
+    expect(core.live("c1")).toEqual(before);
+    expect(core.connections.filter((row) => row.companyId === "c1" && row.status !== "archived")).toHaveLength(1);
+    expect(store.companies).toEqual({});
+  });
+
+  it("the kept connection is cleared once brought back, so a person's later removal sticks", async () => {
+    const { core, store, reinstall, pass } = world();
+    core.seed("c1");
+    await reinstall();
+    await pass();
+    expect(store.companies).toEqual({});
+    for (const row of core.connections) if (row.companyId === "c1") row.status = "archived";
+    core.calls = [];
+    const later = await pass();
+    await pass(later.state);
+    expect(core.live("c1")).toEqual([]);
+    expect(core.calls.filter((call) => call === "connect c1")).toEqual([]);
+    expect(later.report.companies[0]!.tools).toBe("removed");
+  });
+
+  it("waits quietly while kyoube.apps is not back yet, then brings it back", async () => {
+    const { core, store, reinstall, pass } = world();
+    core.seed("c1");
+    const before = core.live("c1");
+    await reinstall();
+    core.pluginReady = false;
+    const first = await pass();
+    expect(first.report.companies[0]!.tools).toBe("plugin-absent");
+    expect(failureLines(first.report)).toEqual([]);
+    expect(store.companies.c1).toHaveLength(1);
+    core.pluginReady = true;
+    await pass(first.state);
+    expect(core.live("c1")).toEqual(before);
+  });
+
+  it("says so when it cannot record what it brought back, and goes on", async () => {
+    const { core, store, reinstall, pass } = world();
+    core.seed("c1");
+    await reinstall();
+    store.failEdit = true;
+    const { report } = await pass();
+    expect(report.companies[0]!.tools).toBe("restored");
+    expect(report.companies[0]!.failures).toEqual([{ step: "tools", error: "could not record which Kyoube tools connections are still to be brought back: EACCES: permission denied" }]);
+    expect(report.companies[1]!.failures).toEqual([]);
+  });
+
+  it("a kept file it cannot read is a failure of the pass, and every company still gets its other steps", async () => {
+    const { api, core, store, reinstall } = world();
+    core.seed("c1");
+    await reinstall();
+    store.read = async () => { throw new Error("EIO: i/o error"); };
+    const { report } = await applyPass({ api, now: () => LATER, keptTools: store }, EMPTY_STATE);
+    expect(report.failures).toEqual([{ step: "tools", error: "could not read which Kyoube tools connections are waiting to be brought back: EIO: i/o error" }]);
+    expect(report.companies.map((company) => company.tools)).toEqual(["removed", "connected"]);
+  });
+
+  it("brings them back with the rules off too", async () => {
+    const { api, core, store, reinstall } = world();
+    core.seed("c1");
+    const before = core.live("c1");
+    await reinstall();
+    const { report } = await groupsPass({ api, now: () => LATER, keptTools: store }, EMPTY_STATE);
+    expect(report.companies[0]!.tools).toBe("restored");
+    expect(core.live("c1")).toEqual(before);
   });
 });
 

@@ -15,11 +15,14 @@ export interface CompanyReport {
   groups?: GroupsApplyReport | null;
   /**
    * The Kyoube tools step (plugin-tools.ts): "connected" when this pass made the company's
-   * connection, "present" when it has one in any status, "plugin-absent" while kyoube.apps is not
-   * installed or not ready, "failed" with the reason in `failures`. Null when the pass has no such
-   * step (`kyoube agent-rules off`); absent in reports saved before core 2026.1207.0.
+   * connection, "restored" when it brought back one a re-install of kyoube.apps archived,
+   * "present" when it has one that is not archived (or one waiting to be brought back is still
+   * live), "removed" when it has only archived ones (someone removed them; `kyoube doctor` names
+   * the company), "plugin-absent" while kyoube.apps is not installed or not ready, "failed" with
+   * the reason in `failures`. Null when the pass has no such step (`kyoube agent-rules off`);
+   * absent in reports saved before core 2026.1207.0.
    */
-  tools?: "connected" | "present" | "plugin-absent" | "failed" | null;
+  tools?: "connected" | "restored" | "present" | "removed" | "plugin-absent" | "failed" | null;
   /** Agents whose AGENTS.md this pass wrote. */
   rulesUpdated: string[];
   /** Agents whose metadata this pass gave a new ask level. Absent in reports saved before agent questions. */
@@ -53,13 +56,16 @@ export function failureLines(report: PassReport): string[] {
 }
 
 /**
- * One line for each company where this pass connected the Kyoube tools. A company gets that
- * connection once, so each line is said once; a failure is in `failureLines`.
+ * One line for each company where this pass connected the Kyoube tools, or brought back a
+ * connection of them that a re-install of kyoube.apps archived. Each happens once, so each line is
+ * said once; a failure is in `failureLines`.
  */
 export function toolsLines(report: PassReport): string[] {
-  return report.companies
-    .filter((company) => company.tools === "connected")
-    .map((company) => `kyoube: Kyoube tools connected in "${company.name}": every agent there can use them`);
+  return report.companies.flatMap((company) => {
+    if (company.tools === "connected") return [`kyoube: Kyoube tools connected in "${company.name}": every agent there can use them`];
+    if (company.tools === "restored") return [`kyoube: Kyoube tools connection brought back in "${company.name}" as it was before kyoube.apps was re-installed`];
+    return [];
+  });
 }
 
 /** One line per pass; it carries no time, so an unchanged watch loop can log it once. */

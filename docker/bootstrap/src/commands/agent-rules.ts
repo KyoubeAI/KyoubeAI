@@ -6,6 +6,7 @@ import { createBoardKeyApi, renewBoardKeyIfDue, RENEWAL_CHECK_MS, revokeReplaced
 import { applyPass, groupsPass, revertPass } from "../agent-rules/pass.js";
 import { failureLines, summarize, toolsLines } from "../agent-rules/report.js";
 import { assertStateWritable, mergeGovernancePrevious, readState, resolveStatePath, writeState } from "../agent-rules/state.js";
+import { createKeptToolsStore, resolveKeptToolsPath } from "../plugin-tools-kept.js";
 import { watch } from "../watch.js";
 import { NO_KEY_EXIT_CODE } from "./ensure-plugins.js";
 
@@ -84,7 +85,8 @@ async function waitForPlugin(api: RulesApi, sleep: (ms: number) => Promise<void>
  * one pass, `--watch` one pass a minute for the life of the container (the
  * entrypoint starts it), and `off` takes everything back out. In `--watch` an
  * unchanged summary or failure is logged once, not every minute. Each pass also
- * connects the Kyoube tools in a company that has none (plugin-tools.ts). With
+ * connects the Kyoube tools in a company that has none, and brings back the
+ * connections a re-install of kyoube.apps archived (plugin-tools.ts). With
  * KYOUBE_AGENT_RULES=off, `--once` and `--watch` run only that and the
  * user-groups step (docs/groups.md). `--watch` also renews the board key `kyoube setup` stored,
  * once it has less than a week left (board-key-renewal.ts): it checks at the
@@ -153,7 +155,8 @@ export async function runAgentRules(
     // Created on the first run (mode 600, as node), then reused; the plugins read the same file.
     const rulesToken = await ensureRulesToken(rulesTokenPath);
     const api = deps.createApi({ apiBase: config.paperclipApiUrl, apiKey }, rulesToken);
-    const passDeps = { api, now: deps.now };
+    // The Kyoube tools connections kyoube ensure-plugins kept before re-installing kyoube.apps, which the pass brings back.
+    const passDeps = { api, now: deps.now, keptTools: createKeptToolsStore(resolveKeptToolsPath(config.home), deps.log) };
     const state = await readState(statePath, deps.log);
     // Pre-flight: unwritable state aborts the pass before any remote write happens. A probe
     // rather than a rewrite of the file, which could undo a save another pass made since the read.
