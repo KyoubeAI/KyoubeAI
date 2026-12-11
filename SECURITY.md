@@ -152,7 +152,14 @@ of what the key reads to what that person may see, but on the two tool routes th
 the Apps tools run with the agent's data access and the gateway calls the agent's connections,
 whatever the person's groups say. Since 1.20.2 the standing core patch `agent-key-admins-only`
 refuses to create one with a 403 (`agent_key_admin_required`) unless the person is an owner or admin
-of the agent's company, an instance admin who is a member of it, or the local board. It asks the
+of the agent's company, an instance admin who is a member of it, or the local board. Core 2026.1207.0
+makes an agent's key in two more places, which ask only `agents:create` (and, for an agent that
+exists, `agent_config:update`): connecting an agent through the headless API
+(`POST /api/companies/:companyId/agents/connect`, which finds or creates the agent by name and answers
+the new key), and approving a CLI sign-in that asked for an agent key
+(`POST /api/cli-auth/challenges/:challengeId/approve`, whose CLI then holds the key). The standing core
+patch `agent-key-connect-admins-only` refuses both on the same terms, with the same 403, before the
+agent is created or the key is made. Each asks the
 person's role in that company rather than a grant: since 1.21 an admin's default grants differ
 from an operator's: an admin holds `agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:manage_connections`, `tools:manage_runtime`, `tools:admin` and
@@ -1348,7 +1355,13 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     resolve on to its handlers and Postgres reads every such spelling as the same row; a ref wrapped
     in whitespace is trimmed and judged as the id it wraps; any other spelling, which Postgres
     refuses, goes on to the core; identifiers and project shortnames are
-    looked up as the core resolves them.
+    looked up as the core resolves them. Under a task's MCP app views and its tool calls' progress
+    (core 2026.1207.0: every request under `/issues/:issueId/mcp-app-views` and
+    `/issues/:issueId/tool-call-progress`, `routes/mcp-apps.js`, and a view's tool call,
+    `POST /issues/:issueId/mcp-app-views/:viewId/tool-calls`, `routes/tool-access.js`), the core
+    answers a task it does not find `Task not found`, and a tool call whose task or view id is no
+    UUID `View not found`, on every method; the gate answers a hidden task there as the core answers
+    a missing one of the same form.
     The same gate stands in front of company-wide reads that check only company membership and show
     hidden tasks' content:
     - `GET /companies/:companyId/artifacts`: the agent documents, work products and attachments of
@@ -1585,10 +1598,25 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
       API's reads and changes of one task that it passes on to `routes/issues.js` when it cannot
       resolve the ref (`GET` and `PATCH /issues/:issueId`, `POST /issues/:issueId/comments`) answer
       that ref with the core's own `Issue not found`, so they keep the task gate, and the headless
-      API's company schemas (`/companies/:companyId/schemas`) carry no task and stay open.
+      API's company schemas (`/companies/:companyId/schemas`) carry no task and stay open;
+    - the Responsibilities of core 2026.1207.0 (experimental, off unless the instance turns
+      `enableResponsibilities` on), reads and writes: every request under
+      `/companies/:companyId/responsibilities`, `/responsibility-areas`, `/responsibility-dashboard`
+      and `/responsibility-links`, under `/responsibilities/:responsibilityId`, `PATCH` and `DELETE
+      /responsibility-areas/:areaId`, `POST /responsibility-dashboard-versions/:versionId/restore`, and
+      the Responsibilities' routes under a task (`/issues/:issueId/automation-conversation`,
+      `/automation-proposals`, `/bar-proposals` and `/dashboard-changes`, reads and `POST`). A
+      responsibility's overview, summary, runs, metrics and status reports read the tasks filed under
+      it with the core's private-task condition alone, and filing names tasks by id; under a task the
+      core answers every id "Responsibilities are not enabled" while the feature is off, before it
+      looks the task up, where the task gate answers a hidden task `Issue not found`. The gate refuses
+      a restricted person all of them, whatever the flag says and whatever the path names: the
+      company's reads get the 403 for a company-wide page, its writes the 403 for company-wide
+      settings, and the rest one 403 ("Responsibilities are outside this actor's authorization
+      boundary"), the routes under a task asking as the headless task actions do.
 
     Where such a path names one row (an approval, a routine, a trigger, a status card, an agent, a
-    secret), the
+    secret, a responsibility, a responsibility area, a dashboard version), the
     gate reads that row's company with one read by the row's id (`ROW_COMPANY` in
     `packages/visibility`) and asks the decision for company scope there. An id that is no UUID (an
     agent's shortname aside), or that names no row, goes on to the core.
@@ -1600,7 +1628,9 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     every method the core's routes there answer:
     reads and `POST` under a decision, an approval and an agent's runtime state, reads, `POST` and
     `PATCH` under a routine, `POST`, `PATCH` and `DELETE` under a routine trigger (no read is served
-    there), reads under a feedback trace, and all six elsewhere. It judges only writes under a run's
+    there), reads under a feedback trace, `PATCH` and `DELETE` under a responsibility area, `POST`
+    under a dashboard version, reads and `POST` on the Responsibilities' routes under a task, and all
+    six elsewhere. It judges only writes under a run's
     runtime requests (`POST`, the only method served there), on a built-in agent's routines (running
     one and turning its schedule on or off), the email send, the skills browse and scan, a skill test
     run's cancel and delete and the catalogue team preview and install above, and on four more. The
@@ -1810,7 +1840,13 @@ What is not covered:
   too: the recovery report (`/companies/:companyId/recovery-observability`, recoveries by week and
   cause), the agent and task counts of each of the person's companies (`GET /companies/stats`), and a
   tool connection's daily call counts, its review counts and the apps needing attention
-  (`/tool-connections/:connectionId/usage` and `/review-counts`, `/companies/:companyId/tools/apps/attention`).
+  (`/tool-connections/:connectionId/usage` and `/review-counts`, `/companies/:companyId/tools/apps/attention`),
+  and the content a tool connection has stored and its deletion's progress
+  (`GET /tool-connections/:connectionId/stored-content` and `/stored-content/deletion`, core
+  2026.1207.0: tool calls, approvals, app views and runs counted, for whoever may configure the
+  connection). Deleting that content (`POST /tool-connections/:connectionId/stored-content/deletion`)
+  erases the stored tool content of every run that used the connection, hidden tasks' runs included,
+  and answers counts only.
 - **Residual: approvals are invisible to restricted people, including on their own tasks.** The core
   refuses them the approval list and one approval as company scope. Deciding one by its id (approve,
   reject, request a revision, resubmit) and its comments check only membership in the core, so the
@@ -1884,6 +1920,10 @@ What is not covered:
     can name hidden tasks, and with them creating, changing, refreshing or deleting a card;
   - summaries (experimental, off by default): every project's and workspace's generated summary, a
     hidden project's included, with writing or generating one;
+  - Responsibilities (core 2026.1207.0, experimental, off by default): the company's
+    responsibilities, areas and dashboard, every responsibility's page (its tasks, runs, metrics,
+    status report and summary), filing a task under one, and a task's responsibility proposals and
+    automation conversation, their own tasks' included;
   - an agent's runtime state and task sessions on its page, the assigned agent's provider rate limits
     on a task's page, and resetting an agent's session, for their own tasks too. The core asks
     `agents:create` for them, which an operator holds only when an owner gives it and a viewer does

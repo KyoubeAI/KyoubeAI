@@ -227,6 +227,14 @@ RUN test "$(grep -c 'kyoube-tool-session' /app/server/dist/routes/tool-gateway.j
 RUN test "$(grep -c 'kyoube-agent-key' /app/server/dist/routes/agents.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/agents.js
 
+# Core 2026.1207.0 also makes an agent's key when a person connects an agent through the headless API
+# or approves a CLI sign-in that asked for one; the same check guards both (standing core patch
+# above). Check the marker is in each served file once and that both still parse.
+RUN test "$(grep -c 'kyoube-agent-key-connect' /app/server/dist/services/headless-identity.js)" -eq 1 \
+ && cd /app/server && node --check dist/services/headless-identity.js
+RUN test "$(grep -c 'kyoube-agent-key-connect' /app/server/dist/services/board-auth.js)" -eq 1 \
+ && cd /app/server && node --check dist/services/board-auth.js
+
 # Operators do not set up agents (standing core patches above): the operator role's default grants
 # and an old invitation's grants leave out the eight agent-setup permissions, and a role change on
 # the members page takes them away (to operator) or gives the role's defaults at once (to admin or

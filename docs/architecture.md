@@ -466,7 +466,10 @@ run a plugin tool, or open a tool session for a running run, as any agent of the
 agent's own calls and sessions are unchanged. `agent-key-admins-only` lets only an owner or admin of
 the agent's company, or an instance admin who is a member of it, create an agent's API key
 (`POST /api/agents/:id/keys`),
-where the core lets anyone who may manage agents create one.
+where the core lets anyone who may manage agents create one; `agent-key-connect-admins-only` does the
+same where core 2026.1207.0 makes a key by connecting an agent through the headless API
+(`POST /api/companies/:companyId/agents/connect`) or by approving a CLI sign-in that asked for one
+(`POST /api/cli-auth/challenges/:challengeId/approve`).
 The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): fifteen entries keep the
 eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
 `environments:manage` and four `tools:*`) from the core's Operator role, which holds them by default

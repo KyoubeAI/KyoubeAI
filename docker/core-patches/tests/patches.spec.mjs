@@ -760,6 +760,9 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/routes/onboarding-seed.js"), await readFile(path.join(HERE, "fixtures", "operator-onboarding-route-2026.1117.0.js"), "utf8"));
   // The agent key route agent-key-admins-only changes, verbatim (tests/agent-key.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/agents.js"), await readFile(path.join(HERE, "fixtures", "agent-key-route-2026.1207.0.js"), "utf8"));
+  // The agent connection and the CLI sign-in agent-key-connect-admins-only changes, verbatim (tests/agent-key-connect.spec.mjs).
+  await writeFile(path.join(root, "server/dist/services/headless-identity.js"), await readFile(path.join(HERE, "fixtures", "agent-key-connect-headless-2026.1207.0.js"), "utf8"));
+  await writeFile(path.join(root, "server/dist/services/board-auth.js"), await readFile(path.join(HERE, "fixtures", "agent-key-connect-cli-2026.1207.0.js"), "utf8"));
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });
   await writeFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), HERMES_QUIET_2026_916_1);
   // The Claude sign-in files the setup-token-* patches change, verbatim (tests/setup-token.spec.mjs).
@@ -2217,7 +2220,7 @@ async function runPatchedGate({ answer = { allowed: true, reason: "allow_company
     "./services/authorization.js": "export function authorizationService(db) { return { decide: async (input) => db.decide(input) }; }\n",
     "./services/projects.js": "export function projectService(db) { return { resolveByReference: async () => ({ project: null, ambiguous: false }), db }; }\n",
     // Core 2026.1117.0's @paperclipai/db still exports pipelineCases and pipelines (its tables stay), so the stand-in does too: the gate must not hand them on.
-    "@paperclipai/db": `export const issues = { name: "issues" }; export const projects = { name: "projects" }; export const toolConnections = { name: "tool_connections" }; export const heartbeatRuns = { name: "heartbeat_runs" }; export const toolInvocations = { name: "tool_invocations" }; export const cases = { name: "cases" }; export const chatEndpoints = { name: "chat_endpoints" }; export const decisions = { name: "decisions" }; export const decisionTargetIssues = { name: "decision_target_issues" }; export const feedbackExports = { name: "feedback_exports" }; export const approvals = { name: "approvals" }; export const routines = { name: "routines" }; export const routineTriggers = { name: "routine_triggers" }; export const statusCards = { name: "status_cards" }; export const agents = { name: "agents" }; export const companySecrets = { name: "company_secrets" }; export const environmentLeases = { name: "environment_leases" }; export const pipelineCases = { name: "pipeline_cases" }; export const pipelines = { name: "pipelines" };\n`,
+    "@paperclipai/db": `export const issues = { name: "issues" }; export const projects = { name: "projects" }; export const toolConnections = { name: "tool_connections" }; export const heartbeatRuns = { name: "heartbeat_runs" }; export const toolInvocations = { name: "tool_invocations" }; export const cases = { name: "cases" }; export const chatEndpoints = { name: "chat_endpoints" }; export const decisions = { name: "decisions" }; export const decisionTargetIssues = { name: "decision_target_issues" }; export const feedbackExports = { name: "feedback_exports" }; export const approvals = { name: "approvals" }; export const routines = { name: "routines" }; export const routineTriggers = { name: "routine_triggers" }; export const statusCards = { name: "status_cards" }; export const agents = { name: "agents" }; export const companySecrets = { name: "company_secrets" }; export const environmentLeases = { name: "environment_leases" }; export const responsibilities = { name: "responsibilities" }; export const responsibilityAreas = { name: "responsibility_areas" }; export const responsibilityDashboardVersions = { name: "responsibility_dashboard_versions" }; export const pipelineCases = { name: "pipeline_cases" }; export const pipelines = { name: "pipelines" };\n`,
     "drizzle-orm": "export const eq = (column, value) => ({ eq: [column, value] }); export const and = (...conditions) => ({ and: conditions });\n",
   };
   const files = Object.fromEntries(GATE_IMPORTS.map((specifier, index) => [specifier, file(`import${index}`)]));
@@ -2264,7 +2267,7 @@ describe("visibility route gate patch", () => {
   const rows = [{ id: T, identifier: "PAP-17", companyId: "c1" }];
   /** The core's tables the lookups are handed, as the stand-in @paperclipai/db exports them. */
   const ALL_TABLES = Object.fromEntries(
-    [["issues", "issues"], ["projects", "projects"], ["toolConnections", "tool_connections"], ["heartbeatRuns", "heartbeat_runs"], ["toolInvocations", "tool_invocations"], ["cases", "cases"], ["chatEndpoints", "chat_endpoints"], ["decisions", "decisions"], ["decisionTargetIssues", "decision_target_issues"], ["feedbackExports", "feedback_exports"], ["approvals", "approvals"], ["routines", "routines"], ["routineTriggers", "routine_triggers"], ["statusCards", "status_cards"], ["agents", "agents"], ["companySecrets", "company_secrets"], ["environmentLeases", "environment_leases"]].map(([key, name]) => [key, { name }]),
+    [["issues", "issues"], ["projects", "projects"], ["toolConnections", "tool_connections"], ["heartbeatRuns", "heartbeat_runs"], ["toolInvocations", "tool_invocations"], ["cases", "cases"], ["chatEndpoints", "chat_endpoints"], ["decisions", "decisions"], ["decisionTargetIssues", "decision_target_issues"], ["feedbackExports", "feedback_exports"], ["approvals", "approvals"], ["routines", "routines"], ["routineTriggers", "routine_triggers"], ["statusCards", "status_cards"], ["agents", "agents"], ["companySecrets", "company_secrets"], ["environmentLeases", "environment_leases"], ["responsibilities", "responsibilities"], ["responsibilityAreas", "responsibility_areas"], ["responsibilityDashboardVersions", "responsibility_dashboard_versions"]].map(([key, name]) => [key, { name }]),
   );
   const runs = [];
   const run = async (options) => {
@@ -2298,13 +2301,23 @@ describe("visibility route gate patch", () => {
   it("mounts the gate on every task and project prefix, the company-wide reads and a run's tool decisions, between the guard and the first route", async () => {
     const { api } = await run();
     expect(api.mounted.map(([first]) => first)).toEqual(["avatars", "guard", ...ROUTE_GATE_PATHS.map(([, at]) => at), "/health"]);
-    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
+    expect(ROUTE_GATE_PATHS.map(([kind]) => kind)).toEqual(["headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "mcp_app_tool_call", "mcp_app_task", "mcp_app_task", "responsibility_issue", "responsibility_issue", "responsibility_issue", "responsibility_issue", "issue", "issue", "issue", "project", "project", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company", "company", "company_write", "company", "company_write", "company", "company_write", "company", "responsibility", "responsibility_area", "responsibility_dashboard_version"]);
   });
 
   // Core 2026.1207.0's headless task actions, mounted first so they answer before the task gate: a
   // person restricted in the task's company is refused them whatever the ref names.
   const HEADLESS_TASK_PATHS = ["claim", "assign", "handoff", "cancel", "reopen", "dependencies", "ask", "confirm", "approve", "reject", "kv-labels"].map((action) => ["headless_issue_action", `/issues/:kyoubeRef/${action}`, { kyoubeRef: T }]);
-  const FIRST_WIDE = HEADLESS_TASK_PATHS.length + 5;
+  // Core 2026.1207.0's MCP app views and Responsibilities under a task, also mounted before the task gate:
+  // the views answer a hidden task as the core answers a missing one, and the Responsibilities refuse a
+  // restricted person whatever the ref names.
+  const BEFORE_ISSUE_PATHS = [
+    ...HEADLESS_TASK_PATHS,
+    ["mcp_app_tool_call", "/issues/:kyoubeRef/mcp-app-views/:kyoubeViewRef/tool-calls", { kyoubeRef: T, kyoubeViewRef: T }],
+    ["mcp_app_task", "/issues/:kyoubeRef/mcp-app-views", { kyoubeRef: T }],
+    ["mcp_app_task", "/issues/:kyoubeRef/tool-call-progress", { kyoubeRef: T }],
+    ...["automation-conversation", "automation-proposals", "bar-proposals", "dashboard-changes"].map((prefix) => ["responsibility_issue", `/issues/:kyoubeRef/${prefix}`, { kyoubeRef: T }]),
+  ];
+  const FIRST_WIDE = BEFORE_ISSUE_PATHS.length + 5;
 
   // The paths after the headless task actions and the five task and project prefixes, each with the params its gate reads.
   const WIDE_PATHS = [
@@ -2370,24 +2383,36 @@ describe("visibility route gate patch", () => {
     ["headless_issue_list", "/companies/:kyoubeCompanyId/issues", { kyoubeCompanyId: "c1" }],
     ["company", "/companies/:kyoubeCompanyId/attention/run-history", { kyoubeCompanyId: "c1" }],
     ["company", "/companies/:kyoubeCompanyId/assigned-work-invariant", { kyoubeCompanyId: "c1" }],
+    // Core 2026.1207.0's Responsibilities: the company's reads and writes, one responsibility, one area and
+    // one dashboard version.
+    ["company", "/companies/:kyoubeCompanyId/responsibilities", { kyoubeCompanyId: "c1" }],
+    ["company_write", "/companies/:kyoubeCompanyId/responsibilities", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/responsibility-areas", { kyoubeCompanyId: "c1" }],
+    ["company_write", "/companies/:kyoubeCompanyId/responsibility-areas", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/responsibility-dashboard", { kyoubeCompanyId: "c1" }],
+    ["company_write", "/companies/:kyoubeCompanyId/responsibility-dashboard", { kyoubeCompanyId: "c1" }],
+    ["company", "/companies/:kyoubeCompanyId/responsibility-links", { kyoubeCompanyId: "c1" }],
+    ["responsibility", "/responsibilities/:kyoubeRef", { kyoubeRef: T }],
+    ["responsibility_area", "/responsibility-areas/:kyoubeRef", { kyoubeRef: T }],
+    ["responsibility_dashboard_version", "/responsibility-dashboard-versions/:kyoubeRef", { kyoubeRef: T }],
   ];
 
   it("gates exactly the reads that show hidden tasks' content, in the one replacement with its one marker", () => {
-    expect(ROUTE_GATE_PATHS.slice(0, HEADLESS_TASK_PATHS.length)).toEqual(HEADLESS_TASK_PATHS.map(([kind, at]) => [kind, at]));
-    expect(ROUTE_GATE_PATHS.slice(HEADLESS_TASK_PATHS.length, FIRST_WIDE).map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project"]);
+    expect(ROUTE_GATE_PATHS.slice(0, BEFORE_ISSUE_PATHS.length)).toEqual(BEFORE_ISSUE_PATHS.map(([kind, at]) => [kind, at]));
+    expect(ROUTE_GATE_PATHS.slice(BEFORE_ISSUE_PATHS.length, FIRST_WIDE).map(([kind]) => kind)).toEqual(["issue", "issue", "issue", "project", "project"]);
     expect(ROUTE_GATE_PATHS.slice(FIRST_WIDE)).toEqual(WIDE_PATHS.map(([kind, at]) => [kind, at]));
     const { text, count } = applyToText(APP_API_2026_1117_0, gate);
     expect(count).toBe(1);
     expect(text.split("kyoube-visibility").length - 1).toBe(1);
-    for (const entry of [...ROUTE_GATE_PATHS.slice(0, HEADLESS_TASK_PATHS.length), ...ROUTE_GATE_PATHS.slice(FIRST_WIDE)]) expect(text).toContain(JSON.stringify(entry).replaceAll(",", ", "));
+    for (const entry of [...ROUTE_GATE_PATHS.slice(0, BEFORE_ISSUE_PATHS.length), ...ROUTE_GATE_PATHS.slice(FIRST_WIDE)]) expect(text).toContain(JSON.stringify(entry).replaceAll(",", ", "));
   });
 
   it("hands the gate each path's kind, and the lookups the core's tables and `and`", async () => {
     const { request, seen, kinds } = await run({ rows });
-    for (const [at, params] of new Map([...HEADLESS_TASK_PATHS, ...WIDE_PATHS].map(([, at, params]) => [at, params]))) {
+    for (const [at, params] of new Map([...BEFORE_ISSUE_PATHS, ...WIDE_PATHS].map(([, at, params]) => [at, params]))) {
       expect((await request(at, { actor: person, method: "GET", params })).nexts, at).toBe(1);
     }
-    expect(await kinds()).toEqual(["headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company"]);
+    expect(await kinds()).toEqual(["headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "headless_issue_action", "mcp_app_tool_call", "mcp_app_task", "mcp_app_task", "responsibility_issue", "responsibility_issue", "responsibility_issue", "responsibility_issue", "company", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company", "company_write", "company", "company", "decision", "company_write", "company_write", "company_write", "company", "company", "feedback_trace", "issue_company", "decision_source", "decision_source", "decision_source", "decision_source", "approval", "company", "company_write", "routine", "routine_trigger", "company", "company_write", "status_card", "company", "company_write", "agent_runtime", "agent_runtime", "run_request", "company_write", "company_write", "company_write", "company", "company_write", "company", "company_write", "company", "company_write", "secret_usage", "company_write", "company", "environment_lease", "environment_lease_list", "company_write", "company", "company", "company_write", "company", "company_write", "company_write", "company_write", "headless_issue_list", "company", "company", "company", "company_write", "company", "company_write", "company", "company_write", "company", "responsibility", "responsibility_area", "responsibility_dashboard_version"]);
     const [given] = await seen();
     expect(given.tables).toEqual(ALL_TABLES);
     expect(given.ops.and("a", "b")).toEqual({ and: ["a", "b"] });
@@ -2419,11 +2444,17 @@ describe("visibility route gate patch", () => {
         environment_lease_list: [403, "Environment leases are outside this actor's authorization boundary"],
         headless_issue_list: [403, "Company scope is outside this actor's authorization boundary"],
         headless_issue_action: [403, "Headless task actions are outside this actor's authorization boundary"],
+        mcp_app_task: [404, "Task not found"],
+        mcp_app_tool_call: [404, "Task not found"],
+        responsibility_issue: [403, "Responsibilities are outside this actor's authorization boundary"],
+        responsibility: [403, "Responsibilities are outside this actor's authorization boundary"],
+        responsibility_area: [403, "Responsibilities are outside this actor's authorization boundary"],
+        responsibility_dashboard_version: [403, "Responsibilities are outside this actor's authorization boundary"],
       };
-      for (const [, at, params] of [...HEADLESS_TASK_PATHS, ...WIDE_PATHS]) {
+      for (const [, at, params] of [...BEFORE_ISSUE_PATHS, ...WIDE_PATHS]) {
         // The fallback answers without looking at the method: a write is refused as a read is, by the
         // first gate mounted at the path (where `company` and `company_write` share one, `company`).
-        const [kind] = [...HEADLESS_TASK_PATHS, ...WIDE_PATHS].find(([, path]) => path === at);
+        const [kind] = [...BEFORE_ISSUE_PATHS, ...WIDE_PATHS].find(([, path]) => path === at);
         for (const method of ["GET", "POST", "DELETE"]) {
           const { res, nexts } = await request(at, { actor: person, method, params });
           expect(res, `${method} ${at}`).toMatchObject({ statusCode: answers[kind][0], sent: true, body: { error: answers[kind][1] } });

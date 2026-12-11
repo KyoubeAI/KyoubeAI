@@ -81,6 +81,10 @@
         ],
         "agent-key-admins-only": [
           "server/dist/routes/agents.js"
+        ],
+        "agent-key-connect-admins-only": [
+          "server/dist/services/headless-identity.js",
+          "server/dist/services/board-auth.js"
         ]
       }
     },

@@ -237,15 +237,18 @@ decision in `server/dist/services/feedback.js` is no, the upload client in
 in the served UI never ask to share. Without them a vote can upload the agent's run log and session
 transcript to the core's vendor. They hold no KyoubeAI logic, and the same rule applies to them.
 
-The ninth is who may run an agent's tools (`SECURITY.md`, "Who can run an agent's tools"). Three
-`standing` entries add one check each: `tool-execute-agents-only` to the core's
+The ninth is who may run an agent's tools (`SECURITY.md`, "Who can run an agent's tools"). Four
+`standing` entries add one check to each place: `tool-execute-agents-only` to the core's
 `POST /api/plugins/tools/execute` route in `server/dist/routes/plugins.js`,
 `tool-session-agents-only` to its `POST /api/tool-gateway/sessions` route in
-`server/dist/routes/tool-gateway.js`, and `agent-key-admins-only` to its
-`POST /api/agents/:id/keys` route in `server/dist/routes/agents.js`. Without them a person can run a
-plugin tool, or open a tool session for a running run, as any agent of their company, and anyone who
-may manage agents can create a key that is the agent. The first two refuse every person, so only an
-agent's own run uses its tools; the third lets only the company's owners and admins, and instance
+`server/dist/routes/tool-gateway.js`, `agent-key-admins-only` to its
+`POST /api/agents/:id/keys` route in `server/dist/routes/agents.js`, and
+`agent-key-connect-admins-only` to the two other places core 2026.1207.0 makes an agent's key, the
+headless API's agent connect (`server/dist/services/headless-identity.js`) and the approval of a CLI
+sign-in that asked for an agent key (`server/dist/services/board-auth.js`). Without them a person can
+run a plugin tool, or open a tool session for a running run, as any agent of their company, and anyone
+who may manage agents can create a key that is the agent. The first two refuse every person, so only an
+agent's own run uses its tools; the other two let only the company's owners and admins, and instance
 admins, create an agent's key. They hold no KyoubeAI logic, and the same rule applies to them.
 
 The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Fifteen `standing` entries

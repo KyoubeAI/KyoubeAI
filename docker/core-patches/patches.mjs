@@ -230,6 +230,25 @@ export function visibilityCreateCheck(companyId, scope, prelude = "") {
  * where the task entry answers a hidden task `Issue not found`, and a dependency in a private channel
  * with the channel's path: a person restricted in the task's company is refused every one with one 403,
  * whether the ref names a task they may see, a hidden one, another company's or none (route-gate.ts).
+ * Also before the task entry, core 2026.1207.0's MCP app views of a task (`mcp_app_task` at
+ * /issues/:id/mcp-app-views and /issues/:id/tool-call-progress, routes/mcp-apps.js:25-51, and
+ * `mcp_app_tool_call` at …/mcp-app-views/:viewId/tool-calls, routes/tool-access.js:2209): each asks the
+ * decision about the task, but answers a task it does not find `Task not found` (or, for a tool call
+ * whose task or view ref is no UUID, `View not found`) where the task entry answers a hidden one `Issue
+ * not found`; judged as the task entry judges, answered as the core answers a missing task of the same
+ * shape. And the Responsibilities under a task (`responsibility_issue` at /issues/:id/automation-
+ * conversation, /automation-proposals, /bar-proposals and /dashboard-changes), refused with one 403 as
+ * the headless actions are: while the core's enableResponsibilities flag is off they answer every ref
+ * "Responsibilities are not enabled" before any lookup. At the end, the rest of core 2026.1207.0's
+ * Responsibilities, refused to a restricted person whatever the flag says, since their overviews,
+ * summaries, runs and metrics read the tasks filed under a responsibility with the core's private-task
+ * SQL alone: the company's (`company`, `company_write` at /companies/:companyId/responsibilities,
+ * /responsibility-areas and /responsibility-dashboard, and `company` at …/responsibility-links: the list,
+ * automation, status reports, summary, areas, dashboard, its versions and conversation, a link lookup,
+ * and creating a responsibility or an area), one responsibility (`responsibility` at
+ * /responsibilities/:id, every method: its detail, delegation, filing and unfiling of tasks, links,
+ * metrics, runs, status report and summary), one area (`responsibility_area`, PATCH and DELETE) and one
+ * dashboard version (`responsibility_dashboard_version`, its restore), each by its row's company.
  * Each kind judges only the methods the core's routes under its paths
  * answer (route-gate.ts JUDGED_METHODS, measured from the route inventory), never OPTIONS or a method
  * no route is registered for, which the core answers alike for every id. Core
@@ -249,6 +268,13 @@ export const ROUTE_GATE_PATHS = [
   ["headless_issue_action", "/issues/:kyoubeRef/approve"],
   ["headless_issue_action", "/issues/:kyoubeRef/reject"],
   ["headless_issue_action", "/issues/:kyoubeRef/kv-labels"],
+  ["mcp_app_tool_call", "/issues/:kyoubeRef/mcp-app-views/:kyoubeViewRef/tool-calls"],
+  ["mcp_app_task", "/issues/:kyoubeRef/mcp-app-views"],
+  ["mcp_app_task", "/issues/:kyoubeRef/tool-call-progress"],
+  ["responsibility_issue", "/issues/:kyoubeRef/automation-conversation"],
+  ["responsibility_issue", "/issues/:kyoubeRef/automation-proposals"],
+  ["responsibility_issue", "/issues/:kyoubeRef/bar-proposals"],
+  ["responsibility_issue", "/issues/:kyoubeRef/dashboard-changes"],
   ["issue", "/issues/:kyoubeRef"],
   ["issue", "/companies/:kyoubeCompanyId/issues/:kyoubeRef"],
   ["issue", "/companies/:kyoubeCompanyId/email/tasks/:kyoubeRef"],
@@ -314,6 +340,16 @@ export const ROUTE_GATE_PATHS = [
   ["headless_issue_list", "/companies/:kyoubeCompanyId/issues"],
   ["company", "/companies/:kyoubeCompanyId/attention/run-history"],
   ["company", "/companies/:kyoubeCompanyId/assigned-work-invariant"],
+  ["company", "/companies/:kyoubeCompanyId/responsibilities"],
+  ["company_write", "/companies/:kyoubeCompanyId/responsibilities"],
+  ["company", "/companies/:kyoubeCompanyId/responsibility-areas"],
+  ["company_write", "/companies/:kyoubeCompanyId/responsibility-areas"],
+  ["company", "/companies/:kyoubeCompanyId/responsibility-dashboard"],
+  ["company_write", "/companies/:kyoubeCompanyId/responsibility-dashboard"],
+  ["company", "/companies/:kyoubeCompanyId/responsibility-links"],
+  ["responsibility", "/responsibilities/:kyoubeRef"],
+  ["responsibility_area", "/responsibility-areas/:kyoubeRef"],
+  ["responsibility_dashboard_version", "/responsibility-dashboard-versions/:kyoubeRef"],
 ];
 
 /**
@@ -347,6 +383,12 @@ export const ROUTE_GATE_FALLBACK = {
   environment_lease_list: { status: 403, error: "Environment leases are outside this actor's authorization boundary" },
   headless_issue_action: { status: 403, error: "Headless task actions are outside this actor's authorization boundary" },
   headless_issue_list: { status: 403, error: "Company scope is outside this actor's authorization boundary" },
+  mcp_app_task: { status: 404, error: "Task not found" },
+  mcp_app_tool_call: { status: 404, error: "Task not found" },
+  responsibility_issue: { status: 403, error: "Responsibilities are outside this actor's authorization boundary" },
+  responsibility: { status: 403, error: "Responsibilities are outside this actor's authorization boundary" },
+  responsibility_area: { status: 403, error: "Responsibilities are outside this actor's authorization boundary" },
+  responsibility_dashboard_version: { status: 403, error: "Responsibilities are outside this actor's authorization boundary" },
 };
 
 /**
@@ -994,6 +1036,35 @@ export const PATCHES = [
       'if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || (req.actor.memberships ?? []).some((m) => m.companyId === agent.companyId && m.status === "active" && (m.membershipRole === "owner" || m.membershipRole === "admin")))) ' +
       'throw forbidden("Creating an agent\'s API key requires an owner or admin of its company", { code: "agent_key_admin_required", remediation: "Ask an owner or admin of the company, or an instance admin, to create the key." });\n',
     expect: 1,
+  },
+  // Core 2026.1207.0 makes an agent's API key for a person in two more places, each asking only the
+  // grant agents:create of the company (which an owner can give back to an operator) and, for an agent
+  // that exists, agent_config:update: the headless API's connect (POST
+  // /api/companies/:companyId/agents/connect, services/headless-identity.js connectAgent, :215-363), which
+  // finds or creates the agent by name and answers the new key's token; and the approval of a CLI
+  // sign-in that asked for an agent key (POST /api/cli-auth/challenges/:id/approve, services/board-auth.js
+  // approveCliAuthChallenge, :384-480), whose CLI then holds the token. The same check follows the
+  // core's own agents:create refusal in each, so a person without the grant gets the core's 403 as
+  // before, and an operator holding it this entry's: by the role of the person's active membership in
+  // the key's company (connect's req.actor; the approval's authActor, which carries the memberships
+  // resolveBoardAccess loads, :70-102), or as an instance admin or the local board. Both run inside
+  // the core's transaction, before the agent is created or the key inserted. It calls no KyoubeAI code
+  // and holds without the licence. When the anchor stops matching, redo the entry.
+  {
+    id: "agent-key-connect-admins-only",
+    title: "agent API keys made by connecting an agent or approving a CLI sign-in: only an owner or admin of the company, or an instance admin, may make one",
+    standing: "KyoubeAI role boundaries: a person never runs a tool as an agent",
+    files: ["server/dist/services/headless-identity.js", "server/dist/services/board-auth.js"],
+    // The agents:create decision about the company and its refusal occur once in each file
+    // (2026.1207.0: headless-identity.js:264-271, `req.actor` and the route's `companyId`;
+    // board-auth.js:431-438, `authActor` and `targetCompanyId`). `forbidden` is imported by both. Once
+    // patched, the marker follows the refusal, so a second apply matches nothing.
+    pattern: /(\n( *)const createDecision = await authz\.decide\(\{\n *actor: (req\.actor|authActor),\n *action: "agents:create",\n *resource: \{ type: "company", (?:companyId: )?(\w+) \},\n *\}\);\n *if \(!createDecision\.allowed\) \{\n *throw forbidden\(createDecision\.explanation \?\? "Missing permission: agents:create", \{ code: "forbidden", reason: createDecision\.reason \}\);\n *\}\n)(?! *\/\* kyoube-agent-key-connect)/g,
+    replacement:
+      "$1$2/* kyoube-agent-key-connect (SECURITY.md) */ " +
+      'if (!($3.source === "local_implicit" || $3.isInstanceAdmin || ($3.memberships ?? []).some((m) => m.companyId === $4 && m.status === "active" && (m.membershipRole === "owner" || m.membershipRole === "admin")))) ' +
+      'throw forbidden("Creating an agent\'s API key requires an owner or admin of its company", { code: "agent_key_admin_required", remediation: "Ask an owner or admin of the company, or an instance admin, to create the key." });\n',
+    expect: 2,
   },
   // ── Operators do not set up agents (standing: never deleted) ──
   // docs/groups.md, SECURITY.md. The core's Operator role holds eight permissions that set an agent
@@ -1685,8 +1756,9 @@ export const PATCHES = [
     // tool_access.ts, heartbeat_runs.ts, cases.ts, chat_channels.ts, decisions.ts and
     // feedback_exports.ts in 2026.1117.0; and the row kinds' tables, ROW_COMPANY in
     // packages/visibility: approvals, routines, routineTriggers, statusCards and agents, approvals.ts,
-    // routines.ts, status_cards.ts, agents.ts and company_secrets.ts; and ROW_TASK's, environmentLeases,
-    // environment_leases.ts). Only a
+    // routines.ts, status_cards.ts, agents.ts and company_secrets.ts, and from 2026.1207.0
+    // responsibilities, responsibilityAreas and responsibilityDashboardVersions, responsibilities.ts and
+    // responsibility_dashboard_versions.ts; and ROW_TASK's, environmentLeases, environment_leases.ts). Only a
     // board actor is gated; agents keep the core's own checks (SECURITY.md, Groups, "Visibility",
     // says what that leaves). The gate (packages/visibility, route-gate.ts) answers a visibility
     // denial with 404 for a task, a project or a run and 403 for a company-wide read, and 503 when
@@ -1699,7 +1771,7 @@ export const PATCHES = [
       "$1$2/* kyoube-visibility (docs/groups.md) */ { let kyoubeGate = null; " +
       `const kyoubeFallback = ${JSON.stringify(ROUTE_GATE_FALLBACK).replaceAll(",", ", ")}; ` +
       'const kyoubeLoadGate = () => (kyoubeGate ??= Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("./services/authorization.js"), import("./services/projects.js"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents, companySecrets: kyoubeSchema.companySecrets, environmentLeases: kyoubeSchema.environmentLeases }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
+      "([m, kyoubeAuthz, kyoubeProjects, kyoubeSchema, kyoubeOrm]) => m.routeGate({ decide: kyoubeAuthz.authorizationService(db).decide, ...m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, toolConnections: kyoubeSchema.toolConnections, heartbeatRuns: kyoubeSchema.heartbeatRuns, toolInvocations: kyoubeSchema.toolInvocations, cases: kyoubeSchema.cases, chatEndpoints: kyoubeSchema.chatEndpoints, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues, feedbackExports: kyoubeSchema.feedbackExports, approvals: kyoubeSchema.approvals, routines: kyoubeSchema.routines, routineTriggers: kyoubeSchema.routineTriggers, statusCards: kyoubeSchema.statusCards, agents: kyoubeSchema.agents, companySecrets: kyoubeSchema.companySecrets, environmentLeases: kyoubeSchema.environmentLeases, responsibilities: kyoubeSchema.responsibilities, responsibilityAreas: kyoubeSchema.responsibilityAreas, responsibilityDashboardVersions: kyoubeSchema.responsibilityDashboardVersions }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and }, resolveProjectReference: kyoubeProjects.projectService(db).resolveByReference }) })).catch(" +
       '(error) => { kyoubeGate = null; const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityGateLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityGateLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } return null; })); ' +
       `for (const [kyoubeKind, kyoubePath] of ${JSON.stringify(ROUTE_GATE_PATHS).replaceAll(",", ", ")}) ` +
       'api.use(kyoubePath, (req, res, next) => req.actor?.type !== "board" ? next() : kyoubeLoadGate().then((kyoubeRouteGate) => kyoubeRouteGate ? kyoubeRouteGate(kyoubeKind, req, res, next) : ' +

@@ -378,6 +378,39 @@ describe("routeGate on the company-wide reads", () => {
       method: "GET",
     },
     {
+      // Every request under /responsibilities/:id (core 2026.1207.0's Responsibilities: routes/responsibilities.js,
+      // responsibility-bars.js, -metrics.js, -runs.js, -status-reports.js and -summaries.js), by the
+      // responsibility's company: its links, filed tasks, runs on its tasks and summaries are read with the
+      // core's own private-task SQL alone.
+      kind: "responsibility",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("responsibility"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Responsibilities are outside this actor's authorization boundary",
+      method: "GET",
+      judges: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+    },
+    {
+      // PATCH and DELETE /responsibility-areas/:id (routes/responsibility-areas.js:113-134), by the area's company.
+      kind: "responsibility_area",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("responsibility_area"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Responsibilities are outside this actor's authorization boundary",
+      method: "PATCH",
+      judges: ["PATCH", "DELETE"],
+    },
+    {
+      // POST /responsibility-dashboard-versions/:id/restore (routes/responsibility-dashboard.js:256), by the version's company.
+      kind: "responsibility_dashboard_version",
+      params: (ref) => ({ kyoubeRef: ref }),
+      lookups: rowLookup("responsibility_dashboard_version"),
+      named: (companyId) => ({ ref: ROW, rows: { [ROW]: [companyId] } }),
+      refused: "Responsibilities are outside this actor's authorization boundary",
+      method: "POST",
+      judges: ["POST"],
+    },
+    {
       // GET /companies/:id/issues where the headless API answers it (routes/headless-channels-schemas.js:
       // 899-906, new in 2026.1207.0): a headless-shaped query, at the list itself; the company is the path's.
       kind: "headless_issue_list",
@@ -602,6 +635,14 @@ describe("routeGate on the company-wide reads", () => {
       // Core 2026.1207.0 (routes/agents.js:6222-6228): the assigned-work invariant, with a sample of tasks'
       // identifiers and statuses, by the core's SQL only.
       "/companies/:kyoubeCompanyId/assigned-work-invariant",
+      // Core 2026.1207.0's Responsibilities (routes/responsibilities.js and the responsibility-*.js
+      // routes): the list, automation, status reports and summary, the areas, the dashboard with its
+      // versions, and a link lookup, whose rollups read tasks by the core's private-task SQL alone;
+      // refused, with the creates and the dashboard conversation (company_write), whatever the flag says.
+      "/companies/:kyoubeCompanyId/responsibilities",
+      "/companies/:kyoubeCompanyId/responsibility-areas",
+      "/companies/:kyoubeCompanyId/responsibility-dashboard",
+      "/companies/:kyoubeCompanyId/responsibility-links",
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company")!;
     const refused = wideGate(spec, { answer: restrictedIn(T_UUID) });
@@ -674,9 +715,9 @@ describe("routeGate on the company-wide reads", () => {
 
   it("has no pipeline kinds and no pipeline lookups: core 2026.1117.0 has no pipeline routes", async () => {
     const { ROUTE_GATE_PATHS, ROUTE_GATE_FALLBACK } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
-    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["headless_issue_action", "issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "secret_usage", "environment_lease", "environment_lease_list", "headless_issue_list"]);
-    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "environment_lease", "environment_lease_list", "feedback_trace", "headless_issue_action", "headless_issue_list", "issue", "issue_company", "project", "routine", "routine_trigger", "run_request", "secret_usage", "status_card", "tool_connection", "tool_run"]);
-    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "environment_lease_list", "headless_issue_action", "headless_issue_list", "issue_company", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
+    expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))]).toEqual(["headless_issue_action", "mcp_app_tool_call", "mcp_app_task", "responsibility_issue", "issue", "project", "company", "tool_connection", "tool_run", "case", "chat_endpoint", "company_write", "decision", "feedback_trace", "issue_company", "decision_source", "approval", "routine", "routine_trigger", "status_card", "agent_runtime", "run_request", "secret_usage", "environment_lease", "environment_lease_list", "headless_issue_list", "responsibility", "responsibility_area", "responsibility_dashboard_version"]);
+    expect(Object.keys(ROUTE_GATE_FALLBACK).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "decision", "decision_source", "environment_lease", "environment_lease_list", "feedback_trace", "headless_issue_action", "headless_issue_list", "issue", "issue_company", "mcp_app_task", "mcp_app_tool_call", "project", "responsibility", "responsibility_area", "responsibility_dashboard_version", "responsibility_issue", "routine", "routine_trigger", "run_request", "secret_usage", "status_card", "tool_connection", "tool_run"]);
+    expect(Object.keys(GATE_REFUSED).sort()).toEqual(["agent_runtime", "approval", "case", "chat_endpoint", "company", "company_write", "environment_lease_list", "headless_issue_action", "headless_issue_list", "issue_company", "responsibility", "responsibility_area", "responsibility_dashboard_version", "responsibility_issue", "routine", "routine_trigger", "secret_usage", "status_card", "tool_connection"]);
     const lookups = coreLookups({ db: {}, tables: { issues: {}, projects: {} }, ops: { eq: () => ({}) } });
     // decisionTargets and interactionTask serve the Inbox filter (attention.ts), not the gate.
     expect(Object.keys(lookups).sort()).toEqual(["caseCompanies", "chatEndpointCompanies", "decisionTargets", "findDecision", "findFeedbackTrace", "findIssues", "findProjects", "interactionTask", "rowCompanies", "rowTask", "runTasks", "toolConnectionCompanies"]);
@@ -804,6 +845,10 @@ describe("routeGate on the company-wide reads", () => {
       ["company_write", "/companies/:kyoubeCompanyId/schedules"],
       ["company_write", "/companies/:kyoubeCompanyId/tasks/claim"],
       ["company_write", "/companies/:kyoubeCompanyId/issues/batch"],
+      // Core 2026.1207.0's Responsibilities (refused in the test of their routes).
+      ["company_write", "/companies/:kyoubeCompanyId/responsibilities"],
+      ["company_write", "/companies/:kyoubeCompanyId/responsibility-areas"],
+      ["company_write", "/companies/:kyoubeCompanyId/responsibility-dashboard"],
     ]);
     const spec = KINDS.find(({ kind }) => kind === "company_write")!;
     const under = (method: string, rest: string) => ({ method, path: rest, baseUrl: `/api/companies/${C}/observability` });
@@ -1040,6 +1085,9 @@ describe("routeGate on the company-wide reads", () => {
       statusCards: { id: "status_cards.id", companyId: "status_cards.company_id" },
       agents: { id: "agents.id", companyId: "agents.company_id" },
       companySecrets: { id: "company_secrets.id", companyId: "company_secrets.company_id" },
+      responsibilities: { id: "responsibilities.id", companyId: "responsibilities.company_id" },
+      responsibilityAreas: { id: "responsibility_areas.id", companyId: "responsibility_areas.company_id" },
+      responsibilityDashboardVersions: { id: "responsibility_dashboard_versions.id", companyId: "responsibility_dashboard_versions.company_id" },
     };
     // Only the id lookup of the canonical id finds a row, as in Postgres.
     const db = { select: () => ({ from: () => ({ where: async (where: { eq: [string, string] }) => (where.eq[0].endsWith(".id") && where.eq[1] === ROW ? [{ companyId: C }] : []) }) }) };
@@ -1185,10 +1233,35 @@ describe("routeGate on the company-wide reads", () => {
     expect(ROUTE_GATE_FALLBACK).toEqual(gateAnswers);
     expect([...new Set((ROUTE_GATE_PATHS as Array<[string, string]>).map(([kind]) => kind))].sort()).toEqual(Object.keys(gateAnswers).sort());
     for (const spec of KINDS) expect(GATE_REFUSED[spec.kind as keyof typeof GATE_REFUSED], spec.kind).toEqual({ error: spec.refused });
-    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, environment_lease: { error: "Environment lease not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" } });
+    expect(GATE_NOT_FOUND).toEqual({ issue: { error: "Issue not found" }, project: { error: "Project not found" }, tool_run: { error: "Run not found" }, run_request: { error: "Heartbeat run not found" }, environment_lease: { error: "Environment lease not found" }, decision: { error: "Decision not found" }, decision_source: { error: "Attention source not found" }, feedback_trace: { error: "Feedback trace not found" }, mcp_app_task: { error: "Task not found" }, mcp_app_tool_call: { error: "Task not found" } });
     expect(GATE_REFUSED.environment_lease_list).toEqual({ error: "Environment leases are outside this actor's authorization boundary" });
   });
 });
+
+/** The ROUTE_GATE_PATHS entries Express runs for a request path, in mount order, with their params and the path under them. */
+function mountedFor(entries: Array<[string, string]>, requestPath: string): Array<[string, Record<string, string>, string]> {
+  const asked = requestPath.split("/").filter(Boolean);
+  return entries.flatMap(([kind, at]): Array<[string, Record<string, string>, string]> => {
+    const parts = at.split("/").filter(Boolean);
+    if (parts.length > asked.length) return [];
+    const params: Record<string, string> = {};
+    for (const [index, part] of parts.entries()) {
+      if (part.startsWith(":")) params[part.slice(1)] = decodeURIComponent(asked[index]!);
+      else if (part.toLowerCase() !== asked[index]!.toLowerCase()) return [];
+    }
+    return [[kind, params, "/" + asked.slice(parts.length).join("/")]];
+  });
+}
+
+/** What the gates mounted in front of the route answer, in mount order: the first refusal, or "core". */
+async function throughGates(gate: ReturnType<typeof routeGate>, entries: Array<[string, string]>, req: Record<string, unknown>, requestPath: string) {
+  for (const [kind, params, under] of mountedFor(entries, requestPath)) {
+    const { res, next, sent } = exchange();
+    await gate(kind as never, { ...req, params, path: under, query: {} } as never, res, next);
+    if (next.mock.calls.length !== 1) return sent;
+  }
+  return "core";
+}
 
 describe("routeGate on the headless task actions", () => {
   // Core 2026.1207.0's headless API acts on one task by its id or identifier (routes/headless-queues-events.js
@@ -1214,31 +1287,6 @@ describe("routeGate on the headless task actions", () => {
     ["PATCH", "/kv-labels"],
   ];
   const REFUSED = [{ status: 403, body: { error: "Headless task actions are outside this actor's authorization boundary" } }];
-
-  /** The ROUTE_GATE_PATHS entries Express runs for a request path, in mount order, with their params and the path under them. */
-  function mountedFor(entries: Array<[string, string]>, requestPath: string): Array<[string, Record<string, string>, string]> {
-    const asked = requestPath.split("/").filter(Boolean);
-    return entries.flatMap(([kind, at]): Array<[string, Record<string, string>, string]> => {
-      const parts = at.split("/").filter(Boolean);
-      if (parts.length > asked.length) return [];
-      const params: Record<string, string> = {};
-      for (const [index, part] of parts.entries()) {
-        if (part.startsWith(":")) params[part.slice(1)] = decodeURIComponent(asked[index]!);
-        else if (part.toLowerCase() !== asked[index]!.toLowerCase()) return [];
-      }
-      return [[kind, params, "/" + asked.slice(parts.length).join("/")]];
-    });
-  }
-
-  /** What the gates mounted in front of the route answer, in mount order: the first refusal, or "core". */
-  async function throughGates(gate: ReturnType<typeof routeGate>, entries: Array<[string, string]>, req: Record<string, unknown>, requestPath: string) {
-    for (const [kind, params, under] of mountedFor(entries, requestPath)) {
-      const { res, next, sent } = exchange();
-      await gate(kind as never, { ...req, params, path: under, query: {} } as never, res, next);
-      if (next.mock.calls.length !== 1) return sent;
-    }
-    return "core";
-  }
 
   it("is mounted in front of the issue gate on each of the 15 routes, and judges exactly the methods they answer", async () => {
     const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
@@ -1351,6 +1399,334 @@ describe("routeGate on the headless task actions", () => {
     const passed = exchange();
     await off.gate("headless_issue_action" as never, { actor: { type: "board", userId: "ann", companyIds: [C] }, method: "POST", params: { kyoubeRef: "PAP-1" }, path: "/" } as never, passed.res, passed.next);
     expect([passed.sent, passed.next.mock.calls.length]).toEqual([[], 1]);
+  });
+});
+
+/**
+ * A need-to-know company C, an open company D and a need-to-know company E none of these people is in,
+ * with the core's decision as the patch makes it (KyoubeAI's denial first, otherwise the core's own allow
+ * for a member): boss sees all of C; ann (an operator), vic (a viewer) and mix (an operator in C, the owner
+ * of D) see C's project p1 only; own and adm are C's owner and admin; ann and vic are D's operator and
+ * viewer. PAP-1 is in p1, PAP-2 (T_UUID) in p2, OPN-1 in D and OUT-1 in E. `findIssues` reads a ref as
+ * the core lookups do: an identifier upper-cased, an id in any spelling.
+ */
+async function needToKnowWorld(prefix: string) {
+  const E = "55555555-5555-4555-8555-555555555555";
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  _internals.setReader(createPolicyReader({ dir, checkMs: 0 }));
+  const groups = [{ seesAll: true, members: ["boss"], projects: [] }, { seesAll: false, members: ["ann", "vic", "mix"], projects: ["p1"] }];
+  await writePolicyFiles({ dir, index: compileIndex([{ companyId: C, mode: "need_to_know" }, { companyId: D, mode: "open" }, { companyId: E, mode: "need_to_know" }], "x"), companies: [compileCompanyPolicy({ companyId: C, mode: "need_to_know", groups, writtenAt: "x" })!, compileCompanyPolicy({ companyId: E, mode: "need_to_know", groups, writtenAt: "x" })!] });
+  const roles: Record<string, Record<string, string>> = { ann: { [C]: "operator", [D]: "operator" }, vic: { [C]: "viewer", [D]: "viewer" }, boss: { [C]: "operator" }, own: { [C]: "owner" }, adm: { [C]: "admin" }, mix: { [C]: "operator", [D]: "owner" } };
+  const tasks: Record<string, ReturnType<typeof issue>> = {
+    "PAP-1": issue("aaaaaaaa-0000-4000-8000-000000000001", C, { projectId: "p1", parentId: null, assigneeUserId: null }),
+    "PAP-2": issue(T_UUID, C, { projectId: "p2", parentId: null, assigneeUserId: null }),
+    "OPN-1": issue("aaaaaaaa-0000-4000-8000-000000000003", D, { projectId: "p9", parentId: null, assigneeUserId: null }),
+    "OUT-1": issue("aaaaaaaa-0000-4000-8000-000000000004", E, { projectId: "p1", parentId: null, assigneeUserId: null }),
+  };
+  // The decision reads a task's project and parents as the core's drizzle would: column names, `eq` and `and` as predicates.
+  type Row = Record<string, unknown>;
+  const column = (name: string) => name;
+  const db = { select: () => ({ from: () => ({ where: async (matches: (row: Row) => boolean) => Object.values(tasks).filter((task) => matches(task as Row)) }) }) };
+  const ops = { eq: (name: string, value: unknown) => (row: Row) => row[name] === value, and: (...all: Array<(row: Row) => boolean>) => (row: Row) => all.every((each) => each(row)), inArray: () => () => false, sql: () => null };
+  const columns = Object.fromEntries(["id", "companyId", "projectId", "parentId", "createdByUserId", "assigneeUserId", "responsibleUserId", "conversationUserId"].map((name) => [name, column(name)]));
+  const helpers = { getActiveMembership: async (companyId: string, _type: string, userId: string) => (roles[userId]?.[companyId] ? { membershipRole: roles[userId]![companyId] } : null), db, tables: { issues: columns }, ops };
+  const decide = async ({ actor, action, resource }: { actor: unknown; action: string; resource: Record<string, unknown> }) => {
+    const denial = await decideBoard({ actor: actor as never, action, resource, companyId: resource.companyId as string, helpers: helpers as never });
+    return (denial ? { allowed: false, ...denial } : { allowed: true, reason: "allow_company_member" }) as never;
+  };
+  const findIssues = async (ref: string) => Object.entries(tasks).filter(([identifier, task]) => identifier === ref.toUpperCase() || task.id === toCanonicalUuid(ref)).map(([, task]) => task);
+  const member = (userId: string, ...companyIds: string[]) => ({ type: "board", userId, companyIds });
+  return { decide, findIssues, member, tasks, E };
+}
+
+const STANDARD_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+
+describe("routeGate on an MCP app's views of a task", () => {
+  // Core 2026.1207.0's MCP app views (routes/mcp-apps.js, mounted at app.js:914, after routes/issues.js and
+  // routes/tool-access.js): `readableTask` (:25-49), a `use` on /issues/:issueId/mcp-app-views and
+  // /issues/:issueId/tool-call-progress (:50-51), answers every method there `404 Task not found` for a
+  // ref that is no UUID, a task it does not find, and a task the decision refuses issue:read (which the
+  // visibility hook judges). A view's tool call (routes/tool-access.js:2209-2228, mounted first) answers
+  // `404 View not found` where the task ref or the view ref fails its UUID test (UUID_PATTERN, :209) and
+  // `404 Task not found` for a task it does not find. The issue gate alone answered a hidden task
+  // `Issue not found`, so a hidden task read differently from a missing one.
+  const V = "6666ffff-6666-4666-8666-66666666ffff";
+  const CORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const TASK_NOT_FOUND = [{ status: 404, body: { error: "Task not found" } }];
+  const VIEW_NOT_FOUND = [{ status: 404, body: { error: "View not found" } }];
+  /** The core's own answer for a task it does not find, for the request `method /issues/<ref><rest>`. */
+  function coreMissing(method: string, ref: string, rest: string) {
+    const toolCall = /^\/mcp-app-views\/([^/]+)\/tool-calls\/?$/i.exec(rest);
+    if (method === "POST" && toolCall) return CORE_UUID.test(ref) && CORE_UUID.test(decodeURIComponent(toolCall[1]!)) ? TASK_NOT_FOUND : VIEW_NOT_FOUND;
+    return TASK_NOT_FOUND;
+  }
+  // Every route under the two paths, and requests no route answers there, which readableTask answers too.
+  const REQUESTS: Array<[string, string]> = [
+    ["GET", "/mcp-app-views"],
+    ["HEAD", "/mcp-app-views"],
+    ["GET", `/mcp-app-views/${V}`],
+    ["PUT", `/mcp-app-views/${V}/model-context`],
+    ["POST", `/mcp-app-views/${V}/messages`],
+    ["POST", `/mcp-app-views/${V}/tool-calls`],
+    ["POST", `/mcp-app-views/${V}/tool-calls/`],
+    ["post", `/MCP-APP-VIEWS/${V.toUpperCase()}/Tool-Calls`],
+    ["POST", "/mcp-app-views/not-a-view/tool-calls"],
+    ["GET", `/mcp-app-views/${V}/tool-calls`],
+    ["POST", `/mcp-app-views/${V}/tool-calls/more`],
+    ["DELETE", "/mcp-app-views"],
+    ["PATCH", `/mcp-app-views/${V}`],
+    ["GET", "/tool-call-progress"],
+    ["POST", "/tool-call-progress"],
+  ];
+
+  it("is mounted in front of the issue gate, the tool call's entry first, and judges every method under the views and the progress, as readableTask answers each, and POST alone on a tool call", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const entries = ROUTE_GATE_PATHS as Array<[string, string]>;
+    const at = (kind: string, where: string) => entries.findIndex(([each, path]) => each === kind && path === where);
+    const toolCall = at("mcp_app_tool_call", "/issues/:kyoubeRef/mcp-app-views/:kyoubeViewRef/tool-calls");
+    const views = at("mcp_app_task", "/issues/:kyoubeRef/mcp-app-views");
+    const progress = at("mcp_app_task", "/issues/:kyoubeRef/tool-call-progress");
+    expect([toolCall, views, progress].every((index) => index >= 0)).toBe(true);
+    expect(toolCall).toBeLessThan(views);
+    expect(Math.max(toolCall, views, progress)).toBeLessThan(at("issue", "/issues/:kyoubeRef"));
+    for (const [method, rest] of REQUESTS) {
+      const kinds = mountedFor(entries, `/issues/PAP-1${rest}`).map(([kind]) => kind);
+      expect(kinds[0], `${method} ${rest}`).toMatch(/^mcp_app_/);
+      expect(kinds, `${method} ${rest}`).toContain("issue");
+    }
+    expect(STANDARD_METHODS.filter((method) => judgesMethod("mcp_app_task" as never, method))).toEqual(STANDARD_METHODS);
+    expect(STANDARD_METHODS.filter((method) => judgesMethod("mcp_app_tool_call" as never, method))).toEqual(["POST"]);
+  });
+
+  it("answers a person restricted in the task's company a hidden task exactly as the core answers a missing one, request for request, and leaves the tasks they may see, missing tasks, owners, admins, people who see all and an open company's people to the core", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const world = await needToKnowWorld("vis-gate-mcp-apps-");
+    const gate = routeGate({ decide: world.decide, findIssues: world.findIssues, findProjects: async () => [] });
+    const MISSING = "77777777-7777-4777-8777-777777777777";
+    // Each hidden ref beside a missing ref of the same shape: the core answers by the shape before any lookup.
+    const pairs: Array<[string, string]> = [["PAP-2", "PAP-404"], ["pap-2", "pap-404"], [T_UUID, MISSING], [T_UUID.toUpperCase(), MISSING.toUpperCase()], [`{${T_UUID}}`, `{${MISSING}}`]];
+    for (const who of [world.member("ann", C), world.member("vic", C), world.member("mix", C, D)]) {
+      for (const [method, rest] of REQUESTS) {
+        for (const [hidden, missing] of pairs) {
+          const label = `${who.userId}: ${method} /issues/${hidden}${rest}`;
+          expect(await throughGates(gate, ROUTE_GATE_PATHS, { actor: who, method }, `/issues/${encodeURIComponent(missing)}${rest}`), `${label}, missing`).toBe("core");
+          expect(await throughGates(gate, ROUTE_GATE_PATHS, { actor: who, method }, `/issues/${encodeURIComponent(hidden)}${rest}`), label).toEqual(coreMissing(method.toUpperCase(), missing, rest));
+        }
+        expect(await throughGates(gate, ROUTE_GATE_PATHS, { actor: who, method }, `/issues/PAP-1${rest}`), `${who.userId}: ${method} /issues/PAP-1${rest}`).toBe("core");
+      }
+    }
+    const passed: Array<[ReturnType<typeof world.member>, string[]]> = [
+      [world.member("boss", C), ["PAP-1", "PAP-2", T_UUID]],
+      [world.member("own", C), ["PAP-1", "PAP-2", T_UUID]],
+      [world.member("adm", C), ["PAP-1", "PAP-2", T_UUID]],
+      [world.member("ann", D), ["OPN-1"]],
+      [world.member("vic", D), ["OPN-1"]],
+      [world.member("mix", C, D), ["OPN-1"]],
+    ];
+    for (const [who, refs] of passed) {
+      for (const [method, rest] of REQUESTS) {
+        for (const ref of refs) expect(await throughGates(gate, ROUTE_GATE_PATHS, { actor: who, method }, `/issues/${ref}${rest}`), `${who.userId}: ${method} /issues/${ref}${rest}`).toBe("core");
+      }
+    }
+  });
+
+  it("mcp_app_tool_call: judges POST at the tool call itself, answering View not found where either ref fails the core's UUID test and Task not found otherwise, and passes anything else under it on to the views' entry", async () => {
+    const send = async (req: Record<string, unknown>) => {
+      const { gate } = gateWith({ issues: [issue(T_UUID, C)], answer: hiddenFor("deny_kyoube_visibility") });
+      const { res, next, sent } = exchange();
+      await gate("mcp_app_tool_call" as never, { actor: person, query: {}, ...req } as never, res, next);
+      return next.mock.calls.length === 1 ? "next" : sent;
+    };
+    expect(await send({ method: "POST", params: { kyoubeRef: T_UUID, kyoubeViewRef: V }, path: "/" })).toEqual(TASK_NOT_FOUND);
+    expect(await send({ method: "post", params: { kyoubeRef: T_UUID.toUpperCase(), kyoubeViewRef: V.toUpperCase() }, path: "/" })).toEqual(TASK_NOT_FOUND);
+    expect(await send({ method: "POST", params: { kyoubeRef: T_UUID, kyoubeViewRef: "not-a-view" }, path: "/" })).toEqual(VIEW_NOT_FOUND);
+    expect(await send({ method: "POST", params: { kyoubeRef: "PAP-2", kyoubeViewRef: V }, path: "/" })).toEqual(VIEW_NOT_FOUND);
+    // Postgres reads these spellings as the UUID; the core's test does not, and answers View not found before any lookup.
+    for (const spelling of respell(T_UUID).filter((each) => !CORE_UUID.test(each))) expect(await send({ method: "POST", params: { kyoubeRef: spelling, kyoubeViewRef: V }, path: "/" }), spelling).toEqual(VIEW_NOT_FOUND);
+    expect(await send({ method: "POST", params: { kyoubeRef: T_UUID, kyoubeViewRef: ` ${V}` }, path: "/" })).toEqual(VIEW_NOT_FOUND);
+    for (const req of [{ method: "POST", path: "/more" }, { method: "GET", path: "/" }, { method: "PUT", path: "/" }, { method: "DELETE", path: "/" }, { method: "OPTIONS", path: "/" }]) {
+      expect(await send({ ...req, params: { kyoubeRef: T_UUID, kyoubeViewRef: V } }), JSON.stringify(req)).toBe("next");
+    }
+  });
+
+  it("leaves agents to the core unlooked-at, and answers 503 when the task lookup fails where need-to-know may be on and goes on where it is off", async () => {
+    for (const kind of ["mcp_app_task", "mcp_app_tool_call"]) {
+      const params = { kyoubeRef: T_UUID, kyoubeViewRef: V };
+      const agent = gateWith({ issues: [issue(T_UUID, C)], answer: hiddenFor("deny_kyoube_visibility") });
+      const byAgent = exchange();
+      await agent.gate(kind as never, { actor: { type: "agent", agentId: "a1", companyId: C }, method: "POST", params, path: "/" } as never, byAgent.res, byAgent.next);
+      expect([byAgent.sent, byAgent.next.mock.calls.length, agent.asked, agent.lookups], kind).toEqual([[], 1, [], []]);
+      const on = gateWith({ findIssues: failing, needToKnow: async () => true });
+      const refusedNow = exchange();
+      await on.gate(kind as never, { actor: person, method: "POST", params, path: "/" } as never, refusedNow.res, refusedNow.next);
+      expect([refusedNow.sent, refusedNow.next.mock.calls.length], kind).toEqual([[UNAVAILABLE], 0]);
+      const off = gateWith({ findIssues: failing, needToKnow: async () => false });
+      const passedOn = exchange();
+      await off.gate(kind as never, { actor: person, method: "POST", params, path: "/" } as never, passedOn.res, passedOn.next);
+      expect([passedOn.sent, passedOn.next.mock.calls.length], kind).toEqual([[], 1]);
+    }
+  });
+});
+
+describe("routeGate on the Responsibilities", () => {
+  // Core 2026.1207.0's Responsibilities (experimental, off unless the instance's enableResponsibilities is
+  // on; every route answers 404 "Responsibilities are not enabled" first while it is off). Their overviews,
+  // summaries, runs, metrics and status reports read the tasks filed under a responsibility with the core's
+  // own private-task SQL alone (issueReadSqlCondition, services/authorization.js:473-485), which need-to-know
+  // does not reach, and a person files tasks by id. Under /issues/:id they find the task with the decision,
+  // but only after the flag: while it is off the core answers a missing task "Responsibilities are not
+  // enabled" where the issue gate answered a hidden one "Issue not found". A person restricted in the company
+  // is refused every one of them, whatever the flag says.
+  const R = "8888aaaa-8888-4888-8888-88888888aaaa";
+  const A = "9999bbbb-9999-4999-8999-99999999bbbb";
+  const VER = "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaa1111";
+  const I = "bbbb2222-bbbb-4bbb-8bbb-bbbbbbbb2222";
+  const RESPONSIBILITIES = [{ status: 403, body: { error: "Responsibilities are outside this actor's authorization boundary" } }];
+  const COMPANY = [{ status: 403, body: { error: "Company scope is outside this actor's authorization boundary" } }];
+  const COMPANY_WRITE = [{ status: 403, body: { error: "Company-wide settings are outside this actor's authorization boundary" } }];
+  // The routes under /issues/:id (responsibility-automation.js:113-282, responsibility-bars.js:148-238,
+  // responsibility-dashboard.js:180-238).
+  const TASK_ROUTES: Array<[string, string]> = [
+    ["GET", "/automation-conversation"],
+    ["POST", "/automation-conversation"],
+    ["POST", "/automation-proposals"],
+    ["POST", `/automation-proposals/${I}/accept`],
+    ["POST", `/automation-proposals/${I}/decline`],
+    ["POST", "/bar-proposals"],
+    ["POST", `/bar-proposals/${I}/accept`],
+    ["POST", `/bar-proposals/${I}/decline`],
+    ["POST", "/dashboard-changes"],
+    ["POST", `/dashboard-changes/${I}/accept`],
+    ["POST", `/dashboard-changes/${I}/decline`],
+  ];
+  // The company's routes (responsibilities.js:207-218 and :523, responsibility-automation.js:105,
+  // responsibility-status-reports.js:72, responsibility-summaries.js:51, responsibility-areas.js:78-85,
+  // responsibility-dashboard.js:84-111), each with what a restricted person is answered.
+  const companyRoutes = (companyId: string): Array<[string, string, unknown]> => [
+    ["GET", `/companies/${companyId}/responsibilities`, COMPANY],
+    ["POST", `/companies/${companyId}/responsibilities`, COMPANY_WRITE],
+    ["GET", `/companies/${companyId}/responsibilities/automation`, COMPANY],
+    ["GET", `/companies/${companyId}/responsibilities/status-reports`, COMPANY],
+    ["GET", `/companies/${companyId}/responsibilities/summary`, COMPANY],
+    ["GET", `/companies/${companyId}/responsibility-areas`, COMPANY],
+    ["POST", `/companies/${companyId}/responsibility-areas`, COMPANY_WRITE],
+    ["GET", `/companies/${companyId}/responsibility-dashboard`, COMPANY],
+    ["GET", `/companies/${companyId}/responsibility-dashboard/versions`, COMPANY],
+    ["POST", `/companies/${companyId}/responsibility-dashboard/conversation`, COMPANY_WRITE],
+    ["GET", `/companies/${companyId}/responsibility-links/lookup`, COMPANY],
+  ];
+  // One responsibility's, area's and dashboard version's routes (responsibilities.js:258-459,
+  // responsibility-bars.js:73-82, responsibility-metrics.js:68-119, responsibility-runs.js:43,
+  // responsibility-status-reports.js:80-116, responsibility-summaries.js:63, responsibility-areas.js:113-134,
+  // responsibility-dashboard.js:256).
+  const ROW_ROUTES: Array<[string, string]> = [
+    ["GET", `/responsibilities/${R}`],
+    ["PATCH", `/responsibilities/${R}`],
+    ["DELETE", `/responsibilities/${R}`],
+    ["GET", `/responsibilities/${R}/bar-conversation`],
+    ["POST", `/responsibilities/${R}/bar-conversation`],
+    ["POST", `/responsibilities/${R}/delegate`],
+    ["POST", `/responsibilities/${R}/file`],
+    ["POST", `/responsibilities/${R}/unfile`],
+    ["POST", `/responsibilities/${R}/links`],
+    ["DELETE", `/responsibilities/${R}/links/l1`],
+    ["GET", `/responsibilities/${R}/metrics`],
+    ["PUT", `/responsibilities/${R}/metrics`],
+    ["PATCH", `/responsibilities/${R}/metrics/m1`],
+    ["DELETE", `/responsibilities/${R}/metrics/m1`],
+    ["POST", `/responsibilities/${R}/metrics/m1/readings`],
+    ["GET", `/responsibilities/${R}/runs`],
+    ["GET", `/responsibilities/${R}/status-report`],
+    ["POST", `/responsibilities/${R}/status-report`],
+    ["POST", `/responsibilities/${R}/status-report/request`],
+    ["GET", `/responsibilities/${R}/summary`],
+    ["PATCH", `/responsibility-areas/${A}`],
+    ["DELETE", `/responsibility-areas/${A}`],
+    ["POST", `/responsibility-dashboard-versions/${VER}/restore`],
+  ];
+  /** A row lookup answering `companyId` for R, A and VER in their own kinds. */
+  const rowsIn = (companyId: string) => ({ rowCompanies: async (kind: string, id: string) => ((kind === "responsibility" && id === R) || (kind === "responsibility_area" && id === A) || (kind === "responsibility_dashboard_version" && id === VER) ? [companyId] : []) });
+
+  it("is mounted in front of the issue gate on the four task paths, and on the company's, one responsibility's, one area's and one dashboard version's paths, judging exactly the methods their routes answer", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const entries = ROUTE_GATE_PATHS as Array<[string, string]>;
+    expect(entries.filter(([kind]) => kind === "responsibility_issue").map(([, at]) => at)).toEqual(["/issues/:kyoubeRef/automation-conversation", "/issues/:kyoubeRef/automation-proposals", "/issues/:kyoubeRef/bar-proposals", "/issues/:kyoubeRef/dashboard-changes"]);
+    expect(entries.map(([kind]) => kind).lastIndexOf("responsibility_issue")).toBeLessThan(entries.findIndex(([kind]) => kind === "issue"));
+    for (const [method, rest] of TASK_ROUTES) expect(mountedFor(entries, `/issues/PAP-1${rest}`)[0]?.[0], `${method} ${rest}`).toBe("responsibility_issue");
+    for (const entry of [["company", "/companies/:kyoubeCompanyId/responsibilities"], ["company_write", "/companies/:kyoubeCompanyId/responsibilities"], ["company", "/companies/:kyoubeCompanyId/responsibility-areas"], ["company_write", "/companies/:kyoubeCompanyId/responsibility-areas"], ["company", "/companies/:kyoubeCompanyId/responsibility-dashboard"], ["company_write", "/companies/:kyoubeCompanyId/responsibility-dashboard"], ["company", "/companies/:kyoubeCompanyId/responsibility-links"], ["responsibility", "/responsibilities/:kyoubeRef"], ["responsibility_area", "/responsibility-areas/:kyoubeRef"], ["responsibility_dashboard_version", "/responsibility-dashboard-versions/:kyoubeRef"]]) {
+      expect(entries, entry.join(" ")).toContainEqual(entry);
+    }
+    const judged = (kind: string) => STANDARD_METHODS.filter((method) => judgesMethod(kind as never, method));
+    expect(judged("responsibility_issue")).toEqual(["GET", "HEAD", "POST"]);
+    expect(judged("responsibility")).toEqual(STANDARD_METHODS);
+    expect(judged("responsibility_area")).toEqual(["PATCH", "DELETE"]);
+    expect(judged("responsibility_dashboard_version")).toEqual(["POST"]);
+  });
+
+  it("refuses a person restricted in the task's company every task route with one answer, whether the ref names a task they may see, a hidden one, one of a company not theirs or none, and leaves owners, admins, people who see all and an open company's people to the core", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const world = await needToKnowWorld("vis-gate-responsibility-task-");
+    const gate = routeGate({ decide: world.decide, findIssues: world.findIssues, findProjects: async () => [] });
+    const cases: Array<[string, ReturnType<typeof world.member>, string[], "refused" | "core"]> = [
+      ["ann, restricted in C", world.member("ann", C), ["PAP-1", "PAP-2", T_UUID, "PAP-404", "77777777-7777-4777-8777-777777777777", "OUT-1", "OPN-1"], "refused"],
+      ["vic, a restricted viewer in C", world.member("vic", C), ["PAP-1", "PAP-2", "PAP-404"], "refused"],
+      ["mix, restricted in C, on C's tasks, another company's and none", world.member("mix", C, D), ["PAP-1", "PAP-2", "PAP-404", "OUT-1"], "refused"],
+      ["mix, the owner of open D, on D's task", world.member("mix", C, D), ["OPN-1"], "core"],
+      ["boss, who sees all of C", world.member("boss", C), ["PAP-1", "PAP-2", "PAP-404", "OUT-1"], "core"],
+      ["the owner of C", world.member("own", C), ["PAP-1", "PAP-2", "PAP-404"], "core"],
+      ["an admin of C", world.member("adm", C), ["PAP-1", "PAP-2", "PAP-404"], "core"],
+      ["ann in open D", world.member("ann", D), ["OPN-1", "PAP-404"], "core"],
+      ["vic in open D", world.member("vic", D), ["OPN-1", "PAP-404"], "core"],
+    ];
+    for (const [who, actor, refs, expected] of cases) {
+      for (const [method, rest] of TASK_ROUTES) {
+        for (const ref of refs) {
+          const answer = await throughGates(gate, ROUTE_GATE_PATHS, { actor, method }, `/issues/${encodeURIComponent(ref)}${rest}`);
+          expect(answer, `${who}: ${method} /issues/${ref}${rest}`).toEqual(expected === "core" ? "core" : RESPONSIBILITIES);
+        }
+      }
+    }
+  });
+
+  it("refuses a person restricted in the company every company, responsibility, area and dashboard version route, and leaves owners, admins, people who see all and an open company's people to the core", async () => {
+    const { ROUTE_GATE_PATHS } = await import(new URL("../../../docker/core-patches/patches.mjs", import.meta.url).href);
+    const world = await needToKnowWorld("vis-gate-responsibility-");
+    const people: Array<[string, ReturnType<typeof world.member>, string, "refused" | "core"]> = [
+      ["ann in C", world.member("ann", C, D), C, "refused"],
+      ["vic in C", world.member("vic", C, D), C, "refused"],
+      ["mix in C", world.member("mix", C, D), C, "refused"],
+      ["boss in C", world.member("boss", C), C, "core"],
+      ["own in C", world.member("own", C), C, "core"],
+      ["adm in C", world.member("adm", C), C, "core"],
+      ["ann in open D", world.member("ann", C, D), D, "core"],
+      ["vic in open D", world.member("vic", C, D), D, "core"],
+      ["mix in open D", world.member("mix", C, D), D, "core"],
+    ];
+    for (const [who, actor, companyId, expected] of people) {
+      const gate = routeGate({ decide: world.decide, findIssues: world.findIssues, findProjects: async () => [], ...rowsIn(companyId) });
+      for (const [method, at, refused] of companyRoutes(companyId)) {
+        expect(await throughGates(gate, ROUTE_GATE_PATHS, { actor, method }, at), `${who}: ${method} ${at}`).toEqual(expected === "core" ? "core" : refused);
+      }
+      for (const [method, at] of ROW_ROUTES) {
+        expect(await throughGates(gate, ROUTE_GATE_PATHS, { actor, method }, at), `${who}: ${method} ${at}`).toEqual(expected === "core" ? "core" : RESPONSIBILITIES);
+      }
+    }
+  });
+
+  it("responsibility_issue asks the decision what headless_issue_action asks, for the same request", async () => {
+    const T2 = "aaaaaaaa-0000-4000-8000-000000000002";
+    const requests: Array<[Array<ReturnType<typeof issue>>, unknown]> = [[[issue(T_UUID, C)], [C, D]], [[issue(T_UUID, C), issue(T2, D)], [D, C]], [[], [C, D]], [[issue(T_UUID, "55555555-5555-4555-8555-555555555555")], [C]], [[issue(T_UUID, C)], undefined]];
+    for (const [issues, companyIds] of requests) {
+      const asked = await Promise.all(["headless_issue_action", "responsibility_issue"].map(async (kind) => {
+        const made = gateWith({ issues });
+        const { res, next } = exchange();
+        await made.gate(kind as never, { actor: { type: "board", userId: "ann", companyIds }, method: "POST", params: { kyoubeRef: "PAP-1" }, path: "/" } as never, res, next);
+        return made.asked.map(({ action, resource }) => [action, resource.companyId]);
+      }));
+      expect(asked[1], JSON.stringify(companyIds)).toEqual(asked[0]);
+      // A person of no company is asked nothing; anyone else at least once.
+      expect(asked[1]!.length > 0, JSON.stringify(companyIds)).toBe(companyIds !== undefined);
+    }
   });
 });
 
@@ -2364,7 +2740,7 @@ describe("coreLookups", () => {
     await expect(coreLookups({ db: fakeDb([]).db, tables, ops }).rowCompanies("toString" as never, ROW)).rejects.toThrow();
   });
 
-  it("reads each row kind in the table and columns core 2026.1117.0 has (packages/db/src/schema)", () => {
+  it("reads each row kind in the table and columns core 2026.1117.0 has, and the Responsibilities' in those 2026.1207.0 adds (packages/db/src/schema)", () => {
     expect(ROW_COMPANY).toEqual({
       approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
       routine: { table: "routines", idColumn: "id", companyColumn: "companyId" },
@@ -2372,6 +2748,11 @@ describe("coreLookups", () => {
       status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
       agent_runtime: { table: "agents", idColumn: "id", companyColumn: "companyId" },
       secret_usage: { table: "companySecrets", idColumn: "id", companyColumn: "companyId" },
+      // responsibilities.ts:59-63 and :23-27, responsibility_dashboard_versions.ts:15-19: each id a uuid
+      // primary key, each company_id NOT NULL; schema/index.ts:55 and :292 export them under these names.
+      responsibility: { table: "responsibilities", idColumn: "id", companyColumn: "companyId" },
+      responsibility_area: { table: "responsibilityAreas", idColumn: "id", companyColumn: "companyId" },
+      responsibility_dashboard_version: { table: "responsibilityDashboardVersions", idColumn: "id", companyColumn: "companyId" },
     });
   });
 

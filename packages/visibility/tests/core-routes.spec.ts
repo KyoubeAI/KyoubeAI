@@ -185,11 +185,19 @@ describe("judgesMethod", () => {
       const g = entry.split("/").filter(Boolean), r = route.split("/").filter(Boolean);
       return r.length >= g.length && g.every((part, i) => part.startsWith(":") || r[i]!.startsWith(":") || part.toLowerCase() === r[i]!.toLowerCase());
     };
+    // A `use` that answers a row it does not find, or may not show, itself, on every method, before any
+    // route: routes/mcp-apps.js readableTask (:25-49, core 2026.1207.0) answers `Task not found` for a
+    // ref that is no UUID, a missing task and one the decision refuses, whatever the method. Under it
+    // every method is served, and a kind there must judge every one, or the issue gate behind it would.
+    const ANSWERING_USES = new Set(["api USE /issues/:issueId/mcp-app-views (routes/mcp-apps.js)", "api USE /issues/:issueId/tool-call-progress (routes/mcp-apps.js)"]);
+    expect(inventory.filter((route) => ANSWERING_USES.has(key(route))).length, "every answering use is in the inventory").toBe(ANSWERING_USES.size);
     const served = new Map<GateKind, Set<string>>();
     for (const [kind, entry] of ROUTE_GATE_PATHS as Array<[GateKind, string]>) {
       const methods = served.get(kind) ?? new Set<string>();
       for (const route of inventory) {
-        if (route.mount !== "api" || route.method === "USE" || route.method === "ALL" || !reaches(entry, route.path)) continue;
+        if (route.mount !== "api" || !reaches(entry, route.path)) continue;
+        if (ANSWERING_USES.has(key(route))) for (const method of STANDARD) methods.add(method);
+        if (route.method === "USE" || route.method === "ALL") continue;
         methods.add(route.method);
         if (route.method === "GET") methods.add("HEAD");
       }

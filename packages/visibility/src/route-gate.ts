@@ -42,9 +42,10 @@ export { toCanonicalUuid };
  * query: `headless_issue_list`, the company's task list where core 2026.1207.0's headless API answers it
  * (GET /companies/:id/issues with a headless-shaped query, routes/headless-channels-schemas.js:899-906,
  * mounted before routes/issues.js), which lists tasks with the core's own task SQL alone; every other
- * request for the list goes on to routes/issues.js, which asks the decision about each task.
+ * request for the list goes on to routes/issues.js, which asks the decision about each task. And
+ * core 2026.1207.0's Responsibilities under one task's path (`responsibility_issue`): see GateKind.
  */
-export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | "environment_lease_list" | "headless_issue_list" | "headless_issue_action" | RowCompanyKind;
+export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_endpoint" | "company_write" | "issue_company" | "environment_lease_list" | "headless_issue_list" | "headless_issue_action" | "responsibility_issue" | RowCompanyKind;
 
 /**
  * The kinds that refuse a restricted person every request under a path that names one row, by the
@@ -53,7 +54,7 @@ export type CompanyWideKind = "company" | "tool_connection" | "case" | "chat_end
  * judged on the methods its routes answer (JUDGED_METHODS: `secret_usage` reads only), and answered
  * 403 with its GATE_REFUSED answer.
  */
-export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card" | "agent_runtime" | "secret_usage";
+export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "status_card" | "agent_runtime" | "secret_usage" | "responsibility" | "responsibility_area" | "responsibility_dashboard_version";
 
 /**
  * Where `rowCompanies` reads each row kind's company: the core's table (its key in the
@@ -74,6 +75,15 @@ export type RowCompanyKind = "approval" | "routine" | "routine_trigger" | "statu
  * - `secret_usage`: company_secrets.id (uuid, primary key) and company_secrets.company_id
  *   (company_secrets.ts:13-14), as the core reads one (services/secrets.js getById, :605). Only for a
  *   secret's usage (routes/secrets.js:870-879), which labels every binding with its target's name.
+ * - `responsibility`, `responsibility_area`, `responsibility_dashboard_version` (core 2026.1207.0's
+ *   Responsibilities): responsibilities.id and .company_id (responsibilities.ts:59-63),
+ *   responsibility_areas.id and .company_id (:23-27) and responsibility_dashboard_versions.id and
+ *   .company_id (responsibility_dashboard_versions.ts:15-19), each id a uuid primary key and each company
+ *   NOT NULL, as the core reads one (services/responsibilities.js getById, :873; services/
+ *   responsibility-areas.js getById, :48; services/responsibility-dashboard-versions.js getById, :515).
+ *   Every request under /responsibilities/:id, PATCH and DELETE /responsibility-areas/:id and POST
+ *   /responsibility-dashboard-versions/:id/restore, answered "Responsibilities are outside this actor's
+ *   authorization boundary".
  */
 export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: string; companyColumn: string }> = {
   approval: { table: "approvals", idColumn: "id", companyColumn: "companyId" },
@@ -82,6 +92,9 @@ export const ROW_COMPANY: Record<RowCompanyKind, { table: string; idColumn: stri
   status_card: { table: "statusCards", idColumn: "id", companyColumn: "companyId" },
   agent_runtime: { table: "agents", idColumn: "id", companyColumn: "companyId" },
   secret_usage: { table: "companySecrets", idColumn: "id", companyColumn: "companyId" },
+  responsibility: { table: "responsibilities", idColumn: "id", companyColumn: "companyId" },
+  responsibility_area: { table: "responsibilityAreas", idColumn: "id", companyColumn: "companyId" },
+  responsibility_dashboard_version: { table: "responsibilityDashboardVersions", idColumn: "id", companyColumn: "companyId" },
 };
 
 const ROW_COMPANY_KINDS: ReadonlySet<string> = new Set(Object.keys(ROW_COMPANY));
@@ -140,8 +153,27 @@ export const ROW_TASK: Record<RowTaskKind, { table: string; idColumn: string; co
  * company of theirs otherwise (an unknown ref, a task of a company not theirs), as
  * environment_lease_list asks. A person restricted
  * nowhere among those keeps the core's route, and the issue gate, mounted after, still judges the task.
+ * `responsibility_issue`: core 2026.1207.0's Responsibilities under one task (/issues/:id/automation-
+ * conversation, /automation-proposals, /bar-proposals and /dashboard-changes; routes/responsibility-
+ * automation.js:113-282, responsibility-bars.js:148-238, responsibility-dashboard.js:180-238). Each asks
+ * the decision about the task, but only after the feature's flag: while enableResponsibilities is off the
+ * core answers every ref "Responsibilities are not enabled", where the issue gate answered a hidden task
+ * "Issue not found". So a person restricted in the task's company is refused them with one 403 whatever
+ * the ref names, asked as headless_issue_action asks; with the rest of the feature (the company's routes,
+ * and the row kinds `responsibility`, `responsibility_area` and `responsibility_dashboard_version`), whose
+ * overviews, summaries, runs and metrics read the tasks filed under a responsibility with the core's own
+ * private-task SQL alone (services/authorization.js:473-485 issueReadSqlCondition), never the decision.
+ * `mcp_app_task`: core 2026.1207.0's MCP app views of a task and its tool calls' progress (every request
+ * under /issues/:id/mcp-app-views and /issues/:id/tool-call-progress, routes/mcp-apps.js:50-51), which
+ * routes/mcp-apps.js readableTask (:25-49) answers `404 Task not found`, on every method, for a ref that is
+ * no UUID, a task it does not find and one the decision refuses. Judged as the issue kind judges a task,
+ * answered `Task not found`, so a hidden task reads as a missing one where the issue gate would answer
+ * `Issue not found`. `mcp_app_tool_call`: a view's tool call (POST /issues/:id/mcp-app-views/:viewId/
+ * tool-calls, routes/tool-access.js:2209-2228, mounted before routes/mcp-apps.js), which answers `View not
+ * found` where its task or view ref fails its UUID test (:209, :2213-2216) and `Task not found` for a task
+ * it does not find: judged as a task, answered as the core would answer a missing one of the same shape.
  */
-export type GateKind = "issue" | "project" | "tool_run" | "run_request" | "decision" | "decision_source" | "feedback_trace" | RowTaskKind | CompanyWideKind;
+export type GateKind = "issue" | "project" | "tool_run" | "run_request" | "decision" | "decision_source" | "feedback_trace" | "mcp_app_task" | "mcp_app_tool_call" | RowTaskKind | CompanyWideKind;
 
 /** The columns the core's own issue:read decision is built from (routes/issues.js decideIssueAccess). */
 export interface GateIssue {
@@ -261,7 +293,13 @@ export const GATE_NOT_FOUND: Record<Exclude<GateKind, CompanyWideKind>, { error:
   decision: { error: "Decision not found" },
   decision_source: { error: "Attention source not found" },
   feedback_trace: { error: "Feedback trace not found" },
+  // routes/mcp-apps.js readableTask (:28, :36, :43) and routes/tool-access.js (:2218): the core's own answer for a task it does not find.
+  mcp_app_task: { error: "Task not found" },
+  mcp_app_tool_call: { error: "Task not found" },
 };
+
+/** routes/tool-access.js:2213-2216: a view's tool call whose task or view ref fails the core's UUID test. */
+const MCP_APP_VIEW_NOT_FOUND = { error: "View not found" } as const;
 
 /**
  * The answers, with 403, for a company-wide read refused to a person: the core's own answer for a
@@ -289,6 +327,12 @@ export const GATE_REFUSED: Record<CompanyWideKind, { error: string }> = {
   headless_issue_action: { error: "Headless task actions are outside this actor's authorization boundary" },
   // The answer for the company's task list refused as a company-wide page (as `company` answers).
   headless_issue_list: { error: "Company scope is outside this actor's authorization boundary" },
+  // One answer for the whole of the Responsibilities, whatever row or task the path names; the core has
+  // none of its own and is worded as its company-scope answers are.
+  responsibility_issue: { error: "Responsibilities are outside this actor's authorization boundary" },
+  responsibility: { error: "Responsibilities are outside this actor's authorization boundary" },
+  responsibility_area: { error: "Responsibilities are outside this actor's authorization boundary" },
+  responsibility_dashboard_version: { error: "Responsibilities are outside this actor's authorization boundary" },
 };
 
 /** The methods that read. HEAD runs a GET route's handler too. */
@@ -331,7 +375,11 @@ const only = (...methods: string[]): ReadonlySet<string> => new Set(methods.flat
  * method they judge answers every row alike; the headless task list judges reads, the one method the
  * headless API answers it on. The headless task actions judge GET, POST and PATCH, the methods their
  * routes answer (GET only for a task's dependencies, PATCH only for its kv-labels), so one of them asked
- * with another method of theirs gets the same refusal, never a task's answer.
+ * with another method of theirs gets the same refusal, never a task's answer. Core 2026.1207.0: an MCP
+ * app's views and progress every method, since readableTask, a `use` in front of their routes, answers
+ * each (tests/core-routes.spec.ts counts it as serving every method), and a view's tool call POST alone;
+ * the Responsibilities under a task GET and POST, one responsibility every method, an area PATCH and
+ * DELETE, and a dashboard version POST (its restore).
  */
 const JUDGED_METHODS: Record<GateKind, ReadonlySet<string>> = {
   issue: STANDARD,
@@ -357,6 +405,12 @@ const JUDGED_METHODS: Record<GateKind, ReadonlySet<string>> = {
   environment_lease_list: READS,
   headless_issue_list: READS,
   headless_issue_action: only("GET", "POST", "PATCH"),
+  mcp_app_task: STANDARD,
+  mcp_app_tool_call: only("POST"),
+  responsibility_issue: only("GET", "POST"),
+  responsibility: STANDARD,
+  responsibility_area: only("PATCH", "DELETE"),
+  responsibility_dashboard_version: only("POST"),
 };
 
 /**
@@ -443,6 +497,8 @@ function required<T>(value: T | undefined, what: string): T {
 async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: GateRequest): Promise<Ask[]> {
   switch (kind) {
     case "issue":
+    case "mcp_app_task":
+    case "mcp_app_tool_call":
       return (await deps.findIssues(ref)).map(issueDecision);
     case "project":
       return (await deps.findProjects(ref, text(req.params?.kyoubeCompanyId) ?? text(req.query?.companyId))).map((project) => ({
@@ -525,7 +581,8 @@ async function asksFor(deps: RouteGateDeps, kind: GateKind, ref: string, req: Ga
       // instance admin who belongs to none) is asked nothing; an instance admin with memberships is asked
       // once per company of theirs, and the decision allows them, being restricted nowhere.
       return [...personCompanies(req)].map(companyScope);
-    case "headless_issue_action": {
+    case "headless_issue_action":
+    case "responsibility_issue": {
       // Company scope in the companies of the tasks the ref names when every one is the person's, so a
       // person keeps the actions in a company where they are restricted nowhere; otherwise (no task, or
       // one of a company not theirs, which the core answers as no task) in every company of theirs, as
@@ -630,6 +687,8 @@ function headlessList(req: GateRequest): boolean {
 export function refOf(kind: GateKind, req: GateRequest): string | null {
   if (kind === "company" || kind === "company_write") return text(req.params?.kyoubeCompanyId);
   if (kind === "headless_issue_list") return (req.path ?? "/") === "/" && headlessList(req) ? text(req.params?.kyoubeCompanyId) : null;
+  // Only the tool call itself: a request under it is no route of tool-access.js, and goes on to the views' entry.
+  if (kind === "mcp_app_tool_call") return (req.path ?? "/") === "/" ? text(req.params?.kyoubeRef) : null;
   const inPath = text(req.params?.kyoubeRef);
   // Only POST …/decision-queues/:key/items itself names its source in the body (routes/decision-queues.js:83).
   // Under it the core serves DELETE …/items/:sourceKind/:sourceId alone, so any other POST there gets the
@@ -686,6 +745,16 @@ function judged(kind: GateKind, req: GateRequest): boolean {
 }
 
 /**
+ * The core's own not-found for a row of the kind it does not find, as this request would get it: a view's
+ * tool call answers `View not found` before any lookup where its task or view ref, as Express decodes it,
+ * fails the core's UUID test (routes/tool-access.js:209, :2213-2216, the test isUuid makes).
+ */
+function notFoundFor(kind: GateKind, req: GateRequest): { error: string } {
+  if (kind === "mcp_app_tool_call" && !(isUuid(String(req.params?.kyoubeRef ?? "")) && isUuid(String(req.params?.kyoubeViewRef ?? "")))) return MCP_APP_VIEW_NOT_FOUND;
+  return Object.hasOwn(GATE_NOT_FOUND, kind) ? GATE_NOT_FOUND[kind as keyof typeof GATE_NOT_FOUND] : GATE_NOT_FOUND.issue;
+}
+
+/**
  * The gate: `gate(kind, req, res, next)` answers a board actor's visibility denial with 404 for a
  * task, a project or a run and 403 for a company-wide read, 503 when it could not check where
  * need-to-know may be on, and calls `next()` in every other case. It never rejects, and calls `next`
@@ -704,7 +773,7 @@ export function routeGate(deps: RouteGateDeps): (kind: GateKind, req: GateReques
     if (outcome === "hidden") {
       const refused = Object.hasOwn(GATE_REFUSED, kind) ? GATE_REFUSED[kind as CompanyWideKind] : undefined;
       if (refused !== undefined) res.status(403).json(refused);
-      else res.status(404).json(GATE_NOT_FOUND[kind as keyof typeof GATE_NOT_FOUND] ?? GATE_NOT_FOUND.issue);
+      else res.status(404).json(notFoundFor(kind, req));
       return;
     }
     if (outcome === "unavailable") {

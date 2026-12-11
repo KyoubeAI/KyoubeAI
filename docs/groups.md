@@ -344,6 +344,14 @@ in other words than a hidden one. The web app uses one of them: a restricted per
 task's key-value labels on its page. Reading, changing or commenting on a task through the API keeps
 the same "not found" rule as the web app.
 
+The core's Responsibilities (core 2026.1207.0, experimental and off unless an instance admin turns
+them on) are refused to a restricted person as a whole, whether they are on or off: the company's
+responsibilities, areas and dashboard, every responsibility with its tasks, runs, metrics, status
+report and summary, filing a task under one, and a task's responsibility proposals and automation
+conversation, for their own tasks too. A responsibility's pages list the tasks filed under it
+without asking who may see them. A task's MCP app views and their tool calls follow the task: a
+hidden task's views answer "Task not found", as a missing task's do.
+
 The Apps review queue ("Ask first") is built on those action requests, so a restricted person cannot
 allow or decline a tool action there, including one for their own task. They can still do so from
 their own task's thread.
