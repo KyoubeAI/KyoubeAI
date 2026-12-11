@@ -293,6 +293,35 @@ describe("the category menu", () => {
     expect(menu()).not.toBeNull();
   });
 
+  it("does not bring back a menu taken off the page when its app shows again while the pick is in flight", async () => {
+    let refuse: (reason: unknown) => void = () => {};
+    await render({ setCategory: () => new Promise((_resolve, reject) => { refuse = reject; }) });
+    await click(more("weekly-review"));
+    await click(option("Sales"));
+    await click(one('[data-kyoube-chip="category:Sales"]'));
+    await click(one('[data-kyoube-chip="all"]'));
+    expect(menu()).toBeNull();
+    // Its ⋯ waits for the pick to settle, so nothing is sent twice.
+    await click(more("weekly-review"));
+    expect(menu()).toBeNull();
+    expect(sent("apps.set_category")).toHaveLength(1);
+    await act(async () => { refuse({ code: "WORKER_ERROR", message: "forbidden: You don't have access to this app. Ask a company admin." }); });
+    expect(menu()).toBeNull();
+    expect(slugsIn('[data-kyoube-shelf="category:Operations"]')).toEqual(["weekly-review"]);
+  });
+
+  it("puts focus on the moved app's ⋯ when the move takes away what the person had moved focus to", async () => {
+    let accept: () => void = () => {};
+    await render({ setCategory: (params) => new Promise((resolve) => { accept = () => resolve(record(ALL, params)); }) });
+    await click(more("weekly-review"));
+    await click(option("Sales"));
+    // Weekly Review is Operations' only app, so its chip goes when the app moves.
+    await act(async () => { one('[data-kyoube-chip="category:Operations"]')!.focus(); });
+    await act(async () => { accept(); });
+    expect(one('[data-kyoube-chip="category:Operations"]')).toBeNull();
+    expect(document.activeElement).toBe(more("weekly-review", '[data-kyoube-shelf="category:Sales"]'));
+  });
+
   it("holds every option while a pick is in flight, so a second click sends nothing", async () => {
     let release: (value: unknown) => void = () => {};
     await render({ setCategory: (params) => new Promise((resolve) => { release = () => resolve(record(ALL, params)); }) });

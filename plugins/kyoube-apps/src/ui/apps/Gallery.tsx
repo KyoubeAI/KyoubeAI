@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useHostNavigation, usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui";
 import { appsPagePath } from "../../apps/page-route.js";
 import { errorText } from "../format.js";
-import { CategoryButton } from "./CategoryMenu.js";
+import { CategoryButton, focusIsNowhere } from "./CategoryMenu.js";
 import { ensureGalleryStyles } from "./gallery-styles.js";
 import { buildStoreView, categoriesOf, countLabel, newerDraft, opensCompact, opensLabel, tintOf, type ChipKey, type StoreApp } from "./store-model.js";
 
@@ -82,14 +82,18 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
   // search no longer shows has no button, and focus goes to the selected chip instead of the body.
   useEffect(() => {
     if (focusKey === null) return;
-    if (!document.activeElement || document.activeElement === document.body) {
-      storeRef.current?.querySelector<HTMLElement>('[data-kyoube-chip][aria-pressed="true"]')?.focus();
-    }
+    if (focusIsNowhere()) storeRef.current?.querySelector<HTMLElement>('[data-kyoube-chip][aria-pressed="true"]')?.focus();
     setFocusKey(null);
   }, [focusKey]);
 
   const editor = access.data?.level === "write" || access.data?.level === "schema";
   const view = useMemo(() => buildStoreView(apps ?? [], { editor, chip, query }), [apps, editor, chip, query]);
+  // A chip or the search can take the open menu's app off the page, and the menu with it. It is
+  // closed then, so it does not come back by itself with its app. A pick in flight still settles;
+  // a refusal it can no longer show is dropped, and the app stays where it was.
+  useEffect(() => {
+    if (menu !== null && !storeRef.current?.querySelector("[data-kyoube-category-menu]")) setMenu(null);
+  }, [menu, view]);
   // A chip whose last app has moved away falls back to All in the model. The stored chip follows, so
   // the chip is not selected again by itself when an app later moves back into that category.
   if (view.selected !== chip) setChip("all");
@@ -102,26 +106,18 @@ export function Gallery(props: { companyId: string; userId: string | null }) {
     else setSearchOpen(true);
   };
   const link = (app: StoreApp) => navigation.linkProps(appsPagePath(app.slug));
-  // The open menu's slot holds its ⋯ button and the menu; a chip or the search can take it off the page.
-  const openSlot = () => storeRef.current?.querySelector("[data-kyoube-category-menu]")?.parentElement ?? null;
-  // The record's own count is not taken, so the app keeps the opens it was listed with. Focus goes
-  // back to the ⋯ only from the menu, or from nowhere; focus the person put elsewhere stays there.
-  // A refusal shows in the menu. A menu no longer on the page cannot show it, so it is closed
-  // rather than left to open again by itself when its app comes back into view.
+  // Only a pick that went through gets here; the menu shows a refusal itself. The record's own
+  // count is not taken, so the app keeps the opens it was listed with. The ⋯ takes the focus asked
+  // for only where focus is left nowhere, so focus the person put elsewhere stays there.
   const pick = async (slug: string, category: string | null, key: string) => {
     pendingRef.current = key;
     try {
       const result = await setCategoryRef.current({ slug, category }) as { category?: string | null } | null;
-      const at = document.activeElement;
-      const refocus = !at || at === document.body || openSlot()?.contains(at) === true;
       setApps((list) => list && list.map((app) => (app.slug === slug ? { ...app, category: result?.category ?? null } : app)));
       if (menuRef.current === key) {
         setMenu(null);
-        if (refocus) setFocusKey(key);
+        setFocusKey(key);
       }
-    } catch (err) {
-      if (menuRef.current === key && openSlot() === null) setMenu(null);
-      throw err;
     } finally {
       pendingRef.current = null;
     }

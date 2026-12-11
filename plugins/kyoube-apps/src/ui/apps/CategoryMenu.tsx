@@ -95,13 +95,20 @@ export function CategoryMenu(props: { app: StoreApp; categories: string[]; onPic
   );
 }
 
+/** Focus is on nothing: the page itself, or an element the last render took away. */
+export function focusIsNowhere(): boolean {
+  const at = document.activeElement;
+  return !at || at === document.body || !at.isConnected;
+}
+
 /**
  * An editor's ⋯ button for one app, and its menu while open. It sits in the app's actions slot,
  * beside the link and never inside it. Pressing anywhere outside the slot closes the menu, and so
  * does focus moving out of it; Escape, in the menu or on this button, and the app's own category
  * close it with focus back here. Each of these asks the parent, which refuses while a pick is in
  * flight. `focus` asks for that focus from outside, for when a move has drawn this button afresh
- * on another shelf.
+ * on another shelf. It is taken only where focus is left nowhere, as when the closed menu held it,
+ * so focus the person has put elsewhere on the page stays there.
  */
 export function CategoryButton(props: {
   app: StoreApp;
@@ -116,7 +123,7 @@ export function CategoryButton(props: {
   const closeRef = useRef(props.onClose);
   closeRef.current = props.onClose;
 
-  useEffect(() => { if (props.focus) buttonRef.current?.focus(); }, [props.focus]);
+  useEffect(() => { if (props.focus && focusIsNowhere()) buttonRef.current?.focus(); }, [props.focus]);
 
   useEffect(() => {
     // The slot holds the button and the menu, so anything outside it is outside both.
