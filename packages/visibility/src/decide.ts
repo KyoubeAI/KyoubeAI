@@ -147,6 +147,8 @@ export const UNCOVERED_BY_DESIGN = [
   "project:write_workspace",
   // Asked on the company by three recovery actions under /issues/:id (routes/issues.js resume-workspace-finalization :7196, confirm-controller-stopped :7208, confirm-owner-gone :7220), which the route gate judges by the task; owners and admins only (authorization.js).
   "runtime:confirm_owner_stop",
+  // Asked on the company only when a person transfers an Inbox request addressed to someone else (services/attention.js:2601, 2026.1207.0); the core allows it only to owners, admins and instance admins (authorization.js:1550, :1584), whom need-to-know never restricts.
+  "attention:route",
   // Invites (routes/access.js): no work content, and an invited role carrying joins:approve or users:manage_permissions needs them, so an operator invites only people need-to-know restricts too.
   "users:invite",
   // Member roles and grants (routes/access.js /members): no work content; deciding who is restricted is this key's job, owner only by default.
@@ -173,6 +175,8 @@ export const UNCOVERED_BY_DESIGN = [
   "tasks:assign_scope",
   // The core asks it only with an agent as the actor (routes/issues.js), and need-to-know judges people.
   "tasks:manage_active_checkouts",
+  // A grant key the core never asks as an action: an agent holding a person's tasks:retry grant retries a task as that person (services/agent-task-retry.js:17-27, 2026.1207.0), and the task is then checked with issue:read and issue:mutate (covered) for that person (routes/issues.js:7389-7398).
+  "tasks:retry",
 ] as const;
 
 /**

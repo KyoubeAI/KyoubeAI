@@ -56,15 +56,15 @@ import { pathToFileURL } from "node:url";
 /**
  * Registrations whose path is computed at run time, by file, line and the call's start as it
  * reads in the file; `routes` are the full routes they serve (mount and path as in the output).
- * Each was read by hand in core 2026.1117.0. A changed line or call fails the script, so each is
+ * Each was read by hand in core 2026.1207.0. A changed line or call fails the script, so each is
  * read again at a bump.
  */
 export const DYNAMIC_ROUTES = [
   // routes/issues.js: `for (const method of ["get", "post"]) router[method]("/companies/:companyId/chats/:agentRef", …)`.
-  { file: "routes/issues.js", line: 14197, call: 'router[method]("/companies/:companyId/chats/:agentRef",', routes: [["GET", "/companies/:companyId/chats/:agentRef", "api"], ["POST", "/companies/:companyId/chats/:agentRef", "api"]] },
+  { file: "routes/issues.js", line: 14917, call: 'router[method]("/companies/:companyId/chats/:agentRef",', routes: [["GET", "/companies/:companyId/chats/:agentRef", "api"], ["POST", "/companies/:companyId/chats/:agentRef", "api"]] },
   // routes/tool-access.js: OAUTH_CLIENT_ID_METADATA_DOCUMENT_PATH ("/api/tools/oauth/client-metadata",
   // services/tool-access/oauth/client-metadata.js:8) with its /api removed, on the API router.
-  { file: "routes/tool-access.js", line: 730, call: 'router.get(OAUTH_CLIENT_ID_METADATA_DOCUMENT_PATH.replace(/^\\/api/, ""),', routes: [["GET", "/tools/oauth/client-metadata", "api"]] },
+  { file: "routes/tool-access.js", line: 837, call: 'router.get(OAUTH_CLIENT_ID_METADATA_DOCUMENT_PATH.replace(/^\\/api/, ""),', routes: [["GET", "/tools/oauth/client-metadata", "api"]] },
   // routes/muse.js: `for (const route of MUSE_PUBLIC_ROUTES)`, GET or POST by route.method, every path of
   // MUSE_PUBLIC_ROUTES (packages/shared/src/muse-protocol.ts), read from there.
   { file: "routes/muse.js", line: 139, call: "router.get(route.path,", routes: "MUSE_PUBLIC_ROUTES:GET" },
@@ -119,12 +119,27 @@ export const APP_MIDDLEWARE = [
   "cloudControlMiddleware(", "skillAccessRequestContext", "boardMutationGuard(", "errorHandler", "staticUiCompression(",
 ];
 
-/** Objects app.js builds whose `.router` it mounts, when the builder is not itself the factory. */
-export const ROUTER_FACTORIES = { createDotPrincipalHttp: { file: "modules/external-agents/cloud-principal-http.js", factory: "dotPrincipalControlRoutes" } };
+/**
+ * Objects app.js builds whose `.router` it mounts, when the builder is not itself the factory. With
+ * `mountPath`, the constant the builder returns as the object's `.path`, where app.js mounts its
+ * router (`app.use(x.path, x.router)`): the builder must return `{ path: <mountPath>, router:
+ * <factory>(…) }`, or the script fails; without the entry, the router's registrations fail as outside
+ * every mounted factory.
+ */
+export const ROUTER_FACTORIES = {
+  createDotPrincipalHttp: { file: "modules/external-agents/cloud-principal-http.js", factory: "dotPrincipalControlRoutes" },
+  // The same-origin PostHog proxy (routes/posthog-proxy.js resolvePostHogProxyMount), at POSTHOG_PROXY_PATH
+  // ("/_ph", services/cloud-posthog-browser.js:15). app.js:400-402 mounts it only when the core resolves
+  // Paperclip Cloud browser analytics (services/cloud-posthog-browser.js:1-7 and resolveCloudPostHogConfig in
+  // services/cloud-posthog-config.js:120: a cloud-managed instance with a PostHog project token, a cloud stack
+  // id and PAPERCLIP_POSTHOG_BROWSER_ENABLED=1). Self-hosted servers, KyoubeAI's among them, never mount it;
+  // it is listed so that it is classified all the same. Read by hand in core 2026.1207.0.
+  resolvePostHogProxyMount: { file: "routes/posthog-proxy.js", factory: "posthogProxyRoutes", mountPath: "POSTHOG_PROXY_PATH" },
+};
 
 /**
  * The `Router()` bindings named otherwise than `router`, by file, each read by hand in core
- * 2026.1117.0: app.js's three routers, which the script reads by name, and the default UI router
+ * 2026.1207.0: app.js's three routers, which the script reads by name, and the default UI router
  * the warm-standby middleware takes as a parameter, which it only calls (app.js passes staticUi).
  * Any other name would hide its routes from the script, so it fails, as does an entry that matches
  * nothing.
@@ -632,6 +647,29 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
     return /\bRouter\(/.test(source(imported[0]).slice(range[0], range[1])) ? [imported[0], imported[1]] : null;
   }
 
+  /**
+   * Where `app.use(x.path, x.router)` mounts x's router, when a ROUTER_FACTORIES builder with a
+   * `mountPath` builds x: that constant's value, read in the builder's file once the builder is seen
+   * to return it as `path` beside its factory's router. Null for any other pair of arguments.
+   */
+  function mountPathOf(pathArg, routerArg) {
+    const local = /^([\w$]+)\.path$/.exec(pathArg)?.[1];
+    if (local === undefined || routerArg !== `${local}.router`) return null;
+    const builder = new RegExp(`\\bconst ${local} = ([\\w$]+)\\(`).exec(appSrc.slice(createApp[0], createApp[1]))?.[1];
+    if (builder === undefined || !Object.hasOwn(tables.routerFactories, builder) || tables.routerFactories[builder].mountPath === undefined) return null;
+    const { factory, mountPath } = tables.routerFactories[builder];
+    const imported = importOf(APP, builder);
+    const range = imported === null ? null : functionRange(imported[0], imported[1]);
+    if (range === null) fail(`app.js: ${builder}, which builds ${local}, is no function the script can find`);
+    const body = source(imported[0]).slice(range[0], range[1]);
+    if (!new RegExp(`\\bpath: ${mountPath}\\b`).test(body) || !new RegExp(`\\brouter: ${factory}\\(`).test(body)) {
+      fail(`${rel(imported[0])}: ${builder} no longer returns { path: ${mountPath}, router: ${factory}(…) }; read how app.js mounts ${local}.router again`);
+    }
+    const paths = resolveConstant(imported[0], mountPath, null, 0, 0);
+    if (paths === null) fail(`${rel(imported[0])}: cannot resolve ${mountPath}, where app.js mounts ${local}.router`);
+    return paths;
+  }
+
   const BASES = { app: { mount: "app", prefix: "" }, api: { mount: "api", prefix: "" }, publicMcpIngress: { mount: "app", prefix: "" }, staticUi: { mount: "app", prefix: "" } };
   const bodyText = appSrc.slice(createApp[0], createApp[1]);
   for (const m of bodyText.matchAll(/(?<![\w$.])(app|api|publicMcpIngress|staticUi)\.(get|post|put|patch|delete|head|all|use)\(/g)) {
@@ -642,6 +680,7 @@ export function extractCoreRoutes(distDir, tables = { dynamicRoutes: DYNAMIC_ROU
     const method = m[2].toUpperCase();
     const mount = base.mount === "api" && at < gateAnchor ? "api-before-gate" : base.mount;
     let prefixes = args.length > 1 ? evalPaths(APP, args[0], createApp, at) : null;
+    if (prefixes === null && args.length === 2) prefixes = mountPathOf(args[0], args[1]);
     if (prefixes === null && args.length > 0 && /^\/.*\/[a-z]*$/.test(args[0])) prefixes = [args[0] === "/.*/" ? "/*" : args[0]];
     const handlers = prefixes === null ? args : args.slice(1);
     if (method !== "USE" && prefixes === null) fail(`app.js:${line}: cannot resolve the path of ${m[0]}…`);

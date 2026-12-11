@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs script without types
 import { extractCoreRoutes } from "../scripts/extract-core-routes.mjs";
 
-type Tables = { dynamicRoutes: unknown[]; upgrades: Record<string, string[][]>; appMiddleware: string[]; routerFactories: Record<string, { file: string; factory: string }>; routerBindings: Record<string, string[]> };
+type Tables = { dynamicRoutes: unknown[]; upgrades: Record<string, string[][]>; appMiddleware: string[]; routerFactories: Record<string, { file: string; factory: string; mountPath?: string }>; routerBindings: Record<string, string[]> };
 const NO_TABLES: Tables = { dynamicRoutes: [], upgrades: {}, appMiddleware: ["boardMutationGuard(", "express.json("], routerFactories: {}, routerBindings: { "app.js": ["api", "publicMcpIngress", "staticUi"] } };
 
 const APP = `import express, { Router } from "express";
@@ -135,6 +135,23 @@ describe("extract-core-routes", () => {
     expect(extractCoreRoutes(dist, NO_TABLES)).toContainEqual({ method: "USE", path: "/", file: "app.js", mount: "api", line: 22 });
     const lost = await core({ "server/dist/app.js": APP.replace("api.use(boardMutationGuard());", "") });
     expect(() => extractCoreRoutes(lost, NO_TABLES)).toThrow(/boardMutationGuard/);
+  });
+
+  it("mounts the router of an object app.js builds at the constant its ROUTER_FACTORIES builder returns as `path` (`app.use(x.path, x.router)`), and fails without that entry or when the builder returns another path", async () => {
+    const PROXY = 'import { Router } from "express";\nimport { PROXY_PATH } from "../services/proxy-config.js";\nexport function proxyRoutes(host) {\n    const router = Router();\n    router.use((req, res) => res.end());\n    return router;\n}\nexport function resolveProxyMount(env = process.env) {\n    if (!env.ON)\n        return null;\n    return { path: PROXY_PATH, router: proxyRoutes(env.HOST) };\n}\n';
+    const files = {
+      "server/dist/app.js": APP.replace('import { hookRoutes } from "./routes/hooks.js";', 'import { hookRoutes } from "./routes/hooks.js";\nimport { resolveProxyMount } from "./routes/proxy.js";').replace("    const app = express();", "    const app = express();\n    const proxy = resolveProxyMount(process.env);\n    if (proxy)\n        app.use(proxy.path, proxy.router);"),
+      "server/dist/routes/proxy.js": PROXY,
+      "server/dist/services/proxy-config.js": 'export const PROXY_PATH = "/_px";\n',
+    };
+    const dist = await core(files);
+    const tables = { ...NO_TABLES, routerFactories: { resolveProxyMount: { file: "routes/proxy.js", factory: "proxyRoutes", mountPath: "PROXY_PATH" } } };
+    const routes = extractCoreRoutes(dist, tables);
+    expect(routes).toContainEqual({ method: "USE", path: "/_px", file: "routes/proxy.js", mount: "app", line: 5 });
+    expect(routes.filter((r: { method: string; path: string; file: string }) => r.file === "app.js" && r.method === "USE" && r.path === "/")).toEqual([]);
+    expect(() => extractCoreRoutes(dist, NO_TABLES)).toThrow(/routes\/proxy\.js:5: a registration outside every factory app\.js mounts/);
+    const elsewhere = await core({ ...files, "server/dist/routes/proxy.js": PROXY.replace("path: PROXY_PATH", 'path: "/elsewhere"') });
+    expect(() => extractCoreRoutes(elsewhere, tables)).toThrow(/routes\/proxy\.js: resolveProxyMount no longer returns \{ path: PROXY_PATH, router: proxyRoutes\(…\) \}/);
   });
 
   it("fails on a factory app.js mounts that registers nothing on `router`, as one naming its router otherwise would", async () => {

@@ -32,7 +32,7 @@
     "path": "/",
     "file": "routes/issues.js",
     "mount": "api",
-    "line": 2337
+    "line": 2499
   },
   {
     "method": "USE",
@@ -129,6 +129,12 @@
     "method": "POST",
     "path": "/admin/users/:userId/promote-instance-admin",
     "file": "routes/access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/agent-setup-progress/:id",
+    "file": "routes/agent-setup-progress.js",
     "mount": "api"
   },
   {
@@ -289,6 +295,18 @@
   },
   {
     "method": "GET",
+    "path": "/agents/:id/interaction-permissions",
+    "file": "routes/agent-interaction-permissions.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/agents/:id/interaction-permissions",
+    "file": "routes/agent-interaction-permissions.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/agents/:id/keys",
     "file": "routes/agents.js",
     "mount": "api"
@@ -315,6 +333,12 @@
     "method": "POST",
     "path": "/agents/:id/pause",
     "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/agents/:id/permission-grants",
+    "file": "routes/agent-permission-grants.js",
     "mount": "api"
   },
   {
@@ -427,6 +451,12 @@
   },
   {
     "method": "GET",
+    "path": "/agents/me/mcp-skills/:skillId/files",
+    "file": "routes/mcp-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/agents/me/secret-proposals",
     "file": "routes/secrets.js",
     "mount": "api"
@@ -494,6 +524,12 @@
   {
     "method": "POST",
     "path": "/approvals/:id/approve",
+    "file": "routes/approvals.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/approvals/:id/cancel",
     "file": "routes/approvals.js",
     "mount": "api"
   },
@@ -674,6 +710,18 @@
   {
     "method": "POST",
     "path": "/cases/:id/documents/:key/annotations/:threadId/comments",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/cases/:id/documents/:key/annotations/:threadId/comments/:commentId/reactions/:reaction",
+    "file": "routes/cases.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/cases/:id/documents/:key/annotations/:threadId/comments/:commentId/reactions/:reaction",
     "file": "routes/cases.js",
     "mount": "api"
   },
@@ -902,6 +950,12 @@
   {
     "method": "POST",
     "path": "/chat-endpoints/:endpointId/principals/:principalId/link-intent",
+    "file": "routes/chat-channels.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/chat-endpoints/:endpointId/provider-work/:actionId/retry",
     "file": "routes/chat-channels.js",
     "mount": "api"
   },
@@ -1254,6 +1308,18 @@
     "mount": "api"
   },
   {
+    "method": "PATCH",
+    "path": "/companies/:companyId/agent-identity-policy",
+    "file": "routes/headless-identity.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/agent-setup-progress",
+    "file": "routes/agent-setup-progress.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/companies/:companyId/agents",
     "file": "routes/agents.js",
@@ -1398,6 +1464,12 @@
     "mount": "api"
   },
   {
+    "method": "POST",
+    "path": "/companies/:companyId/agents/connect",
+    "file": "routes/headless-identity.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/companies/:companyId/ai-connection-pools",
     "file": "routes/ai-connections.js",
@@ -1531,13 +1603,43 @@
   },
   {
     "method": "GET",
+    "path": "/companies/:companyId/assigned-work-invariant",
+    "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/companies/:companyId/attention",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/attention/:sourceKind/:sourceId/claim",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/attention/:sourceKind/:sourceId/close",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/attention/:sourceKind/:sourceId/transfer",
     "file": "routes/attention.js",
     "mount": "api"
   },
   {
     "method": "GET",
     "path": "/companies/:companyId/attention/history",
+    "file": "routes/attention.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/attention/run-history",
     "file": "routes/attention.js",
     "mount": "api"
   },
@@ -1687,6 +1789,54 @@
   },
   {
     "method": "GET",
+    "path": "/companies/:companyId/channels",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/companies/:companyId/channels",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/channels",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/channels/members",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/channels/members",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/channels/members",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/channels/posts",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/channels/threads",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/companies/:companyId/chat-endpoints",
     "file": "routes/chat-channels.js",
     "mount": "api"
@@ -1728,9 +1878,39 @@
     "mount": "api"
   },
   {
+    "method": "POST",
+    "path": "/companies/:companyId/chats/:agentRef/onboarding",
+    "file": "routes/onboarding-chat.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/chats/:agentRef/onboarding/greeting",
+    "file": "routes/onboarding-chat.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/companies/:companyId/claude-oauth-token-status",
     "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/cloud-inference/migrate",
+    "file": "routes/cloud-inference.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/cloud-inference/status",
+    "file": "routes/cloud-inference.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/cloud-inference/telemetry",
+    "file": "routes/cloud-inference.js",
     "mount": "api"
   },
   {
@@ -2119,6 +2299,18 @@
   },
   {
     "method": "GET",
+    "path": "/companies/:companyId/events/stream",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/events/wait",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/companies/:companyId/execution-workspaces",
     "file": "routes/execution-workspaces.js",
     "mount": "api"
@@ -2323,6 +2515,18 @@
   },
   {
     "method": "GET",
+    "path": "/companies/:companyId/issue-documents",
+    "file": "routes/issue-document-batch.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/issues",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/companies/:companyId/issues",
     "file": "routes/issues.js",
     "mount": "api"
@@ -2336,6 +2540,18 @@
   {
     "method": "POST",
     "path": "/companies/:companyId/issues/:issueId/attachments",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/issues/batch",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/issues/chat-bootstrap",
     "file": "routes/issues.js",
     "mount": "api"
   },
@@ -2389,6 +2605,18 @@
   },
   {
     "method": "GET",
+    "path": "/companies/:companyId/link-preview",
+    "file": "routes/link-previews.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/link-previews/cached",
+    "file": "routes/link-previews.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/companies/:companyId/live-runs",
     "file": "routes/agents.js",
     "mount": "api"
@@ -2409,6 +2637,30 @@
     "method": "POST",
     "path": "/companies/:companyId/managed-agent-profiles",
     "file": "routes/managed-agent-profiles.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/mcp-skills",
+    "file": "routes/mcp-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/mcp-skills/:skillId/approve",
+    "file": "routes/mcp-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/mcp-skills/:skillId/content",
+    "file": "routes/mcp-skills.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/mcp-skills/:skillId/decline",
+    "file": "routes/mcp-skills.js",
     "mount": "api"
   },
   {
@@ -2508,6 +2760,12 @@
     "mount": "api"
   },
   {
+    "method": "GET",
+    "path": "/companies/:companyId/observability/status",
+    "file": "routes/agent-observability.js",
+    "mount": "api"
+  },
+  {
     "method": "POST",
     "path": "/companies/:companyId/observability/test",
     "file": "routes/agent-observability.js",
@@ -2559,6 +2817,12 @@
     "method": "USE",
     "path": "/companies/:companyId/primary-agent/me",
     "file": "routes/primary-agent.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/project-environments",
+    "file": "routes/projects.js",
     "mount": "api"
   },
   {
@@ -2653,6 +2917,72 @@
   },
   {
     "method": "GET",
+    "path": "/companies/:companyId/responsibilities",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/responsibilities",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/responsibilities/automation",
+    "file": "routes/responsibility-automation.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/responsibilities/status-reports",
+    "file": "routes/responsibility-status-reports.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/responsibilities/summary",
+    "file": "routes/responsibility-summaries.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/responsibility-areas",
+    "file": "routes/responsibility-areas.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/responsibility-areas",
+    "file": "routes/responsibility-areas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/responsibility-dashboard",
+    "file": "routes/responsibility-dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/responsibility-dashboard/conversation",
+    "file": "routes/responsibility-dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/responsibility-dashboard/versions",
+    "file": "routes/responsibility-dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/responsibility-links/lookup",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/companies/:companyId/routines",
     "file": "routes/routines.js",
     "mount": "api"
@@ -2661,6 +2991,42 @@
     "method": "POST",
     "path": "/companies/:companyId/routines",
     "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/schedules",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/schedules",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/schedules/:id",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/schemas",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/schemas",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/schemas/:ref",
+    "file": "routes/headless-channels-schemas.js",
     "mount": "api"
   },
   {
@@ -3342,6 +3708,48 @@
     "mount": "api"
   },
   {
+    "method": "GET",
+    "path": "/companies/:companyId/tailscale-connections",
+    "file": "routes/tailscale-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tailscale-connections",
+    "file": "routes/tailscale-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/companies/:companyId/tailscale-connections/:connectionId",
+    "file": "routes/tailscale-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tailscale-connections/:connectionId/device-login",
+    "file": "routes/tailscale-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tailscale-connections/:connectionId/devices",
+    "file": "routes/tailscale-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tailscale-connections/:connectionId/pairing",
+    "file": "routes/tailscale-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/tasks/claim",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
     "method": "POST",
     "path": "/companies/:companyId/teams/catalog/:catalogId/install",
     "file": "routes/teams-catalog.js",
@@ -3363,6 +3771,12 @@
     "method": "GET",
     "path": "/companies/:companyId/timeline",
     "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tool-icons",
+    "file": "routes/tool-access.js",
     "mount": "api"
   },
   {
@@ -3475,6 +3889,12 @@
   },
   {
     "method": "POST",
+    "path": "/companies/:companyId/tools/machine-sign-in",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
     "path": "/companies/:companyId/tools/mcp/import-json",
     "file": "routes/tool-access.js",
     "mount": "api"
@@ -3548,6 +3968,12 @@
   {
     "method": "GET",
     "path": "/companies/:companyId/tools/profiles/effective/agents/:agentId",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/:companyId/tools/profiles/summary",
     "file": "routes/tool-access.js",
     "mount": "api"
   },
@@ -3781,6 +4207,18 @@
   },
   {
     "method": "GET",
+    "path": "/companies/:companyId/workload-identity",
+    "file": "routes/workload-identity.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/companies/:companyId/workload-identity/rotation",
+    "file": "routes/workload-identity.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/companies/:companyId/workspace-overview",
     "file": "routes/execution-workspaces.js",
     "mount": "api"
@@ -3855,6 +4293,12 @@
     "method": "GET",
     "path": "/companies/issues",
     "file": "routes/companies.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/companies/resolve-default",
+    "file": "routes/headless-identity.js",
     "mount": "api"
   },
   {
@@ -4242,6 +4686,18 @@
     "mount": "api"
   },
   {
+    "method": "GET",
+    "path": "/instance/ephemeral-enrollment/eligibility",
+    "file": "routes/ephemeral-enrollment.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/instance/ephemeral-enrollment/migrate",
+    "file": "routes/ephemeral-enrollment.js",
+    "mount": "api"
+  },
+  {
     "method": "POST",
     "path": "/instance/ephemeral-enrollment/prepare",
     "file": "routes/ephemeral-enrollment.js",
@@ -4263,6 +4719,12 @@
     "method": "GET",
     "path": "/instance/scheduler-heartbeats",
     "file": "routes/agents.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/instance/server-metrics",
+    "file": "routes/instance-server-metrics.js",
     "mount": "api"
   },
   {
@@ -4316,6 +4778,12 @@
   {
     "method": "POST",
     "path": "/instance/task-drain",
+    "file": "routes/instance-settings.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/instance/task-drain/status",
     "file": "routes/instance-settings.js",
     "mount": "api"
   },
@@ -4394,7 +4862,19 @@
   {
     "method": "GET",
     "path": "/issues/:id",
+    "file": "routes/headless-channels-schemas.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id",
     "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/issues/:id",
+    "file": "routes/headless-channels-schemas.js",
     "mount": "api"
   },
   {
@@ -4464,9 +4944,81 @@
     "mount": "api"
   },
   {
+    "method": "POST",
+    "path": "/issues/:id/approve",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/ask",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/assign",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/issues/:id/attachments",
     "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/automation-conversation",
+    "file": "routes/responsibility-automation.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/automation-conversation",
+    "file": "routes/responsibility-automation.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/automation-proposals",
+    "file": "routes/responsibility-automation.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/automation-proposals/:interactionId/accept",
+    "file": "routes/responsibility-automation.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/automation-proposals/:interactionId/decline",
+    "file": "routes/responsibility-automation.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/bar-proposals",
+    "file": "routes/responsibility-bars.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/bar-proposals/:interactionId/accept",
+    "file": "routes/responsibility-bars.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/bar-proposals/:interactionId/decline",
+    "file": "routes/responsibility-bars.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/cancel",
+    "file": "routes/headless-queues-events.js",
     "mount": "api"
   },
   {
@@ -4488,9 +5040,39 @@
     "mount": "api"
   },
   {
+    "method": "POST",
+    "path": "/issues/:id/claim/complete",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/claim/fail",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/claim/release",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/claim/renew",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/issues/:id/comments",
     "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/comments",
+    "file": "routes/headless-channels-schemas.js",
     "mount": "api"
   },
   {
@@ -4512,6 +5094,12 @@
     "mount": "api"
   },
   {
+    "method": "POST",
+    "path": "/issues/:id/confirm",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/issues/:id/context-usage",
     "file": "routes/activity.js",
@@ -4530,9 +5118,39 @@
     "mount": "api"
   },
   {
+    "method": "POST",
+    "path": "/issues/:id/dashboard-changes",
+    "file": "routes/responsibility-dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/dashboard-changes/:interactionId/accept",
+    "file": "routes/responsibility-dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/dashboard-changes/:interactionId/decline",
+    "file": "routes/responsibility-dashboard.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/issues/:id/decision-receipts",
     "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:id/dependencies",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/dependencies",
+    "file": "routes/headless-queues-events.js",
     "mount": "api"
   },
   {
@@ -4608,6 +5226,18 @@
     "mount": "api"
   },
   {
+    "method": "DELETE",
+    "path": "/issues/:id/documents/:key/annotations/:threadId/comments/:commentId/reactions/:reaction",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/issues/:id/documents/:key/annotations/:threadId/comments/:commentId/reactions/:reaction",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
     "method": "POST",
     "path": "/issues/:id/documents/:key/lock",
     "file": "routes/issues.js",
@@ -4671,6 +5301,12 @@
     "method": "POST",
     "path": "/issues/:id/feedback-votes",
     "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/handoff",
+    "file": "routes/headless-queues-events.js",
     "mount": "api"
   },
   {
@@ -4755,6 +5391,12 @@
     "method": "POST",
     "path": "/issues/:id/interactions/:interactionId/withdraw",
     "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/issues/:id/kv-labels",
+    "file": "routes/headless-channels-schemas.js",
     "mount": "api"
   },
   {
@@ -4855,6 +5497,12 @@
   },
   {
     "method": "POST",
+    "path": "/issues/:id/recovery-actions/confirm-run-stopped",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
     "path": "/issues/:id/recovery-actions/reconstruct-workspace",
     "file": "routes/issues.js",
     "mount": "api"
@@ -4885,14 +5533,50 @@
   },
   {
     "method": "POST",
+    "path": "/issues/:id/reject",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
     "path": "/issues/:id/release",
     "file": "routes/issues.js",
     "mount": "api"
   },
   {
     "method": "POST",
+    "path": "/issues/:id/reopen",
+    "file": "routes/headless-queues-events.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/repeat-as-routine",
+    "file": "routes/routine-suggestions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
     "path": "/issues/:id/retry",
     "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/routine-suggestions",
+    "file": "routes/routine-suggestions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/routine-suggestions/:interactionId/accept",
+    "file": "routes/routine-suggestions.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:id/routine-suggestions/:interactionId/decline",
+    "file": "routes/routine-suggestions.js",
     "mount": "api"
   },
   {
@@ -5118,6 +5802,60 @@
     "mount": "api"
   },
   {
+    "method": "GET",
+    "path": "/issues/:issueId/mcp-app-views",
+    "file": "routes/mcp-apps.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/issues/:issueId/mcp-app-views",
+    "file": "routes/mcp-apps.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/mcp-app-views/:viewId",
+    "file": "routes/mcp-apps.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:issueId/mcp-app-views/:viewId/messages",
+    "file": "routes/mcp-apps.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/issues/:issueId/mcp-app-views/:viewId/model-context",
+    "file": "routes/mcp-apps.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/issues/:issueId/mcp-app-views/:viewId/tool-calls",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:issueId/tool-call-progress",
+    "file": "routes/mcp-apps.js",
+    "mount": "api"
+  },
+  {
+    "method": "USE",
+    "path": "/issues/:issueId/tool-call-progress",
+    "file": "routes/mcp-apps.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/issues/:ref/chat-bootstrap",
+    "file": "routes/issues.js",
+    "mount": "api"
+  },
+  {
     "method": "POST",
     "path": "/join-requests/:requestId/claim-api-key",
     "file": "routes/access.js",
@@ -5211,6 +5949,12 @@
     "method": "GET",
     "path": "/mcp/setup",
     "file": "routes/public-mcp.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/onboarding/telemetry",
+    "file": "routes/onboarding-telemetry.js",
     "mount": "api"
   },
   {
@@ -5503,6 +6247,144 @@
   },
   {
     "method": "DELETE",
+    "path": "/responsibilities/:id",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/responsibilities/:id",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/responsibilities/:id",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/responsibilities/:id/bar-conversation",
+    "file": "routes/responsibility-bars.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/bar-conversation",
+    "file": "routes/responsibility-bars.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/delegate",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/file",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/links",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/responsibilities/:id/links/:linkId",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/responsibilities/:id/metrics",
+    "file": "routes/responsibility-metrics.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/responsibilities/:id/metrics",
+    "file": "routes/responsibility-metrics.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/responsibilities/:id/metrics/:metricId",
+    "file": "routes/responsibility-metrics.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/responsibilities/:id/metrics/:metricId",
+    "file": "routes/responsibility-metrics.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/metrics/:metricId/readings",
+    "file": "routes/responsibility-metrics.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/responsibilities/:id/runs",
+    "file": "routes/responsibility-runs.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/responsibilities/:id/status-report",
+    "file": "routes/responsibility-status-reports.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/status-report",
+    "file": "routes/responsibility-status-reports.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/status-report/request",
+    "file": "routes/responsibility-status-reports.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/responsibilities/:id/summary",
+    "file": "routes/responsibility-summaries.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibilities/:id/unfile",
+    "file": "routes/responsibilities.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
+    "path": "/responsibility-areas/:id",
+    "file": "routes/responsibility-areas.js",
+    "mount": "api"
+  },
+  {
+    "method": "PATCH",
+    "path": "/responsibility-areas/:id",
+    "file": "routes/responsibility-areas.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/responsibility-dashboard-versions/:id/restore",
+    "file": "routes/responsibility-dashboard.js",
+    "mount": "api"
+  },
+  {
+    "method": "DELETE",
     "path": "/routine-triggers/:id",
     "file": "routes/routines.js",
     "mount": "api"
@@ -5568,6 +6450,18 @@
     "mount": "api"
   },
   {
+    "method": "DELETE",
+    "path": "/routines/:id/description/annotations/:threadId/comments/:commentId/reactions/:reaction",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "PUT",
+    "path": "/routines/:id/description/annotations/:threadId/comments/:commentId/reactions/:reaction",
+    "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
     "method": "GET",
     "path": "/routines/:id/revisions",
     "file": "routes/routines.js",
@@ -5589,6 +6483,12 @@
     "method": "GET",
     "path": "/routines/:id/runs",
     "file": "routes/routines.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/routines/:id/standing-check-results",
+    "file": "routes/responsibility-automation.js",
     "mount": "api"
   },
   {
@@ -5857,6 +6757,12 @@
   },
   {
     "method": "GET",
+    "path": "/tool-connections/:connectionId/aws-setup",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/tool-connections/:connectionId/catalog",
     "file": "routes/tool-access.js",
     "mount": "api"
@@ -5928,6 +6834,12 @@
     "mount": "api"
   },
   {
+    "method": "PUT",
+    "path": "/tool-connections/:connectionId/grants/:grantId/shared-agents",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
     "method": "POST",
     "path": "/tool-connections/:connectionId/grants/installations",
     "file": "routes/tool-access.js",
@@ -5953,6 +6865,30 @@
   },
   {
     "method": "GET",
+    "path": "/tool-connections/:connectionId/machine-sign-in",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/machine-sign-in/rotate",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/machine-sign-in/rotate/complete",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/machine-sign-in/test",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/tool-connections/:connectionId/profile-configuration",
     "file": "routes/tool-access.js",
     "mount": "api"
@@ -5972,6 +6908,30 @@
   {
     "method": "GET",
     "path": "/tool-connections/:connectionId/review-counts",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/sign-in/cancel",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/stored-content",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/tool-connections/:connectionId/stored-content/deletion",
+    "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-connections/:connectionId/stored-content/deletion",
     "file": "routes/tool-access.js",
     "mount": "api"
   },
@@ -6020,6 +6980,12 @@
   {
     "method": "GET",
     "path": "/tool-gateway/audit",
+    "file": "routes/tool-gateway.js",
+    "mount": "api"
+  },
+  {
+    "method": "POST",
+    "path": "/tool-gateway/gateway-tokens/:tokenId/reveal",
     "file": "routes/tool-gateway.js",
     "mount": "api"
   },
@@ -6193,8 +7159,20 @@
   },
   {
     "method": "GET",
+    "path": "/tools/oauth/tailscale/callback",
+    "file": "routes/tailscale-connections.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
     "path": "/tools/vercel-connect/callback",
     "file": "routes/tool-access.js",
+    "mount": "api"
+  },
+  {
+    "method": "GET",
+    "path": "/whoami",
+    "file": "routes/headless-identity.js",
     "mount": "api"
   },
   {
@@ -6262,21 +7240,42 @@
     "path": "/",
     "file": "app.js",
     "mount": "app",
-    "line": 871
+    "line": 424
   },
   {
     "method": "USE",
     "path": "/",
     "file": "app.js",
     "mount": "app",
-    "line": 972
+    "line": 508
   },
   {
     "method": "USE",
     "path": "/",
     "file": "app.js",
     "mount": "app",
-    "line": 987
+    "line": 509
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "app.js",
+    "mount": "app",
+    "line": 999
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "app.js",
+    "mount": "app",
+    "line": 1100
+  },
+  {
+    "method": "USE",
+    "path": "/",
+    "file": "app.js",
+    "mount": "app",
+    "line": 1115
   },
   {
     "method": "USE",
@@ -6305,6 +7304,13 @@
     "file": "routes/public-mcp.js",
     "mount": "app",
     "line": 254
+  },
+  {
+    "method": "USE",
+    "path": "/_ph",
+    "file": "routes/posthog-proxy.js",
+    "mount": "app",
+    "line": 165
   },
   {
     "method": "GET",
@@ -6373,6 +7379,24 @@
     "mount": "app"
   },
   {
+    "method": "PUT",
+    "path": "/api/agent-setup-progress/:id/checklist",
+    "file": "routes/agent-setup-progress.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent-setup-progress/:id/finish",
+    "file": "routes/agent-setup-progress.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent-setup-progress/:id/items/:key",
+    "file": "routes/agent-setup-progress.js",
+    "mount": "app"
+  },
+  {
     "method": "ALL",
     "path": "/api/auth/{*authPath}",
     "file": "app.js",
@@ -6431,14 +7455,14 @@
     "path": "/api/customer-success/v1",
     "file": "routes/customer-success.js",
     "mount": "app",
-    "line": 50
+    "line": 103
   },
   {
     "method": "USE",
     "path": "/api/customer-success/v1",
     "file": "routes/customer-success.js",
     "mount": "app",
-    "line": 107
+    "line": 201
   },
   {
     "method": "POST",
@@ -6447,8 +7471,26 @@
     "mount": "app"
   },
   {
+    "method": "POST",
+    "path": "/api/customer-success/v1/read-v2",
+    "file": "routes/customer-success.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/customer-success/v1/read-v3",
+    "file": "routes/customer-success.js",
+    "mount": "app"
+  },
+  {
     "method": "GET",
     "path": "/api/customer-success/v1/run-authority",
+    "file": "routes/customer-success.js",
+    "mount": "app"
+  },
+  {
+    "method": "POST",
+    "path": "/api/customer-success/v1/run-liveness",
     "file": "routes/customer-success.js",
     "mount": "app"
   },
@@ -6462,6 +7504,12 @@
     "method": "POST",
     "path": "/api/instance/connector-events/wake",
     "file": "routes/connection-event-wake.js",
+    "mount": "app"
+  },
+  {
+    "method": "ALL",
+    "path": "/api/internal/cloud-inference/v1/*subpath",
+    "file": "routes/cloud-inference.js",
     "mount": "app"
   },
   {
@@ -6789,6 +7837,12 @@
     "mount": "app"
   },
   {
+    "method": "GET",
+    "path": "/api/runtime/runner/attachment",
+    "file": "services/native-runtime/runner-attachment-download.js",
+    "mount": "app"
+  },
+  {
     "method": "POST",
     "path": "/api/voice-webhooks/:publicId/events",
     "file": "routes/voice-sessions.js",
@@ -7038,6 +8092,18 @@
     "method": "GET",
     "path": "/mcp/setup.md",
     "file": "routes/public-mcp.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/oidc/companies/:companyId/.well-known/openid-configuration",
+    "file": "routes/workload-identity.js",
+    "mount": "app"
+  },
+  {
+    "method": "GET",
+    "path": "/oidc/companies/:companyId/jwks.json",
+    "file": "routes/workload-identity.js",
     "mount": "app"
   },
   {

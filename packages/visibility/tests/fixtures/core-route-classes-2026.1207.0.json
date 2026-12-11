@@ -1,13 +1,13 @@
 {
- "coreVersion": "2026.1117.0",
+ "coreVersion": "2026.1207.0",
  "rules": {
    "gate-match": "A route on the API router that a ROUTE_GATE_PATHS entry matches (Express `use` matching: a prefix on path segments, a parameter matching one segment), with each of the entry's parameters on a parameter of the route and a kind that judges the route's method, is `gate`: the route gate stands in front of its handler whatever the handler does. Computed by the test's matcher."
  },
  "routes": [
   {"method":"GET","path":"/","file":"app.js","mount":"app","class":"none","checked":"read","evidence":"the UI’s index page (app.js:864)"},
-  {"method":"USE","path":"/","file":"app.js","mount":"app","line":871,"class":"none","checked":"read","evidence":"the UI’s built files (staticUiFiles, app.js:871), a static public UI (:972) or the Vite dev server (:987): static files"},
-  {"method":"USE","path":"/","file":"app.js","mount":"app","line":972,"class":"none","checked":"read","evidence":"the UI’s built files (staticUiFiles, app.js:871), a static public UI (:972) or the Vite dev server (:987): static files"},
-  {"method":"USE","path":"/","file":"app.js","mount":"app","line":987,"class":"none","checked":"read","evidence":"the UI’s built files (staticUiFiles, app.js:871), a static public UI (:972) or the Vite dev server (:987): static files"},
+  {"method":"USE","path":"/","file":"app.js","mount":"app","line":999,"class":"none","checked":"read","evidence":"the UI’s built files (staticUiFiles, app.js:871), a static public UI (:972) or the Vite dev server (:987): static files"},
+  {"method":"USE","path":"/","file":"app.js","mount":"app","line":1100,"class":"none","checked":"read","evidence":"the UI’s built files (staticUiFiles, app.js:871), a static public UI (:972) or the Vite dev server (:987): static files"},
+  {"method":"USE","path":"/","file":"app.js","mount":"app","line":1115,"class":"none","checked":"read","evidence":"the UI’s built files (staticUiFiles, app.js:871), a static public UI (:972) or the Vite dev server (:987): static files"},
   {"method":"GET","path":"/*","file":"app.js","mount":"app","class":"none","checked":"read","evidence":"the UI’s index page for client routes (app.js:886, :974)"},
   {"method":"USE","path":"/api","file":"app.js","mount":"app","class":"none","checked":"read","evidence":"mounts the API router (app.js `app.use(\"/api\", api)`); every route under it is classified on its own"},
   {"method":"ALL","path":"/api/auth/{*authPath}","file":"app.js","mount":"app","class":"own","checked":"read","evidence":"Better Auth: the caller's own sign-in, session and account (app.js)"},
@@ -467,8 +467,8 @@
   {"method":"GET","path":"/companies/:companyId/costs/window-spend","file":"routes/costs.js","mount":"api","class":"decision","checked":"read","evidence":"company_scope:read (assertCompanyCostReadAllowed, costs.js:139)"},
   {"method":"POST","path":"/companies/:companyId/finance-events","file":"routes/costs.js","mount":"api","class":"none","checked":"read","evidence":"budget settings, incidents, finance events and quota windows: amounts and policies (costs.js:170-363)"},
   {"method":"GET","path":"/issues/:id/cost-summary","file":"routes/costs.js","mount":"api","class":"gate","checked":"pattern","rule":"gate-match","evidence":"issue /issues/:kyoubeRef"},
-  {"method":"USE","path":"/api/customer-success/v1","file":"routes/customer-success.js","mount":"app","line":50,"class":"none","checked":"read","evidence":"sets Cache-Control: no-store on the inspection routes (customer-success.js:50-53); serves nothing itself"},
-  {"method":"USE","path":"/api/customer-success/v1","file":"routes/customer-success.js","mount":"app","line":107,"class":"none","checked":"read","evidence":"answers 404 to any other method or path under the inspection prefix (customer-success.js:106-109)"},
+  {"method":"USE","path":"/api/customer-success/v1","file":"routes/customer-success.js","mount":"app","line":103,"class":"none","checked":"read","evidence":"sets Cache-Control: no-store on the inspection routes (customer-success.js:50-53); serves nothing itself"},
+  {"method":"USE","path":"/api/customer-success/v1","file":"routes/customer-success.js","mount":"app","line":201,"class":"none","checked":"read","evidence":"answers 404 to any other method or path under the inspection prefix (customer-success.js:106-109)"},
   {"method":"POST","path":"/api/customer-success/v1/read","file":"routes/customer-success.js","mount":"app","class":"not-a-person","checked":"read","evidence":"a Cloud inspection permit or managed run bearer; browser credentials are refused (customer-success.js:54-75)"},
   {"method":"GET","path":"/api/customer-success/v1/run-authority","file":"routes/customer-success.js","mount":"app","class":"not-a-person","checked":"read","evidence":"a Cloud inspection permit or managed run bearer; browser credentials are refused (customer-success.js:54-75)"},
   {"method":"GET","path":"/companies/:companyId/dashboard","file":"routes/dashboard.js","mount":"api","class":"residual","checked":"read","evidence":"company-wide aggregate counts, agent, cost and chart data, no titles (dashboard.js:17)","security":"Residual: dashboard and sidebar counts are company-wide."},
@@ -620,7 +620,7 @@
   {"method":"POST","path":"/issues/:id/tree-holds","file":"routes/issue-tree-control.js","mount":"api","class":"gate","checked":"pattern","rule":"gate-match","evidence":"issue /issues/:kyoubeRef"},
   {"method":"GET","path":"/issues/:id/tree-holds/:holdId","file":"routes/issue-tree-control.js","mount":"api","class":"gate","checked":"pattern","rule":"gate-match","evidence":"issue /issues/:kyoubeRef"},
   {"method":"POST","path":"/issues/:id/tree-holds/:holdId/release","file":"routes/issue-tree-control.js","mount":"api","class":"gate","checked":"pattern","rule":"gate-match","evidence":"issue /issues/:kyoubeRef"},
-  {"method":"USE","path":"/","file":"routes/issues.js","mount":"api","line":2337,"class":"none","checked":"read","evidence":"sets ETags on task detail paths (issues.js:2337)"},
+  {"method":"USE","path":"/","file":"routes/issues.js","mount":"api","line":2499,"class":"none","checked":"read","evidence":"sets ETags on task detail paths (issues.js:2337)"},
   {"method":"DELETE","path":"/attachments/:attachmentId","file":"routes/issues.js","mount":"api","class":"residual","checked":"read","evidence":"deletes an attachment by id, membership only (issues.js:15418)","security":"Residual: a few write routes addressed by an attachment or work-product id check only company membership."},
   {"method":"GET","path":"/attachments/:attachmentId/content","file":"routes/issues.js","mount":"api","class":"decision","checked":"read","evidence":"issue:read on the attachment's task (assertIssueReadAllowed, issues.js:15354)"},
   {"method":"GET","path":"/companies/:companyId/chats","file":"routes/issues.js","mount":"api","class":"decision","checked":"read","evidence":"issue:read per conversation (filterIssuesForActor, issues.js:14185)"},

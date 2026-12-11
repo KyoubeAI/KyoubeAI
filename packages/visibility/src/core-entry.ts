@@ -77,7 +77,7 @@ export function searchAnswer(echo: Record<string, unknown>, results: SearchResul
 }
 
 /**
- * The lowest score of a task the core's search found as typed. In 2026.1117.0, as in 2026.1023.0, a
+ * The lowest score of a task the core's search found as typed. In 2026.1207.0, as in 2026.1117.0 and 2026.1023.0, a
  * task row scores (services/task-search.js:55-75, taskSearchScore) a band of 8000 to 2000 when every word of the
  * query is in it as typed (the lowest, `token_coverage = n`, :67), and 1000 when it is there only
  * through the typo-tolerant fallback (`fuzzy_title`, :68), plus at most 10 for each of

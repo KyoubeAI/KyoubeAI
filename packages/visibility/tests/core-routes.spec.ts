@@ -175,7 +175,7 @@ describe("judgesMethod", () => {
     // A request under an entry's path can reach a route whose path extends it, where a route parameter
     // may take an entry literal's value. A method no such route answers gets the core's API route not
     // found whatever the row; judging it would answer a hidden row the gate's 404 instead.
-    const inventory = JSON.parse(await readFile(new URL("./fixtures/core-routes-2026.1117.0.json", import.meta.url), "utf8")) as CoreRoute[];
+    const inventory = JSON.parse(await readFile(new URL("./fixtures/core-routes-2026.1207.0.json", import.meta.url), "utf8")) as CoreRoute[];
     const reaches = (entry: string, route: string) => {
       const g = entry.split("/").filter(Boolean), r = route.split("/").filter(Boolean);
       return r.length >= g.length && g.every((part, i) => part.startsWith(":") || r[i]!.startsWith(":") || part.toLowerCase() === r[i]!.toLowerCase());
