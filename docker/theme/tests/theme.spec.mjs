@@ -6,22 +6,24 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SECTIONS } from "../anchors.mjs";
 import { TEXT_RULES } from "../rules.mjs";
 import { THEME_ASSET, ThemeError, overriddenTokens, runTheme, sectionRoutes, selectSidebar } from "../theme.mjs";
-import { BUNDLE, CORE_CSS, INDEX_HTML, OTHER_CHUNKS } from "./fixtures/core-2026.1117.0.mjs";
+import { BUNDLE, CORE_CSS, INDEX_HTML, OTHER_CHUNKS } from "./fixtures/core-2026.1207.0.mjs";
 
 const THEME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+/** The chunk of core 2026.1207.0 that holds the classic sidebar (the fixture's BUNDLE). */
+const SIDEBAR_CHUNK = "index-DlZpmlP0.js";
 const quiet = () => {};
 
 let root;
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), "kyoube-theme-")); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-/** A core tree with the real 2026.1117.0 excerpts, optionally edited to simulate an upstream change. */
+/** A core tree with the real 2026.1207.0 excerpts, optionally edited to simulate an upstream change. */
 async function coreTree({ bundle = BUNDLE, css = CORE_CSS, html = INDEX_HTML, extraChunks = {} } = {}) {
   const assets = path.join(root, "ui", "dist", "assets");
   await mkdir(assets, { recursive: true });
   await writeFile(path.join(root, "ui", "dist", "index.html"), html);
-  await writeFile(path.join(assets, "index-Pg4ABd_i.js"), bundle);
-  await writeFile(path.join(assets, "index-BIzLrFpd.css"), css);
+  await writeFile(path.join(assets, SIDEBAR_CHUNK), bundle);
+  await writeFile(path.join(assets, "index-BKwCYne_.css"), css);
   for (const [name, text] of Object.entries({ ...OTHER_CHUNKS, ...extraChunks })) await writeFile(path.join(assets, name), text);
 }
 
@@ -34,7 +36,7 @@ const readAllJs = async () => {
 const read = (rel) => readFile(path.join(root, rel), "utf8");
 const count = (text, literal) => text.split(literal).length - 1;
 
-describe("runTheme on core 2026.1117.0", () => {
+describe("runTheme on core 2026.1207.0", () => {
   it("finds the core's toast viewport, which the phone toast cap relies on", async () => {
     await coreTree();
     const result = await runTheme({ root, themeDir: THEME_DIR, log: quiet });
@@ -49,20 +51,32 @@ describe("runTheme on core 2026.1117.0", () => {
     const result = await runTheme({ root, themeDir: THEME_DIR, report: true, log: (line) => lines.push(line) });
     expect(result.rules).toHaveLength(TEXT_RULES.length);
     for (const rule of TEXT_RULES) expect(result.rules).toContain(`${rule.id} ${rule.expect}/${rule.expect}`);
-    expect(lines.join("\n")).toMatch(/theme: anchors \d+\/\d+; sidebar sections top=7, work=9, org=4/);
+    expect(lines.join("\n")).toMatch(/theme: anchors \d+\/\d+; sidebar sections top=10, work=6, org=4/);
   });
 
-  it("renames Dashboard to Home in both sidebars and the core's last Apps breadcrumbs to Connectors", async () => {
+  it("renames Dashboard to Home in both sidebars and the core's last Apps breadcrumbs to Plugins", async () => {
     await coreTree();
     await runTheme({ root, themeDir: THEME_DIR, log: quiet });
     const bundle = await readAllJs();
-    // Both sidebars (streamlined and legacy) are renamed; the mobile bar's own "Home" link was already there.
-    expect(count(bundle, 'to:"/dashboard",label:"Home"')).toBe(3);
+    // Both sidebars (streamlined and legacy) are renamed; the mobile bar's "Home" links to a path it works out.
+    expect(count(bundle, 'to:"/dashboard",label:"Home"')).toBe(2);
     expect(bundle).not.toContain('to:"/dashboard",label:"Dashboard"');
     expect(bundle).toContain('[{label:"Home"}]');
-    expect(count(bundle, '{label:"Connectors",href:"/apps"}')).toBe(3);
+    expect(count(bundle, '{label:"Plugins",href:"/apps"}')).toBe(3);
     expect(bundle).not.toContain('{label:"Apps",href:"/apps"}');
+    expect(bundle).not.toContain('{label:"Connectors",href:"/apps"}');
     expect(bundle).toMatch(/[\w$]+\(\[\{label:[\w$]+\.displayName\?\?[\w$]+\.pluginDisplayName\}\]\)/);
+    expect(bundle).not.toContain('{label:"System plugins",href:"/company/settings/instance/plugins"}');
+  });
+
+  it("renames only the Home page's breadcrumb, not the Responsibilities page's, which is not Home", async () => {
+    // Core 2026.1207.0's Responsibilities page (behind the core's experimental Responsibilities switch) sets the same breadcrumb.
+    const responsibilities = 'tn(),(0,m.useEffect)(()=>{a([{label:"Dashboard"}])},[a]);const le=G({queryKey:O.responsibilities.overview(s??"__none__",{includeLetGo:r,ownerUserId:t}),queryFn:n(()=>Q.overview(s,{includeLetGo:r,ownerUserId:t}),"queryFn"),enabled:!!s})';
+    await coreTree({ extraChunks: { "Responsibilities-iGu8tc-B.js": responsibilities } });
+    const result = await runTheme({ root, themeDir: THEME_DIR, log: quiet });
+    expect(result.rules).toContain("home-breadcrumb 1/1");
+    expect(await read("ui/dist/assets/Responsibilities-iGu8tc-B.js")).toBe(responsibilities);
+    expect(await read("ui/dist/assets/Dashboard-BdtSNT5w.js")).toContain('i([{label:"Home"}])},[i]);const k=j.dashboard(t)');
   });
 
   it("makes dark the default and links the theme after the core stylesheet with the boot flag", async () => {
@@ -70,7 +84,7 @@ describe("runTheme on core 2026.1117.0", () => {
     await runTheme({ root, themeDir: THEME_DIR, log: quiet });
     const html = await read("ui/dist/index.html");
     expect(html).toContain('const fallback = "dark";');
-    const core = html.indexOf('/assets/index-BIzLrFpd');
+    const core = html.indexOf('/assets/index-BKwCYne_');
     const theme = html.indexOf(`/assets/${THEME_ASSET}`);
     expect(core).toBeGreaterThan(-1);
     expect(theme).toBeGreaterThan(core);
@@ -85,7 +99,7 @@ describe("runTheme on core 2026.1117.0", () => {
     await coreTree();
     await runTheme({ root, themeDir: THEME_DIR, dryRun: true, log: quiet });
     expect(await read("ui/dist/index.html")).toBe(INDEX_HTML);
-    expect(await read("ui/dist/assets/index-Pg4ABd_i.js")).toBe(BUNDLE);
+    expect(await read(`ui/dist/assets/${SIDEBAR_CHUNK}`)).toBe(BUNDLE);
   });
 
   it("refuses to run twice on the same tree", async () => {
@@ -111,7 +125,7 @@ describe("runTheme when the core changes", () => {
   });
 
   it("names a text rule that matches more often than declared", async () => {
-    const message = await failureFor({ bundle: `${BUNDLE};x([{label:"Dashboard"}])` });
+    const message = await failureFor({ bundle: `${BUNDLE};x([{label:"Dashboard"}])},[x]);const y=z.dashboard(w),` });
     expect(message).toContain('text rule "home-breadcrumb" matched 2 time(s)');
   });
 
@@ -130,10 +144,10 @@ describe("runTheme when the core changes", () => {
     await coreTree({ bundle: BUNDLE.replace('label:"Work",collapsible', 'label:"Work",collapsible:x,y:[{to:"/reports",label:"Reports"}],z') });
     const lines = [];
     await runTheme({ root, themeDir: THEME_DIR, report: true, log: (line) => lines.push(line) });
-    expect(lines.join("\n")).toContain("work=10 (new: /reports)");
+    expect(lines.join("\n")).toContain("work=7 (new: /reports)");
   });
 
-  describe("with more than one sidebar chunk (core 2026.1117 ships three)", () => {
+  describe("with more than one sidebar chunk (core 2026.1117 and later ship three)", () => {
     const top = SECTIONS[0];
     const org = SECTIONS.find((section) => section.id === "org");
     const from = BUNDLE.indexOf(top.start);
@@ -147,21 +161,20 @@ describe("runTheme when the core changes", () => {
       await coreTree({ extraChunks: { [STALE]: noChats(staleAll) } });
       const lines = [];
       const result = await runTheme({ root, themeDir: THEME_DIR, report: true, log: (line) => lines.push(line) });
-      expect(result.sidebarFile).toBe(path.join("ui", "dist", "assets", "index-Pg4ABd_i.js"));
+      expect(result.sidebarFile).toBe(path.join("ui", "dist", "assets", SIDEBAR_CHUNK));
       expect(lines.join("\n")).toContain(`verified in ${result.sidebarFile}`);
     });
 
-    it("fails when the real sidebar loses /chats although a stale chunk still has it in Top and Work", async () => {
+    it("fails when the real sidebar loses /chats although a stale chunk still has it", async () => {
       const message = await failureFor({ bundle: noChats(BUNDLE), extraChunks: { [STALE]: staleTopAndWork } });
       expect(message).toContain('sidebar section "top" no longer links [/chats]');
-      expect(message).toContain('sidebar section "work" no longer links [/chats]');
     });
 
     it("stops when two chunks both match every section, naming them", async () => {
       const message = await failureFor({ extraChunks: { [STALE]: staleAll } });
       expect(message).toContain("more than one place");
       expect(message).toContain(path.join("ui", "dist", "assets", STALE));
-      expect(message).toContain(path.join("ui", "dist", "assets", "index-Pg4ABd_i.js"));
+      expect(message).toContain(path.join("ui", "dist", "assets", SIDEBAR_CHUNK));
     });
 
     it("stops when a second full copy of the sidebar sits in the same file", async () => {
@@ -243,7 +256,7 @@ describe("helpers", () => {
   });
 
   it("reads the sidebar sections the fixture was cut from", () => {
-    // Routes in order of first appearance: Work names /issues twice (the chat-rail and the plain Tasks link).
+    // Routes in order of first appearance: Top names /issues twice (the combined Inbox-and-Tasks link and the plain one).
     for (const section of SECTIONS) expect([...new Set(sectionRoutes(BUNDLE, section.start, section.end))]).toEqual(section.expected);
   });
 
@@ -261,11 +274,12 @@ describe("theme.css", () => {
   const TOAST_GATE = ':root[data-kyoube-shell="studio"] aside[aria-live="polite"][aria-atomic="false"]';
   const AGENT_HEADER_GATE = ':root[data-kyoube-shell="studio"] .agent-settings-content > header';
 
-  it("shows at most the two newest toasts on a phone, above the tab bar", async () => {
+  it("shows at most the two newest toasts on a phone, and leaves where they sit to the core", async () => {
     const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
     const media = css.slice(css.indexOf("@media (max-width: 639px)"));
     expect(media).toContain(`${TOAST_GATE} > ol > :nth-child(n+3) { display: none; }`);
-    expect(media).toMatch(new RegExp(`${TOAST_GATE.replace(/[[\]().*+?^$|\\]/g, "\\$&")} \\{[^}]*bottom: calc\\(76px \\+ env\\(safe-area-inset-bottom\\)\\)`));
+    // Since core 2026.1207 the toast viewport sits above the bottom tab bar and inside the screen's edges by itself.
+    expect(css).not.toMatch(new RegExp(`${TOAST_GATE.replace(/[[\]().*+?^$|\\]/g, "\\$&")} \\{`));
   });
 
   /** Splits a selector list on its top-level commas (not those inside :is(), :has(), attribute values). */
@@ -369,7 +383,7 @@ describe("theme.css", () => {
       "relative inline-flex rounded-full h-2 w-2 bg-blue-500",
       "h-2 w-2 animate-pulse rounded-full bg-blue-400",
     ];
-    // class string of the tool-call group's activity icon (AgentDetailPage, 2026.1117.0) while a run is active: it holds an svg
+    // class string of the tool-call group's activity icon (AgentDetailPage, 2026.1117.0 and 2026.1207.0) while a run is active: it holds an svg
     const toolIcon = "inline-flex h-6 w-6 items-center justify-center rounded-full border shadow-sm border-blue-500/25 bg-blue-500/[0.08] text-blue-600 dark:text-blue-300 animate-pulse";
     for (const className of dots) expect(dotSelectors.some((selector) => matchesCompound(selector, { className, children: false })), className).toBe(true);
     expect(dotSelectors.filter((selector) => matchesCompound(selector, { className: toolIcon, children: true }))).toEqual([]);
@@ -382,22 +396,21 @@ describe("theme.css", () => {
     expect(hover).toMatch(/background-color: color-mix\(in oklab, var\(--kyoube-accent\) 10%, transparent\)/);
   });
 
-  it("sets the agent's name in the display face and the role (the core's h1) as a small label, by structure and never by text", async () => {
+  it("sets the agent's name (the core's h1) in the display face, by structure and never by text", async () => {
     const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
     const header = ':root[data-kyoube-shell="studio"] .agent-settings-content > header';
-    const nameLine = 'div:has(> h1) + div:has(> [aria-hidden="true"]:nth-last-child(2))';
     const rule = (selector) => {
       const start = css.indexOf(`${selector} {`);
       expect(start, selector).toBeGreaterThan(-1);
       return css.slice(start, css.indexOf("}", start));
     };
-    // The core's h1 is the agent's title (role); the name is the last child of the line under it, after a bullet.
-    expect(rule(`${header} ${nameLine} > :last-child`)).toMatch(/font-family: var\(--kyoube-font-display\);[\s\S]*order: -1|order: -1;[\s\S]*font-family: var\(--kyoube-font-display\)/);
-    const h1 = rule(`${header} div:has(> h1):has(+ div > [aria-hidden="true"]:nth-last-child(2)) > h1`);
-    expect(h1).not.toContain("--kyoube-font-display");
-    expect(h1).toMatch(/color: var\(--muted-foreground\)/);
-    // The core's own line under the heading is dissolved into the column, so the name can be ordered first.
-    expect(rule(`${header} ${nameLine}`)).toMatch(/display: contents/);
+    // Since core 2026.1207 the h1 is the agent's name, and the line under it ends in its title (.agent-header-custom-title).
+    const h1 = rule(`${header} div:has(> h1):has(+ div > .agent-header-custom-title:last-child) > h1`);
+    expect(h1).toMatch(/font-family: var\(--kyoube-font-display\)/);
+    expect(h1).toMatch(/font-size: 34px/);
+    // Nothing in the header is moved or hidden: the core's order is already the profile's.
+    const own = rules(css).filter((r) => r.selector.includes(".agent-settings-content > header"));
+    for (const r of own) expect(r.body, r.selector).not.toMatch(/(?<![\w-])order\s*:|display\s*:\s*(none|contents)/);
   });
 
   it("never nests :has() inside :has(), which browsers drop as invalid (the whole rule then silently does nothing)", async () => {
@@ -415,22 +428,11 @@ describe("theme.css", () => {
     expect(nested).toEqual([]);
   });
 
-  it("restyles the agent header only when it is shaped the way it was read (title heading, then a line ending in bullet and name), so a changed core keeps its own look", async () => {
+  it("restyles the agent header only when it is shaped the way it was read (name heading, then a line ending in the title), so a changed core keeps its own look", async () => {
     const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
-    const own = rules(css).filter((rule) => rule.selector.includes(".agent-settings-content > header") && /\bh1\b|:last-child|nth-child\(n\+3\)|display: contents/.test(rule.selector + rule.body) && !rule.selector.includes("agent-character-header"));
-    expect(own.length).toBeGreaterThanOrEqual(5);
-    // Each of them (h1, name, bullet, name line, column) hangs on the bullet-before-the-name structure.
-    for (const rule of own) expect(rule.selector, rule.selector).toContain('[aria-hidden="true"]:nth-last-child(2)');
-  });
-
-  it("lets the core agent header wrap on a phone, with a smaller character, whatever layout is on", async () => {
-    const css = (await cssPromise).replace(/\/\*[\s\S]*?\*\//g, "");
-    const media = css.slice(css.indexOf("@media (max-width: 639px)"));
-    const header = ".agent-settings-content > header.agent-character-header";
-    expect(media).toMatch(new RegExp(`${header.replace(/[.>]/g, "\\$&")} \\{[^}]*flex-wrap: wrap;[^}]*--agent-header-character-size: 64px;`));
-    expect(media).toMatch(/header\.agent-character-header > div\.min-w-0\.flex-1 \{[^}]*flex: 1 1 10rem;/);
-    // Not behind the Studio gate: the phone page is not Studio's (the roster is not mounted there).
-    expect(media.slice(media.indexOf(header) - 40, media.indexOf(header))).not.toContain("data-kyoube-shell");
+    const own = rules(css).filter((rule) => rule.selector.includes(".agent-settings-content > header") && /\bh1\b/.test(rule.selector));
+    expect(own.length).toBeGreaterThanOrEqual(1);
+    for (const rule of own) expect(rule.selector, rule.selector).toContain("div:has(> h1):has(+ div > .agent-header-custom-title:last-child)");
   });
 
   it("never names the upstream project, which the rebrand sweep would flag", async () => {

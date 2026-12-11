@@ -52,7 +52,7 @@ export const WORKSPACE_GROUPS: WorkspaceGroup[] = [
       { id: "skills", title: "Skills", description: "Reusable know-how you can give to agents.", to: "/skills", icon: "book", tone: "violet" },
       { id: "artifacts", title: "Artifacts", description: "Files and documents agents produced.", to: "/artifacts", icon: "package", tone: "violet" },
       { id: "projects", title: "Projects", description: "Every project and its working folder.", to: "/projects", icon: "folder", tone: "violet", meta: "projects" },
-      { id: "connectors", title: "Connectors", description: "Outside tools your agents are allowed to use.", to: "/apps", icon: "plug", tone: "rose" },
+      { id: "connectors", title: "Plugins", description: "Outside tools your agents are allowed to use.", to: "/apps", icon: "plug", tone: "rose" },
     ],
   },
   {
@@ -60,7 +60,7 @@ export const WORKSPACE_GROUPS: WorkspaceGroup[] = [
     cards: [
       { id: "notifications", title: "Notifications", description: "Get notified on your phone or computer, and choose what you hear about.", to: "/notifications", icon: "bell", tone: "zinc" },
       { id: "settings", title: "Settings", description: "Company name, defaults, secrets and environments.", to: "/company/settings", icon: "sliders", tone: "zinc" },
-      { id: "plugins", title: "Plugins", description: "Installed plugins and their settings.", to: "/company/settings/instance/plugins", icon: "gear", tone: "zinc", adminOnly: true },
+      { id: "plugins", title: "System plugins", description: "Installed plugins and their settings.", to: "/company/settings/instance/plugins", icon: "gear", tone: "zinc", adminOnly: true },
       { id: "terminal", title: "Terminal", description: "Sign agent tools in and administer the server.", to: "/terminal", icon: "terminal", tone: "zinc", adminOnly: true },
     ],
   },

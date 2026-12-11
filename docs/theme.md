@@ -20,20 +20,24 @@ KyoubeAI's own look ("Studio") comes from two parts, and neither edits the core:
   character, a live status dot and what they are doing; and **Workspace** at the bottom. The collapsed
   rail keeps the same order, icons and faces only.
 - **Moved to the Workspace page.** All agents (with the org chart), members and invites, Audit,
-  Timeline, Costs, Approvals, Skills, Artifacts, Projects, Connectors, Settings, and (for owners and
-  admins) Plugins and Terminal: the core's whole Org section, and the Artifacts and Skills links. Every
-  one is still reachable from ⌘K and its own URL.
+  Timeline, Costs, Approvals, Skills, Artifacts, Projects, Plugins, Settings, and (for owners and
+  admins) System plugins and Terminal: the core's whole Org section, and the Artifacts and Skills links.
+  Every one is still reachable from ⌘K and its own URL.
 - **Home** (the dashboard). A greeting that says how many things need you; a three-step getting-started
   strip until each step is done (or dismissed); **Needs you** (approvals, reviews, blocked tasks, agents
   in error, each with one verb); **Your team right now**; and **Latest updates**. The core's metrics
   and charts follow below; its live-runs panel, which the team panel replaces, is hidden.
-- **Renames.** Dashboard is called **Home** (the mobile bar already said so). The core calls its
-  outside-tools area **Connectors** (since 2026.916), which keeps "Apps" for KyoubeAI's Apps (AI-built
-  apps over company data); the three access-profile pages that still said "Apps" in their breadcrumb
-  say Connectors too. A plugin page is titled by its page ("Data", "Workspace") instead of
-  "Plugins › <plugin>", and KyoubeAI's own pages drop the host's Back link.
+- **Renames.** Dashboard is called **Home** (the mobile bar already said so). With the core's
+  experimental Responsibilities switch on, the sidebar's "Dashboard" opens the core's Responsibilities
+  page instead, and that link and the page's breadcrumb keep the core's word. The core calls its
+  outside-tools area the **Plugins** marketplace (since 2026.1207; Connectors from 2026.916), which
+  keeps "Apps" for KyoubeAI's Apps (AI-built apps over company data); the three access-profile pages
+  that still say "Apps" in their breadcrumb say Plugins too. A plugin page is titled by its page
+  ("Data", "Workspace") instead of "System plugins › <plugin>", and KyoubeAI's own pages drop the
+  host's Back link.
 - **Toasts on phones.** Below 640px wide, at most the two newest toasts show, above the bottom tab
-  bar and inside the screen's edges; the rest are in Inbox.
+  bar and inside the screen's edges (where the core itself puts them since 2026.1207); the rest are
+  in Inbox.
 - **Agent profile** (`/<company>/team/<agent>`, the Concept C page). A header with the agent's
   character and live status, its name in the display face, its title, whom it reports to and the
   harness it runs on; an **On duty** switch, **Chat** (opens the task you would talk to it in) and
@@ -45,11 +49,12 @@ KyoubeAI's own look ("Studio") comes from two parts, and neither edits the core:
   profile: the roster, Home, the org chart, the agents list and the task assignee links alike (the
   plugin redirects the core's `/agents/<agent>` and `/agents/<agent>/overview`, and the
   `/agents/<agent>/dashboard` of cores before 2026.916). The core's agent page keeps its other views,
-  with the agent's character over its header avatar and its name in the display face. The core
-  heads its page with the agent's role, so the theme moves the name above it (by structure, never by
-  text) and sets the role as a small label; the move is visual only, so the keyboard order stays role,
-  harness link, name. Phones keep the core's own header, because the Studio shell flag is not set there
-  (the roster is not mounted); and a header not shaped as the theme read it keeps the core's look. Its **Overview**
+  with the agent's character over its header avatar and its name in the display face. Since core
+  2026.1207 the core heads its page with the agent's name again, with the harness link and the agent's
+  title (its role) on the line under it, which is the profile's order; the theme only sets the name in
+  the display face (by structure, never by text). On a phone the core lays the header out itself (since
+  2026.1207 a grid with the action buttons on a row of their own); a header not shaped as the theme
+  read it keeps the core's look. Its **Overview**
   entry leads back to the profile. `/agents/<agent>/overview?classic=1` still shows the core's own
   overview.
 - **Characters.** Each agent gets a face drawn from the icon picked in its settings (tint, hairstyle,
@@ -67,7 +72,7 @@ KyoubeAI's own look ("Studio") comes from two parts, and neither edits the core:
 | Skin (`theme.css`, rest) | route links (`href`), ARIA labels, `lucide-<name>` icon classes, and our own `data-kyoube-*` markers | the route, ARIA and icon hooks are anchors in `anchors.mjs`; every rule that hides or moves core UI is gated (below) |
 | Phone toast cap (`theme.css`, last block) | the toast viewport's `aria-live`/`aria-atomic` attributes and its column-reverse list; the core keeping the newest toast first | the `toast-viewport` and `toast-list` anchors; after a bump, check `ui/src/context/ToastContext.tsx` still prepends new toasts |
 | Live indicators (`theme.css`, "Live" block) | the pulsing blue dot every core liveness chip and "N live" count is built around (an empty span with `.animate-pulse` or the agent page's `.tc-live-ping`, `bg-blue-*`); the core colours them with Tailwind blue utilities, so `--liveness-blue` reaches only the message bubbles. A dot is empty, so the running tool icon (same classes, holds an svg) stays blue | the `live-ping-dot` anchor, and the spec's selector and class-string cases. After a bump, look at a task header, the agents list and the sidebar while an agent runs |
-| Agent header (`theme.css`, "core agent page") | the h1 holding the agent's title and the line under it ending in bullet and name | the `agent-header-title` and `agent-header-name` anchors; every rule needs the bullet-then-name shape, so a different header keeps the core's look |
+| Agent header (`theme.css`, "core agent page") | the h1 holding the agent's name and the line under it ending in the agent's title (the core's `.agent-header-custom-title`) | the `agent-header-title` and `agent-header-name` anchors; the rule needs the line to end in the title, so a different header (core 2026.1117 put the title in the h1) keeps the core's look |
 | Text rules (`rules.mjs`) | string literals in the compiled bundle, never minifier names | each rule must match exactly its declared count or the build fails |
 | Studio plugin | the published plugin SDK (slots, `order`, `useHostNavigation`, `useHostLocation`, `ctx.agents/issues/approvals`) | the SDK pin, the plugin's tests, the smoke, and the weekly upstream-beta run |
 | Agent profile actions | the core's documented board API (`POST /api/agents/{id}/pause`, `/resume`, `POST /api/companies/{id}/issues`), called as the signed-in person | the core's own permission checks; the live check follows an agent through the profile and the core tabs |
@@ -92,6 +97,13 @@ can change, or show no Studio roster, with the check green. When no file matches
 the routes that differ in the closest file, but not which file that is. Upstream's Pipelines are gone, so
 `/pipelines` is no longer expected. The skin does not style the Coordinator layout.
 
+Since core 2026.1207 the classic sidebar builds its Chat, Tasks, Inbox and Dashboard links into
+variables before its markup and places them by the experimental switches (Tasks sits in Work by
+default, in the top group with Responsibilities on). So the `top` scan opens at the class map the
+component is declared after (`"primary-sidebar-surface"`, the class of its own aside) and runs to the
+Work header: it holds those links and the top group's own. `work` holds only the links written inside
+the Work section.
+
 **The theme and the Studio sidebar are built for the Classic layout**, so KyoubeAI 1.19 puts each
 person on it once, through the core's per-person preference (`kyoube layout`,
 [operations.md](operations.md#the-classic-layout-is-the-default)); the core's default is not patched.
@@ -115,14 +127,14 @@ Whoever wants to support the Coordinator layout later has to move whatever is in
 
 `appShellOverlay` is the one slot the host mounts once for the signed-in shell, whatever the layout,
 route or width, and keeps mounted across navigation. It is where the shell flag, the `/agents/<ref>`
-redirect and the header avatar would have to live to work in Coordinator (and on phones, see below);
-using it takes a manifest slot and the `ui.action.register` capability.
+redirect and the header avatar would have to live to work in Coordinator; using it takes a manifest
+slot and the `ui.action.register` capability.
 
 **Phones, Classic.** On `/agents/<ref>` the core's agent page brings its own contextual sidebar. On a
-desktop it sits beside the main sidebar, so Studio's roster stays mounted; on a phone the drawer shows
-the contextual sidebar *instead of* the main one (`kt` replaces the sidebar when the route has a
-contextual surface; the same code is in core 2026.1023.0), so the roster, and with it the shell flag,
-the redirect and the avatar, is not mounted there.
+desktop it sits beside the main sidebar, so Studio's roster stays mounted. On a phone, since core
+2026.1207, the drawer has **Workspace** and **Agent** tabs and opens on Workspace, the main sidebar,
+so the roster is mounted there too, and with it the shell flag, the redirect and the avatar (cores
+2026.1023 to 2026.1117 showed the contextual sidebar *instead of* the main one, so none of them was).
 
 **Home's "Open Inbox" link** goes to `/inbox`, the Classic Inbox. There is no route that is the Inbox
 in both layouts: Coordinator's own Inbox is `/decisions` (a different page, the decision inbox), and
@@ -162,9 +174,9 @@ the gate.
 Read the `theme:` lines in the build log:
 
 ```
-theme: 8 text rules applied in 2 file(s): home-sidebar-label 2/2, …
-theme: anchors 23/23; sidebar sections top=7, work=9, org=4 verified in ui/dist/assets/index-<hash>.js
-theme: 52 core tokens overridden, all still declared by the core
+theme: 8 text rules applied in 9 file(s): home-sidebar-label 2/2, …
+theme: anchors 23/23; sidebar sections top=10, work=6, org=4 verified in ui/dist/assets/index-<hash>.js
+theme: 53 core tokens overridden, all still declared by the core
 theme: linked /assets/kyoube-theme.css after the core stylesheet; 5 font files in /fonts/kyoube
 ```
 

@@ -179,7 +179,7 @@ Anchors are the core's hooks the theme's stylesheet relies on; each must be foun
 | `icon-square-pen` | 1 | the New task button is found by its lucide-square-pen icon class |
 | `icon-class-names` | 1 | icons must keep their per-name lucide-&lt;name> class |
 | `nav-work-section` | 1 | the Work header row is hidden so Tasks and Projects join the top group |
-| `nav-org-section` | 1 | the Org section (Agents, Skills, Connectors, Audit) moves to the Workspace page |
+| `nav-org-section` | 1 | the Org section (Agents, Skills, Plugins, Audit) moves to the Workspace page |
 | `nav-agents-section-menu` | 1 | the core's own agent list (streamlined shell) is hidden by its section menu, as the Studio Team roster replaces it |
 | `nav-agents-see-all` | 1 | in the collapsed rail the core's agent list has no menu and is found by its See all agents link |
 | `slot-sidebar` | 1 | the Studio Build group and Team roster render in the sidebar slot |
@@ -191,8 +191,8 @@ Anchors are the core's hooks the theme's stylesheet relies on; each must be foun
 | `agent-page-view-class` | 1 | the wrapper also carries agent-settings-&lt;view>; the overview's sections are found by agent-settings-overview |
 | `agent-avatar-label` | 1 | the agent's character is painted over the header avatar, found by its aria-label "&lt;name> avatar" |
 | `live-ping-dot` | 1 | the Live chips and N live counts are recoloured by the pulsing blue dot they all hold (the core colours them with Tailwind blue classes, not --liveness-blue) |
-| `agent-header-title` | 1 | the core agent page's h1 is the agent's title (its role); the theme sets it as a small label |
-| `agent-header-name` | 1 | the agent's name is the last child of the line under the h1; the theme sets it in the display face |
+| `agent-header-title` | 1 | the agent's title (its role) is the last child of the line under the core agent page's h1, as .agent-header-custom-title; the theme restyles the h1 only while the line ends in it |
+| `agent-header-name` | 1 | the core agent page's h1 is the agent's name; the theme sets it in the display face |
 | `toast-viewport` | 1 | the phone toast cap targets the core's toast viewport (an aside with these attributes) |
 | `toast-list` | 1 | the phone toast cap hides all but the first two items of this list |
 | `theme-boot-script` | 1 | the dark-by-default boot script |
@@ -201,8 +201,8 @@ Sections are the sidebar groups the theme checks hold their routes.
 
 | Section | Holds |
 |---|---|
-| `top` | `/search`, `/dashboard`, `/inbox`, `/chats`, `/decisions`, `/status`, `/board-chat` |
-| `work` | `/chats`, `/issues`, `/projects`, `/routines`, `/artifacts`, `/cases`, `/goals`, `/workspaces` |
+| `top` | `/chats`, `/issues`, `/inbox`, `/dashboard`, `/search`, `/responsibilities`, `/decisions`, `/status`, `/board-chat` |
+| `work` | `/projects`, `/routines`, `/artifacts`, `/cases`, `/goals`, `/workspaces` |
 | `org` | `/agents`, `/skills`, `/apps`, `/activity` |
 
 ## Rebrand

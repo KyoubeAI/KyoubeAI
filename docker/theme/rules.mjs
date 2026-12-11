@@ -35,7 +35,12 @@ export const TEXT_RULES = [
   {
     id: "home-breadcrumb",
     files: BUNDLE,
-    pattern: /\[\{label:"Dashboard"\}\]/g,
+    // The Home page's own breadcrumb: the effect that sets it is followed by
+    // the page's dashboard query key. Since core 2026.1202 the Responsibilities
+    // page (/responsibilities, behind the core's experimental Responsibilities
+    // switch, where the sidebar's "Dashboard" link then points) sets the same
+    // [{label:"Dashboard"}]; it is not the Home page and keeps its label.
+    pattern: /\[\{label:"Dashboard"\}\](?=\)\},\[[\w$]+\]\);const [\w$]+=[\w$]+\.dashboard\()/g,
     replacement: '[{label:"Home"}]',
     expect: 1,
   },
@@ -63,28 +68,31 @@ export const TEXT_RULES = [
     expect: 1,
   },
 
-  // ── The core's integrations area is Connectors everywhere ──────────────
-  // Upstream renamed its "Apps" area to Connectors (sidebar, page title and
-  // most breadcrumbs) in 2026.916, which already keeps "Apps" free for
-  // KyoubeAI's own Apps. Three access-profile pages still say "Apps" in their
-  // breadcrumb; they say Connectors here too.
+  // ── The core's integrations area is Plugins everywhere ─────────────────
+  // Upstream renamed its "Apps" area to Connectors in 2026.916 and to the
+  // Plugins marketplace in 2026.1207 (sidebar, page title and most
+  // breadcrumbs), which keeps "Apps" free for KyoubeAI's own Apps. Three
+  // access-profile pages still say "Apps" in their breadcrumb; they say Plugins
+  // here too. The id is the one docker/core-patches/standing-lock.json keeps.
   {
     id: "connectors-breadcrumbs",
     files: BUNDLE,
     pattern: /\{label:"Apps",href:"\/apps"\}/g,
-    replacement: '{label:"Connectors",href:"/apps"}',
+    replacement: '{label:"Plugins",href:"/apps"}',
     expect: 3,
   },
 
   // ── A plugin page is titled by its page ──────────────────────────────────
-  // The host titles every plugin page "Plugins › <plugin name>" (so the
-  // Data page read "Plugins › Kyoube Data & Apps"). KyoubeAI's plugin pages
-  // are first-class destinations, so the breadcrumb shows the page slot's own
-  // name ("Data", "Workspace"), falling back to the plugin's.
+  // The host titles every plugin page "System plugins › <plugin name>" (so
+  // the Data page read "System plugins › Kyoube Data & Apps"; the label was
+  // "Plugins" before core 2026.1207 renamed Instance Settings' Plugins tab).
+  // KyoubeAI's plugin pages are first-class destinations, so the breadcrumb
+  // shows the page slot's own name ("Data", "Workspace"), falling back to the
+  // plugin's.
   {
     id: "plugin-page-title",
     files: BUNDLE,
-    pattern: /([\w$]+)\(\[\{label:"Plugins",href:"\/company\/settings\/instance\/plugins"\},\{label:([\w$]+)\.pluginDisplayName\}\]\)/g,
+    pattern: /([\w$]+)\(\[\{label:"System plugins",href:"\/company\/settings\/instance\/plugins"\},\{label:([\w$]+)\.pluginDisplayName\}\]\)/g,
     replacement: "$1([{label:$2.displayName??$2.pluginDisplayName}])",
     expect: 1,
   },

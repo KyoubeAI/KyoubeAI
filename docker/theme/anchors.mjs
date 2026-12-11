@@ -24,7 +24,7 @@ export const ANCHORS = [
   { id: "icon-square-pen", files: BUNDLE, literal: '"square-pen"', min: 1, why: "the New task button is found by its lucide-square-pen icon class" },
   { id: "icon-class-names", files: BUNDLE, literal: "lucide-${", min: 1, why: "icons must keep their per-name lucide-<name> class" },
   { id: "nav-work-section", files: BUNDLE, literal: 'label:"Work",collapsible', min: 1, why: "the Work header row is hidden so Tasks and Projects join the top group" },
-  { id: "nav-org-section", files: BUNDLE, literal: 'label:"Org",collapsible', min: 1, why: "the Org section (Agents, Skills, Connectors, Audit) moves to the Workspace page" },
+  { id: "nav-org-section", files: BUNDLE, literal: 'label:"Org",collapsible', min: 1, why: "the Org section (Agents, Skills, Plugins, Audit) moves to the Workspace page" },
   { id: "nav-agents-section-menu", files: BUNDLE, literal: 'menu:{ariaLabel:"Agents section actions"', min: 1, why: "the core's own agent list (streamlined shell) is hidden by its section menu, as the Studio Team roster replaces it" },
   { id: "nav-agents-see-all", files: BUNDLE, literal: '{to:"/agents/all",state:', min: 1, why: "in the collapsed rail the core's agent list has no menu and is found by its See all agents link" },
   { id: "slot-sidebar", files: BUNDLE, literal: 'slotTypes:["sidebar"]', min: 1, why: "the Studio Build group and Team roster render in the sidebar slot" },
@@ -36,9 +36,9 @@ export const ANCHORS = [
   { id: "agent-page-view-class", files: BUNDLE, literal: "`agent-settings-${", min: 1, why: "the wrapper also carries agent-settings-<view>; the overview's sections are found by agent-settings-overview" },
   { id: "agent-avatar-label", files: BUNDLE, literal: "} avatar`", min: 1, why: "the agent's character is painted over the header avatar, found by its aria-label \"<name> avatar\"" },
   { id: "live-ping-dot", files: BUNDLE, literal: "animate-pulse absolute inline-flex h-full w-full rounded-full bg-blue-", min: 1, why: "the Live chips and N live counts are recoloured by the pulsing blue dot they all hold (the core colours them with Tailwind blue classes, not --liveness-blue)" },
-  { id: "agent-header-title", files: BUNDLE, literal: '.title??"",fitContent:!0,nullable:!0,placeholder:', min: 1, why: "the core agent page's h1 is the agent's title (its role); the theme sets it as a small label" },
-  { id: "agent-header-name", files: BUNDLE, literal: 'placeholder:"Agent name",className:"min-w-0 truncate text-sm leading-5 text-muted-foreground"', min: 1, why: "the agent's name is the last child of the line under the h1; the theme sets it in the display face" },
-  { id: "toast-viewport", files: BUNDLE, literal: '"aria-live":"polite","aria-atomic":"false",className:"pointer-events-none fixed bottom-3 left-3', min: 1, why: "the phone toast cap targets the core's toast viewport (an aside with these attributes)" },
+  { id: "agent-header-title", files: BUNDLE, literal: 'className:"agent-header-custom-title min-w-0 truncate text-sm leading-5 text-muted-foreground"', min: 1, why: "the agent's title (its role) is the last child of the line under the core agent page's h1, as .agent-header-custom-title; the theme restyles the h1 only while the line ends in it" },
+  { id: "agent-header-name", files: BUNDLE, literal: '.name,fitContent:!0,placeholder:"Agent name",className:"min-w-0 truncate text-2xl font-semibold leading-8 text-foreground"', min: 1, why: "the core agent page's h1 is the agent's name; the theme sets it in the display face" },
+  { id: "toast-viewport", files: BUNDLE, literal: '"aside",{"aria-live":"polite","aria-atomic":"false",className:"pointer-events-none fixed ', min: 1, why: "the phone toast cap targets the core's toast viewport (an aside with these attributes)" },
   // The core keeps the newest toast first (ui/src/context/ToastContext.tsx, `[nextToast, ...withoutCurrent]`),
   // and this column-reverse list shows it at the bottom, so :nth-child(n+3) are the older ones.
   { id: "toast-list", files: BUNDLE, literal: 'className:"flex w-full flex-col-reverse gap-2"', min: 1, why: "the phone toast cap hides all but the first two items of this list" },
@@ -54,20 +54,28 @@ export const ANCHORS = [
 export const SECTIONS = [
   {
     id: "top",
-    // The streamlined classic sidebar's top group opens with the Search link; "New Task" also appears
-    // in the Coordinator sidebar, the mobile bar and the older Layout chunk, so it no longer marks it.
-    start: 'to:"/search",label:"Search"',
+    // Since core 2026.1207 the classic sidebar builds its Chat, Tasks, Inbox and Dashboard links
+    // into variables before its JSX and places them by the experimental switches (by default
+    // Dashboard and Inbox in the top group and Tasks, with Chat when agent chat is on, in Work;
+    // with Responsibilities on, Tasks and Inbox join the top group and "Dashboard" links to
+    // /responsibilities). So this scan opens at the class map the component is declared after
+    // ("primary-sidebar-surface", its own aside's class), which only the classic sidebar's chunk
+    // holds, and runs to the Work header: it covers those links and the top group's own (Search,
+    // Responsibilities' Dashboard, Decisions, Status, Conference Room). The skin keeps every one
+    // of them visible.
+    start: '"primary-sidebar-surface"',
     end: 'label:"Work",collapsible',
-    expected: ["/search", "/dashboard", "/inbox", "/chats", "/decisions", "/status", "/board-chat"],
+    expected: ["/chats", "/issues", "/inbox", "/dashboard", "/search", "/responsibilities", "/decisions", "/status", "/board-chat"],
     mode: "contains",
   },
   {
     id: "work",
     start: 'label:"Work",collapsible',
     end: 'slotTypes:["sidebar"]',
-    // /chats (2026.1023): with agent chat on, the streamlined shell moves Chat from the top group into Work.
+    // The links written inside the Work section; Chat and Tasks, which it shows by default, are
+    // built before the JSX since 2026.1207 and counted under "top".
     // /pipelines went with upstream's Pipelines feature (2026.1117).
-    expected: ["/chats", "/issues", "/projects", "/routines", "/artifacts", "/cases", "/goals", "/workspaces"],
+    expected: ["/projects", "/routines", "/artifacts", "/cases", "/goals", "/workspaces"],
     mode: "contains",
   },
   {

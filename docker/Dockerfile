@@ -321,7 +321,7 @@ RUN test "$(grep -c 'kyoube-feedback-share' /app/server/dist/services/feedback.j
 # KyoubeAI theme ("Studio"): brand tokens, a skin aimed only at stable hooks
 # (route links, ARIA labels, and the data-kyoube-* markers the Studio plugin
 # renders), and a few display-text renames (Dashboard -> Home, the core's Apps
-# area -> Connections, dark by default). docker/theme/theme.mjs checks every
+# breadcrumbs -> Plugins, dark by default). docker/theme/theme.mjs checks every
 # rule, hook and token against this core before writing anything and fails
 # the build naming what moved, so a core bump either keeps the design or stops
 # here. It runs before the rebrand so the rebrand's asset re-hashing covers

@@ -248,9 +248,9 @@ grep -q 'data-kyoube-shell' "$TMP/index.html" || { echo "index.html lacks the St
 grep -q 'const fallback = "dark";' "$TMP/index.html" || { echo "index.html does not default to the dark theme" >&2; exit 1; }
 [[ "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$BASE_URL/fonts/kyoube/InstrumentSerif-Regular-latin.woff2")" == "200 font/woff2"* ]] || { echo "the Instrument Serif font is not served" >&2; exit 1; }
 grep -q 'to:"/dashboard",label:"Home"' "$TMP/main.js" || { echo "the sidebar does not call the dashboard Home" >&2; exit 1; }
-# The breadcrumbs are in the pages' own chunks (twelve of them in 2026.1117.0), read above.
-grep -q '{label:"Connectors",href:"/apps"}' "${UI_CHUNKS[@]}" || { echo "the core's last Apps breadcrumbs were not renamed Connectors" >&2; exit 1; }
-! grep -q '{label:"Apps",href:"/apps"}' "${UI_CHUNKS[@]}" || { echo "a core breadcrumb still calls the Connectors area Apps:" >&2; grep -l '{label:"Apps",href:"/apps"}' "${UI_CHUNKS[@]}" | head -5 >&2; exit 1; }
+# The breadcrumbs are in the pages' own chunks, read above. Since 2026.1207 the core calls /apps Plugins.
+grep -q '{label:"Plugins",href:"/apps"}' "${UI_CHUNKS[@]}" || { echo "no core breadcrumb calls the Plugins area Plugins" >&2; exit 1; }
+! grep -q '{label:"Apps",href:"/apps"}' "${UI_CHUNKS[@]}" || { echo "a core breadcrumb still calls the Plugins area Apps:" >&2; grep -l '{label:"Apps",href:"/apps"}' "${UI_CHUNKS[@]}" | head -5 >&2; exit 1; }
 echo "    $THEME_CSS is linked after the core stylesheet; fonts, dark default and renames are in place"
 
 step "every Tailwind class the plugin UIs use has a rule in the core's stylesheet"
