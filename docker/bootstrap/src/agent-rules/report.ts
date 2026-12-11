@@ -1,7 +1,7 @@
 import type { GroupsApplyReport, GuardReport } from "./api.js";
 
 export interface Failure {
-  step: "list" | "governance" | "guard" | "rules" | "groups" | "asklevels";
+  step: "list" | "governance" | "guard" | "rules" | "groups" | "asklevels" | "tools";
   agent?: string;
   error: string;
 }
@@ -13,6 +13,13 @@ export interface CompanyReport {
   guard: GuardReport | null;
   /** Absent in reports saved before groups existed. */
   groups?: GroupsApplyReport | null;
+  /**
+   * The Kyoube tools step (plugin-tools.ts): "connected" when this pass made the company's
+   * connection, "present" when it has one in any status, "plugin-absent" while kyoube.apps is not
+   * installed or not ready, "failed" with the reason in `failures`. Null when the pass has no such
+   * step (`kyoube agent-rules off`); absent in reports saved before core 2026.1207.0.
+   */
+  tools?: "connected" | "present" | "plugin-absent" | "failed" | null;
   /** Agents whose AGENTS.md this pass wrote. */
   rulesUpdated: string[];
   /** Agents whose metadata this pass gave a new ask level. Absent in reports saved before agent questions. */
@@ -43,6 +50,16 @@ export function failureLines(report: PassReport): string[] {
     }
   }
   return lines;
+}
+
+/**
+ * One line for each company where this pass connected the Kyoube tools. A company gets that
+ * connection once, so each line is said once; a failure is in `failureLines`.
+ */
+export function toolsLines(report: PassReport): string[] {
+  return report.companies
+    .filter((company) => company.tools === "connected")
+    .map((company) => `kyoube: Kyoube tools connected in "${company.name}": every agent there can use them`);
 }
 
 /** One line per pass; it carries no time, so an unchanged watch loop can log it once. */

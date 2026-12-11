@@ -9,6 +9,7 @@ import { NO_KEY_EXIT_CODE } from "../src/commands/ensure-plugins.js";
 import type { KyoubeConfig } from "../src/config.js";
 import { RENEWAL_CHECK_MS, type BoardKeyApi } from "../src/board-key-renewal.js";
 import { readBoardKey, resolveBoardKeyPath, writeBoardKey } from "../src/key-store.js";
+import { KYOUBE_TOOLS_GALLERY_KEY } from "../src/plugin-tools.js";
 
 const QUIET_GUARD: GuardReport = { managers: [], updated: [], skipped: [], failures: [], selfTest: { status: "not_applicable", detail: "" } };
 
@@ -31,6 +32,11 @@ function api(overrides: Partial<RulesApi> = {}): RulesApi & { calls: string[] } 
     getAskLevels: async () => ({}),
     updateAgentMetadata: async () => {},
     pluginReady: async () => true,
+    // Acme already has the Kyoube tools, so a pass makes no tools write unless a test says otherwise.
+    listConnections: async () => [{ id: "k1", galleryKey: KYOUBE_TOOLS_GALLERY_KEY, status: "active" }],
+    connect: async () => { calls.push("connect"); return { connectionId: "n1" }; },
+    listCatalog: async () => [{ id: "e1", status: "active" }],
+    finish: async () => { calls.push("finish"); },
     ...overrides,
   };
 }
@@ -149,6 +155,18 @@ describe("runAgentRules", () => {
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(tokens).toEqual([stored, stored, stored]);
     expect(lines.join("\n")).not.toContain(stored);
+  });
+
+  it("says once, in its own line, that a pass connected the Kyoube tools in a company, with the rules on or off", async () => {
+    for (const env of [ENV, { ...ENV, KYOUBE_AGENT_RULES: "off" }]) {
+      let connections: Array<{ id: string; galleryKey: string | null; status: string }> = [];
+      const fake = api({ listConnections: async () => connections });
+      fake.finish = async () => { fake.calls.push("finish"); connections = [{ id: "n1", galleryKey: KYOUBE_TOOLS_GALLERY_KEY, status: "active" }]; };
+      const { deps, lines } = await setup(fake);
+      expect(await runAgentRules([], { watch: true }, env, { ...deps, maxPasses: 2 })).toBe(0);
+      expect(fake.calls.filter((call) => call === "connect" || call === "finish")).toEqual(["connect", "finish"]);
+      expect(lines.filter((line) => line.includes("Kyoube tools"))).toEqual(['kyoube: Kyoube tools connected in "Acme": every agent there can use them']);
+    }
   });
 
   it("--once exits 1 and prints each failure", async () => {

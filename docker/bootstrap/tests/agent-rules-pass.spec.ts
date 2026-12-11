@@ -4,9 +4,10 @@ import { GROUP_ROUTES, GUARD_PLUGIN_ROUTES, STUDIO_ROUTES } from "../src/agent-r
 import { RULES_BLOCK, rulesBlock } from "../src/agent-rules/block.js";
 import type { Governance } from "../src/agent-rules/governance.js";
 import { applyPass, describeError, groupsPass, revertPass, syncReportError } from "../src/agent-rules/pass.js";
-import { failureLines } from "../src/agent-rules/report.js";
+import { failureLines, toolsLines } from "../src/agent-rules/report.js";
 import { EMPTY_STATE } from "../src/agent-rules/state.js";
 import { CoreApiError } from "../src/core-api.js";
+import { KYOUBE_TOOLS_GALLERY_KEY } from "../src/plugin-tools.js";
 
 const NOW = new Date("2026-10-01T10:00:00Z");
 const MANAGED: InstructionsBundle = { mode: "managed", entryFile: "AGENTS.md", hasEntryFile: true, editable: true, legacyPromptTemplateActive: false };
@@ -72,6 +73,26 @@ class FakeApi implements RulesApi {
     this.calls.push(`meta ${agentId}`);
     this.metadataWrites.push({ agentId, metadata: structuredClone(metadata) });
     for (const list of Object.values(this.agents)) for (const row of list) if (row.id === agentId) row.metadata = structuredClone(metadata);
+  }
+  /** Each company's tool connections; c1 already has the Kyoube tools, so the other tests see no tools step write. */
+  toolConnections: Record<string, Array<{ id: string; galleryKey: string | null; status: string }>> = { c1: [{ id: "k1", galleryKey: KYOUBE_TOOLS_GALLERY_KEY, status: "active" }] };
+  toolCalls: string[] = [];
+  async listConnections(companyId: string) {
+    this.check(`connections:${companyId}`);
+    return structuredClone(this.toolConnections[companyId] ?? []);
+  }
+  async connect(companyId: string, galleryKey: string, _connectionMethodKey: "default") {
+    if (this.failing.has("tools404")) throw new CoreApiError(404, { error: "Tool app gallery entry not found" }, "Tool app gallery entry not found", `POST /api/companies/${companyId}/tools/apps/connect`);
+    this.check(`connect:${companyId}`);
+    this.toolCalls.push(`connect ${companyId}`);
+    const id = `conn-${companyId}`;
+    (this.toolConnections[companyId] ??= []).push({ id, galleryKey, status: "draft" });
+    return { connectionId: id };
+  }
+  async listCatalog() { return [{ id: "e1", status: "active" }]; }
+  async finish(companyId: string, connectionId: string) {
+    this.toolCalls.push(`finish ${companyId}`);
+    for (const row of this.toolConnections[companyId] ?? []) if (row.id === connectionId) row.status = "active";
   }
 }
 
@@ -389,6 +410,116 @@ describe("groupsPass (KYOUBE_AGENT_RULES=off, ruling R15)", () => {
     expect(api.syncReports).toEqual([{ companyId: "c1", syncedAt: NOW.toISOString(), error: null }]);
     expect(state.lastPass).toEqual(before.lastPass);
     expect(state.lastGroupsPass).toBe(report);
+  });
+});
+
+describe("Kyoube tools step (core 2026.1207.0: plugin tools reach agents only through a connection)", () => {
+  /** Acme already has the Kyoube tools; Beta was created after the update and has none. */
+  function twoCompanies() {
+    const api = new FakeApi();
+    api.companies = [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }];
+    api.agents.c2 = [];
+    api.governance.c2 = {};
+    api.access.c2 = [];
+    api.levels.c2 = {};
+    return api;
+  }
+
+  it("connects the Kyoube tools in a company that has none, says so, and counts the write", async () => {
+    const api = twoCompanies();
+    const { report } = await applyPass(deps(api), EMPTY_STATE);
+    expect(api.toolCalls).toEqual(["connect c2", "finish c2"]);
+    expect(report.companies.map((company) => company.tools)).toEqual(["present", "connected"]);
+    expect(report.companies[1]).toMatchObject({ name: "Beta", failures: [] });
+    expect(report.companies[1]!.writes).toBeGreaterThanOrEqual(1);
+    expect(toolsLines(report)).toEqual(['kyoube: Kyoube tools connected in "Beta": every agent there can use them']);
+    expect(failureLines(report)).toEqual([]);
+  });
+
+  it("runs before the group step and leaves the rest of the pass as it was", async () => {
+    const api = twoCompanies();
+    const order: string[] = [];
+    const connect = api.connect.bind(api);
+    api.connect = async (companyId, galleryKey, method) => { order.push(`tools ${companyId}`); return connect(companyId, galleryKey, method); };
+    const applyGroups = api.applyGroups.bind(api);
+    api.applyGroups = async (companyId, agents) => { order.push(`groups ${companyId}`); return applyGroups(companyId, agents); };
+    await applyPass(deps(api), EMPTY_STATE);
+    expect(order).toEqual(["groups c1", "tools c2", "groups c2"]);
+    expect(api.calls).toEqual(["governance c1", "guard c1", "groups c1 0", "write a1", "governance c2", "guard c2", "groups c2 0"]);
+  });
+
+  it("makes no second connection on the next pass", async () => {
+    const api = twoCompanies();
+    const first = await applyPass(deps(api), EMPTY_STATE);
+    const second = await applyPass(deps(api), first.state);
+    expect(api.toolCalls).toEqual(["connect c2", "finish c2"]);
+    expect(second.report.companies.map((company) => company.tools)).toEqual(["present", "present"]);
+    expect(toolsLines(second.report)).toEqual([]);
+  });
+
+  it("leaves a removed (archived) connection alone on every pass", async () => {
+    const api = twoCompanies();
+    api.toolConnections.c2 = [{ id: "k2", galleryKey: KYOUBE_TOOLS_GALLERY_KEY, status: "archived" }];
+    const first = await applyPass(deps(api), EMPTY_STATE);
+    await applyPass(deps(api), first.state);
+    expect(api.toolCalls).toEqual([]);
+    expect(api.toolConnections.c2).toEqual([{ id: "k2", galleryKey: KYOUBE_TOOLS_GALLERY_KEY, status: "archived" }]);
+  });
+
+  it("also runs with the rules off (KYOUBE_AGENT_RULES=off), before the group step", async () => {
+    const api = twoCompanies();
+    const { report } = await groupsPass(deps(api), EMPTY_STATE);
+    expect(api.toolCalls).toEqual(["connect c2", "finish c2"]);
+    expect(api.calls).toEqual(["groups c1 0", "groups c2 0"]);
+    expect(report.companies.map((company) => company.tools)).toEqual(["present", "connected"]);
+    expect(toolsLines(report)).toEqual(['kyoube: Kyoube tools connected in "Beta": every agent there can use them']);
+  });
+
+  it("is quiet while kyoube.apps is not installed or not ready (connect answers 404)", async () => {
+    const api = twoCompanies();
+    api.failing.add("tools404");
+    const { report } = await applyPass(deps(api), EMPTY_STATE);
+    expect(report.companies[1]!.tools).toBe("plugin-absent");
+    expect(failureLines(report)).toEqual([]);
+    expect(toolsLines(report)).toEqual([]);
+  });
+
+  it("records a failure in that company's report and goes on with the pass and the other companies", async () => {
+    const api = twoCompanies();
+    api.companies = [{ id: "c2", name: "Beta" }, { id: "c3", name: "Gamma" }];
+    for (const id of ["c3"]) { api.agents[id] = []; api.governance[id] = {}; api.access[id] = []; api.levels[id] = {}; }
+    api.failing.add("connect:c2");
+    const { report } = await applyPass(deps(api), EMPTY_STATE);
+    const [beta, gamma] = report.companies;
+    expect(beta!.failures).toEqual([{ step: "tools", error: "could not connect the Kyoube tools: refused connect:c2" }]);
+    expect(beta!.tools).toBe("failed");
+    expect(gamma!.tools).toBe("connected");
+    expect(api.calls).toEqual(["governance c2", "guard c2", "groups c2 0", "governance c3", "guard c3", "groups c3 0"]);
+    expect(failureLines(report)).toEqual(["kyoube: agent rules: Beta: tools failed: could not connect the Kyoube tools: refused connect:c2"]);
+  });
+
+  it("never connects when the connection list cannot be read", async () => {
+    const api = twoCompanies();
+    api.failing.add("connections:c2");
+    const { report } = await applyPass(deps(api), EMPTY_STATE);
+    expect(api.toolCalls).toEqual([]);
+    expect(report.companies[1]!.failures).toEqual([{ step: "tools", error: "could not connect the Kyoube tools: refused connections:c2" }]);
+  });
+
+  it("names the route and the company when the core refuses it", async () => {
+    const api = twoCompanies();
+    const refusal = "User does not have access to this company";
+    api.connect = async (companyId) => { throw new CoreApiError(403, { error: refusal }, refusal, `POST /api/companies/${companyId}/tools/apps/connect`); };
+    const { report } = await applyPass(deps(api), EMPTY_STATE);
+    expect(report.companies[1]!.failures).toEqual([
+      { step: "tools", error: expect.stringMatching(/^could not connect the Kyoube tools: the core refused the board key in "Beta" \(POST \/api\/companies\/c2\/tools\/apps\/connect → 403\)/) },
+    ]);
+  });
+
+  it("is not part of kyoube agent-rules off", async () => {
+    const api = twoCompanies();
+    await revertPass(deps(api), EMPTY_STATE);
+    expect(api.toolCalls).toEqual([]);
   });
 });
 

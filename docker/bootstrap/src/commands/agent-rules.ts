@@ -4,7 +4,7 @@ import { ensureRulesToken, resolveBoardApiKey, resolveBoardKeyPath, resolveRules
 import { createRulesApi, type RulesApi } from "../agent-rules/api.js";
 import { createBoardKeyApi, renewBoardKeyIfDue, RENEWAL_CHECK_MS, revokeReplacedKey, type BoardKeyApi, type BoardKeyRenewal } from "../board-key-renewal.js";
 import { applyPass, groupsPass, revertPass } from "../agent-rules/pass.js";
-import { failureLines, summarize } from "../agent-rules/report.js";
+import { failureLines, summarize, toolsLines } from "../agent-rules/report.js";
 import { assertStateWritable, mergeGovernancePrevious, readState, resolveStatePath, writeState } from "../agent-rules/state.js";
 import { watch } from "../watch.js";
 import { NO_KEY_EXIT_CODE } from "./ensure-plugins.js";
@@ -83,9 +83,10 @@ async function waitForPlugin(api: RulesApi, sleep: (ms: number) => Promise<void>
  * Keeps the agent working rules (docs/agent-rules.md) in force: `--once` runs
  * one pass, `--watch` one pass a minute for the life of the container (the
  * entrypoint starts it), and `off` takes everything back out. In `--watch` an
- * unchanged summary or failure is logged once, not every minute. With
- * KYOUBE_AGENT_RULES=off, `--once` and `--watch` run only the user-groups step
- * (docs/groups.md). `--watch` also renews the board key `kyoube setup` stored,
+ * unchanged summary or failure is logged once, not every minute. Each pass also
+ * connects the Kyoube tools in a company that has none (plugin-tools.ts). With
+ * KYOUBE_AGENT_RULES=off, `--once` and `--watch` run only that and the
+ * user-groups step (docs/groups.md). `--watch` also renews the board key `kyoube setup` stored,
  * once it has less than a week left (board-key-renewal.ts): it checks at the
  * first pass and then hourly, whatever KYOUBE_AGENT_RULES is set to.
  */
@@ -101,8 +102,9 @@ export async function runAgentRules(
     deps.log(USAGE);
     return 1;
   }
-  // With the rules off, `--once` and `--watch` still run the group step, and only that (ruling
-  // R15): groups are their own feature. `off` reverts the rules and never touches groups.
+  // With the rules off, `--once` and `--watch` still run the Kyoube tools and group steps, and only
+  // those (ruling R15): groups are their own feature. `off` reverts the rules and never touches groups
+  // or the Kyoube tools.
   const groupsOnly = mode !== "off" && !agentRulesEnabled(env);
 
   const config = await deps.readConfig(resolveConfigPath(env));
@@ -185,6 +187,8 @@ export async function runAgentRules(
     const summary = summarize(result.report);
     const failures = failureLines(result.report).join("\n");
     const allFailures = failures + (writeErrorLine ? (failures ? "\n" : "") + writeErrorLine : "");
+    // A company gets its Kyoube tools connection once, so this is said once, never repeated.
+    for (const line of toolsLines(result.report)) deps.log(line);
     if (mode !== "watch" || summary !== lastSummary) deps.log(summary);
     if (allFailures && (mode !== "watch" || allFailures !== lastFailures)) deps.log(allFailures);
     lastSummary = summary;

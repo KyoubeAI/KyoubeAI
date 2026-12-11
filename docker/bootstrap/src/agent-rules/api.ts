@@ -1,4 +1,5 @@
 import { CoreApiError, createCoreClient, createJsonRequest, type CompanySummary, type CoreClientOptions } from "../core-api.js";
+import type { KyoubeToolsApi } from "../plugin-tools.js";
 import type { Governance } from "./governance.js";
 
 export interface AgentRef {
@@ -72,8 +73,11 @@ export const STUDIO_ROUTES = {
   askLevels: "/api/plugins/kyoube.studio/api/ask-levels",
 } as const;
 
-/** Everything `kyoube agent-rules` asks of the core, all through its REST API with the board key. */
-export interface RulesApi {
+/**
+ * Everything `kyoube agent-rules` asks of the core, all through its REST API with the board key.
+ * It also keeps the Kyoube tools connected in every company (plugin-tools.ts).
+ */
+export interface RulesApi extends KyoubeToolsApi {
   listCompanies(): Promise<CompanySummary[]>;
   listAgents(companyId: string): Promise<AgentRef[]>;
   getGovernance(companyId: string): Promise<Governance>;
@@ -142,6 +146,31 @@ export function parseGroupsReport(raw: unknown): GroupsApplyReport {
 export function parseRevertReport(raw: unknown): GuardRevertReport {
   const body = record(raw);
   return { reverted: strings(body.reverted), failures: failures(body.failures) };
+}
+
+/**
+ * The connector a connection was made from, as the core's `connectionSourceSlug` reads it
+ * (packages/shared/src/plugin-apps.ts in core 2026.1207.0): the first non-empty
+ * `sourceTemplateKey` of its config, then of its transport config.
+ */
+function connectionGalleryKey(row: Record<string, unknown>): string | null {
+  for (const candidate of [record(row.config).sourceTemplateKey, record(row.transportConfig).sourceTemplateKey]) {
+    if (typeof candidate === "string" && candidate.length > 0) return candidate;
+  }
+  return null;
+}
+
+/** Each row of a strict list: an object with a string id and status, else the whole list is refused. */
+function idAndStatusRows(raw: unknown, key: string, unreadable: (why: string) => Error): Array<Record<string, unknown> & { id: string; status: string }> {
+  const rows = record(raw)[key];
+  if (!Array.isArray(rows)) throw unreadable(`no ${key} array`);
+  return rows.map((row: unknown) => {
+    if (typeof row !== "object" || row === null || Array.isArray(row)) throw unreadable("an entry is not an object");
+    const item = row as Record<string, unknown>;
+    if (typeof item.id !== "string" || item.id.length === 0) throw unreadable("an entry has no id");
+    if (typeof item.status !== "string") throw unreadable(`${item.id} has no status`);
+    return item as Record<string, unknown> & { id: string; status: string };
+  });
 }
 
 /**
@@ -249,6 +278,30 @@ export function createRulesApi(opts: CoreClientOptions, rulesToken: string): Rul
     },
     async updateAgentMetadata(agentId, metadata) {
       await request<unknown>(`/api/agents/${id(agentId)}`, { method: "PATCH", body: { metadata } });
+    },
+    // The Kyoube tools (plugin-tools.ts), on core 2026.1207.0's tool-access routes (routes/tool-access.js).
+    async listConnections(companyId) {
+      // :1757. The list has no status filter: archived connections are in it (services/tool-access.js
+      // listConnections). Strict: an unreadable list read as "none" would connect again every minute.
+      const raw: unknown = await request<unknown>(`/api/companies/${id(companyId)}/tools/connections`);
+      const unreadable = (why: string) => new Error(`the core returned an unreadable connection list for ${companyId}: ${why}`);
+      return idAndStatusRows(raw, "connections", unreadable).map((row) => ({ id: row.id, galleryKey: connectionGalleryKey(row), status: row.status }));
+    },
+    async connect(companyId, galleryKey, connectionMethodKey) {
+      // :842. The body the core's own legacy-access job gives connectGalleryApp.
+      const raw = record(await request<unknown>(`/api/companies/${id(companyId)}/tools/apps/connect`, { method: "POST", body: { galleryKey, connectionMethodKey } }));
+      if (typeof raw.connectionId !== "string" || raw.connectionId.length === 0) throw new Error(`the core answered the Kyoube tools connect in ${companyId} with no connection id`);
+      return { connectionId: raw.connectionId };
+    },
+    async listCatalog(connectionId) {
+      // :2517, the route over the service's listCatalog, which the legacy-access job reads before it finishes.
+      const raw: unknown = await request<unknown>(`/api/tool-connections/${id(connectionId)}/catalog`);
+      const unreadable = (why: string) => new Error(`the core returned an unreadable catalog for connection ${connectionId}: ${why}`);
+      return idAndStatusRows(raw, "catalog", unreadable).map((entry) => ({ id: entry.id, status: entry.status }));
+    },
+    async finish(companyId, connectionId, body) {
+      // :1595.
+      await request<unknown>(`/api/companies/${id(companyId)}/tools/apps/${id(connectionId)}/finish`, { method: "POST", body });
     },
     async pluginReady() {
       // The route takes POST only. The core checks the plugin's status and
