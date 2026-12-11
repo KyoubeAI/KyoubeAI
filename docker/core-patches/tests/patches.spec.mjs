@@ -743,7 +743,7 @@ async function writeFullCore(root) {
   await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
   await writeFile(path.join(root, "server/dist/routes/issues.js"), CHAT_OPEN_2026_1005_0 + CHAT_MESSAGE_2026_1005_0 + SEARCH_ROUTES_2026_1117_0 + CREATE_ROUTE_2026_1117_0 + CHILD_ROUTE_2026_1117_0 + PLAN_ROUTE_2026_1117_0);
   // The Inbox routes visibility-attention-filter changes, verbatim (tests/visibility-attention.spec.mjs).
-  await writeFile(path.join(root, "server/dist/routes/attention.js"), await readFile(path.join(HERE, "fixtures", "visibility-attention-routes-2026.1117.0.js"), "utf8"));
+  await writeFile(path.join(root, "server/dist/routes/attention.js"), await readFile(path.join(HERE, "fixtures", "visibility-attention-routes-2026.1207.0.js"), "utf8"));
   // The company routes visibility-import-check changes, verbatim (tests/visibility-import.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/companies.js"), await readFile(path.join(HERE, "fixtures", "visibility-import-routes-2026.1117.0.js"), "utf8"));
   // The import service importBundle the import-agent-update-hook and import-skill-changes-need-skills-create entries

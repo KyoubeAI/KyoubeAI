@@ -1271,9 +1271,10 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
   - the Inbox (`visibility-attention-filter`, in `server/dist/routes/attention.js`): its feed
     (`GET /companies/:companyId/attention`), its summary and badge (`/attention/summary`) and its task
     index (`/attention/tasks`), which check only membership and filter with the core's own
-    private-task condition. For a restricted person the core reads the person's whole feed once and
-    the decision module keeps an item only when the person may read every task it names or derives
-    from (the decision's `issue:read`, each task asked once). For an agent's decision that is its
+    private-task condition. For a restricted person the core reads the person's whole feed twice,
+    the view they asked for and every card they have (for the per-view counts), and the decision
+    module keeps an item only when the person may read every task it names or derives from (the
+    decision's `issue:read`, each task asked once). For an agent's decision that is its
     origin task and every task its options would act on, which the Inbox item does not carry: the
     module reads them from `decision_target_issues` in one query, and a decision aimed at a task the
     person may not read is left out, as the core's own decision history leaves it out. An agent's
@@ -1287,9 +1288,17 @@ read nothing of one; that is the core's guarantee, and KyoubeAI does not widen i
     (a question, a recovery action, a blocked task's request) names its task. It also leaves out a review the core
     marks stalled and a blocker that holds up other tasks ("blocks N tasks"), because the core works
     both out over every task, hidden ones included, and it takes the blocker off a blocked task's
-    request to unblock it, because the core picks that blocker from all of them. Totals, the count of
-    each kind, the badge, ranks, pages and cursors are worked out from the kept items, in the core's
-    order. A failure answers an empty Inbox, never the core's;
+    request to unblock it, because the core picks that blocker from all of them. A card that is
+    evidence of another card's obligation (one card per obligation, from core 2026.1207.0) is kept
+    only beside a lead the person gets: a review waiting on an approval goes with the approval, and a
+    provider limit's cards go with a lead run on a hidden task. Totals, the count of each kind, each
+    view's count (For you is the badge), the waiting count, the next snooze, ranks, pages and cursors
+    are worked out from the kept items by the core's own rules, in the core's order; which member
+    leads an obligation, and where its members show, are the core's. On For you, the receipts of
+    cards someone else handled for the person are kept only for a question about a task they may read
+    or a decision whose every task they may read (not a proposal to archive aging items); the core
+    reads at most 20 before this, so a receipt left out can keep a later one off the list. A failure
+    answers an empty Inbox, never the core's;
   - task creation by a person who names no assignee, which the core does not check
     (`visibility-create-check`, `visibility-create-child-check` and `visibility-create-plan-check`);
   - a company import into an existing company (`visibility-import-check`, in

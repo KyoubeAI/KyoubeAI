@@ -234,8 +234,10 @@ Hidden matches change what search finds only when one kind has more matches than
 a visible match out of reach, and when past 101 work products that match is a work product, its file
 can then show up as an attachment instead. Lists and links still reach what search does not find.
 The Inbox is built from the items whose tasks the person may see (for an agent's decision, the task it
-came from and every task it would act on): its list, counts, badge and pages come from those items
-alone. A restricted person does not get approvals there, which may name a task but are refused to
+came from and every task it would act on): its list, the count of each view (For you, Unassigned,
+Company, Archived and Everyone; For you is the badge), the waiting count, the next snooze and the pages
+come from those items alone, and For you shows only the receipts of questions and decisions about
+tasks they may see. A restricted person does not get approvals there, which may name a task but are refused to
 them everywhere (below), nor the items that name no task and are addressed to nobody in particular
 (join requests, budget and agent-error alerts), a review the core marks stalled, a blocker holding up
 other tasks, the blocker named on a blocked task's request, an agent's proposal to archive aging
@@ -453,8 +455,10 @@ know about:
 - The Inbox leaves out approvals, which are refused to a restricted person everywhere, and what does
   not name a task the person may see: join requests, budget and agent-error alerts, decisions and
   failed runs of no task, stalled reviews, blockers holding up other tasks, and agents' proposals to
-  archive aging items (even one about their own items). Its history page refuses. It reads the person's whole feed each time, so
-  how long it takes to load grows with hidden items too.
+  archive aging items (even one about their own items), nor what goes with a card it leaves out: a
+  review waiting on an approval, or a provider limit's cards when the run that leads them is on a
+  hidden task. Its history page refuses. It reads the person's whole feed twice each time, so how
+  long it takes to load grows with hidden items too.
 - An app's tasks (`kyoube.tasks.list`, `get` and `cancel` in an app, and the assistant's
   `apps_task_list`, `apps_task_get` and `apps_task_cancel`) show a restricted person only the tasks
   they may read; any other answers as an id no task has. The limit of 25 open tasks per app counts

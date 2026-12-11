@@ -6,59 +6,89 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyToText, countMatches } from "../lib.mjs";
-import { ATTENTION_FALLBACK_KINDS, PATCHES, ROUTE_GATE_PATHS } from "../patches.mjs";
+import { ATTENTION_FALLBACK_KINDS, ATTENTION_FALLBACK_VIEWS, PATCHES, ROUTE_GATE_PATHS } from "../patches.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 const VISIBILITY_MODULE = "/opt/kyoube/visibility/decide.mjs";
 
-// server/dist/routes/attention.js of core 2026.1117.0, the whole file, verbatim
-// (docker run ghcr.io/paperclipai/paperclip:2026.1117.0 cat /app/server/dist/routes/attention.js).
-const ATTENTION_ROUTES_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "visibility-attention-routes-2026.1117.0.js"), "utf8");
+// server/dist/routes/attention.js of core 2026.1207.0, the whole file, verbatim
+// (docker run ghcr.io/paperclipai/paperclip:2026.1207.0 cat /app/server/dist/routes/attention.js;
+// sha256 3a525086caacda012b2a77532b142a5932253a7111e58ef7ee4d86a35666c3e0).
+const ATTENTION_ROUTES = await readFile(path.join(HERE, "fixtures", "visibility-attention-routes-2026.1207.0.js"), "utf8");
 
 const entry = PATCHES.find((patch) => patch.id === "visibility-attention-filter");
 const ROUTES = { list: "/companies/:companyId/attention", summary: "/companies/:companyId/attention/summary", taskIndex: "/companies/:companyId/attention/tasks", history: "/companies/:companyId/attention/history" };
 
 /** The core's own answers, one per service method, each a fresh object so a pass-through is seen by identity. */
 const coreAnswers = () => ({
-  list: { companyId: "c1", totalCount: 7, countsBySourceKind: { review: 7 }, nextCursor: "core-cursor", items: [{ id: "review:review:h1" }] },
+  list: { companyId: "c1", totalCount: 7, deskBadgeCount: 3, viewCounts: { mine: 3 }, countsBySourceKind: { review: 7 }, nextCursor: "core-cursor", items: [{ id: "review:review:h1" }] },
   summary: { companyId: "c1", totalCount: 7, deskBadgeCount: 3 },
   taskIndex: { companyId: "c1", totalCount: 7, taskIds: ["h1"] },
   history: { items: [{ id: "decision:x" }], nextCursor: null },
+  // services/attention-receipts.js list: what the route adds to For you (routes/attention.js:163-166).
+  receipts: [{ id: "act-h1", sourceKind: "issue_thread_interaction", issue: { id: "h1", title: "Hidden task" } }],
 });
+/** What the stand-in module answers with by default: the route, and For you's receipts as the module would give them. */
+const MODULE_RECEIPTS = [{ id: "act-v1", sourceKind: "issue_thread_interaction", issue: { id: "v1", title: "Visible task" } }];
 
 /**
- * Loads routes/attention.js of 2026.1117.0 patched with `visibility-attention-filter`, every import
- * pointed at a stand-in: the attention and decision-history services record each call in `db.calls`
- * and answer with `db.answers`; the authorization service records each decision in `db.decisions`
- * and answers company_scope:read with `scope` and issue:read with allowed; the visibility module
- * (none with `moduleMissing`) records what filterAttention is given, reads the feed through
- * fetchFeed, asks the decision once and answers with `filtered(input)`.
+ * Loads routes/attention.js of 2026.1207.0 patched with `visibility-attention-filter`, every import
+ * but zod pointed at a stand-in: the attention, receipts and decision-history services record each
+ * call in `db.calls` and answer with `db.answers`; the authorization service records each decision in
+ * `db.decisions` and answers company_scope:read with `scope` and issue:read with allowed; the
+ * visibility module (none with `moduleMissing`) records what filterAttention is given, makes both of
+ * its reads through fetchFeed, reads the receipts for For you, asks the decision once and the lookups
+ * once each, and answers with `filtered(input)`.
  */
 async function load({ scope, moduleMissing = false, filtered } = {}) {
   const stamp = `${process.pid}-${Math.random().toString(36).slice(2)}`;
   const file = (name) => path.join(HERE, `.attention-${name}-under-test-${stamp}.mjs`);
   const stubs = {
-    express: 'export function Router() { const routes = new Map(); return { routes, get(at, handler) { routes.set(at, handler); } }; }\n',
+    express:
+      "export function Router() { const routes = new Map(); return { routes, get(at, ...handlers) { routes.set(at, handlers.at(-1)); }, post(at, ...handlers) { routes.set(`POST ${at}`, handlers.at(-1)); } }; }\n",
+    "../services/attention-provider-limits.js": "export async function attentionRunHistory() { return []; }\n",
+    // The core's own, routes/attention.js:4 imports these four from it.
+    "@paperclipai/shared":
+      'export const ATTENTION_SOURCE_KINDS = ["approval", "decision", "issue_thread_interaction"];\nexport const DECISION_HISTORY_SCOPES = ["mine", "all"];\n' +
+      "export const attentionCloseSchema = {};\nexport const attentionTransferSchema = {};\n",
     "../services/attention.js":
       "export function attentionService(db) { const call = (method) => async (companyId, options) => { db.calls.push([method, companyId, options]); return db.answers[method]; };\n" +
-      '  return { list: call("list"), summary: call("summary"), taskIndex: call("taskIndex"), taskQuestions: call("taskQuestions") }; }\n',
+      '  return { list: call("list"), summary: call("summary"), taskIndex: call("taskIndex"), taskQuestions: call("taskQuestions"), claim: call("claim"), hideForUser: call("hideForUser") }; }\n',
+    "../services/company-search-rate-limit.js": "export function createCompanySearchRateLimiter() { return { consume: () => ({ allowed: true, limit: 1, remaining: 1 }) }; }\n",
+    "../services/attention-receipts.js":
+      'export function attentionReceiptService(db) { return { list: async (companyId, options) => { db.calls.push(["receipts", companyId, options]); return db.answers.receipts; } }; }\n' +
+      "export async function attentionHandledFor() { return null; }\nexport function attentionHandledDetails() { return {}; }\n",
     "../services/decision-history.js": 'export function decisionHistoryService(db) { return { list: async (companyId, options) => { db.calls.push(["history", companyId, options]); return db.answers.history; } }; }\n',
+    "../services/decisions.js": "export function decisionService() { return {}; }\n",
+    "../services/decision-wakeup.js": "export function createDecisionWakeOriginAgent() { return () => {}; }\n",
+    "../services/heartbeat.js": "export function heartbeatService() { return { wakeup: () => {} }; }\n",
+    "../services/activity-log.js": "export async function logActivity() {}\n",
+    "../middleware/validate.js": "export function validate() { return (req, res, next) => next(); }\n",
     "../errors.js": "export class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }\nexport const badRequest = (message) => new HttpError(400, message);\n",
-    "./authz.js": "export function assertBoard() {}\nexport function assertCompanyAccess() {}\n",
-    // The core's tables and drizzle's operators, which the patch imports itself for the decision target lookup.
-    "@paperclipai/db": 'export const issues = { name: "issues" };\nexport const projects = { name: "projects" };\nexport const decisionTargetIssues = { name: "decision_target_issues" };\n',
+    "./authz.js": "export function assertBoard() {}\nexport function assertCompanyAccess() {}\nexport function getActorInfo() { return {}; }\n",
+    "./approvals.js": "export async function cancelApprovalAndNotify() {}\n",
+    "./issues.js": "export async function withdrawIssueThreadInteractionAndNotify() {}\n",
+    // The core's tables and drizzle's operators, which the patch imports itself for the decision lookups.
+    "@paperclipai/db":
+      'export const issues = { name: "issues" };\nexport const projects = { name: "projects" };\nexport const decisions = { name: "decisions" };\nexport const decisionTargetIssues = { name: "decision_target_issues" };\n',
     "drizzle-orm": "export const eq = () => \"eq\";\nexport const and = () => \"and\";\nexport const inArray = () => \"inArray\";\n",
-    "../services/authorization.js": "export function authorizationService(db) { return { decide: async (input) => { db.decisions.push(input); return db.decide(input); } }; }\n",
+    "../services/authorization.js":
+      "export function authorizationService(db) { return { decide: async (input) => { db.decisions.push(input); return db.decide(input); } }; }\nexport async function issueReadSqlCondition() { return null; }\n",
     [VISIBILITY_MODULE]: moduleMissing ? null :
       "export const given = [];\nexport const lookups = [];\n" +
-      "export function coreLookups(input) { return { decisionTargets: async (ids) => { lookups.push({ input, ids }); return [{ decisionId: ids[0], issueId: \"t2\", companyId: \"c1\" }]; } }; }\n" +
-      "export async function filterAttention(input) { given.push(input); const feed = await input.fetchFeed(); const decision = await input.decide(\"issue:read\", { type: \"issue\", companyId: input.companyId, issueId: \"t1\" });\n" +
+      "export function coreLookups(input) { return {\n" +
+      "  decisionTargets: async (ids) => { lookups.push({ input, ids }); return [{ decisionId: ids[0], issueId: \"t2\", companyId: \"c1\" }]; },\n" +
+      "  findDecision: async (id) => { lookups.push({ input, id }); return { companyId: \"c1\", originIssueId: \"t1\", ruleKey: null, targets: [] }; } }; }\n" +
+      "export async function filterAttention(input) { given.push(input); const feed = await input.fetchFeed(); const counted = await input.fetchFeed({ view: \"all\", includeDismissed: true, summaryOnly: true });\n" +
+      "  const receipts = input.options.view === \"mine\" ? await input.fetchReceipts() : undefined;\n" +
+      "  const decision = await input.decide(\"issue:read\", { type: \"issue\", companyId: input.companyId, issueId: \"t1\" });\n" +
       "  const targets = await input.decisionTargets([\"d1\"]);\n" +
-      "  return globalThis.__kyoubeAttentionAnswer({ ...input, feed, decision, targets }); }\n",
+      "  const found = await input.findDecision(\"d2\");\n" +
+      "  return globalThis.__kyoubeAttentionAnswer({ ...input, feed, counted, receipts, decision, targets, found }); }\n",
   };
   const files = Object.fromEntries(Object.keys(stubs).map((specifier, index) => [specifier, file(`import${index}`)]));
-  let patched = applyToText(ATTENTION_ROUTES_2026_1117_0, entry).text.replace(/\n\/\/# sourceMappingURL=.*\n?$/, "\n");
+  let patched = applyToText(ATTENTION_ROUTES, entry).text.replace(/\n\/\/# sourceMappingURL=.*\n?$/, "\n");
   for (const specifier of Object.keys(stubs)) {
     patched = patched.replaceAll(`from ${JSON.stringify(specifier)}`, `from ${JSON.stringify(pathToFileURL(files[specifier]).href)}`).replaceAll(`import(${JSON.stringify(specifier)})`, `import(${JSON.stringify(pathToFileURL(files[specifier]).href)})`);
   }
@@ -67,7 +97,7 @@ async function load({ scope, moduleMissing = false, filtered } = {}) {
   await writeFile(routesFile, patched);
   const cleanup = async () => { for (const at of [routesFile, ...Object.values(files)]) await rm(at, { force: true }); };
   try {
-    globalThis.__kyoubeAttentionAnswer = filtered ?? (({ route }) => ({ answer: { filtered: route } }));
+    globalThis.__kyoubeAttentionAnswer = filtered ?? (({ route, options }) => ({ answer: { filtered: route, ...(options.view === "mine" ? { receipts: MODULE_RECEIPTS } : {}) } }));
     const { attentionRoutes } = await import(pathToFileURL(routesFile).href);
     const db = { calls: [], decisions: [], answers: coreAnswers(), decide: ({ action }) => (action === "company_scope:read" ? scope : { allowed: true }) };
     const router = attentionRoutes(db);
@@ -104,7 +134,17 @@ afterEach(async () => {
   for (const made of loaded.splice(0)) await made.cleanup();
   delete globalThis.__kyoubeAttentionAnswer;
   delete globalThis.__kyoubeVisibilityLastLog;
+  delete globalThis.__kyoubeVisibilityAttentionLastLog;
 });
+
+/** What routes/attention.js (2026.1207.0) hands svc.list for a query (:131-160), with the query's own strings. */
+const listOptions = (actor, query = {}) => ({
+  userId: "u1", includeDismissed: query.includeDismissed === "true", actor, archived: query.archived === "true", view: query.view, all: query.all === "true",
+  allowUnscopedAll: query.all === "true", activitySince: query.activitySince, activityUntil: query.activityUntil, queue: query.queue, cursor: query.cursor,
+  sort: query.sort, limit: query.limit === undefined ? undefined : Number(query.limit),
+});
+/** The response as Express sends it (res.json serialises the body). */
+const sent = (res) => JSON.parse(JSON.stringify(res.body));
 
 describe("visibility-attention-filter", () => {
   it("anchors once on the routes' attention service, is standing, loads the module, and a second apply matches nothing", () => {
@@ -112,66 +152,77 @@ describe("visibility-attention-filter", () => {
     expect(entry.upstream).toBeUndefined();
     expect(entry.expect).toBe(1);
     expect(entry.files).toEqual(["server/dist/routes/attention.js"]);
-    expect(countMatches(ATTENTION_ROUTES_2026_1117_0, entry.pattern)).toBe(1);
-    const { text, count } = applyToText(ATTENTION_ROUTES_2026_1117_0, entry);
+    expect(countMatches(ATTENTION_ROUTES, entry.pattern)).toBe(1);
+    const { text, count } = applyToText(ATTENTION_ROUTES, entry);
     expect(count).toBe(1);
     expect(text.split("kyoube-visibility").length - 1).toBe(1);
     expect(text).toContain("/* kyoube-visibility (docs/groups.md) */");
     expect(text).toContain(JSON.stringify(VISIBILITY_MODULE));
     expect(countMatches(text, entry.pattern)).toBe(0);
     // Only the service the three routes share is wrapped; the history route keeps its own service.
-    expect(text).toContain("res.json(await decisionHistoryService(db).list(companyId, { ...query.data, actor: req.actor, userId: req.actor.userId }));");
+    expect(text).toContain("res.json(await decisionHistoryService(db).list(companyId, {\n            ...filters,");
+    // For you's receipts are added by the route after the service answers, from the receipts service
+    // the patch reads them from too (routes/attention.js:7 and :163-166).
+    expect(ATTENTION_ROUTES).toContain('import { attentionHandledDetails, attentionHandledFor, attentionReceiptService, } from "../services/attention-receipts.js";');
+    expect(ATTENTION_ROUTES).toContain('        if (view === "mine") {\n            feed.receipts = await attentionReceiptService(db).list(companyId, { userId: req.actor.userId, actor: req.actor });\n        }\n        res.json(feed);');
   });
 
   it("still parses", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "core-patches-attention-"));
     try {
       const at = path.join(dir, "attention.mjs");
-      await writeFile(at, applyToText(ATTENTION_ROUTES_2026_1117_0, entry).text);
+      await writeFile(at, applyToText(ATTENTION_ROUTES, entry).text);
       await promisify(execFile)(process.execPath, ["--check", at]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  it("leaves everyone the decision does not refuse company scope for need-to-know on the core's own code: one service call, its answer passed through", async () => {
+  it("leaves everyone the decision does not refuse company scope for need-to-know on the core's own code: one service call, its answer and receipts passed through", async () => {
     for (const scope of [{ allowed: true, reason: "allow_company_member" }, { allowed: false, reason: "deny_company_boundary" }, { allowed: false, reason: "deny_missing_grant" }]) {
       const made = await start({ scope });
+      const listQuery = { includeDismissed: "true", queue: "q", cursor: "abc", sort: "decide", limit: "5", view: "unassigned" };
       const expected = {
-        list: ["list", "c1", { userId: "u1", includeDismissed: true, actor: made.actor, archived: false, all: false, allowUnscopedAll: false, activitySince: undefined, activityUntil: undefined, queue: "q", cursor: "abc", sort: "decide", limit: 5 }],
+        list: ["list", "c1", listOptions(made.actor, listQuery)],
         summary: ["summary", "c1", { userId: "u1", actor: made.actor }],
         taskIndex: ["taskIndex", "c1", { userId: "u1", actor: made.actor }],
       };
       for (const route of ["list", "summary", "taskIndex"]) {
         made.db.calls.length = 0;
         made.db.decisions.length = 0;
-        const { res, error } = await made.request(ROUTES[route], route === "list" ? { includeDismissed: "true", queue: "q", cursor: "abc", sort: "decide", limit: "5" } : {});
+        const { res, error } = await made.request(ROUTES[route], route === "list" ? listQuery : {});
         expect(error, `${scope.reason} ${route}`).toBeUndefined();
         expect(made.db.calls).toEqual([expected[route]]);
         expect(res.body).toBe(made.db.answers[route]);
         expect(made.db.decisions).toEqual([{ actor: made.actor, action: "company_scope:read", resource: { type: "company", companyId: "c1" } }]);
       }
+      // For you: the core's answer with the core's receipts, as the route adds them.
+      made.db.calls.length = 0;
+      const { res } = await made.request(ROUTES.list, { view: "mine" });
+      expect(made.db.calls).toEqual([["list", "c1", listOptions(made.actor, { view: "mine" })], ["receipts", "c1", { userId: "u1", actor: made.actor }]]);
+      expect(res.body).toBe(made.db.answers.list);
+      expect(sent(res).receipts).toEqual(made.db.answers.receipts);
       expect(await made.given()).toEqual([]);
     }
   });
 
-  it("hands a restricted person's request to the module with the core's whole feed for them, read once, and answers with what it returns", async () => {
+  it("hands a restricted person's request to the module with the core's whole feed for them, both reads through fetchFeed, and answers with what it returns", async () => {
     for (const reason of ["deny_kyoube_visibility", "deny_kyoube_visibility_unavailable"]) {
       const made = await start({ scope: { allowed: false, reason } });
       for (const route of ["list", "summary", "taskIndex"]) {
         made.db.calls.length = 0;
         made.db.decisions.length = 0;
-        const query = route === "list" ? { queue: "q", cursor: "abc", sort: "decide", limit: "5", activitySince: "2026-11-01T00:00:00Z" } : {};
+        const query = route === "list" ? { queue: "q", cursor: "abc", sort: "decide", limit: "5", activitySince: "2026-11-01T00:00:00Z", view: "company" } : {};
         const { res, error } = await made.request(ROUTES[route], query);
         expect(error, `${reason} ${route}`).toBeUndefined();
         expect(res.body).toEqual({ filtered: route });
-        const routeOptions = route === "list"
-          ? { userId: "u1", includeDismissed: false, actor: made.actor, archived: false, all: false, allowUnscopedAll: false, activitySince: "2026-11-01T00:00:00Z", activityUntil: undefined, queue: "q", cursor: "abc", sort: "decide", limit: 5 }
-          : { userId: "u1", actor: made.actor };
+        const routeOptions = route === "list" ? listOptions(made.actor, query) : { userId: "u1", actor: made.actor };
         const given = (await made.given()).at(-1);
         expect([given.route, given.companyId, given.options]).toEqual([route, "c1", routeOptions]);
-        // The one read: every item, no page, and for the summary and the task index the summary-only read the core's own summary makes.
-        expect(made.db.calls).toEqual([["list", "c1", { ...routeOptions, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }) }]]);
+        // Every item, no page, and for the summary and the task index the summary-only read the core's
+        // own summary makes; the module's second read lays its options over those.
+        const read = { ...routeOptions, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }) };
+        expect(made.db.calls).toEqual([["list", "c1", read], ["list", "c1", { ...read, view: "all", includeDismissed: true, summaryOnly: true }]]);
         // The module's questions go to the core's decision as the person.
         expect(made.db.decisions).toEqual([
           { actor: made.actor, action: "company_scope:read", resource: { type: "company", companyId: "c1" } },
@@ -181,18 +232,39 @@ describe("visibility-attention-filter", () => {
     }
   });
 
-  it("hands the module a decision target lookup over the routes' database, the core's tables and drizzle's inArray", async () => {
-    const made = await start({ scope: { allowed: false, reason: "deny_kyoube_visibility" }, filtered: ({ targets }) => ({ answer: { targets } }) });
+  it("hands the module the decision lookups over the routes' database, the core's tables and drizzle's operators", async () => {
+    const made = await start({ scope: { allowed: false, reason: "deny_kyoube_visibility" }, filtered: ({ targets, found }) => ({ answer: { targets, found } }) });
     const { res } = await made.request(ROUTES.list);
-    expect(res.body).toEqual({ targets: [{ decisionId: "d1", issueId: "t2", companyId: "c1" }] });
-    const [{ input, ids }] = await made.lookups();
-    expect(ids).toEqual(["d1"]);
-    expect(input.db).toBe(made.db);
+    expect(res.body).toEqual({ targets: [{ decisionId: "d1", issueId: "t2", companyId: "c1" }], found: { companyId: "c1", originIssueId: "t1", ruleKey: null, targets: [] } });
+    const [first, second] = await made.lookups();
+    expect([first.ids, second.id]).toEqual([["d1"], "d2"]);
     const schema = await made.schema();
     const orm = await made.orm();
-    expect(input.tables).toEqual({ issues: schema.issues, projects: schema.projects, decisionTargetIssues: schema.decisionTargetIssues });
-    expect(input.tables.decisionTargetIssues).toBe(schema.decisionTargetIssues);
-    expect(input.ops).toEqual({ eq: orm.eq, and: orm.and, inArray: orm.inArray });
+    for (const { input } of [first, second]) {
+      expect(input.db).toBe(made.db);
+      expect(input.tables).toEqual({ issues: schema.issues, projects: schema.projects, decisions: schema.decisions, decisionTargetIssues: schema.decisionTargetIssues });
+      expect(input.tables.decisions).toBe(schema.decisions);
+      expect(input.tables.decisionTargetIssues).toBe(schema.decisionTargetIssues);
+      expect(input.ops).toEqual({ eq: orm.eq, and: orm.and, inArray: orm.inArray });
+    }
+  });
+
+  it("sends a restricted person For you with the receipts the module gives, read from the core's receipts service, never the ones the route adds", async () => {
+    const made = await start({ scope: { allowed: false, reason: "deny_kyoube_visibility" }, filtered: ({ route, receipts }) => ({ answer: { filtered: route, receipts: receipts.slice(0, 0).concat(MODULE_RECEIPTS) } }) });
+    const { res, error } = await made.request(ROUTES.list, { view: "mine" });
+    expect(error).toBeUndefined();
+    const read = { ...listOptions(made.actor, { view: "mine" }), all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined };
+    // The module's receipts read, then the route's own, which the answer keeps out.
+    expect(made.db.calls).toEqual([["list", "c1", read], ["list", "c1", { ...read, view: "all", includeDismissed: true, summaryOnly: true }], ["receipts", "c1", { userId: "u1", actor: made.actor }], ["receipts", "c1", { userId: "u1", actor: made.actor }]]);
+    expect(sent(res)).toEqual({ filtered: "list", receipts: MODULE_RECEIPTS });
+    expect(res.body.receipts).toEqual(MODULE_RECEIPTS);
+    // An answer without receipts sends none: For you then has an empty list, never the core's.
+    globalThis.__kyoubeAttentionAnswer = ({ route }) => ({ answer: { filtered: route } });
+    expect(sent((await made.request(ROUTES.list, { view: "mine" })).res)).toEqual({ filtered: "list", receipts: [] });
+    // Other views get none, as the route gives none.
+    for (const view of ["all", "unassigned", undefined]) {
+      expect(sent((await made.request(ROUTES.list, view ? { view } : {})).res), String(view)).toEqual({ filtered: "list" });
+    }
   });
 
   it("answers the module's 400 as the core's own bad request", async () => {
@@ -201,21 +273,27 @@ describe("visibility-attention-filter", () => {
     expect(error).toMatchObject({ status: 400, message: "Attention cursor no longer matches the filtered feed" });
   });
 
-  it("answers a restricted person an empty Inbox, and reads nothing, while the module cannot be loaded; everyone else keeps the core's", async () => {
+  it("answers a restricted person an empty Inbox in the core's shape, and reads nothing, while the module cannot be loaded; everyone else keeps the core's", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const made = await start({ scope: { allowed: false, reason: "deny_kyoube_visibility_unavailable" }, moduleMissing: true });
-      const zero = Object.fromEntries(ATTENTION_FALLBACK_KINDS.map((kind) => [kind, 0]));
-      for (const route of ["list", "summary", "taskIndex"]) {
+      const kinds = Object.fromEntries(ATTENTION_FALLBACK_KINDS.map((kind) => [kind, 0]));
+      const views = Object.fromEntries(ATTENTION_FALLBACK_VIEWS.map((view) => [view, 0]));
+      for (const [route, query] of [["list", {}], ["list", { view: "mine" }], ["summary", {}], ["taskIndex", {}]]) {
         made.db.calls.length = 0;
-        const { res, error: thrown } = await made.request(ROUTES[route]);
+        const { res, error: thrown } = await made.request(ROUTES[route], query);
         expect(thrown).toBeUndefined();
-        const { generatedAt, ...rest } = res.body;
+        const { generatedAt, ...rest } = sent(res);
         expect(Number.isFinite(Date.parse(generatedAt))).toBe(true);
-        const summary = { companyId: "c1", totalCount: 0, deskBadgeCount: 0, countsBySourceKind: zero };
-        expect(rest, route).toEqual(route === "list" ? { ...summary, nextCursor: null, items: [] } : route === "taskIndex" ? { ...summary, taskIds: [] } : summary);
-        expect(Object.keys(res.body)[1]).toBe("generatedAt");
-        expect(made.db.calls).toEqual([]);
+        const counts = { companyId: "c1", totalCount: 0, deskBadgeCount: 0, viewCounts: views };
+        const expected = route === "list"
+          ? { ...counts, nextCursor: null, countsBySourceKind: kinds, items: [], ...(query.view === "mine" ? { receipts: [] } : {}) }
+          : route === "taskIndex" ? { ...counts, countsBySourceKind: kinds, taskIds: [] } : { ...counts, countsBySourceKind: kinds };
+        expect(rest, `${route} ${JSON.stringify(query)}`).toEqual(expected);
+        // The core's own key order (services/attention.js:2311 and :2380-2392).
+        expect(Object.keys(sent(res))).toEqual(["companyId", "generatedAt", ...Object.keys(expected).slice(1)]);
+        // Nothing read but the receipts the route itself reads for For you, which are not sent.
+        expect(made.db.calls).toEqual(query.view === "mine" ? [["receipts", "c1", { userId: "u1", actor: made.actor }]] : []);
       }
       expect(error).toHaveBeenCalledWith("[kyoube] visibility module unavailable", expect.anything());
       const open = await start({ scope: { allowed: true }, moduleMissing: true });
@@ -234,9 +312,10 @@ describe("visibility-attention-filter", () => {
     expect(ROUTE_GATE_PATHS).toContainEqual(["company", "/companies/:kyoubeCompanyId/attention/history"]);
   });
 
-  it("answers with the kinds the core counts while the module cannot be loaded", () => {
+  it("answers with the kinds and views the core counts while the module cannot be loaded", () => {
     expect(ATTENTION_FALLBACK_KINDS).toEqual(["approval", "decision", "issue_thread_interaction", "join_request", "recovery_action", "productivity_review", "blocker_attention", "review", "failed_run", "budget_alert", "agent_error_alert"]);
-    expect(ATTENTION_ROUTES_2026_1117_0).toContain("const svc = attentionService(db);");
+    expect(ATTENTION_FALLBACK_VIEWS).toEqual(["mine", "unassigned", "company", "archived", "all"]);
+    expect(ATTENTION_ROUTES).toContain("const svc = attentionService(db);");
   });
 
   it("is checked by the Dockerfile: one marker in routes/attention.js, which still parses, and a module with the filter", async () => {

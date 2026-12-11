@@ -5,7 +5,7 @@
 // answers closed (the gate: 503 wherever need-to-know may be on) and is logged at most once a
 // minute, because the core patches only catch a failure to import this file.
 
-import { ATTENTION_SOURCE_KINDS, filterAttentionFeed, type AttentionInput, type AttentionOutcome } from "./attention.js";
+import { ATTENTION_SOURCE_KINDS, ATTENTION_VIEWS, filterAttentionFeed, type AttentionInput, type AttentionOutcome } from "./attention.js";
 import { CLOSED, HIDDEN, isCoveredAction, isRestricted, MAX_ANCESTORS, projectVisible, taskVisible, type Denial, type Person, type TaskFacts } from "./decide.js";
 import { lowerCased } from "./ids.js";
 import { stripLiveEvent } from "./live-events.js";
@@ -14,7 +14,7 @@ import { createPolicyReader, type PolicyReader } from "./loader.js";
 import type { CompanyPolicy } from "./policy.js";
 import { coreLookups, routeGate as createRouteGate, type RouteGateDeps } from "./route-gate.js";
 
-export { coreLookups, ATTENTION_SOURCE_KINDS };
+export { coreLookups, ATTENTION_SOURCE_KINDS, ATTENTION_VIEWS };
 
 /** What the core's authorization closure hands over: its membership lookup and drizzle. */
 export interface CoreHelpers {
@@ -469,8 +469,9 @@ export async function filterSearchResults(input: { companyId: string; request: S
 
 /**
  * The Inbox for a restricted person (attention.ts): the patch (visibility-attention-filter) calls it
- * only for a person the decision refuses company scope for need-to-know, with the core's feed for them
- * read once and the core's decision. Logs and keeps time as the rest of this file does. Never rejects.
+ * only for a person the decision refuses company scope for need-to-know, with the core's reads of their
+ * feed, their receipts and the core's decision. Logs and keeps time as the rest of this file does.
+ * Never rejects.
  */
 export function filterAttention(input: Omit<AttentionInput, "now" | "report">): Promise<AttentionOutcome> {
   return filterAttentionFeed({ ...input, now: () => now(), report: reportFailure });

@@ -298,7 +298,7 @@ export const ROUTE_GATE_FALLBACK = {
 };
 
 /**
- * The kinds the core's Inbox counts (services/attention.js:18-30 in 2026.1117.0), which
+ * The kinds the core's Inbox counts (services/attention.js:27-39 in 2026.1207.0), which
  * `visibility-attention-filter` answers with, each at zero, while the visibility module cannot be
  * loaded; packages/visibility's ATTENTION_SOURCE_KINDS, which the tests keep equal. Exported for the
  * tests.
@@ -307,6 +307,14 @@ export const ATTENTION_FALLBACK_KINDS = [
   "approval", "decision", "issue_thread_interaction", "join_request", "recovery_action", "productivity_review",
   "blocker_attention", "review", "failed_run", "budget_alert", "agent_error_alert",
 ];
+
+/**
+ * The views the core's Inbox counts (`viewCounts`, services/attention.js:2284 in 2026.1207.0; For you
+ * is the badge), which `visibility-attention-filter` answers with, each at zero, while the visibility
+ * module cannot be loaded; packages/visibility's ATTENTION_VIEWS, which the tests keep equal. Exported
+ * for the tests.
+ */
+export const ATTENTION_FALLBACK_VIEWS = ["mine", "unassigned", "company", "archived", "all"];
 
 /**
  * The limit `visibility-search-filter` reads a restricted person's search candidates with, from the
@@ -1651,7 +1659,7 @@ export const PATCHES = [
     title: "work-object visibility: a restricted person's Inbox holds only the items whose tasks they may see",
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/routes/attention.js"],
-    // `const svc = attentionService(db);` occurs once in routes/attention.js (2026.1117.0), at the top
+    // `const svc = attentionService(db);` occurs once in routes/attention.js (2026.1207.0), at the top
     // of attentionRoutes: the service behind GET /companies/:id/attention (svc.list), /attention/summary
     // (svc.summary, the Inbox badge) and /attention/tasks (svc.taskIndex). Each of them checks only
     // board and membership and hands the service the person as `actor`; the service keeps an item
@@ -1661,36 +1669,49 @@ export const PATCHES = [
     // person in a need-to-know company, or a policy that cannot be read) hands the request to the
     // module's filterAttention with `fetchFeed`, the core's own list for the same person and filters
     // with every item in one read (all, no cursor or limit; summary-only for the summary and the task
-    // index, as the core's own summary reads it), the core's decision, and `decisionTargets`, the
-    // module's own lookup of decision_target_issues over the routes' `db` (routes/attention.js imports
-    // neither the tables nor drizzle, so the patch imports @paperclipai/db, which exports
-    // decisionTargetIssues in 2026.1117.0, and drizzle-orm itself), so a decision is judged by every
-    // task it acts on; what it answers is the route's answer, and a `badRequest` it returns is the
-    // core's 400. Everyone else gets the core's
-    // method and answer as before. The history route uses its own service and is refused to a
-    // restricted person by the route gate (ROUTE_GATE_PATHS). Without the module a restricted person
-    // gets an empty Inbox (ATTENTION_FALLBACK_KINDS at zero) and nothing is read; the failure is
-    // logged at most once a minute. `db` and `badRequest` are in scope there. Once patched, `const svc
-    // =` is followed by the wrapper, so a second apply matches nothing.
+    // index, as the core's own summary reads it), the options the module passes laid over those (its
+    // second read, every card for the per-view counts); `fetchReceipts`, the core's receipts for the
+    // person (attentionReceiptService, which routes/attention.js imports at :7); the core's decision;
+    // and `decisionTargets` and `findDecision`, the module's own lookups of decision_target_issues and
+    // decisions over the routes' `db` (routes/attention.js imports neither the tables nor drizzle, so
+    // the patch imports @paperclipai/db, which exports decisions and decisionTargetIssues in
+    // 2026.1207.0, and drizzle-orm itself), so a decision and a decision's receipt are judged by every
+    // task they act on; what it answers is the route's answer, and a `badRequest` it returns is the
+    // core's 400. The For you route adds the core's receipts to the answer after the service returns
+    // (`feed.receipts = …`, :163-166), so for the For you view the answer's `receipts` is a property
+    // whose setter does nothing: the response carries the module's receipts, or none, never the
+    // core's. Everyone else gets the core's method and answer as before. The history route uses its
+    // own service and is refused to a restricted person by the route gate (ROUTE_GATE_PATHS). Without
+    // the module a restricted person gets an empty Inbox (ATTENTION_FALLBACK_KINDS and
+    // ATTENTION_FALLBACK_VIEWS at zero) and nothing is read; the failure is logged at most once a
+    // minute. `db`, `badRequest` and `attentionReceiptService` are in scope there. Once patched, `const
+    // svc =` is followed by the wrapper, so a second apply matches nothing.
     pattern: /(\n( *))const svc = attentionService\(db\);(?=\n)/g,
     replacement:
       "$1/* kyoube-visibility (docs/groups.md) */ const svc = ((kyoubeCore) => { " +
       `const kyoubeKinds = ${JSON.stringify(ATTENTION_FALLBACK_KINDS).replaceAll(",", ", ")}; ` +
-      'const kyoubeEmpty = (route, companyId) => { const kyoubeSummary = { companyId, generatedAt: new Date().toISOString(), totalCount: 0, deskBadgeCount: 0, countsBySourceKind: Object.fromEntries(kyoubeKinds.map((kind) => [kind, 0])) }; ' +
-      'return route === "list" ? { ...kyoubeSummary, nextCursor: null, items: [] } : route === "taskIndex" ? { ...kyoubeSummary, taskIds: [] } : kyoubeSummary; }; ' +
+      `const kyoubeViews = ${JSON.stringify(ATTENTION_FALLBACK_VIEWS).replaceAll(",", ", ")}; ` +
+      'const kyoubeEmpty = (route, companyId) => { const kyoubeCounts = { companyId, generatedAt: new Date().toISOString(), totalCount: 0, deskBadgeCount: 0, viewCounts: Object.fromEntries(kyoubeViews.map((view) => [view, 0])) }; ' +
+      "const kyoubeByKind = Object.fromEntries(kyoubeKinds.map((kind) => [kind, 0])); " +
+      'return route === "list" ? { ...kyoubeCounts, nextCursor: null, countsBySourceKind: kyoubeByKind, items: [] } : route === "taskIndex" ? { ...kyoubeCounts, countsBySourceKind: kyoubeByKind, taskIds: [] } : { ...kyoubeCounts, countsBySourceKind: kyoubeByKind }; }; ' +
+      'const kyoubeOwnReceipts = (route, options, answer) => { if (route === "list" && options.view === "mine") { const kyoubeReceipts = Array.isArray(answer.receipts) ? answer.receipts : []; ' +
+      "Object.defineProperty(answer, \"receipts\", { enumerable: true, configurable: true, get: () => kyoubeReceipts, set: () => {} }); } return answer; }; " +
       "const kyoubeFiltered = (route) => async (companyId, options = {}) => { " +
       'const kyoubeAccess = (await import("../services/authorization.js")).authorizationService(db); ' +
       'const kyoubeScope = await kyoubeAccess.decide({ actor: options.actor, action: "company_scope:read", resource: { type: "company", companyId } }); ' +
       'if (kyoubeScope?.allowed === true || (kyoubeScope?.reason !== "deny_kyoube_visibility" && kyoubeScope?.reason !== "deny_kyoube_visibility_unavailable")) return kyoubeCore[route](companyId, options); ' +
       'const kyoubeOutcome = await Promise.all([import("/opt/kyoube/visibility/decide.mjs"), import("@paperclipai/db"), import("drizzle-orm")]).then(' +
-      "([m, kyoubeSchema, kyoubeOrm]) => m.filterAttention({ route, companyId, options, " +
-      'fetchFeed: () => kyoubeCore.list(companyId, { ...options, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }) }), ' +
+      "([m, kyoubeSchema, kyoubeOrm]) => { const kyoubeLookups = () => m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, decisions: kyoubeSchema.decisions, decisionTargetIssues: kyoubeSchema.decisionTargetIssues }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and, inArray: kyoubeOrm.inArray } }); " +
+      "return m.filterAttention({ route, companyId, options, " +
+      'fetchFeed: (kyoubeExtra = {}) => kyoubeCore.list(companyId, { ...options, all: true, allowUnscopedAll: true, cursor: undefined, limit: undefined, ...(route === "list" ? {} : { summaryOnly: true }), ...kyoubeExtra }), ' +
+      "fetchReceipts: () => attentionReceiptService(db).list(companyId, { userId: options.userId, actor: options.actor }), " +
       "decide: (action, resource) => kyoubeAccess.decide({ actor: options.actor, action, resource }), " +
-      "decisionTargets: (kyoubeIds) => m.coreLookups({ db, tables: { issues: kyoubeSchema.issues, projects: kyoubeSchema.projects, decisionTargetIssues: kyoubeSchema.decisionTargetIssues }, ops: { eq: kyoubeOrm.eq, and: kyoubeOrm.and, inArray: kyoubeOrm.inArray } }).decisionTargets(kyoubeIds) }), " +
+      "decisionTargets: (kyoubeIds) => kyoubeLookups().decisionTargets(kyoubeIds), " +
+      "findDecision: (kyoubeId) => kyoubeLookups().findDecision(kyoubeId) }); }, " +
       '(error) => { const kyoubeNow = Date.now(); if (!(kyoubeNow - (globalThis.__kyoubeVisibilityAttentionLastLog ?? -Infinity) < 60000)) { globalThis.__kyoubeVisibilityAttentionLastLog = kyoubeNow; console.error("[kyoube] visibility module unavailable", error); } ' +
       "return { answer: kyoubeEmpty(route, companyId) }; }); " +
       'if (typeof kyoubeOutcome?.badRequest === "string") throw badRequest(kyoubeOutcome.badRequest); ' +
-      "return kyoubeOutcome?.answer ?? kyoubeEmpty(route, companyId); }; " +
+      "return kyoubeOwnReceipts(route, options, kyoubeOutcome?.answer ?? kyoubeEmpty(route, companyId)); }; " +
       'return { ...kyoubeCore, list: kyoubeFiltered("list"), summary: kyoubeFiltered("summary"), taskIndex: kyoubeFiltered("taskIndex") }; })(attentionService(db));',
     expect: 1,
   },
