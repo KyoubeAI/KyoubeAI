@@ -16,7 +16,7 @@ const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 // Excerpts of core 2026.916.1's minified UI, copied verbatim. The pi parser
 // lives in a code-split chunk (AiConnectionCredentialStep-DHV6zd1f.js); the
 // onboarding wizard was then in the main bundle (index-5zyW-AFc.js), and is a
-// chunk of its own in 2026.1117.0 (WIZARD_2026_1117_0 below).
+// chunk of its own since 2026.1117.0 (WIZARD_2026_1207_0 below).
 
 // The agent_end through message_end branches of the pi transcript parser, then
 // the head of tool_execution_start, so the patterns are proven to anchor on
@@ -45,62 +45,35 @@ const HERMES_QUIET_2026_916_1 =
 // Upstream PR #12016's version of that line.
 const HERMES_QUIET_UPSTREAM_FIX = '  const useQuiet = cfgBoolean(config.quiet) !== false;\n';
 
-// The first-run wizard of core 2026.1117.0, the whole chunk verbatim
-// (ui/dist/assets/OnboardingWizard-CbeNL0SV.js): every onboarding-skip-harness-*
+// The first-run wizard of core 2026.1207.0, the whole chunk verbatim
+// (ui/dist/assets/OnboardingWizard-SJ_vIIG2.js): every onboarding-skip-harness-*
 // patch changes it, and the four are proven together on it below.
-const WIZARD_2026_1117_0_CHUNK = "OnboardingWizard-CbeNL0SV.js";
-const WIZARD_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "onboarding-wizard-2026.1117.0.js"), "utf8");
+const WIZARD_2026_1207_0_CHUNK = "OnboardingWizard-SJ_vIIG2.js";
+const WIZARD_2026_1207_0 = await readFile(path.join(HERE, "fixtures", "onboarding-wizard-2026.1207.0.js"), "utf8");
 
 // Excerpts of that chunk, verbatim (a test finds each in it exactly once).
-// The Connect step's primary action (`handleConnectStepPrimary`, `Xt`).
-const CONNECT_PRIMARY_2026_1117_0 =
-  'function Xt(){if(Qn){$n(!1),_r(e=>e+1),L(null);return}if(xn){on(null),Rt(null),It(null),ve.current=null,pn(!1),J("loading"),xn();return}if((m==="ready"||m==="waiting")&&Hn){Hn();return}if(m==="ready"&&Ie){Qr();return}m!=="connecting"&&(Vr||or())}';
+// The Connect step's primary action (`handleConnectStepPrimary`, `Jt`).
+const CONNECT_PRIMARY_2026_1207_0 =
+  'function Jt(){if(We){Et(!1),Rt(e=>e+1),L(null);return}if(!Pr){if(fn){qe({stage:"retried",provider:v??t,adapterType:t,phase:m,companyId:n}),In(null),_r(null),xr(null),Re.current=null,Kn(!1),J("loading"),fn();return}if((m==="ready"||m==="waiting")&&St){St();return}if(m==="ready"&&ye){eo();return}if(Wt.runPrimary()){const e=Fn?.kind==="retry"?"retried":Fn?.kind==="open_sign_in"?"auth_link_opened":null;e&&qe({stage:e,provider:v??t,adapterType:t,phase:m,companyId:n});return}m!=="connecting"&&(Kr||(f==="api"&&Xi({provider:v??t,adapterType:t,usedSavedKey:!!V,companyId:n}),ga(null),Qr()))}}';
 
-// The subscription sign-in inside the hire handler (`handleGiveHeartbeat`, `or`).
-const LOCAL_LOGIN_2026_1117_0 =
-  'if(y!=="api"&&Yt&&D&&!z()&&!W&&!M.storedLogin.data){const w=await Je.connect();if(!c())return;Ae.current={companyId:r,binding:{provider:D,method:"subscription",mode:"responsible_user"},grantId:w.grantId}}';
+// The subscription sign-in inside the hire handler (`handleGiveHeartbeat`, `Qr`).
+const LOCAL_LOGIN_2026_1207_0 =
+  'if(f!=="api"&&kn&&v&&!W()&&!te&&!F.storedLogin.data){const T=await ge.connect();if(!u())return;Me.current={companyId:n,binding:{provider:v,method:"subscription",mode:"responsible_user"},grantId:T.grantId}}';
 
 // The environment-test gate further down the same handler.
-const ENV_GATE_2026_1117_0 =
-  'if(Fr){const w=(!aa({adapterType:n,runner:R,savedAgentId:N,environment:qe})&&ee&&Yn.current===Ze&&!Ea(ee)?ee:null)??await Jr(Be,Ze,c,(Ne,V,gn)=>{Be=Ne,b={adapters:V,environmentId:gn}},C);if(!w||!c())return;if(Ea(w)){const Ne=n==="codex_local"&&w.adapterType==="paperclip_runner"?w.checks.find(V=>V.level==="error")?.message:void 0;L(Ne||(w.status==="fail"?Pe?"Paperclip couldn\'t finish connecting this agent. Try connecting again.":"The environment test failed. Fix the reported checks before you hire this agent.":"No working authentication was found. Fix the reported checks before you hire this agent."));return}}';
+const ENV_GATE_2026_1207_0 =
+  'if($a){const T=(!Ro({adapterType:t,runner:k,savedAgentId:_,environment:Ee})&&oe&&Nt.current===xn&&!na(oe)?oe:null)??await to(an,xn,u,(Oe,X,Un)=>{an=Oe,S={adapters:X,environmentId:Un}},w);if(!T||!u())return;if(na(T)){const Oe=t==="codex_local"&&T.adapterType==="paperclip_runner"?T.checks.find(X=>X.level==="error")?.message:void 0;L(Oe||(T.status==="fail"?ve?"Paperclip couldn\'t finish connecting this agent. Try connecting again.":"The environment test failed. Fix the reported checks before you hire this agent.":"No working authentication was found. Fix the reported checks before you hire this agent."));return}}';
 
-// The wizard's error line followed by its footer navigation.
-const ERROR_AND_FOOTER_2026_1117_0 =
-  'Xr&&(0,a.jsx)("div",{className:"mt-3",children:(0,a.jsx)("p",{className:"text-xs text-destructive",children:Xr})}),' +
-  '(ir||l===1)&&(0,a.jsx)(ui,{onBack:l===4&&m!=="idle"?lo:xi({currentStep:l,entryStep:de})?()=>B(vo(l)):void 0,primaryLabel:l===1?"Continue":l===5?"Get started":l===4?Zt.label:"Next",primaryIcon:l===4?Zt.icon:void 0,loadingLabel:l===1?"Creating...":l===4?"Connecting":"Launching...",loading:l===3||l===4?!1:P,primaryDisabled:l===1?!_e.trim()||P:l===3?!q.trim():l===4?Zt.disabled||P:P||Zr,onPrimary:i(()=>{l===1?ar():l===3?B(4):l===4?Xt():Yr()},"onPrimary")})';
+// The wizard's error line followed by its footer navigation: two array children of the step body.
+const ERROR_AND_FOOTER_2026_1207_0 =
+  'oo&&(0,r.jsx)("div",{className:"mt-3",children:(0,r.jsx)("p",{className:"text-xs text-destructive",children:oo})}),' +
+  '(Gr||l===1)&&(0,r.jsx)(Ms,{compact:l===4&&!!Ja&&Qt,onBack:l===4&&m!=="idle"?Li:rl({currentStep:l,entryStep:He})?()=>Br(Bi(l),"back_button"):void 0,primaryLabel:l===1?"Continue":l===5?"Get started":l===4?Yt.label:re?"Start chatting":"Next",primaryIcon:l===4?Yt.icon:void 0,loadingLabel:l===1?"Creating...":l===3&&re?"Starting...":l===4?"Connecting":"Launching...",loading:l===4?!1:l===3?re&&tt:M,primaryDisabled:l===1?!Pe.trim()||M:l===3?!H.trim()||re&&(tt||M):l===4?Yt.disabled||M:M||ao,onPrimary:s(()=>{l===1?(Hn({step:"name_org",via:"button",companyId:n}),$r()):l===3?(Hn({step:"create_agent",via:"button",companyId:n}),re?kt({launchToChat:!0}):Q(4)):l===4?(Hn({step:"connect_model",via:"button",companyId:n}),Jt()):no()},"onPrimary")})';
 
-// The same error line and footer in core 2026.916.1 (main bundle): two array
-// children of the step body.
-const ERROR_AND_FOOTER_2026_916_1 =
-  'tn&&(0,t.jsx)("div",{className:"mt-3",children:(0,t.jsx)("p",{className:"text-xs text-destructive",children:tn})}),' +
-  '(Y||_===1)&&(0,t.jsx)(Pwe,{onBack:_===4&&Je!=="idle"?Vs:Mze({currentStep:_,entryStep:S})?()=>I(Ha(_)):void 0,primaryLabel:_===1?"Continue":_===5?"Get started":_===4?Hn.label:"Next",primaryIcon:_===4?Hn.icon:void 0,loadingLabel:_===1?"Creating...":_===4?"Connecting":"Launching...",loading:_===3||_===4?!1:B,primaryDisabled:_===1?!M.trim()||B:_===3?!H.trim():_===4?Hn.disabled||B:B||en,onPrimary:()=>{_===1?kr():_===3?I(4):_===4?pn():Gn()}})';
-
-// The same two children in core 2026.1005.0 (index-ChaaJ8xT.js), which is
-// built with esbuild keepNames: the onPrimary arrow is wrapped by the bundle's
-// name helper (`r`).
-const ERROR_AND_FOOTER_2026_1005_0 =
-  'qr&&(0,t.jsx)("div",{className:"mt-3",children:(0,t.jsx)("p",{className:"text-xs text-destructive",children:qr})}),' +
-  '(vr||_===1)&&(0,t.jsx)(Yxe,{onBack:_===4&&Be!=="idle"?js:LYe({currentStep:_,entryStep:I})?()=>R(mr(_)):void 0,primaryLabel:_===1?"Continue":_===5?"Get started":_===4?ns.label:"Next",primaryIcon:_===4?ns.icon:void 0,loadingLabel:_===1?"Creating...":_===4?"Connecting":"Launching...",loading:_===3||_===4?!1:B,primaryDisabled:_===1?!Z.trim()||B:_===3?!he.trim():_===4?ns.disabled||B:B||Ht,onPrimary:r(()=>{_===1?Qe():_===3?R(4):_===4?As():ur()},"onPrimary")})';
-
-// Excerpts of core 2026.916.1's compiled server (server/dist), copied verbatim.
-// The auth module's imports and the start of authConfig in core 2026.916.1's
-// server/dist/auth/better-auth.js, copied verbatim.
-const BETTER_AUTH_2026_916_1 =
-  'import { betterAuth } from "better-auth";\n' +
-  'import { drizzleAdapter } from "better-auth/adapters/drizzle";\n' +
-  'import { toNodeHandler } from "better-auth/node";\n' +
-  'import { authAccounts, authSessions, authUsers, authVerifications, } from "@paperclipai/db";\n' +
-  "export function createBetterAuthInstance(db, config, trustedOrigins) {\n" +
-  "    const authConfig = {\n" +
-  "        baseURL: baseUrl,\n" +
-  "        secret,\n" +
-  "        trustedOrigins,\n" +
-  "        emailAndPassword: {\n" +
-  "            enabled: true,\n" +
-  "            requireEmailVerification: false,\n" +
-  "            disableSignUp: config.authDisableSignUp,\n" +
-  "        },\n" +
-  "        rateLimit: buildBetterAuthRateLimitOptions({\n";
+// Core 2026.1207.0's server/dist/auth/better-auth.js, whole and verbatim:
+//   docker run --rm --entrypoint cat ghcr.io/paperclipai/paperclip:2026.1207.0 /app/server/dist/auth/better-auth.js > tests/fixtures/better-auth-2026.1207.0.js
+// Since 2026.1207.0 its authConfig has a databaseHooks block of its own (account.create.before,
+// the legacy account issuer), right before emailAndPassword.
+const BETTER_AUTH_2026_1207_0 = await readFile(path.join(HERE, "fixtures", "better-auth-2026.1207.0.js"), "utf8");
 
 const patch = (id) => PATCHES.find((entry) => entry.id === id);
 const piPatch = patch("pi-transcript-non-assistant-messages");
@@ -116,7 +89,7 @@ const hermesLinesPatch = patch("hermes-transcript-one-message");
 
 /**
  * A main-bundle fragment carrying the pi and Hermes parsers the declared patches target, once
- * each. The wizard the onboarding patches target is a chunk of its own (WIZARD_2026_1117_0).
+ * each. The wizard the onboarding patches target is a chunk of its own (WIZARD_2026_1207_0).
  */
 const FULL_BUNDLE_2026_916_1 =
   `const x=1;function vw(r,n,t){${PI_HANDLER_2026_916_1}}function hw(n,t){${HERMES_TAIL_2026_916_1}}`;
@@ -390,56 +363,60 @@ describe("hermes-transcript-one-message", () => {
 });
 
 /** Runs the (patched or unpatched) Connect primary action with the wizard's state stubbed. */
-function runConnectPrimary(code, { phase = "idle", authUrl = false, retryPending = false, restart = false, submitCode = false, loggingIn = false, arg } = {}) {
-  const calls = { hires: [], opened: 0, phases: [], retries: 0, restarts: 0, submits: 0 };
-  const Xt = new Function(
-    "Qn", "$n", "_r", "L", "xn", "on", "Rt", "It", "ve", "pn", "J", "m", "Hn", "Ie", "Qr", "Vr", "or",
-    `${code};return Xt`,
+function runConnectPrimary(code, { phase = "idle", authUrl = false, retryPending = false, restart = false, submitCode = false, signInPending = false, guided = false, loggingIn = false, arg } = {}) {
+  const calls = { hires: [], opened: 0, phases: [], retries: 0, restarts: 0, submits: 0, guided: 0 };
+  const Jt = new Function(
+    "We", "Et", "Rt", "L", "Pr", "fn", "qe", "v", "t", "n", "m", "In", "_r", "xr", "Re", "Kn", "J", "St", "ye", "eo", "Wt", "Fn", "Kr", "f", "Xi", "V", "ga", "Qr",
+    `${code};return Jt`,
   )(
-    retryPending, () => { calls.retries += 1; }, () => {}, () => {},
-    restart ? () => { calls.restarts += 1; } : null, () => {}, () => {}, () => {}, { current: null }, () => {}, (next) => calls.phases.push(next),
-    phase, submitCode ? () => { calls.submits += 1; } : null, authUrl, () => { calls.opened += 1; }, loggingIn,
+    retryPending, () => { calls.retries += 1; }, () => {}, () => {}, signInPending,
+    restart ? () => { calls.restarts += 1; } : null, () => {}, "anthropic", "claude_local", "company-1", phase,
+    () => {}, () => {}, () => {}, { current: null }, () => {}, (next) => calls.phases.push(next),
+    submitCode ? () => { calls.submits += 1; } : null, authUrl, () => { calls.opened += 1; },
+    { runPrimary: () => { if (!guided) return false; calls.guided += 1; return true; } }, null, loggingIn, "subscription", () => {}, undefined, () => {},
     (...args) => { calls.hires.push(args); },
   );
-  if (arg === undefined) Xt(); else Xt(arg);
+  if (arg === undefined) Jt(); else Jt(arg);
   return calls;
 }
 
 describe("onboarding-skip-harness-primary", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(primaryPatch));
 
-  it("matches the 2026.1117.0 primary action exactly once, whatever the minifier called the identifiers", () => {
-    const { count, text } = applyToText(CONNECT_PRIMARY_2026_1117_0, primaryPatch);
+  it("matches the 2026.1207.0 primary action exactly once, whatever the minifier called the identifiers", () => {
+    const { count, text } = applyToText(CONNECT_PRIMARY_2026_1207_0, primaryPatch);
     expect(count).toBe(1);
-    expect(text).toBe(CONNECT_PRIMARY_2026_1117_0.replace("function Xt(){", "function Xt(){if(arguments[0]===!0){or(!0);return}"));
-    const renamed = CONNECT_PRIMARY_2026_1117_0.replaceAll("Qn", "$q").replaceAll("xn", "Zz").replaceAll("Hn", "H$").replaceAll("m===", "$m===").replaceAll("m!==", "$m!==").replaceAll("or()", "Yy()").replaceAll("Xt", "Aa");
+    expect(text).toBe(CONNECT_PRIMARY_2026_1207_0.replace("function Jt(){", "function Jt(){if(arguments[0]===!0){Qr(!0);return}"));
+    const renamed = CONNECT_PRIMARY_2026_1207_0.replaceAll("We", "$q").replaceAll("fn", "Zz").replaceAll("St", "S$").replaceAll("m===", "$m===").replaceAll("m!==", "$m!==").replaceAll("const e=", "const Ee=").replaceAll("e&&", "Ee&&").replaceAll("stage:e,", "stage:Ee,").replaceAll("Qr()", "Yy()").replaceAll("Jt", "Aa");
     expect(applyToText(renamed, primaryPatch).count).toBe(1);
   });
 
   it("does not match again once applied", () => {
-    const once = applyToText(CONNECT_PRIMARY_2026_1117_0, primaryPatch).text;
+    const once = applyToText(CONNECT_PRIMARY_2026_1207_0, primaryPatch).text;
     expect(applyToText(once, primaryPatch).count).toBe(0);
   });
 
   it("hands an explicit `true` straight to the hire handler, whatever the step is doing, and otherwise behaves as before — proven by running the patched code", () => {
-    const after = applyToText(CONNECT_PRIMARY_2026_1117_0, primaryPatch).text;
-    const states = [{}, { phase: "ready", authUrl: true }, { phase: "waiting", submitCode: true }, { phase: "connecting" }, { retryPending: true }, { restart: true }, { loggingIn: true }];
-    // The skip goes to the hire, even mid sign-in, while a code is awaited or a retry is pending.
+    const after = applyToText(CONNECT_PRIMARY_2026_1207_0, primaryPatch).text;
+    const states = [{}, { phase: "ready", authUrl: true }, { phase: "waiting", submitCode: true }, { phase: "connecting" }, { retryPending: true }, { restart: true }, { signInPending: true }, { guided: true }, { loggingIn: true }];
+    // The skip goes to the hire, even mid sign-in, while a code is awaited, a retry is pending or the sign-in is not ready.
     for (const state of states) {
-      expect(runConnectPrimary(after, { ...state, arg: true }), JSON.stringify(state)).toEqual({ hires: [[true]], opened: 0, phases: [], retries: 0, restarts: 0, submits: 0 });
+      expect(runConnectPrimary(after, { ...state, arg: true }), JSON.stringify(state)).toEqual({ hires: [[true]], opened: 0, phases: [], retries: 0, restarts: 0, submits: 0, guided: 0 });
     }
     // No argument, or a click event: upstream's behaviour, unchanged (unpatched, `true` is ignored too).
     for (const state of states) {
       for (const arg of [undefined, { type: "click" }]) {
-        expect(runConnectPrimary(after, { ...state, arg }), JSON.stringify(state)).toEqual(runConnectPrimary(CONNECT_PRIMARY_2026_1117_0, { ...state, arg }));
+        expect(runConnectPrimary(after, { ...state, arg }), JSON.stringify(state)).toEqual(runConnectPrimary(CONNECT_PRIMARY_2026_1207_0, { ...state, arg }));
       }
-      expect(runConnectPrimary(CONNECT_PRIMARY_2026_1117_0, { ...state, arg: true })).toEqual(runConnectPrimary(CONNECT_PRIMARY_2026_1117_0, state));
+      expect(runConnectPrimary(CONNECT_PRIMARY_2026_1207_0, { ...state, arg: true })).toEqual(runConnectPrimary(CONNECT_PRIMARY_2026_1207_0, state));
     }
     expect(runConnectPrimary(after, {}).hires).toEqual([[]]);
     expect(runConnectPrimary(after, { phase: "ready", authUrl: true })).toMatchObject({ hires: [], opened: 1 });
     expect(runConnectPrimary(after, { phase: "waiting", submitCode: true })).toMatchObject({ hires: [], submits: 1 });
     expect(runConnectPrimary(after, { retryPending: true })).toMatchObject({ hires: [], retries: 1 });
     expect(runConnectPrimary(after, { restart: true })).toMatchObject({ hires: [], restarts: 1, phases: ["loading"] });
+    expect(runConnectPrimary(after, { guided: true })).toMatchObject({ hires: [], guided: 1 });
+    expect(runConnectPrimary(after, { signInPending: true }).hires).toEqual([]);
     expect(runConnectPrimary(after, { phase: "connecting" }).hires).toEqual([]);
     expect(runConnectPrimary(after, { loggingIn: true }).hires).toEqual([]);
   });
@@ -448,10 +425,10 @@ describe("onboarding-skip-harness-primary", () => {
 /** Runs the (patched or unpatched) sign-in block inside a plain async function, as the hire handler holds it. */
 async function runLocalLogin(code, { mode = "subscription", signIn = "fails", arg } = {}) {
   const calls = { connects: 0 };
-  const Ae = { current: null };
+  const Me = { current: null };
   const fn = new Function(
-    "y", "Yt", "D", "z", "W", "M", "Je", "c", "Ae", "r",
-    `return async function or(){${code}return "hired"}`,
+    "f", "kn", "v", "W", "te", "F", "ge", "u", "Me", "n",
+    `return async function Qr(){${code}return "hired"}`,
   )(
     mode, true, "anthropic", () => undefined, undefined, { storedLogin: { data: null } },
     {
@@ -461,32 +438,32 @@ async function runLocalLogin(code, { mode = "subscription", signIn = "fails", ar
         return { grantId: "grant-1" };
       },
     },
-    () => true, Ae, "company-1",
+    () => true, Me, "company-1",
   );
   let outcome;
   try { outcome = arg === undefined ? await fn() : await fn(arg); } catch (error) { outcome = `threw: ${error.message}`; }
-  return { ...calls, outcome, bound: Ae.current?.grantId ?? null };
+  return { ...calls, outcome, bound: Me.current?.grantId ?? null };
 }
 
 describe("onboarding-skip-harness-login", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(loginPatch));
 
-  it("matches the 2026.1117.0 sign-in block exactly once, whatever the minifier called the identifiers", () => {
-    const { count, text } = applyToText(LOCAL_LOGIN_2026_1117_0, loginPatch);
+  it("matches the 2026.1207.0 sign-in block exactly once, whatever the minifier called the identifiers", () => {
+    const { count, text } = applyToText(LOCAL_LOGIN_2026_1207_0, loginPatch);
     expect(count).toBe(1);
-    expect(text).toBe(LOCAL_LOGIN_2026_1117_0.replace('if(y!=="api"', 'if(arguments[0]!==!0&&y!=="api"'));
-    const renamed = LOCAL_LOGIN_2026_1117_0.replaceAll("y!==", "$k!==").replaceAll("Je.", "Ww.").replaceAll("M.", "Uu.").replaceAll("w.grantId", "$g.grantId").replaceAll("const w=", "const $g=").replaceAll("D&&", "Dd&&").replaceAll("provider:D", "provider:Dd");
+    expect(text).toBe(LOCAL_LOGIN_2026_1207_0.replace('if(f!=="api"', 'if(arguments[0]!==!0&&f!=="api"'));
+    const renamed = LOCAL_LOGIN_2026_1207_0.replaceAll("f!==", "$k!==").replaceAll("ge.", "Ww.").replaceAll("F.", "Uu.").replaceAll("T.grantId", "$g.grantId").replaceAll("const T=", "const $g=").replaceAll("v&&", "Dd&&").replaceAll("provider:v", "provider:Dd");
     expect(applyToText(renamed, loginPatch).count).toBe(1);
   });
 
   it("does not match again once applied", () => {
-    const once = applyToText(LOCAL_LOGIN_2026_1117_0, loginPatch).text;
+    const once = applyToText(LOCAL_LOGIN_2026_1207_0, loginPatch).text;
     expect(applyToText(once, loginPatch).count).toBe(0);
   });
 
   it("skips the sign-in only on an explicit `true` — proven by running the patched code", async () => {
-    const after = applyToText(LOCAL_LOGIN_2026_1117_0, loginPatch).text;
-    const blocked = await runLocalLogin(LOCAL_LOGIN_2026_1117_0);
+    const after = applyToText(LOCAL_LOGIN_2026_1207_0, loginPatch).text;
+    const blocked = await runLocalLogin(LOCAL_LOGIN_2026_1207_0);
     expect(blocked).toEqual({ connects: 1, outcome: "threw: Sign-in ended before the account was connected. Start sign-in again.", bound: null });
     expect(await runLocalLogin(after)).toEqual(blocked);
     expect(await runLocalLogin(after, { arg: { type: "click" } })).toEqual(blocked);
@@ -503,8 +480,8 @@ async function runEnvGate(code, { envResult, arg } = {}) {
   const calls = { probes: 0, errors: [] };
   const blocks = (result) => result.status === "fail" || result.authMissing === true;
   const fn = new Function(
-    "Fr", "aa", "n", "R", "N", "qe", "ee", "Yn", "Ze", "Ea", "Jr", "Be", "c", "b", "C", "L", "Pe",
-    `return async function or(){${code}return "hired"}`,
+    "$a", "Ro", "t", "k", "_", "Ee", "oe", "Nt", "xn", "na", "to", "an", "u", "S", "w", "L", "ve",
+    `return async function Qr(){${code}return "hired"}`,
   )(
     true, () => false, "claude_local", "auto", null, undefined, null, { current: false }, false, blocks,
     async () => { calls.probes += 1; return envResult; }, {}, () => true, undefined, undefined, (message) => calls.errors.push(message), false,
@@ -516,24 +493,24 @@ async function runEnvGate(code, { envResult, arg } = {}) {
 describe("onboarding-skip-harness-gate", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(gatePatch));
 
-  it("matches the 2026.1117.0 gate exactly once, whatever the minifier called the identifiers", () => {
-    const { count, text } = applyToText(ENV_GATE_2026_1117_0, gatePatch);
+  it("matches the 2026.1207.0 gate exactly once, whatever the minifier called the identifiers", () => {
+    const { count, text } = applyToText(ENV_GATE_2026_1207_0, gatePatch);
     expect(count).toBe(1);
     // Only the condition changes; upstream's probe and its messages are kept.
-    expect(text).toBe(ENV_GATE_2026_1117_0.replace("if(Fr){", "if(Fr&&arguments[0]!==!0){"));
-    const renamed = ENV_GATE_2026_1117_0.replaceAll("Fr", "$f").replaceAll("const w=", "const Ww=").replaceAll("(w)", "(Ww)").replaceAll("!w||", "!Ww||").replaceAll("w.", "Ww.").replaceAll("Ea(", "E$(").replaceAll("L(Ne", "Ll(Ne").replaceAll("c())", "Cc())");
+    expect(text).toBe(ENV_GATE_2026_1207_0.replace("if($a){", "if($a&&arguments[0]!==!0){"));
+    const renamed = ENV_GATE_2026_1207_0.replaceAll("$a", "Ff").replaceAll("const T=", "const Tt=").replaceAll("(T)", "(Tt)").replaceAll("!T||", "!Tt||").replaceAll("T.", "Tt.").replaceAll("na(", "N$(").replaceAll("L(Oe", "Ll(Oe").replaceAll("u())", "Uu())");
     expect(applyToText(renamed, gatePatch).count).toBe(1);
   });
 
   it("does not match again once applied", () => {
-    const once = applyToText(ENV_GATE_2026_1117_0, gatePatch).text;
+    const once = applyToText(ENV_GATE_2026_1207_0, gatePatch).text;
     expect(applyToText(once, gatePatch).count).toBe(0);
   });
 
   it("still blocks a failed probe, and skips the probe only on an explicit `true` — proven by running the patched code", async () => {
-    const after = applyToText(ENV_GATE_2026_1117_0, gatePatch).text;
+    const after = applyToText(ENV_GATE_2026_1207_0, gatePatch).text;
     const fail = { status: "fail", checks: [] };
-    const before = await runEnvGate(ENV_GATE_2026_1117_0, { envResult: fail });
+    const before = await runEnvGate(ENV_GATE_2026_1207_0, { envResult: fail });
     expect(before).toEqual({ probes: 1, errors: ["The environment test failed. Fix the reported checks before you hire this agent."], outcome: undefined });
     expect(await runEnvGate(after, { envResult: fail })).toEqual(before);
     expect(await runEnvGate(after, { envResult: fail, arg: { type: "click" } })).toEqual(before);
@@ -545,16 +522,16 @@ describe("onboarding-skip-harness-gate", () => {
 
 /** Evaluates the (patched or unpatched) error+footer children with the wizard's render scope stubbed. */
 function renderErrorAndFooter(code, { step, error, loading = false }) {
-  const t = { jsx: (type, props) => ({ type, props }) };
+  const r = { jsx: (type, props) => ({ type, props }) };
   const primaryCalls = [];
   const fn = new Function(
-    "t", "tn", "Y", "Pwe", "Je", "Vs", "Mze", "I", "Ha", "_", "S", "Hn", "B", "M", "H", "en", "kr", "pn", "Gn",
+    "r", "oo", "Gr", "Ms", "Ja", "Qt", "m", "Li", "rl", "He", "Br", "Bi", "l", "Yt", "re", "tt", "M", "Pe", "H", "ao", "s", "Hn", "n", "$r", "kt", "Q", "Jt", "no",
     `return [${code}]`,
   );
   const children = fn(
-    t, error, true, "FooterNav", "idle", () => {}, () => true, () => {}, (n) => n - 1, step, 3,
-    { label: "Connect", icon: "arrow", disabled: false }, loading, { trim: () => "Co" }, { trim: () => "Ada" }, false,
-    () => {}, (...args) => { primaryCalls.push(args); }, () => {},
+    r, error, true, "FooterNav", false, false, "idle", () => {}, () => true, 3, () => {}, (n) => n - 1, step,
+    { label: "Connect", icon: "arrow", disabled: false }, false, false, loading, { trim: () => "Co" }, { trim: () => "Ada" }, false,
+    (fn) => fn, () => {}, "company-1", () => {}, () => {}, () => {}, (...args) => { primaryCalls.push(args); }, () => {},
   );
   return { children, primaryCalls };
 }
@@ -562,75 +539,26 @@ function renderErrorAndFooter(code, { step, error, loading = false }) {
 describe("onboarding-skip-harness-button", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(buttonPatch));
 
-  it("matches the 2026.916.1 error line and footer exactly once, whatever the minifier called the identifiers", () => {
-    const { count, text } = applyToText(ERROR_AND_FOOTER_2026_916_1, buttonPatch);
+  it("matches the 2026.1207.0 error line and footer exactly once, whatever the minifier called the identifiers", () => {
+    const { count, text } = applyToText(ERROR_AND_FOOTER_2026_1207_0, buttonPatch);
     expect(count).toBe(1);
-    expect(text).toContain('_===4&&tn&&(0,t.jsx)("div",{className:"mt-2"');
-    expect(text).toContain("onClick:()=>pn(!0)");
+    expect(text).toContain('l===4&&oo&&(0,r.jsx)("div",{className:"mt-2"');
+    expect(text).toContain("disabled:M,onClick:()=>Jt(!0)");
     // The footer call is re-emitted untouched.
-    expect(text).toContain(ERROR_AND_FOOTER_2026_916_1.slice(ERROR_AND_FOOTER_2026_916_1.indexOf("(Y||")));
-    const renamed = ERROR_AND_FOOTER_2026_916_1.replaceAll("tn", "$e").replaceAll("(0,t.jsx)", "(0,Kt.jsx)").replaceAll("pn()", "Qq()").replaceAll("_===", "St===").replaceAll("currentStep:_", "currentStep:St").replaceAll("Ha(_)", "Ha(St)");
+    expect(text).toContain(ERROR_AND_FOOTER_2026_1207_0.slice(ERROR_AND_FOOTER_2026_1207_0.indexOf("(Gr||")));
+    const renamed = ERROR_AND_FOOTER_2026_1207_0.replaceAll("oo", "$e").replaceAll("(0,r.jsx)", "(0,Kt.jsx)").replaceAll("Jt()", "Qq()").replaceAll("l===", "St===").replaceAll("currentStep:l", "currentStep:St").replaceAll("Bi(l)", "Bi(St)").replaceAll("||M", "||$b").replaceAll(":M,", ":$b,");
     expect(applyToText(renamed, buttonPatch).count).toBe(1);
   });
 
-  it("matches the 2026.1005.0 footer, whose onPrimary is wrapped by keepNames, and the skip control calls the Connect action with `true`", () => {
-    const { count, text } = applyToText(ERROR_AND_FOOTER_2026_1005_0, buttonPatch);
-    expect(count).toBe(1);
-    expect(text).toContain(ERROR_AND_FOOTER_2026_1005_0.slice(ERROR_AND_FOOTER_2026_1005_0.indexOf("(vr||")));
-    expect(applyToText(text, buttonPatch).count).toBe(0);
-    const t = { jsx: (type, props) => ({ type, props }) };
-    const connect = [];
-    const render = (code, step, error) => new Function(
-      "t", "qr", "vr", "Yxe", "Be", "js", "LYe", "I", "R", "mr", "_", "ns", "B", "Z", "he", "Ht", "Qe", "As", "ur", "r",
-      `return [${code}]`,
-    )(t, error, true, "FooterNav", "idle", () => {}, () => true, 3, () => {}, (n) => n - 1, step,
-      { label: "Connect", icon: "arrow", disabled: false }, false, { trim: () => "Co" }, { trim: () => "Ada" }, false,
-      () => {}, (...args) => { connect.push(args); }, () => {}, (fn) => fn);
-    const [, skip, footer] = render(text, 4, "Only the local operator can connect this machine's CLI account.");
-    expect(skip.props.children.props.children).toBe(SKIP_HARNESS_LABEL);
-    skip.props.children.props.onClick();
-    expect(connect).toEqual([[true]]);
-    footer.props.onPrimary();
-    expect(connect).toEqual([[true], []]);
-    expect(render(text, 3, "x")[1]).toBeFalsy();
-  });
-
-  it("matches the 2026.1117.0 footer, and the skip control calls the Connect step's primary action with `true`, disabled while a hire is in flight", () => {
-    const { count, text } = applyToText(ERROR_AND_FOOTER_2026_1117_0, buttonPatch);
-    expect(count).toBe(1);
-    expect(text).toContain(ERROR_AND_FOOTER_2026_1117_0.slice(ERROR_AND_FOOTER_2026_1117_0.indexOf("(ir||")));
-    expect(text).toContain('l===4&&Xr&&(0,a.jsx)("div",{className:"mt-2"');
-    expect(text).toContain("disabled:P,onClick:()=>Xt(!0)");
-    expect(applyToText(text, buttonPatch).count).toBe(0);
-    const a = { jsx: (type, props) => ({ type, props }) };
-    const connect = [];
-    const render = (code, step, error, loading = false) => new Function(
-      "a", "Xr", "ir", "ui", "m", "lo", "xi", "de", "B", "vo", "l", "Zt", "P", "_e", "q", "Zr", "ar", "Xt", "Yr", "i",
-      `return [${code}]`,
-    )(a, error, true, "FooterNav", "idle", () => {}, () => true, 3, () => {}, (n) => n - 1, step,
-      { label: "Connect", icon: "arrow", disabled: false }, loading, { trim: () => "Co" }, { trim: () => "Ada" }, false,
-      () => {}, (...args) => { connect.push(args); }, () => {}, (fn) => fn);
-    const [, skip, footer] = render(text, 4, "No working authentication was found. Fix the reported checks before you hire this agent.");
-    expect(skip.props.children.props.children).toBe(SKIP_HARNESS_LABEL);
-    expect(skip.props.children.props.disabled).toBe(false);
-    skip.props.children.props.onClick();
-    expect(connect).toEqual([[true]]);
-    footer.props.onPrimary();
-    expect(connect).toEqual([[true], []]);
-    expect(render(text, 3, "x")[1]).toBeFalsy();
-    expect(render(text, 4, null)[1]).toBeFalsy();
-    expect(render(text, 4, "x", true)[1].props.children.props.disabled).toBe(true);
-  });
-
   it("does not match again once applied", () => {
-    const once = applyToText(ERROR_AND_FOOTER_2026_916_1, buttonPatch).text;
+    const once = applyToText(ERROR_AND_FOOTER_2026_1207_0, buttonPatch).text;
     expect(applyToText(once, buttonPatch).count).toBe(0);
   });
 
   it("renders the skip control only on step 4 under an error, and it calls the primary action with `true` — proven by running the patched code", () => {
-    const after = applyToText(ERROR_AND_FOOTER_2026_916_1, buttonPatch).text;
-    const message = "Could not verify the local subscription. Run the sign-in command shown for this connection, finish signing in, then try Connect again.";
-    const before = renderErrorAndFooter(ERROR_AND_FOOTER_2026_916_1, { step: 4, error: message });
+    const after = applyToText(ERROR_AND_FOOTER_2026_1207_0, buttonPatch).text;
+    const message = "No working authentication was found. Fix the reported checks before you hire this agent.";
+    const before = renderErrorAndFooter(ERROR_AND_FOOTER_2026_1207_0, { step: 4, error: message });
     expect(before.children).toHaveLength(2);
     expect(before.children[1].type).toBe("FooterNav");
 
@@ -646,6 +574,9 @@ describe("onboarding-skip-harness-button", () => {
     expect(shown.primaryCalls).toEqual([[true]]);
     expect(shown.children[2].type).toBe("FooterNav");
     expect(shown.children[2].props.primaryLabel).toBe("Connect");
+    // The footer's own Connect button still calls the primary action with nothing.
+    shown.children[2].props.onPrimary();
+    expect(shown.primaryCalls).toEqual([[true], []]);
 
     // Any other step, or no error: the slot is falsy, so React renders nothing there.
     expect(renderErrorAndFooter(after, { step: 3, error: message }).children[1]).toBeFalsy();
@@ -658,8 +589,8 @@ describe("onboarding-skip-harness-button", () => {
 });
 
 /**
- * A function of the 2026.1117.0 wizard as the bundle declares it, found by the name esbuild's
- * keepNames gives it (`i(<id>,"<name>")` right after the declaration).
+ * A function of the 2026.1207.0 wizard as the bundle declares it, found by the name esbuild's
+ * keepNames gives it (`s(<id>,"<name>")` right after the declaration).
  */
 function wizardFunction(text, name) {
   const naming = new RegExp(`[\\w$]+\\(([\\w$]+),"${name}"\\)`).exec(text);
@@ -677,34 +608,34 @@ function inWizardScope(source, scope) {
 /** The wizard's state for a subscription hire of a Claude agent whose sign-in fails, and records of what the hire did. */
 function hireScope(calls, { signIn = true, envResult = { status: "fail", checks: [] } } = {}) {
   return {
-    i: (fn) => fn, r: "company-1", Qe: true, N: null, Er: true, Jn: { current: new Map() }, D: "anthropic", Wn: { current: null },
-    wr: "selection", Ye: true, De: { current: null }, wn: { current: 0 }, n: "claude_local", R: "auto", Qt: { current: 0 },
-    In: { current: null }, be: () => true, Tr: { current: 1 }, Vt: 1, $e: { current: false }, U: (busy) => calls.busy.push(busy),
-    L: (message) => message && calls.errors.push(message), y: "subscription", H: undefined, ye: "", Yt: signIn, z: () => undefined,
-    W: undefined, M: { storedLogin: { data: null } },
-    Je: { connect: async () => { calls.connects += 1; throw new Error("Sign-in ended before the account was connected. Start sign-in again."); } },
-    Ae: { current: null }, go: async () => {},
-    te: { getClaudeOAuthTokenStatus: async () => null, list: async () => [], hire: async (_companyId, body) => { calls.hires.push(body.adapterType); return { agent: { id: "agent-1" } }; } },
-    Q: (type) => type, On: () => ({}), ds: () => false, Sr: () => {}, Fr: true, aa: () => false, qe: undefined, ee: null,
-    Yn: { current: false }, Ea: (result) => result.status === "fail", Jr: async () => { calls.probes += 1; return envResult; }, Pe: false,
-    je: "general", q: "Ada", ft: {}, An: { current: Promise.resolve() }, ne: null, j: null, tn: {}, tr: () => ({}), Bt: () => {},
-    I: { invalidateQueries: () => {}, setQueryData: () => {} },
-    O: { agents: { list: () => [], detail: () => [] }, approvals: { list: () => [] }, adapters: { availability: () => [] } },
-    B: (step) => calls.steps.push(step), _n: () => {}, Nn: false, ve: { current: null }, on: () => {}, J: () => {},
+    s: (fn) => fn, n: "company-1", xe: true, _: null, _a: true, Ot: { current: new Map() }, v: "anthropic", Tt: { current: null },
+    xa: "selection", bn: true, Je: { current: null }, et: { current: 0 }, t: "claude_local", k: "auto", Nr: { current: 0 },
+    at: { current: null }, de: () => true, ka: { current: 1 }, Rr: 1, yn: { current: false }, G: (busy) => calls.busy.push(busy),
+    L: (message) => message && calls.errors.push(message), f: "subscription", V: undefined, Ae: "", kn: signIn, W: () => undefined,
+    te: undefined, F: { storedLogin: { data: null } },
+    ge: { connect: async () => { calls.connects += 1; throw new Error("Sign-in ended before the account was connected. Start sign-in again."); } },
+    Me: { current: null }, Ki: async () => {},
+    $: { getClaudeOAuthTokenStatus: async () => null, list: async () => [], hire: async (_companyId, body) => { calls.hires.push(body.adapterType); return { agent: { id: "agent-1" } }; } },
+    Y: (type) => type, ct: () => ({}), lc: () => false, ma: () => {}, $a: true, Ro: () => false, Ee: undefined, oe: null,
+    Nt: { current: false }, na: (result) => result.status === "fail", to: async () => { calls.probes += 1; return envResult; }, ve: false,
+    se: "general", H: "Ada", Cn: {}, Nn: { current: Promise.resolve() }, q: null, j: null, ze: {}, Hr: () => ({}), wr: () => {},
+    b: { invalidateQueries: () => {}, setQueryData: () => {} },
+    N: { agents: { list: () => [], detail: () => [] }, approvals: { list: () => [] }, adapters: { availability: () => [] } },
+    Q: (step) => calls.steps.push(step), mn: () => {}, lt: false, Re: { current: null }, In: () => {}, J: () => {}, Le: () => {},
   };
 }
 
-describe("onboarding-skip-harness-* on the 2026.1117.0 wizard", () => {
+describe("onboarding-skip-harness-* on the 2026.1207.0 wizard", () => {
   const ids = ["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-button"];
   const patchWizard = () => ids.reduce((text, id) => {
     const result = applyToText(text, patch(id));
     expect(result.count, id).toBe(1);
     return result.text;
-  }, WIZARD_2026_1117_0);
+  }, WIZARD_2026_1207_0);
 
   it("holds every excerpt above verbatim, once", () => {
-    for (const excerpt of [CONNECT_PRIMARY_2026_1117_0, LOCAL_LOGIN_2026_1117_0, ENV_GATE_2026_1117_0, ERROR_AND_FOOTER_2026_1117_0]) {
-      expect(WIZARD_2026_1117_0.split(excerpt)).toHaveLength(2);
+    for (const excerpt of [CONNECT_PRIMARY_2026_1207_0, LOCAL_LOGIN_2026_1207_0, ENV_GATE_2026_1207_0, ERROR_AND_FOOTER_2026_1207_0]) {
+      expect(WIZARD_2026_1207_0.split(excerpt)).toHaveLength(2);
     }
   });
 
@@ -728,11 +659,22 @@ describe("onboarding-skip-harness-* on the 2026.1117.0 wizard", () => {
     expect(patched).toContain(`onClick:()=>${primary.id}(!0),children:${JSON.stringify(SKIP_HARNESS_LABEL)}`);
     // Mid sign-in, with the authorization link ready: the skip still goes to the hire.
     const handed = [];
-    const state = { Qn: false, $n: () => {}, _r: () => {}, L: () => {}, xn: null, on: () => {}, Rt: () => {}, It: () => {}, ve: { current: null }, pn: () => {}, J: () => {}, m: "ready", Hn: null, Ie: true, Qr: () => handed.push("opened the sign-in link"), Vr: false, [hire.id]: (...args) => handed.push(args) };
+    const noop = () => {};
+    const state = {
+      We: false, Et: noop, Rt: noop, L: noop, Pr: false, fn: null, qe: noop, v: "anthropic", t: "claude_local", n: "company-1", m: "ready",
+      In: noop, _r: noop, xr: noop, Re: { current: null }, Kn: noop, J: noop, St: null, ye: true, eo: () => handed.push("opened the sign-in link"),
+      Wt: { runPrimary: () => false }, Fn: null, Kr: false, f: "subscription", Xi: noop, V: undefined, ga: noop, [hire.id]: (...args) => handed.push(args),
+    };
     inWizardScope(primary.source, state)(true);
     expect(handed).toEqual([[true]]);
     inWizardScope(primary.source, state)();
     expect(handed).toEqual([[true], "opened the sign-in link"]);
+    // While the subscription sign-in is not ready the core's action does nothing; the skip still hires.
+    const pending = { ...state, Pr: true };
+    inWizardScope(primary.source, pending)();
+    expect(handed).toEqual([[true], "opened the sign-in link"]);
+    inWizardScope(primary.source, pending)(true);
+    expect(handed).toEqual([[true], "opened the sign-in link", [true]]);
   });
 
   it("the hire handler hires without the sign-in and the environment test only on `true` — proven by running the patched wizard's own handler", async () => {
@@ -744,7 +686,7 @@ describe("onboarding-skip-harness-* on the 2026.1117.0 wizard", () => {
       return calls;
     };
     const patched = hireOf(patchWizard());
-    const unpatched = hireOf(WIZARD_2026_1117_0);
+    const unpatched = hireOf(WIZARD_2026_1207_0);
     const failedSignIn = { connects: 1, probes: 0, hires: [], steps: [], errors: ["Sign-in ended before the account was connected. Start sign-in again."], busy: [true, false] };
     const hired = { connects: 0, probes: 0, hires: ["claude_local"], steps: [5], errors: [], busy: [true, false] };
     // Where the server offers the sign-in, a failed one stops the hire, unless skipped.
@@ -771,7 +713,7 @@ async function writeFullCore(root) {
   await mkdir(path.join(root, "ui", "dist", "assets"), { recursive: true });
   await mkdir(path.join(root, "server", "dist", "services"), { recursive: true });
   await writeFile(path.join(root, "ui/dist/assets/index-5zyW-AFc.js"), FULL_BUNDLE_2026_916_1);
-  await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), WIZARD_2026_1117_0);
+  await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1207_0_CHUNK), WIZARD_2026_1207_0);
   await writeFile(path.join(root, "server/dist/services/issue-thread-interactions.js"), INTERACTION_CREATE_2026_1012_0);
   await writeFile(path.join(root, "server/dist/services/authorization.js"), AUTHZ_BOARD_2026_1117_0);
   await writeFile(path.join(root, "server/dist/app.js"), APP_API_2026_1117_0);
@@ -795,9 +737,9 @@ async function writeFullCore(root) {
   );
   await writeFile(path.join(root, "server/dist/services/plugin-host-services.js"), await readFile(path.join(HERE, "fixtures", "operator-plugin-approvals-2026.1117.0.js"), "utf8"));
   await mkdir(path.join(root, "server", "dist", "realtime"), { recursive: true });
-  await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1117_0);
+  await writeFile(path.join(root, "server/dist/realtime/live-events-ws.js"), LIVE_WS_SEND_2026_1207_0);
   await mkdir(path.join(root, "server", "dist", "auth"), { recursive: true });
-  await writeFile(path.join(root, "server/dist/auth/better-auth.js"), BETTER_AUTH_2026_916_1);
+  await writeFile(path.join(root, "server/dist/auth/better-auth.js"), BETTER_AUTH_2026_1207_0);
   await mkdir(path.join(root, "server", "dist", "routes"), { recursive: true });
   await writeFile(path.join(root, "server/dist/routes/issues.js"), CHAT_OPEN_2026_1005_0 + CHAT_MESSAGE_2026_1005_0 + SEARCH_ROUTES_2026_1117_0 + CREATE_ROUTE_2026_1117_0 + CHILD_ROUTE_2026_1117_0 + PLAN_ROUTE_2026_1117_0);
   // The Inbox routes visibility-attention-filter changes, verbatim (tests/visibility-attention.spec.mjs).
@@ -817,22 +759,22 @@ async function writeFullCore(root) {
   // The onboarding seed route onboarding-seed-agent-setup changes, verbatim (tests/operator-onboarding.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/onboarding-seed.js"), await readFile(path.join(HERE, "fixtures", "operator-onboarding-route-2026.1117.0.js"), "utf8"));
   // The agent key route agent-key-admins-only changes, verbatim (tests/agent-key.spec.mjs).
-  await writeFile(path.join(root, "server/dist/routes/agents.js"), await readFile(path.join(HERE, "fixtures", "agent-key-route-2026.1117.0.js"), "utf8"));
+  await writeFile(path.join(root, "server/dist/routes/agents.js"), await readFile(path.join(HERE, "fixtures", "agent-key-route-2026.1207.0.js"), "utf8"));
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });
   await writeFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), HERMES_QUIET_2026_916_1);
   // The Claude sign-in files the setup-token-* patches change, verbatim (tests/setup-token.spec.mjs).
   await mkdir(path.join(root, "packages", "adapters", "claude-local", "src", "server"), { recursive: true });
   for (const [name, target] of [
-    ["setup-token-parse-2026.1117.0.ts", "packages/adapters/claude-local/src/server/setup-token-parse.ts"],
-    ["setup-token-runner-2026.1117.0.ts", "packages/adapters/claude-local/src/server/setup-token-runner.ts"],
-    ["local-ai-browser-login-2026.1117.0.js", "server/dist/services/local-ai-browser-login.js"],
+    ["setup-token-parse-2026.1207.0.ts", "packages/adapters/claude-local/src/server/setup-token-parse.ts"],
+    ["setup-token-runner-2026.1207.0.ts", "packages/adapters/claude-local/src/server/setup-token-runner.ts"],
+    ["local-ai-browser-login-2026.1207.0.js", "server/dist/services/local-ai-browser-login.js"],
   ]) {
     await writeFile(path.join(root, target), await readFile(path.join(HERE, "fixtures", name), "utf8"));
   }
   // The public MCP files the mcp-* patches change, verbatim (tests/mcp-endpoint.spec.mjs). Its
   // app.js is the whole 2026.1117.0 file, which also holds the visibility gate's anchor, so it
   // replaces the visibility excerpt written above.
-  await cp(path.join(HERE, "fixtures", "mcp-2026.1117.0"), root, { recursive: true });
+  await cp(path.join(HERE, "fixtures", "mcp-2026.1207.0"), root, { recursive: true });
   // The New task dialog's upload helper (new-task-files-message), a byte-exact slice of the 2026.1117.0
   // main bundle (provenance in tests/task-files.spec.mjs), under that bundle's name.
   await writeFile(path.join(root, "ui/dist/assets/index-Pg4ABd_i.js"), await readFile(path.join(HERE, "fixtures", "new-task-dialog-2026.1117.0.js"), "utf8"));
@@ -868,32 +810,39 @@ function declaredStanding(entry) {
  * and Better Auth's APIError stood in for, and the module path pointed at the
  * real built enforce.mjs (or at `modulePath`).
  */
-async function runPatchedHook(count, modulePath = ENFORCE_BUILT) {
-  const patched = applyToText(applyToText(BETTER_AUTH_2026_916_1, licenseImportPatch).text, licenseHookPatch).text;
-  const objectText = /databaseHooks: (\{.*\}),$/m.exec(patched)?.[1];
-  if (!objectText) throw new Error("no databaseHooks line in the patched module");
+async function patchedHooks(count, modulePath = ENFORCE_BUILT) {
+  const patched = applyToText(applyToText(BETTER_AUTH_2026_1207_0, licenseImportPatch).text, licenseHookPatch).text;
+  // The authConfig's whole databaseHooks block: ours and the core's hooks, as the core's object holds them.
+  const objectText = /\n( *)databaseHooks: (\{\n[\s\S]*?\n\1\}),\n\1emailAndPassword: \{/.exec(patched)?.[2];
+  if (!objectText) throw new Error("no databaseHooks block in the patched module");
   const source = objectText.replace("/opt/kyoube/license/enforce.mjs", pathToFileURL(modulePath).href);
   const authUsers = { table: "user" };
   class FakeAPIError extends Error {
     constructor(status, body) { super(body.message); this.status = status; this.body = body; }
   }
   const db = { $count: async (table) => { if (table !== authUsers) throw new Error("counted the wrong table"); return count; } };
+  // The core's own helper, from the same module.
+  const legacyAccountIssuerForCreate = (account) => (typeof account.issuer === "string" && account.issuer.trim() ? account.issuer : account.providerId === "credential" ? "local:credential" : null);
   // vitest's runner rejects a dynamic import() inside `new Function`
   // (ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING), so the hook object goes through a real module.
   const file = path.join(HERE, `.hook-under-test-${process.pid}-${Math.random().toString(36).slice(2)}.mjs`);
-  await writeFile(file, `export default (db, authUsers, KyoubeLicenseAPIError) => (${source});\n`);
+  await writeFile(file, `export default (db, authUsers, KyoubeLicenseAPIError, legacyAccountIssuerForCreate) => (${source});\n`);
   try {
     const { default: build } = await import(pathToFileURL(file).href);
-    return await build(db, authUsers, FakeAPIError).user.create.before();
+    return build(db, authUsers, FakeAPIError, legacyAccountIssuerForCreate);
   } finally {
     await rm(file, { force: true });
   }
 }
 
+async function runPatchedHook(count, modulePath = ENFORCE_BUILT) {
+  return (await patchedHooks(count, modulePath)).user.create.before();
+}
+
 describe("license-seat-limit-import", () => {
   it("is declared as a standing licensing patch", () => declaredStanding(licenseImportPatch));
   it("adds Better Auth's APIError once, right after the betterAuth import, and not again", () => {
-    const { count, text } = applyToText(BETTER_AUTH_2026_916_1, licenseImportPatch);
+    const { count, text } = applyToText(BETTER_AUTH_2026_1207_0, licenseImportPatch);
     expect(count).toBe(1);
     expect(text).toContain('import { betterAuth } from "better-auth";\nimport { APIError as KyoubeLicenseAPIError } from "better-auth/api";\n');
     expect(applyToText(text, licenseImportPatch).count).toBe(0);
@@ -902,13 +851,28 @@ describe("license-seat-limit-import", () => {
 
 describe("license-seat-limit-hook", () => {
   it("is declared as a standing licensing patch", () => declaredStanding(licenseHookPatch));
-  it("adds the user.create.before hook once, after emailAndPassword, with the marker", () => {
-    const { count, text } = applyToText(BETTER_AUTH_2026_916_1, licenseHookPatch);
+  it("adds the user.create.before hook once, inside the core's own databaseHooks block, with the marker", () => {
+    const { count, text } = applyToText(BETTER_AUTH_2026_1207_0, licenseHookPatch);
     expect(count).toBe(1);
-    expect(text).toContain("disableSignUp: config.authDisableSignUp,\n        },\n        databaseHooks: { user: { create: { before: async () => {");
+    expect(text).toContain("        databaseHooks: {\n            user: { create: { before: async () => {");
     expect(text).toContain("kyoube-license-seat-limit");
     expect(text).toContain('import("/opt/kyoube/license/enforce.mjs")');
     expect(applyToText(text, licenseHookPatch).count).toBe(0);
+  });
+  // A second databaseHooks key in the object literal would replace the first: ours the core's
+  // account hook, or the core's ours. The image build and kyoube doctor both refuse a second one.
+  it("leaves the module one databaseHooks block, and the core's account hook in it", async () => {
+    const { text } = applyToText(BETTER_AUTH_2026_1207_0, licenseHookPatch);
+    expect(text.split("databaseHooks")).toHaveLength(2);
+    expect(text.split("data: { ...account, issuer: legacyAccountIssuerForCreate(account) },")).toHaveLength(2);
+    const hooks = await patchedHooks(4);
+    expect(Object.keys(hooks)).toEqual(["user", "account"]);
+    await expect(hooks.account.create.before({ providerId: "credential", accountId: "a" })).resolves.toEqual({ data: { providerId: "credential", accountId: "a", issuer: "local:credential" } });
+  });
+  it("does not match a databaseHooks block that is not the core's 2026.1207.0 one, such as one that already has a user hook", () => {
+    const withUser = BETTER_AUTH_2026_1207_0.replace("        databaseHooks: {\n            account: {", "        databaseHooks: {\n            user: { create: { before: async () => {} } },\n            account: {");
+    expect(withUser).not.toBe(BETTER_AUTH_2026_1207_0);
+    expect(applyToText(withUser, licenseHookPatch).count).toBe(0);
   });
   // These run the real dist/enforce.mjs (`pnpm test` builds it first). Its folder,
   // /kyoubeai/kyoube, doesn't exist outside the container, so this is the free tier.
@@ -1018,10 +982,10 @@ describe("applyPatches", () => {
     const report = await applyPatches(root, PATCHES);
     expect(report.map((entry) => entry.matched)).toEqual(PATCHES.map((entry) => entry.expect));
     for (const id of ["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-button"]) {
-      expect(report.find((entry) => entry.id === id).files, id).toEqual([`ui/dist/assets/${WIZARD_2026_1117_0_CHUNK}`]);
+      expect(report.find((entry) => entry.id === id).files, id).toEqual([`ui/dist/assets/${WIZARD_2026_1207_0_CHUNK}`]);
     }
     expect(await readFile(file, "utf8")).toContain('.role!=="assistant")return[]');
-    const wizard = await readFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), "utf8");
+    const wizard = await readFile(path.join(root, "ui/dist/assets", WIZARD_2026_1207_0_CHUNK), "utf8");
     expect(wizard).toContain("arguments[0]!==!0");
     expect(wizard).toContain(SKIP_HARNESS_LABEL);
     expect(await readFile(path.join(root, "packages/adapters/hermes/src/server/execute.ts"), "utf8")).toContain("cfgBoolean(config.quiet) ?? true");
@@ -1048,7 +1012,7 @@ describe("applyPatches", () => {
     // A core whose transcript parsers still match but whose wizard changed
     // still fails the build on the wizard, so it cannot ship half a fix.
     await writeFile(file, FULL_BUNDLE_2026_916_1);
-    await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), "a wizard upstream rewrote");
+    await writeFile(path.join(root, "ui/dist/assets", WIZARD_2026_1207_0_CHUNK), "a wizard upstream rewrote");
     await expect(applyPatches(root, PATCHES)).rejects.toThrow(/onboarding-skip-harness-primary.*matched 0 time\(s\)/);
   });
 
@@ -1058,7 +1022,7 @@ describe("applyPatches", () => {
     const report = await applyPatches(root, PATCHES, { dryRun: true });
     expect(report.map((entry) => entry.matched)).toEqual(PATCHES.map((entry) => entry.expect));
     expect(await readFile(file, "utf8")).toBe(FULL_BUNDLE_2026_916_1);
-    expect(await readFile(path.join(root, "ui/dist/assets", WIZARD_2026_1117_0_CHUNK), "utf8")).toBe(WIZARD_2026_1117_0);
+    expect(await readFile(path.join(root, "ui/dist/assets", WIZARD_2026_1207_0_CHUNK), "utf8")).toBe(WIZARD_2026_1207_0);
   });
 
   it("dry-run matches each patch against the text the patches before it would have written", async () => {
@@ -1351,17 +1315,19 @@ describe("agent-questions-ask-level", () => {
 // connection-management rule, so it still runs right after the deny.
 const AUTHZ_BOARD_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "visibility-authorization-board-2026.1117.0.js"), "utf8");
 
-// realtime/live-events-ws.js lines 168-332 of core 2026.1117.0, verbatim (`sed -n
-// '168,332p'`): the ping loop and the connection handler. Each company event goes
+// realtime/live-events-ws.js lines 173-379 of core 2026.1207.0, verbatim (`sed -n
+// '173,379p'`): the ping loop and the connection handler. Each company event goes
 // through the core's delivery queue (realtime/live-event-delivery.js, below), whose
-// `authorize` runs the core's own privacy check (visibleEvent) and whose `decorate`
-// adds `toastEligible` before it sends.
-const LIVE_WS_SEND_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "visibility-live-events-ws-2026.1117.0.js"), "utf8");
+// `authorize` runs the core's own privacy check (visibleEvent) with the queue's
+// shared reads (new in 2026.1207.0) and whose `decorate` adds `toastEligible`
+// before it sends.
+const LIVE_WS_SEND_2026_1207_0 = await readFile(path.join(HERE, "fixtures", "visibility-live-events-ws-2026.1207.0.js"), "utf8");
 
-// realtime/live-event-delivery.js of core 2026.1117.0, the whole file verbatim: the
-// queue the connection handler sends through. The live-events tests run the patched
-// handler on it, with its one import pointed at a stand-in.
-const LIVE_DELIVERY_2026_1117_0 = await readFile(path.join(HERE, "fixtures", "live-event-delivery-2026.1117.0.js"), "utf8");
+// realtime/live-event-delivery.js of core 2026.1207.0, the whole file verbatim: the
+// queue the connection handler sends through, and sharedDeliveryRead, the reads one
+// batch of events shares. The live-events tests run the patched handler on it, with
+// its one import pointed at a stand-in.
+const LIVE_DELIVERY_2026_1207_0 = await readFile(path.join(HERE, "fixtures", "live-event-delivery-2026.1207.0.js"), "utf8");
 
 // routes/issues.js lines 5786-5871 (core 2026.1117.0, verbatim; unchanged since
 // 2026.1023.0, lines 5534-5617 there): the search/extract route and the company
@@ -1553,7 +1519,7 @@ describe("visibility patches", () => {
   it("anchors once each on the four core sites and inserts the marker and module path", () => {
     for (const [id, excerpt, file] of [
       ["visibility-board-decide", AUTHZ_BOARD_2026_1117_0, "server/dist/services/authorization.js"],
-      ["visibility-live-events", LIVE_WS_SEND_2026_1117_0, "server/dist/realtime/live-events-ws.js"],
+      ["visibility-live-events", LIVE_WS_SEND_2026_1207_0, "server/dist/realtime/live-events-ws.js"],
       ["visibility-search-scope", SEARCH_SCOPE_2026_1117_0, "server/dist/routes/issues.js"],
       ["visibility-search-filter", SEARCH_RESULT_2026_1117_0, "server/dist/routes/issues.js"],
     ]) {
@@ -1623,16 +1589,17 @@ describe("visibility patches", () => {
     }
   });
   it("the live-events patch filters what the core's own check lets through, on the core's delivery queue", () => {
-    const { text } = applyToText(LIVE_WS_SEND_2026_1117_0, byId("visibility-live-events"));
+    const { text } = applyToText(LIVE_WS_SEND_2026_1207_0, byId("visibility-live-events"));
     // The filter is set up once per socket, before the core makes the socket's delivery queue and subscribes.
     expect(text.indexOf("const kyoubeFilter = ")).toBeLessThan(text.indexOf("const delivery = createLiveEventDelivery("));
     expect(text.indexOf("const delivery = createLiveEventDelivery(")).toBeLessThan(text.indexOf("const unsubscribe = subscribeCompanyLiveEvents"));
     expect(text).toContain('context.actorType === "board"');
     // It runs on what the core's own check lets through, before the core's run-event redaction and
     // before `decorate` (toastEligible) and the send.
+    // The queue's shared reads go to the core's check as they came.
     expect(text).toContain(
-      "        const delivery = createLiveEventDelivery({ socket, authorize: async (event) => {\n" +
-        "                const kyoubeVisible = await visibleEvent(event);\n" +
+      "        const delivery = createLiveEventDelivery({ socket, authorize: async (event, reads) => {\n" +
+        "                const kyoubeVisible = await visibleEvent(event, reads);\n" +
         "                const visible = kyoubeVisible && kyoubeFilter ? await (await kyoubeFilter)(kyoubeVisible) : kyoubeVisible;\n" +
         "                if (!visible || visible.type !== \"heartbeat.run.event\")\n" +
         "                    return visible;\n",
@@ -1645,9 +1612,10 @@ describe("visibility patches", () => {
    * pointed at a stand-in liveEventFilter (marks what it filtered, or rejects with `filterRejects`)
    * or at no file (`moduleMissing`). The core's own check (visibleEvent) runs on a stand-in
    * database that finds the person's membership and the agent's key, and the socket sends through
-   * the core's own delivery queue (LIVE_DELIVERY_2026_1117_0, its idle-work import stood in for),
+   * the core's own delivery queue (LIVE_DELIVERY_2026_1207_0, its idle-work import stood in for),
    * whose `decorate` adds `toastEligible` (stood in: false). Resolves to the subscribed listener,
-   * what the socket sent and what the core's logger was told.
+   * what the socket sent, what the core's logger was told and the shared reads the core's check
+   * handed its subtask hints (recentSubtaskParents, stood in: no hints).
    */
   async function runPatchedLive({ actorType = "board", moduleMissing = false, filterRejects = false, send } = {}) {
     const stamp = `${process.pid}-${Math.random().toString(36).slice(2)}`;
@@ -1655,7 +1623,7 @@ describe("visibility patches", () => {
     const handlerFile = path.join(HERE, `.live-under-test-${stamp}.mjs`);
     const deliveryFile = path.join(HERE, `.live-delivery-under-test-${stamp}.mjs`);
     const idleFile = path.join(HERE, `.live-idle-under-test-${stamp}.mjs`);
-    const excerpt = LIVE_WS_SEND_2026_1117_0.slice(LIVE_WS_SEND_2026_1117_0.indexOf('    wss.on("connection"'));
+    const excerpt = LIVE_WS_SEND_2026_1207_0.slice(LIVE_WS_SEND_2026_1207_0.indexOf('    wss.on("connection"'));
     const patched = applyToText(excerpt, byId("visibility-live-events")).text.replace(VISIBILITY_MODULE, pathToFileURL(moduleFile).href);
     if (!moduleMissing) {
       await writeFile(moduleFile, filterRejects
@@ -1663,19 +1631,20 @@ describe("visibility patches", () => {
         : "export function liveEventFilter({ userId }) { return async (event) => ({ ...event, payload: {}, filteredFor: userId }); }\n");
     }
     const idleImport = 'import { beginIdleTrackedWork } from "../services/task-admission.js";';
-    expect(LIVE_DELIVERY_2026_1117_0.split(idleImport)).toHaveLength(2);
+    expect(LIVE_DELIVERY_2026_1207_0.split(idleImport)).toHaveLength(2);
     await writeFile(idleFile, "export function beginIdleTrackedWork() { return () => {}; }\n");
     // The stand-in copy drops the trailing source-map comment, whose map is not beside it.
-    await writeFile(deliveryFile, LIVE_DELIVERY_2026_1117_0.replace(idleImport, `import { beginIdleTrackedWork } from ${JSON.stringify(pathToFileURL(idleFile).href)};`).replace(/\n\/\/# sourceMappingURL=\S+\s*$/, "\n"));
+    await writeFile(deliveryFile, LIVE_DELIVERY_2026_1207_0.replace(idleImport, `import { beginIdleTrackedWork } from ${JSON.stringify(pathToFileURL(idleFile).href)};`).replace(/\n\/\/# sourceMappingURL=\S+\s*$/, "\n"));
     await writeFile(handlerFile,
-      `import { createLiveEventDelivery } from ${JSON.stringify(pathToFileURL(deliveryFile).href)};\n` +
-      "export default ({ wss, subscribeCompanyLiveEvents, cleanupByClient, aliveByClient, logger, db, opts, instanceUserRoles, companyMemberships, agentApiKeys, heartbeatRuns, projects, and, eq, isNull, authorizationService, activityToastIdentity, issueActivityChangesTaskIdentity, canActorReadCase, getHeartbeatRunReadDecisions, skillAccessService, redactRunEvent, taskToastEligible }) => {\n" + patched + "};\n");
+      `import { createLiveEventDelivery, sharedDeliveryRead } from ${JSON.stringify(pathToFileURL(deliveryFile).href)};\n` +
+      "export default ({ wss, subscribeCompanyLiveEvents, cleanupByClient, aliveByClient, logger, db, opts, instanceUserRoles, companyMemberships, agentApiKeys, heartbeatRuns, issues, projects, and, eq, isNull, authorizationService, readActivityIdentity, issueActivityChangesTaskIdentity, canActorReadCase, getHeartbeatRunReadDecisions, skillAccessService, redactRunEvent, taskToastEligible, recentSubtaskParents }) => {\n" + patched + "};\n");
     try {
       const { default: register } = await import(pathToFileURL(handlerFile).href);
       let onConnection;
       let listener;
       const sent = [];
       const warnings = [];
+      const reads = [];
       register({
         wss: { on: (_name, handler) => { onConnection = handler; } },
         subscribeCompanyLiveEvents: (_companyId, subscribed) => { listener = subscribed; return () => {}; },
@@ -1684,22 +1653,23 @@ describe("visibility patches", () => {
         logger: { warn: (...args) => warnings.push(args) },
         db: { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ id: "row" }] }) }) }) },
         opts: {},
-        instanceUserRoles: {}, companyMemberships: {}, agentApiKeys: {}, heartbeatRuns: {}, projects: {},
+        instanceUserRoles: {}, companyMemberships: {}, agentApiKeys: {}, heartbeatRuns: {}, issues: {}, projects: {},
         and: () => ({}), eq: () => ({}), isNull: () => ({}),
         authorizationService: () => ({ decide: async () => ({ allowed: true }) }),
-        activityToastIdentity: async () => ({}),
+        readActivityIdentity: async () => ({}),
         issueActivityChangesTaskIdentity: () => false,
         canActorReadCase: async () => true,
         getHeartbeatRunReadDecisions: async (_db, _access, _actor, bindings) => bindings.map(() => true),
         skillAccessService: () => ({ assertSkill: async () => {}, assertSource: async () => {} }),
         redactRunEvent: async (event) => event,
         taskToastEligible: async () => false,
+        recentSubtaskParents: async (_db, _actor, _companyId, _payload, shared) => { reads.push(shared); return {}; },
       });
       const socket = { readyState: 1, send: send ?? ((frame, done) => { sent.push(JSON.parse(frame)); done?.(); }), on: () => {}, close: () => {} };
       onConnection(socket, { paperclipUpgradeContext: actorType === "board"
         ? { companyId: "c1", actorType, actorId: "u1", actor: { type: "board", userId: "u1", source: "session" } }
         : { companyId: "c1", actorType, actorId: "a1", apiKeyId: "k1", actor: { type: "agent", agentId: "a1", companyId: "c1", source: "agent_key" } } });
-      return { listener, sent, warnings, cleanup: () => Promise.all([moduleFile, deliveryFile, idleFile].map((at) => rm(at, { force: true }))) };
+      return { listener, sent, warnings, reads, cleanup: () => Promise.all([moduleFile, deliveryFile, idleFile].map((at) => rm(at, { force: true }))) };
     } finally {
       await rm(handlerFile, { force: true });
     }
@@ -1727,6 +1697,23 @@ describe("visibility patches", () => {
     } finally {
       error.mockRestore();
       await missing.cleanup();
+    }
+  });
+  it("the core's own check still gets the delivery queue's shared reads, and our filter runs on its answer", async () => {
+    const event = { type: "activity.logged", companyId: "c1", createdAt: "t", payload: { action: "issue.updated", entityType: "issue", entityId: "i1", details: { title: "secret" } } };
+    // What the core's check answers for a task's activity (2026.1207.0): the ids, never the details.
+    const core = { ...event, payload: { action: "issue.updated", entityType: "issue", entityId: "i1", taskIdentityChanged: false } };
+    for (const [actorType, expected] of [["board", { ...event, payload: {}, filteredFor: "u1", toastEligible: false }], ["agent", { ...core, toastEligible: false }]]) {
+      const live = await runPatchedLive({ actorType });
+      try {
+        live.listener(event);
+        await vi.waitFor(() => expect(live.sent).toEqual([expected]));
+        expect(live.reads).toHaveLength(1);
+        expect(live.reads[0]).toBeInstanceOf(Map);
+        expect(live.warnings).toEqual([]);
+      } finally {
+        await live.cleanup();
+      }
     }
   });
   it("a failed filter or send lands in the core's own log and sends nothing", async () => {
@@ -1827,10 +1814,10 @@ describe("visibility patches", () => {
       const search = applyToText(applyToText(SEARCH_ROUTES_2026_1117_0, byId("visibility-search-scope")).text, byId("visibility-search-filter")).text;
       const excerpts = [
         ["core-authorization", AUTHZ_BOARD_2026_1117_0],
-        ["core-live-events", LIVE_WS_SEND_2026_1117_0],
+        ["core-live-events", LIVE_WS_SEND_2026_1207_0],
         ["core-search", SEARCH_ROUTES_2026_1117_0],
         ["visibility-board-decide", applyToText(AUTHZ_BOARD_2026_1117_0, byId("visibility-board-decide")).text],
-        ["visibility-live-events", applyToText(LIVE_WS_SEND_2026_1117_0, byId("visibility-live-events")).text],
+        ["visibility-live-events", applyToText(LIVE_WS_SEND_2026_1207_0, byId("visibility-live-events")).text],
         ["visibility-search-scope", applyToText(SEARCH_SCOPE_2026_1117_0, byId("visibility-search-scope")).text],
         ["visibility-search-filter", applyToText(SEARCH_RESULT_2026_1117_0, byId("visibility-search-filter")).text],
         ["visibility-search-both", search],

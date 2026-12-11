@@ -1,10 +1,10 @@
 // The `mcp-*` core patches: the core's public MCP endpoint served as /mcp/kyoubeai, with KyoubeAI
 // tool names and setup copy (docs/superpowers/specs/2026-11-12-mcp-connector-design.md, "1. Core
-// patches"). Every test runs against core 2026.1117.0's own files, copied whole and byte for byte
-// into fixtures/mcp-2026.1117.0/ at their /app-relative paths (the UI chunks under their real hashed
+// patches"). Every test runs against core 2026.1207.0's own files, copied whole and byte for byte
+// into fixtures/mcp-2026.1207.0/ at their /app-relative paths (the UI chunks under their real hashed
 // names, so the patches' globs find them). Every file of the image that an `mcp-*` entry matches in
 // is there, so these counts and the image build's agree. Regenerate a file with
-//   docker run --rm --entrypoint cat ghcr.io/paperclipai/paperclip:2026.1117.0 /app/<path> > tests/fixtures/mcp-2026.1117.0/<path>
+//   docker run --rm --entrypoint cat ghcr.io/paperclipai/paperclip:2026.1207.0 /app/<path> > tests/fixtures/mcp-2026.1207.0/<path>
 import { execFile } from "node:child_process";
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,7 +16,7 @@ import { applyPatches, applyToText, expandGlob } from "../lib.mjs";
 import { MCP_PUBLIC_TOOL_NAMES, PATCHES } from "../patches.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE = path.join(HERE, "fixtures", "mcp-2026.1117.0");
+const FIXTURE = path.join(HERE, "fixtures", "mcp-2026.1207.0");
 const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 const DOCS = path.join(HERE, "..", "..", "..", "docs", "mcp.md");
 const BRIDGE = pathToFileURL(path.join(HERE, "..", "mcp-bridge.mjs")).href;
@@ -85,7 +85,7 @@ afterEach(async () => {
 });
 
 describe("the mcp-* entries", () => {
-  it("are standing KyoubeAI patches, in order, built from the 37 public tool names", () => {
+  it("are standing KyoubeAI patches, in order, built from the 38 public tool names", () => {
     expect(MCP_PATCHES().map((entry) => entry.id)).toEqual(IDS);
     for (const entry of MCP_PATCHES()) {
       expect(entry.standing, entry.id).toBe("KyoubeAI MCP connector");
@@ -94,8 +94,8 @@ describe("the mcp-* entries", () => {
       expect(entry.title, entry.id).toMatch(/\S/);
       expect(entry.pattern.flags, entry.id).toContain("g");
     }
-    expect(MCP_PUBLIC_TOOL_NAMES).toHaveLength(37);
-    expect(new Set(MCP_PUBLIC_TOOL_NAMES).size).toBe(37);
+    expect(MCP_PUBLIC_TOOL_NAMES).toHaveLength(38);
+    expect(new Set(MCP_PUBLIC_TOOL_NAMES).size).toBe(38);
     expect(MCP_PUBLIC_TOOL_NAMES.some((name) => name.startsWith("dot_"))).toBe(false);
   });
 
@@ -119,7 +119,7 @@ describe("the mcp-* entries", () => {
     expect(core.sort()).toEqual(served.sort());
   });
 
-  it("each matches exactly its declared count on core 2026.1117.0, after the entries before it", async () => {
+  it("each matches exactly its declared count on core 2026.1207.0, after the entries before it", async () => {
     // Every entry is counted on the text the entries before it leave, whether or not they matched
     // their own count, so a failure names each entry that moved, not only the first.
     const texts = new Map();
@@ -221,7 +221,7 @@ describe("the mcp-* entries", () => {
 
   it("the minified UI copy of the setup steps (the AssistantConnection chunk) gets the same changes", async () => {
     await applyPatches(root, MCP_PATCHES());
-    const chunk = await readFile(path.join(root, "ui/dist/assets/AssistantConnection-CBb9tOW_.js"), "utf8");
+    const chunk = await readFile(path.join(root, "ui/dist/assets/AssistantConnection-Cc20a6Nd.js"), "utf8");
     // The client names and the steps, found by content: the minifier picks their names.
     const names = /([\w$]+)=\{codex:"Codex",/.exec(chunk)?.[1];
     const steps = /[\w$]+\(([\w$]+),"mcpSetupSteps"\)/.exec(chunk)?.[1];
@@ -242,7 +242,7 @@ describe("the mcp-* entries", () => {
     expect(JSON.stringify(Object.keys(clients).map((client) => setupSteps(URL_, client)))).not.toMatch(/paperclip_|\b(add|login|auth|select) paperclip\b/);
   });
 
-  // 2026.1117.0 builds the OAuth discovery documents in services/public-mcp/discovery.js, with the
+  // Since 2026.1117.0 the core builds the OAuth discovery documents in services/public-mcp/discovery.js, with the
   // endpoint written out. The route answers a call without a token with resource_metadata = origin +
   // "/.well-known/oauth-protected-resource" + the endpoint it serves, and an assistant then asks for a
   // token for the resource that document names, so both must be /mcp/kyoubeai.
@@ -268,7 +268,7 @@ describe("the mcp-* entries", () => {
 
   it("a configure connection reads the same in the setup page's list and on the connections page", async () => {
     await applyPatches(root, MCP_PATCHES());
-    for (const chunk of ["AssistantConnection-CBb9tOW_.js", "McpConnect-B7zgdQmI.js"]) {
+    for (const chunk of ["AssistantConnection-Cc20a6Nd.js", "McpConnect-CmhBQF8b.js"]) {
       const text = await readFile(path.join(root, "ui/dist/assets", chunk), "utf8");
       expect(text.split("Configure agents, projects, skills, tables and apps"), chunk).toHaveLength(2);
       expect(text, chunk).not.toContain("Configure agents, projects and skills");

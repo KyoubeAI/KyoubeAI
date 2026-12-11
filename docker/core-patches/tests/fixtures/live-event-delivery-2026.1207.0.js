@@ -2,7 +2,24 @@ import { beginIdleTrackedWork } from "../services/task-admission.js";
 export const LIVE_DELIVERY_MAX_ITEMS = 1_000;
 export const LIVE_DELIVERY_MAX_BYTES = 1024 * 1024;
 const CONGESTION_DEADLINE_MS = 5_000;
-const transcript = (event) => event.type === "heartbeat.run.event" || event.type === "heartbeat.run.log";
+const SHARED_READS_MAX_AGE_MS = 250;
+const SHARED_READS_MAX_EVENTS = 100;
+export function sharedDeliveryRead(reads, key, read) {
+    if (!reads)
+        return read();
+    const existing = reads.get(key);
+    if (existing)
+        return existing;
+    const pending = read();
+    reads.set(key, pending);
+    pending.catch(() => { if (reads.get(key) === pending)
+        reads.delete(key); });
+    return pending;
+}
+// Per-run streams: sent only to clients that asked for the run. Tool progress
+// follows its run's transcript, since only an open transcript shows it.
+const transcript = (event) => event.type === "heartbeat.run.event" || event.type === "heartbeat.run.log"
+    || event.type === "heartbeat.run.tool_progress";
 const runId = (event) => typeof event.payload.runId === "string" ? event.payload.runId : null;
 export function createLiveEventDelivery(input) {
     const { socket } = input;
@@ -10,6 +27,23 @@ export function createLiveEventDelivery(input) {
     let revision = 0;
     let interests = new Set();
     let queued = [];
+    let enqueuedSeq = 0;
+    let reads = new Map();
+    let readsCoverSeq = 0;
+    let readsOpenedAt = 0;
+    let readsServed = 0;
+    function readsFor(seq) {
+        const now = Date.now();
+        if (seq > readsCoverSeq || readsServed >= SHARED_READS_MAX_EVENTS || now - readsOpenedAt >= SHARED_READS_MAX_AGE_MS) {
+            reads = new Map();
+            readsCoverSeq = enqueuedSeq;
+            readsOpenedAt = now;
+            readsServed = 0;
+        }
+        readsServed += 1;
+        return reads;
+    }
+    function closeReads() { reads = new Map(); readsCoverSeq = 0; }
     let retainedBytes = 0;
     let retainedItems = 0;
     let epoch = 0;
@@ -34,6 +68,7 @@ export function createLiveEventDelivery(input) {
         }
         queued = [];
         activityAt.clear();
+        closeReads();
         if (congestionTimer)
             clearTimeout(congestionTimer);
         if (pendingReadTimer)
@@ -109,7 +144,7 @@ export function createLiveEventDelivery(input) {
                         continue;
                     pendingReadTimer = setTimeout(closeBacklog, CONGESTION_DEADLINE_MS);
                     pendingReadTimer.unref?.();
-                    const visible = await input.authorize(item.event);
+                    const visible = await input.authorize(item.event, readsFor(item.seq));
                     if (!visible || item.epoch !== epoch || !wants(item.event) || !isOpen())
                         continue;
                     const decorated = transcript(visible) || visible.type === "heartbeat.run.activity"
@@ -146,6 +181,7 @@ export function createLiveEventDelivery(input) {
             }
         }
         finally {
+            closeReads();
             try {
                 draining = false;
                 resync();
@@ -216,7 +252,7 @@ export function createLiveEventDelivery(input) {
                 overflow();
                 return;
             }
-            queued.push({ event, bytes, epoch });
+            queued.push({ event, bytes, epoch, seq: ++enqueuedSeq });
             retainedBytes += bytes;
             retainedItems += 1;
             void drain();

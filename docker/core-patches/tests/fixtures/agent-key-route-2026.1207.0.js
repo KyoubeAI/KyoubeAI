@@ -1,6 +1,7 @@
 
     router.post("/agents/:id/keys", validate(createAgentKeySchema), async (req, res) => {
         assertBoard(req);
+        assertBoardKeyCanManageAgentKeys(req);
         const id = req.params.id;
         const agent = await getAccessibleAgent(req, res, id);
         if (!agent) {

@@ -22,8 +22,8 @@ export const boundedLimit = z.number().int().min(1).max(100).default(30);
 export const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 export const pick = (v, keys) => Object.fromEntries(keys.filter((k) => k in object(v)).map((k) => [k, object(v)[k]]));
 export const rows = (v) => Array.isArray(v) ? v : [];
-export const taskFields = ["id", "companyId", "identifier", "title", "description", "status", "priority", "assigneeAgentId", "assigneeUserId", "projectId", "parentId", "blockedByIssueIds", "unblockDescriptor", "executionState", "createdAt", "updatedAt", "completedAt"];
-export const commentFields = ["id", "issueId", "body", "authorUserId", "authorAgentId", "createdAt"];
+export const taskFields = ["id", "companyId", "identifier", "title", "description", "status", "priority", "assigneeAgentId", "assigneeUserId", "projectId", "channelId", "channelPath", "kvLabels", "resultSchemaRef", "schemaBlocks", "parentId", "blockedByIssueIds", "unblockDescriptor", "executionState", "createdAt", "updatedAt", "completedAt"];
+export const commentFields = ["id", "issueId", "body", "authorUserId", "authorAgentId", "actorProfile", "kvLabels", "schemaBlocks", "createdAt"];
 export const documentFields = ["id", "issueId", "key", "title", "format", "body", "latestRevisionId", "latestRevisionNumber", "updatedAt"];
 export const pathId = (id) => encodeURIComponent(String(id));
 export const stable = (v) => JSON.stringify(v, (_k, value) => {

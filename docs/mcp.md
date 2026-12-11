@@ -253,6 +253,7 @@ The full list the assistant sees, by group. The titles are what assistants show 
 | `kyoubeai_read_agent_instructions` | Read agent instructions |
 | `kyoubeai_update_agent_instructions` | Update agent instructions |
 | `kyoubeai_list_agent_instruction_revisions` | List agent instruction revisions |
+| `kyoubeai_list_people` | List people |
 | `kyoubeai_search_tasks` | Search tasks |
 | `kyoubeai_read_task` | Read task |
 | `kyoubeai_create_task` | Create task |

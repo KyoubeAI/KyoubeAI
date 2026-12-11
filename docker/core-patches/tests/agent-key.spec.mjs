@@ -9,12 +9,12 @@ import { PATCHES } from "../patches.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 
-// Core 2026.1117.0 (ghcr.io/paperclipai/paperclip:2026.1117.0, /app/server/dist), byte-exact, nothing
-// edited: routes/agents.js, the agent key route from the newline before it to its closing `});` (:5073-5099),
+// Core 2026.1207.0 (ghcr.io/paperclipai/paperclip:2026.1207.0, /app/server/dist), byte-exact, nothing
+// edited: routes/agents.js, the agent key route from the newline before it to its closing `});` (:5267-5295),
 // regenerated with
-//   docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:2026.1117.0 -c 'dd if=/app/server/dist/routes/agents.js bs=1 skip=298625 count=921 status=none' > tests/fixtures/agent-key-route-2026.1117.0.js
+//   docker run --rm --entrypoint sh ghcr.io/paperclipai/paperclip:2026.1207.0 -c 'dd if=/app/server/dist/routes/agents.js bs=1 skip=313262 count=968 status=none' > tests/fixtures/agent-key-route-2026.1207.0.js
 // The first test checks its sha256, so a hand edit is noticed.
-const FIXTURE = { name: "agent-key-route-2026.1117.0.js", length: 921, sha256: "1517ec3b0cac55e8779ad068885952677e9005ba234a98e5f920596ed207d384" };
+const FIXTURE = { name: "agent-key-route-2026.1207.0.js", length: 968, sha256: "4d01bf191630cadaf47555d42204e73dd991035b38a3af12984ad67344b42403" };
 const ROUTE = await readFile(path.join(HERE, "fixtures", FIXTURE.name), "utf8");
 
 const entry = PATCHES.find((patch) => patch.id === "agent-key-admins-only");
@@ -49,6 +49,13 @@ const forbidden = (message = "Forbidden", details) => new HttpError(403, message
 
 /** The core's assertBoard (routes/authz.js:107-111): a person passes, an agent is refused. */
 const assertBoard = (req) => { if (req.actor.type !== "board") throw forbidden("Board access required"); };
+
+/** The core's assertBoardKeyCanManageAgentKeys (routes/agents.js:5250-5256, new in 2026.1207.0): a scoped or profile-locked board key is refused. */
+function assertBoardKeyCanManageAgentKeys(req) {
+  if (req.actor.source === "board_key" && (req.actor.keyLockedProfile || req.actor.keyScopes)) {
+    throw forbidden("Scoped or profile-locked board API keys cannot manage agent API keys", { code: "scope_denied" });
+  }
+}
 
 /** The core's hasCompanyAccess (routes/authz.js:214-222), for a person. */
 const hasCompanyAccess = (req, companyId) => req.actor.source === "local_implicit" || (req.actor.companyIds ?? []).includes(companyId);
@@ -101,6 +108,7 @@ async function create(route, actor) {
     req: { actor, method: "POST", params: { id: AGENT }, body: { name: "script" } },
     res: { json: (value) => answered.push([200, value]), status: (code) => ({ json: (value) => answered.push([code, value]) }) },
     assertBoard,
+    assertBoardKeyCanManageAgentKeys,
     getAccessibleAgent,
     svc: { createApiKey: vi.fn(async (id, name, scope, options) => ({ id: "k1", name, scope: scope ?? { kind: "standard" }, token: "pcp_k1", responsibleUserId: options.responsibleUserId })) },
     logActivity: vi.fn(async () => {}),
@@ -125,7 +133,7 @@ const person = (membershipRole, extra = {}) => ({
 const MADE = (userId) => [[201, { id: "k1", name: "script", scope: { kind: "standard" }, token: "pcp_k1", responsibleUserId: userId }]];
 
 describe("agent-key-admins-only", () => {
-  it("runs on the core 2026.1117.0 route recorded above, unedited", async () => {
+  it("runs on the core 2026.1207.0 route recorded above, unedited", async () => {
     const bytes = await readFile(path.join(HERE, "fixtures", FIXTURE.name));
     expect(bytes.length).toBe(FIXTURE.length);
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(FIXTURE.sha256);
@@ -143,7 +151,7 @@ describe("agent-key-admins-only", () => {
     expect(patched.split(MARKER).length - 1).toBe(1);
     expect(patched).not.toContain("/opt/kyoube");
     expect(countMatches(patched, entry.pattern)).toBe(0);
-    expect(handler(patched).split("\n").slice(3, 8).join("\n")).toBe(
+    expect(handler(patched).split("\n").slice(4, 9).join("\n")).toBe(
       "        if (!agent) {\n" +
       "            return;\n" +
       "        }\n" +
@@ -188,13 +196,16 @@ describe("agent-key-admins-only", () => {
     }
   });
 
-  it("answers a viewer, a person outside the company and an agent as the core does before the patch: the patch is never reached", async () => {
+  it("answers a viewer, a person outside the company, an agent and a scoped board key as the core does before the patch: the patch is never reached", async () => {
     const outsider = { type: "board", source: "session", userId: "u-outsider", isInstanceAdmin: false, companyIds: [], memberships: [] };
     const agent = { type: "agent", source: "agent_key", agentId: AGENT, companyId: C };
+    // An owner's board key limited to some scopes: the core's own key check (2026.1207.0) refuses it first.
+    const scopedKey = person("owner", { source: "board_key", userId: "u-scoped-key", keyScopes: ["agents:read"] });
     const expected = [
       [person("viewer"), [], { status: 403, message: "Viewer access is read-only", details: undefined }],
       [outsider, [[404, { error: "Agent not found" }]], null],
       [agent, [], { status: 403, message: "Board access required", details: undefined }],
+      [scopedKey, [], { status: 403, message: "Scoped or profile-locked board API keys cannot manage agent API keys", details: { code: "scope_denied" } }],
     ];
     for (const [actor, answered, error] of expected) {
       const before = await create(ROUTE, actor);

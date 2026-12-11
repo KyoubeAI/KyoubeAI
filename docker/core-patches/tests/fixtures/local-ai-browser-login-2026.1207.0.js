@@ -6,6 +6,7 @@ import { runSetupTokenLogin } from "@paperclipai/adapter-claude-local/server";
 import { runDeviceLogin } from "@paperclipai/adapter-codex-local/server";
 import { ensureCommandResolvable, resolveCommandForLogs } from "@paperclipai/adapter-utils/server-utils";
 import { resolveCodexCommand, startAntigravityBrowserLogin } from "../vendor/paperclip-runner/index.js";
+import { logger } from "../middleware/logger.js";
 // Node has no built-in PTY API. Python's standard-library pty module supplies
 // the terminal required by both CLIs. The Docker image already includes
 // python3. This bridge forwards only bytes; provider output is never logged.
@@ -37,8 +38,14 @@ sys.exit(os.waitstatus_to_exitcode(status))
 `;
 /** Run the same browser-code login used by sandbox connections on the local host. */
 export function startLocalBrowserLogin(provider, home) {
-    if (provider === "google")
-        return startAntigravityBrowserLogin(home);
+    if (provider === "google") {
+        return startAntigravityBrowserLogin(home, {
+            onFailure: (reason) => {
+                if (reason !== "aborted")
+                    logger.warn({ code: `ANTIGRAVITY_SIGN_IN_${reason.toUpperCase()}` }, "Google Antigravity sign-in failed");
+            },
+        });
+    }
     const controller = new AbortController();
     const state = { abort: () => controller.abort() };
     const args = provider === "anthropic" ? ["setup-token"] : ["login", "--device-auth"];
@@ -96,7 +103,7 @@ export function startLocalBrowserLogin(provider, home) {
         const codeReady = new Promise((resolve) => { deliverCode = resolve; });
         state.submitCode = (code) => { deliverCode?.(code); deliverCode = undefined; };
         void runSetupTokenLogin(driver, {
-            timeoutMs: 300_000, signal: controller.signal,
+            timeoutMs: 15 * 60_000, signal: controller.signal,
             onPrompt: (prompt) => { state.authorizationUrl = prompt.url; },
             provideCode: (signal) => new Promise((resolve, reject) => {
                 const abort = () => reject(new Error("Local sign-in cancelled"));
@@ -116,12 +123,23 @@ export function startLocalBrowserLogin(provider, home) {
                     await file.close();
                 }
             },
-        }).then((result) => { state.outcome = result.outcome === "success" ? "success" : "failure"; })
+        }).then((result) => {
+            state.outcome = result.outcome === "success" ? "success" : "failure";
+            if (result.failureReason === "code_state_mismatch") {
+                state.error = "That code belongs to a different sign-in. Start sign-in again and paste the code from the new tab.";
+            }
+            else if (result.failureReason === "oauth_error") {
+                state.error = "Claude could not finish sign-in. Start sign-in again and use the code from the new sign-in tab.";
+            }
+            else if (result.outcome === "timeout" && result.codeSubmitted) {
+                state.error = "Claude did not confirm the code in time. Start sign-in again to get a new code.";
+            }
+        })
             .catch(() => { state.outcome = "failure"; });
     }
     else {
         void runDeviceLogin(driver, {
-            timeoutMs: 300_000, signal: controller.signal,
+            timeoutMs: 15 * 60_000, signal: controller.signal,
             onPrompt: (prompt) => { state.authorizationUrl = prompt.url; state.code = prompt.code; },
         }).then((result) => { state.outcome = result.outcome === "success" ? "success" : "failure"; })
             .catch(() => { state.outcome = "failure"; });

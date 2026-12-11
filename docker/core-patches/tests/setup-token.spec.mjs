@@ -1,4 +1,4 @@
-// The `setup-token-*` core patches: Claude subscription sign-in on core 2026.1117.0 (upstream
+// The `setup-token-*` core patches: Claude subscription sign-in on core 2026.1207.0 (upstream
 // issue #17868). Every test runs the core's own code, copied verbatim into fixtures/, before and
 // after the patches, against the screens Claude Code 2.1.3xx draws: the sign-in prompt, then the
 // success screen redrawn by difference (diffRedraw below, as upstream PR #17276's test).
@@ -47,12 +47,12 @@ let dir;
 const modules = {};
 beforeAll(async () => {
   dir = await mkdtemp(path.join(HERE, ".setup-token-under-test-"));
-  const parse = await fixture("setup-token-parse-2026.1117.0.ts");
-  const runner = (await fixture("setup-token-runner-2026.1117.0.ts")).replace(
+  const parse = await fixture("setup-token-parse-2026.1207.0.ts");
+  const runner = (await fixture("setup-token-runner-2026.1207.0.ts")).replace(
     'from "@paperclipai/adapter-utils";',
     'from "./login-runner-lifecycle.ts";',
   );
-  await writeFile(path.join(dir, "login-runner-lifecycle.ts"), await fixture("login-runner-lifecycle-2026.1117.0.ts"));
+  await writeFile(path.join(dir, "login-runner-lifecycle.ts"), await fixture("login-runner-lifecycle-2026.1207.0.ts"));
   for (const [variant, parseText, runnerText] of [
     ["unpatched", parse, runner],
     ["patched", applyAll(parse, PARSE_IDS), applyAll(runner, RUNNER_IDS)],
@@ -82,11 +82,11 @@ describe("setup-token-* declarations", () => {
     }
   });
 
-  it("match the 2026.1117.0 files exactly once each, and not again once applied", async () => {
+  it("match the 2026.1207.0 files exactly once each, and not again once applied", async () => {
     const files = {
-      "packages/adapters/claude-local/src/server/setup-token-parse.ts": await fixture("setup-token-parse-2026.1117.0.ts"),
-      "packages/adapters/claude-local/src/server/setup-token-runner.ts": await fixture("setup-token-runner-2026.1117.0.ts"),
-      "server/dist/services/local-ai-browser-login.js": await fixture("local-ai-browser-login-2026.1117.0.js"),
+      "packages/adapters/claude-local/src/server/setup-token-parse.ts": await fixture("setup-token-parse-2026.1207.0.ts"),
+      "packages/adapters/claude-local/src/server/setup-token-runner.ts": await fixture("setup-token-runner-2026.1207.0.ts"),
+      "server/dist/services/local-ai-browser-login.js": await fixture("local-ai-browser-login-2026.1207.0.js"),
     };
     for (const id of IDS) {
       const entry = patch(id);
@@ -139,9 +139,13 @@ function diffRedraw(before, after) {
   return out;
 }
 
+// The sign-in link's `state`. Since 2026.1207.0 the runner refuses a pasted code whose `#state`
+// is not the link's (code_state_mismatch), so the stand-in browser code carries it.
+const STATE = "S".repeat(43);
+const BROWSER_CODE = `browser-code#${STATE}`;
 const PROMPT_FRAME = [
   " Browser didn't open? Use the url below to sign in (c to copy)",
-  " https://claude.com/cai/oauth/authorize?code=true&client_id=00000000-0000-4000-8000-000000000000&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=" + "A".repeat(43) + "&code_challenge_method=S256&state=" + "S".repeat(43),
+  " https://claude.com/cai/oauth/authorize?code=true&client_id=00000000-0000-4000-8000-000000000000&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=" + "A".repeat(43) + "&code_challenge_method=S256&state=" + STATE,
   " Hold Shift while selecting to use your terminal's native copy",
   " Paste code here if prompted >",
 ];
@@ -171,7 +175,7 @@ async function runLogin(runner, chunks) {
   const prompts = [];
   const result = await runner.runSetupTokenLogin(driver, {
     onPrompt: (prompt) => prompts.push(prompt.url),
-    provideCode: async () => "browser-code#state",
+    provideCode: async () => BROWSER_CODE,
     onCredential: async (bytes) => { delivered.push(bytes.toString("utf8")); },
     timeoutMs: 5000,
     codeSubmitSettleMs: 0,
@@ -191,7 +195,7 @@ describe("setup-token-rendered-*", () => {
     // The core's own prompt parser gets this far (it skips the copy hint since 2026.1117.0).
     const run = await runLogin(modules.unpatched.runner, [`${PROMPT_FRAME.join("\r\n")}\r\n`, redraw]);
     expect(run.prompts).toHaveLength(1);
-    expect(run.writes).toEqual(["browser-code#state", "\r"]);
+    expect(run.writes).toEqual([BROWSER_CODE, "\r"]);
     expect(run.outcome).not.toBe("success");
     expect(run.delivered).toEqual([]);
   });
@@ -227,6 +231,20 @@ describe("setup-token-rendered-*", () => {
     expect(countMatches("?? parseSetupTokenCredential(renderTerminalScreen(transcript));", patch("setup-token-rendered-runner-capture").upstreamFix)).toBe(1);
     expect(countMatches("\n      transcript += chunk;\n", patch("setup-token-rendered-runner-transcript").upstreamFix)).toBe(1);
     expect(countMatches('\n  let tokenBuffer = "";\n  let transcript = "";\n', patch("setup-token-rendered-runner-declare").upstreamFix)).toBe(1);
+  });
+
+  it("the runner's import entry recognises #17276 on the 2026.1207.0 import list, which adds renderTerminalScreen after hasSetupTokenPromptLine", async () => {
+    const entry = patch("setup-token-rendered-runner-import");
+    const runner = await fixture("setup-token-runner-2026.1207.0.ts");
+    const anchor = "  hasSetupTokenPromptLine,\n  type SetupTokenPrompt,\n";
+    expect(runner.split(anchor)).toHaveLength(2);
+    const upstream = runner.replace(anchor, "  hasSetupTokenPromptLine,\n  renderTerminalScreen,\n  type SetupTokenPrompt,\n");
+    expect(countMatches(upstream, entry.pattern)).toBe(0);
+    expect(countMatches(upstream, entry.upstreamFix)).toBe(1);
+    // Applied to the core's own list, the import goes after parseSetupTokenPrompt and the core's names stay.
+    expect(applyToText(runner, entry).text).toContain(
+      "  parseSetupTokenPrompt,\n  renderTerminalScreen, // KyoubeAI core patch setup-token-rendered-runner-import\n  hasSetupTokenOAuthError,\n  hasSetupTokenPromptLine,\n  type SetupTokenPrompt,\n} from \"./setup-token-parse.js\";",
+    );
   });
 });
 
@@ -265,11 +283,11 @@ describe("setup-token-pty-window", () => {
   }
 
   it("unpatched, the sign-in CLI gets a 0×0 terminal", async () => {
-    expect(await windowOf(bridgeOf(await fixture("local-ai-browser-login-2026.1117.0.js")))).toBe("0 0");
+    expect(await windowOf(bridgeOf(await fixture("local-ai-browser-login-2026.1207.0.js")))).toBe("0 0");
   });
 
   it("patched, it gets 50 rows by 1000 columns, and the bridge still forwards the output", async () => {
-    const patched = applyToText(await fixture("local-ai-browser-login-2026.1117.0.js"), patch("setup-token-pty-window"));
+    const patched = applyToText(await fixture("local-ai-browser-login-2026.1207.0.js"), patch("setup-token-pty-window"));
     expect(patched.count).toBe(1);
     expect(await windowOf(bridgeOf(patched.text))).toBe("50 1000");
   });

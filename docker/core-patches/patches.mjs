@@ -323,16 +323,17 @@ export const ATTENTION_FALLBACK_KINDS = [
 export const VISIBILITY_SEARCH_CANDIDATES = 853;
 
 /**
- * The core's public MCP tools (2026.1117.0, the same 37 as 2026.1023.0), without the `paperclip_`
- * prefix: every `name: "paperclip_…"` in server/dist/services/public-mcp/{capabilities,
- * expanded-capabilities,file-transfers}.js except the Dot runner's `dot_*`, which stay as they are.
+ * The core's public MCP tools (2026.1207.0, 38: the 37 of 2026.1023.0 and 2026.1117.0 and
+ * list_people, new in 2026.1207.0), without the `paperclip_` prefix: every `name: "paperclip_…"` in
+ * server/dist/services/public-mcp/{capabilities,expanded-capabilities,file-transfers}.js except the
+ * Dot runner's `dot_*`, which stay as they are.
  * `mcp-tool-names` serves them as `kyoubeai_<name>`; docs/mcp.md lists them (tests/mcp-endpoint.spec.mjs
  * and the smoke compare). Exported for the tests.
  */
 export const MCP_PUBLIC_TOOL_NAMES = [
   "add_comment", "block_task", "call_api", "connection", "create_project", "create_skill", "create_task", "finish_task",
   "get_agent", "get_download_url", "get_project", "get_skill", "get_upload_url", "list_agent_instruction_revisions",
-  "list_agents", "list_deliverables", "list_document_revisions", "list_project_repositories", "list_projects",
+  "list_agents", "list_deliverables", "list_document_revisions", "list_people", "list_project_repositories", "list_projects",
   "list_skills", "pending_approvals", "read_agent_instructions", "read_document", "read_skill_file", "read_task",
   "register_deliverable", "search_api", "search_tasks", "set_project_repositories", "update_agent",
   "update_agent_instructions", "update_deliverable", "update_project", "update_skill", "update_task", "write_document",
@@ -480,7 +481,10 @@ export const PATCHES = [
     title: "Claude sign-in: the runner imports the screen renderer",
     upstream: "https://github.com/paperclipai/paperclip/pull/17276",
     files: ["packages/adapters/claude-local/src/server/setup-token-runner.ts"],
-    pattern: /(\n( *)parseSetupTokenPrompt,\n)( *type SetupTokenPrompt,\n\} from "\.\/setup-token-parse\.js";)/g,
+    // The parse module's import list, from parseSetupTokenPrompt to its closing line, with any plain
+    // names between (2026.1207.0 adds hasSetupTokenOAuthError and hasSetupTokenPromptLine there).
+    // Not where the list already names renderTerminalScreen (upstream's import).
+    pattern: /(\n( *)parseSetupTokenPrompt,\n)((?: *(?!renderTerminalScreen,)[\w$]+,\n)* *type SetupTokenPrompt,\n\} from "\.\/setup-token-parse\.js";)/g,
     replacement: "$1$2renderTerminalScreen, // KyoubeAI core patch setup-token-rendered-runner-import\n$3",
     expect: 1,
     upstreamFix: /\n *renderTerminalScreen,\n *type SetupTokenPrompt,\n\} from "\.\/setup-token-parse\.js";/g,
@@ -563,13 +567,18 @@ export const PATCHES = [
   // agent until the chosen harness passes two checks: the subscription
   // sign-in through the server, where the server offers it, and the
   // environment test. On a fresh KyoubeAI install nothing is signed in yet.
-  // Core 2026.1117.0 offers that sign-in to an `authenticated` instance only
-  // when it is not exposed publicly (server/dist/services/
-  // local-ai-login-policy.js); without it the environment test ends in "No
-  // working authentication was found", and with it a failed sign-in stops the
-  // step as well. An API key still works; for a subscription the wizard has
-  // no way forward, and the Terminal page, where `claude login` works, is
-  // outside it.
+  // The core (2026.1117.0, unchanged for Claude and Codex in 2026.1207.0)
+  // offers that sign-in to an `authenticated` instance only when it is not
+  // exposed publicly (server/dist/services/local-ai-login-policy.js); without
+  // it the environment test ends in "No working authentication was found", and
+  // with it a failed sign-in stops the step as well. An API key still works;
+  // for a subscription the wizard has no way forward, and the Terminal page,
+  // where `claude login` works, is outside it. Core 2026.1207.0's "Start
+  // chatting" (step 3) and "Start right away" (step 4, only before Connect
+  // runs) hire a Paperclip cloud-trial agent instead, and only in the
+  // `free_inference_1` onboarding variant, which a self-hosted instance never
+  // gets (server/dist/services/cloud-posthog-config.js resolveOnboardingVariant
+  // falls back to "baseline"; enableCloudTrialInference defaults to false).
   //
   // Four patches, one feature. The footer gets a "Skip for now" button while
   // the Connect step (the wizard's internal step 4) shows an error; it calls
@@ -589,14 +598,18 @@ export const PATCHES = [
     id: "onboarding-skip-harness-primary",
     title: "onboarding: the Connect step's primary action accepts a skip flag",
     upstream: "https://github.com/paperclipai/paperclip (ui/src/components/OnboardingWizard.tsx, handleConnectStepPrimary; feature request pending)",
-    // Anchors on the action's whole shape in 2026.1117.0: a pending retry, a
-    // restart into "loading", a code to submit while "ready" or "waiting", the
-    // sign-in link while "ready", and otherwise, unless "connecting" or a
-    // browser sign-in is under way, the hire handler ($6). The body is
-    // re-emitted verbatim ($2) after the skip.
+    // Anchors on the action's whole shape in 2026.1207.0: a pending retry;
+    // then, unless the subscription sign-in is not ready yet, a restart into
+    // "loading" (reported as "retried"), a code to submit while "ready" or
+    // "waiting", the sign-in link while "ready", the sign-in guide's own
+    // action ("retry" / "open_sign_in"), and otherwise, unless "connecting" or
+    // a browser sign-in is under way, the hire handler ($7), after the step's
+    // analytics. The body is re-emitted verbatim ($2) after the skip, so the
+    // skip goes to the hire ahead of all of it, the not-ready guard included
+    // (that is when a person needs it), and records no analytics.
     files: ["ui/dist/assets/*.js"],
-    pattern: /function ([\w$]+)\(\)\{(if\([\w$]+\)\{[^{}]*?return\}if\(([\w$]+)\)\{[^{}]*?\("loading"\),\3\(\);return\}if\(\(([\w$]+)==="ready"\|\|\4==="waiting"\)&&([\w$]+)\)\{\5\(\);return\}if\(\4==="ready"&&[\w$]+\)\{[\w$]+\(\);return\}\4!=="connecting"&&\([\w$]+\|\|([\w$]+)\(\)\))\}/g,
-    replacement: "function $1(){if(arguments[0]===!0){$6(!0);return}$2}",
+    pattern: /function ([\w$]+)\(\)\{(if\([\w$]+\)\{[^{}]*?return\}if\(![\w$]+\)\{if\(([\w$]+)\)\{[\w$]+\(\{stage:"retried",[^{}]*\}\),[^{}]*?\("loading"\),\3\(\);return\}if\(\(([\w$]+)==="ready"\|\|\4==="waiting"\)&&([\w$]+)\)\{\5\(\);return\}if\(\4==="ready"&&[\w$]+\)\{[\w$]+\(\);return\}if\([\w$]+\.runPrimary\(\)\)\{const ([\w$]+)=[\w$]+\?\.kind==="retry"\?"retried":[\w$]+\?\.kind==="open_sign_in"\?"auth_link_opened":null;\6&&[\w$]+\(\{stage:\6,[^{}]*\}\);return\}\4!=="connecting"&&\([\w$]+\|\|\([\w$]+==="api"&&[\w$]+\(\{[^{}]*\}\),[\w$]+\(null\),([\w$]+)\(\)\)\)\})\}/g,
+    replacement: "function $1(){if(arguments[0]===!0){$7(!0);return}$2}",
     expect: 1,
   },
   {
@@ -630,14 +643,18 @@ export const PATCHES = [
     id: "onboarding-skip-harness-button",
     title: "onboarding: offer \"Skip for now\" under an error on the Connect step",
     upstream: "https://github.com/paperclipai/paperclip (ui/src/components/OnboardingWizard.tsx, error block and FooterNav; feature request pending)",
-    // Anchors on the error line and on the footer's own literals ("Continue",
-    // "Connecting", the step numbers), and captures the step ($5), the busy
-    // flag ($7) and the Connect step's primary action ($8) from the footer's
-    // props. The footer call is re-emitted verbatim ($3). Since core 2026.1005
-    // the UI is built with esbuild keepNames, which wraps the onPrimary arrow
-    // as `<name>(()=>{…},"onPrimary")`; the pattern accepts it with or without.
+    // Anchors on the error line and on the footer's own literals and shape in
+    // 2026.1207.0 ("Continue", "Get started", "Creating...", "Connecting",
+    // "Launching...", the step numbers, the compact Connect step, and the
+    // "connect_model" analytics its button reports), and captures the step
+    // ($5), the busy flag ($7, from the Connect button's own disabled
+    // condition) and the Connect step's primary action ($8, which that button
+    // calls with nothing) from the footer's props. The footer call is
+    // re-emitted verbatim ($3). The UI is built with esbuild keepNames, which
+    // wraps the onPrimary arrow as `<name>(()=>{…},"onPrimary")`; the pattern
+    // accepts it with or without.
     files: ["ui/dist/assets/*.js"],
-    pattern: /([\w$]+)&&\(0,([\w$]+)\.jsx\)\("div",\{className:"mt-3",children:\(0,\2\.jsx\)\("p",\{className:"text-xs text-destructive",children:\1\}\)\}\),(\(([\w$]+)\|\|([\w$]+)===1\)&&\(0,\2\.jsx\)\(([\w$]+),\{onBack:[^;]*?,primaryLabel:\5===1\?"Continue":[^;]*?,loadingLabel:\5===1\?"Creating\.\.\.":\5===4\?"Connecting":"Launching\.\.\.",loading:\5===3\|\|\5===4\?!1:([\w$]+),primaryDisabled:[^;]*?,onPrimary:(?:[\w$]+\()?\(\)=>\{\5===1\?[\w$]+\(\):\5===3\?[\w$]+\(4\):\5===4\?([\w$]+)\(\):[\w$]+\(\)\}(?:,"onPrimary"\))?\}\))/g,
+    pattern: /([\w$]+)&&\(0,([\w$]+)\.jsx\)\("div",\{className:"mt-3",children:\(0,\2\.jsx\)\("p",\{className:"text-xs text-destructive",children:\1\}\)\}\),(\(([\w$]+)\|\|([\w$]+)===1\)&&\(0,\2\.jsx\)\(([\w$]+),\{compact:\5===4&&[^;]*?,onBack:[^;]*?,primaryLabel:\5===1\?"Continue":\5===5\?"Get started":\5===4\?[\w$]+\.label:[^;]*?,loadingLabel:\5===1\?"Creating\.\.\.":[^;]*?\5===4\?"Connecting":"Launching\.\.\.",loading:\5===4\?!1:[^;]*?,primaryDisabled:[^;]*?:\5===4\?[\w$]+\.disabled\|\|([\w$]+):[^;]*?,onPrimary:(?:[\w$]+\()?\(\)=>\{\5===1\?[^;]*?:\5===3\?[^;]*?:\5===4\?\([\w$]+\(\{step:"connect_model",[^{}]*\}\),([\w$]+)\(\)\):[\w$]+\(\)\}(?:,"onPrimary"\))?\}\))/g,
     replacement:
       '$1&&(0,$2.jsx)("div",{className:"mt-3",children:(0,$2.jsx)("p",{className:"text-xs text-destructive",children:$1})}),' +
       `$5===4&&$1&&(0,$2.jsx)("div",{className:"mt-2",children:(0,$2.jsx)("button",{type:"button",className:"text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors",disabled:$7,onClick:()=>$8(!0),children:${JSON.stringify(SKIP_HARNESS_LABEL)}})}),` +
@@ -703,6 +720,15 @@ export const PATCHES = [
   // scripts/smoke.sh proves the limit end to end on every PR, after every core
   // bump, and weekly against the core's :beta. When either entry stops matching,
   // redo it for the new core.
+  //
+  // Since 2026.1207.0 the core's authConfig has a databaseHooks block of its own
+  // (account.create.before, which fills in the legacy account issuer), right
+  // before emailAndPassword. The hook goes inside that block, ahead of the core's
+  // account hook, so the object keeps one databaseHooks key: a second key would
+  // replace the first, ours the core's or the core's ours. The image build and
+  // kyoube doctor both refuse a module with a second one. The pattern spans the
+  // core's whole block up to emailAndPassword, so any change to it (a user hook
+  // of the core's own, say) stops the match and the build.
   {
     id: "license-seat-limit-import",
     title: "licensing: the auth module imports Better Auth's APIError for the user-limit hook",
@@ -717,15 +743,15 @@ export const PATCHES = [
     title: "licensing: refuse a new account when the instance is at its user limit",
     standing: "KyoubeAI licensing: the user limit",
     files: ["server/dist/auth/better-auth.js"],
-    pattern: /(\n( *)emailAndPassword: \{\s*enabled: true,\s*requireEmailVerification: false,\s*disableSignUp: config\.authDisableSignUp,\s*\},)(?!\n *databaseHooks:)/g,
+    pattern: /(\n( *)databaseHooks: \{\n)( *)(account: \{\n *create: \{\n *before: async \(account\) => \(\{\n *data: \{ \.\.\.account, issuer: legacyAccountIssuerForCreate\(account\) \},\n *\}\),\n *\},\n *\},\n\2\},\n\2emailAndPassword: \{\s*enabled: true,\s*requireEmailVerification: false,\s*disableSignUp: config\.authDisableSignUp,\s*\},)/g,
     replacement:
-      "$1\n$2databaseHooks: { user: { create: { before: async () => { /* kyoube-license-seat-limit (docs/licensing.md) */ " +
+      "$1$3user: { create: { before: async () => { /* kyoube-license-seat-limit (docs/licensing.md) */ " +
       'const kyoubeSeat = await import("/opt/kyoube/license/enforce.mjs").then(' +
       "(module) => module.checkSeat({ countUsers: async () => Number(await db.$count(authUsers)) }), " +
       '(error) => { console.error("[kyoube] licence check unavailable", error); ' +
       'return { ok: false, status: "INTERNAL_SERVER_ERROR", code: "LICENSE_CHECK_FAILED", message: "KyoubeAI could not check its user limit, so no account was created. An instance admin can run kyoube doctor to see why." }; }); ' +
       "if (!kyoubeSeat.ok) throw new KyoubeLicenseAPIError(kyoubeSeat.status, { code: kyoubeSeat.code, message: kyoubeSeat.message }); " +
-      "} } } },",
+      "} } },\n$3$4",
     expect: 1,
   },
   // ── User groups: chat honours assignment rules (standing: never deleted) ──
@@ -876,15 +902,17 @@ export const PATCHES = [
   },
   // ── Agent API keys: only a company owner or admin creates one (standing: never deleted) ──
   // SECURITY.md, "Who can run an agent's tools". The core's POST /api/agents/:id/keys
-  // (routes/agents.js:5074-5099 in 2026.1117.0) creates an API key for the agent and answers its
-  // token to any person who may manage the company's agents: getAccessibleAgent (:1278-1286) asks
-  // agents:create (assertBoardCanManageAgentsForCompany, :1059), which owners, admins and, by default,
-  // operators hold. The key authenticates as the agent (middleware/auth.js:428, source agent_key), so
+  // (routes/agents.js:5268-5295 in 2026.1207.0) creates an API key for the agent and answers its
+  // token to any person who may manage the company's agents: getAccessibleAgent (:1330-1338) asks
+  // agents:create (assertBoardCanManageAgentsForCompany, :1111), which owners, admins and, by default,
+  // operators hold. Since 2026.1207.0 the route first refuses a scoped or profile-locked board key
+  // (assertBoardKeyCanManageAgentKeys, :5250-5256), which leaves everyone else as before. The key
+  // authenticates as the agent (middleware/auth.js:486, source agent_key), so
   // whoever holds it acts as that agent wherever an agent may: its tools, its Data access and its
   // connections, past the two tool routes above, and past groups, which decide only who may give an
   // agent work. This entry lets a person create one only as an owner or admin of the agent's company
   // (the role of their active membership, which the core loads with every session and board key,
-  // middleware/auth.js:200-218 and :245, and asks itself to tell a viewer apart, routes/authz.js:174),
+  // middleware/auth.js:259-270 and :308, and asks itself to tell a viewer apart, routes/authz.js:236),
   // as an instance admin, or as the local board. It asks the role rather than a grant: of an admin's
   // default grants only joins:approve is not an operator's too, and it governs join requests, while
   // users:manage_permissions is the owner's alone (services/company-member-roles.js). Listing and
@@ -896,9 +924,11 @@ export const PATCHES = [
     standing: "KyoubeAI role boundaries: a person never runs a tool as an agent",
     files: ["server/dist/routes/agents.js"],
     // The route's opening and its statements up to the agent's lookup occur once in agents.js
-    // (2026.916.1, 2026.1023.0 and 2026.1117.0). The check follows the lookup, so the core's own 404 and
-    // 403 come first; once patched, the marker follows it, so a second apply matches nothing.
-    pattern: /(\n( *)router\.post\("\/agents\/:id\/keys", validate\(createAgentKeySchema\), async \(req, res\) => \{\n *assertBoard\(req\);\n *const id = req\.params\.id;\n *const agent = await getAccessibleAgent\(req, res, id\);\n *if \(!agent\) \{\n *return;\n( *)\}\n)(?! *\/\* kyoube-agent-key)/g,
+    // (2026.1207.0, :5268-5275; since 2026.1207.0 the core's own assertBoardKeyCanManageAgentKeys, which
+    // refuses a scoped or profile-locked board key, follows assertBoard). The check follows the lookup, so
+    // the core's own 404 and 403s come first; once patched, the marker follows it, so a second apply
+    // matches nothing.
+    pattern: /(\n( *)router\.post\("\/agents\/:id\/keys", validate\(createAgentKeySchema\), async \(req, res\) => \{\n *assertBoard\(req\);\n *assertBoardKeyCanManageAgentKeys\(req\);\n *const id = req\.params\.id;\n *const agent = await getAccessibleAgent\(req, res, id\);\n *if \(!agent\) \{\n *return;\n( *)\}\n)(?! *\/\* kyoube-agent-key)/g,
     replacement:
       "$1$3/* kyoube-agent-key (SECURITY.md) */ " +
       'if (!(req.actor.source === "local_implicit" || req.actor.isInstanceAdmin || (req.actor.memberships ?? []).some((m) => m.companyId === agent.companyId && m.status === "active" && (m.membershipRole === "owner" || m.membershipRole === "admin")))) ' +
@@ -1459,18 +1489,20 @@ export const PATCHES = [
     title: "work-object visibility: a restricted person's live events carry no titles or details",
     standing: "KyoubeAI work-object visibility: need-to-know companies",
     files: ["server/dist/realtime/live-events-ws.js"],
-    // `const visible = await visibleEvent(event);` occurs once in live-events-ws.js (2026.1117.0),
-    // as the first statement of the `authorize` step of the socket's delivery queue
-    // (`const delivery = createLiveEventDelivery({ socket, authorize: async (event) => {`,
-    // realtime/live-event-delivery.js, new in 2026.1117.0): the core's own privacy check
-    // (visibleEvent) has already dropped events for tasks, projects, runs and cases the person may
-    // not read, and trims what it sends. The core still passes plugin events whole and run status
-    // events with their payload, so a restricted person's events go on through our filter as well,
-    // before the core's run-event redaction, its `decorate` step (which adds only `toastEligible`)
-    // and the send. The filter is set up once per socket, just before the queue is made. A filter
-    // failure lands in the queue's own catch, which logs it through `onError` and sends nothing.
-    // Once patched, `const visible =` takes the filtered event, so a second apply matches nothing.
-    pattern: /\n( *)(const delivery = createLiveEventDelivery\(\{ socket, authorize: async \(event\) => \{\n)( *)const visible = await visibleEvent\(event\);/g,
+    // `const visible = await visibleEvent(event, reads);` occurs once in live-events-ws.js
+    // (2026.1207.0, :335), as the first statement of the `authorize` step of the socket's delivery
+    // queue (`const delivery = createLiveEventDelivery({ socket, authorize: async (event, reads) => {`,
+    // realtime/live-event-delivery.js): the core's own privacy check (visibleEvent) has already
+    // dropped events for tasks, projects, runs and cases the person may not read, and trims what it
+    // sends. `reads` (new in 2026.1207.0) is the queue's cache of the reads one batch of events
+    // shares (sharedDeliveryRead); it goes to the core's check as it came. The core still passes
+    // plugin events whole and run status events with their payload, so a restricted person's events
+    // go on through our filter as well, before the core's run-event redaction, its `decorate` step
+    // (which adds only `toastEligible`) and the send. The filter is set up once per socket, just
+    // before the queue is made. A filter failure lands in the queue's own catch, which logs it
+    // through `onError` and sends nothing. Once patched, `const visible =` takes the filtered event,
+    // so a second apply matches nothing.
+    pattern: /\n( *)(const delivery = createLiveEventDelivery\(\{ socket, authorize: async \(event, reads\) => \{\n)( *)const visible = await visibleEvent\(event, reads\);/g,
     replacement:
       "\n$1/* kyoube-visibility (docs/groups.md) */ " +
       'const kyoubeFilter = context.actorType === "board" ? import("/opt/kyoube/visibility/decide.mjs").then(' +
@@ -1479,7 +1511,7 @@ export const PATCHES = [
       'db.select({ role: companyMemberships.membershipRole }).from(companyMemberships).where(and(eq(companyMemberships.companyId, context.companyId), eq(companyMemberships.principalType, "user"), eq(companyMemberships.principalId, context.actorId), eq(companyMemberships.status, "active"))).then((rows) => rows[0] ?? null)]); ' +
       "return { instanceAdmin: Boolean(kyoubeRoleRow), role: kyoubeMembership?.role ?? null }; } }), " +
       '(error) => { console.error("[kyoube] visibility module unavailable", error); return async (event) => ({ type: event.type, companyId: event.companyId, createdAt: event.createdAt, payload: {} }); }) : null;' +
-      "\n$1$2$3const kyoubeVisible = await visibleEvent(event);" +
+      "\n$1$2$3const kyoubeVisible = await visibleEvent(event, reads);" +
       "\n$3const visible = kyoubeVisible && kyoubeFilter ? await (await kyoubeFilter)(kyoubeVisible) : kyoubeVisible;",
     expect: 1,
   },
@@ -1754,13 +1786,15 @@ export const PATCHES = [
       "ui/dist/assets/AssistantConnection-*.js",
     ],
     // Names, and descriptions and messages that mention another tool ("returned by
-    // paperclip_search_tasks"). 2026.1117.0: capabilities.js 20, expanded-capabilities.js 28,
-    // contracts.js 3, file-transfers.js 3, events.js 1, mcp-setup.ts 6, mcp-setup.js 6,
-    // AssistantConnection 5 (the setup steps' paperclip_connection); none in the other 54 .js files
-    // under public-mcp/ (19 of them compiled tests).
+    // paperclip_search_tasks"). 2026.1207.0: capabilities.js 24 (2026.1117.0's 20, the new
+    // paperclip_list_people's name and the two mentions of it in paperclip_create_task, and one more
+    // paperclip_list_agents there), expanded-capabilities.js 28, contracts.js 3, file-transfers.js 3,
+    // events.js 1, mcp-setup.ts 6, mcp-setup.js 6, AssistantConnection 5 (the setup steps'
+    // paperclip_connection); none in the other 35 .js files under public-mcp/ (2026.1207.0 ships no
+    // compiled tests there).
     pattern: new RegExp(`\\bpaperclip_(${MCP_PUBLIC_TOOL_NAMES.join("|")})\\b`, "g"),
     replacement: "kyoubeai_$1",
-    expect: 72,
+    expect: 76,
   },
   {
     id: "mcp-setup-server-name",
