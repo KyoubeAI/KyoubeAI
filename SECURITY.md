@@ -192,9 +192,9 @@ Setting up an agent sets the command it runs, so on KyoubeAI owners and admins s
 operators do not. Since core 2026.1023.0 (KyoubeAI 1.15) the core's Operator role holds eight
 permissions that set an agent up: `agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
-`tools:manage_runtime`. Since 1.21.0 fifteen standing core patches keep them from operators, who
-hold six: `users:invite`, `tasks:assign`, `tools:use`, `tools:view_audit`, `audit:view_agent_actions`
-and `commentary:view`. As in the core, a membership role of `member`, an empty role or a role the core
+`tools:manage_runtime`. Since 1.21.0 standing core patches (sixteen since 1.23.0) keep them from
+operators, who hold six: `users:invite`, `tasks:assign`, `tools:use`, `tools:view_audit`,
+`audit:view_agent_actions` and `commentary:view`. As in the core, a membership role of `member`, an empty role or a role the core
 does not know is an operator. Owners, admins, instance admins and the local board are never refused
 by these patches. Viewers get the core's own answers, and so do agents except at one place: an agent
 holding `joins:approve` also needs `agents:create` to approve an agent's join request (below). The
@@ -254,6 +254,15 @@ patches hold without the licence.
     The core treats saving a skill's test inputs and test-run templates as an edit (`skills.edit`),
     so that needs it too. Running a skill's test, cancelling or deleting a test run, and reading
     skills are unchanged, and agents keep the core's skill policy;
+  - approving or declining a skill a connected app publishes over MCP (core 2026.1202.0 and later,
+    **Skills from connected apps** on the Skills page;
+    `POST /api/companies/:companyId/mcp-skills/:skillId/approve` and `/decline`) needs
+    `skills:create` (`mcp-skill-review-needs-skills-create`, `skill_change_skills_create_required`,
+    with the same message as a skill change). The core asks only whether the person may change
+    skill settings and lets a missing grant through, and its company skill policy allows every
+    person by default, while an approved skill goes into the runs of every agent that uses that
+    app, with the tools it asks for pre-approved when the person approved them too. The check runs
+    after the core's own refusal and before the policy; reading those skills is unchanged;
   - the onboarding seed (`POST /api/companies/:companyId/onboarding-seed`) creates or renames an
     agent only for someone who may create agents (`onboarding-seed-agent-setup`,
     `onboarding_agent_create_required`). A seed that names no agent is unchanged.

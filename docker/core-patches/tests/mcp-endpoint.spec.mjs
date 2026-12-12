@@ -20,7 +20,9 @@ const FIXTURE = path.join(HERE, "fixtures", "mcp-2026.1207.0");
 const DOCKERFILE = path.join(HERE, "..", "..", "Dockerfile");
 const DOCS = path.join(HERE, "..", "..", "..", "docs", "mcp.md");
 const BRIDGE = pathToFileURL(path.join(HERE, "..", "mcp-bridge.mjs")).href;
-const MCP_PATCHES = () => PATCHES.filter((entry) => entry.id.startsWith("mcp-"));
+// The connector's entries are the ones under its standing feature; their ids all start "mcp-" (IDS), but
+// another feature's entry may too (mcp-skill-review-needs-skills-create, "operators don't set up agents").
+const MCP_PATCHES = () => PATCHES.filter((entry) => entry.standing === "KyoubeAI MCP connector");
 const IDS = [
   "mcp-path-shared",
   "mcp-path-events",

@@ -470,7 +470,7 @@ where the core lets anyone who may manage agents create one; `agent-key-connect-
 same where core 2026.1207.0 makes a key by connecting an agent through the headless API
 (`POST /api/companies/:companyId/agents/connect`) or by approving a CLI sign-in that asked for one
 (`POST /api/cli-auth/challenges/:challengeId/approve`).
-The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): fifteen entries keep the
+The seventh is who sets up agents (`SECURITY.md`, "Who sets up agents"): sixteen entries keep the
 eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
 `environments:manage` and four `tools:*`) from the core's Operator role, which holds them by default
 since core 2026.1023.0. `operator-defaults-no-agent-setup` and `operator-invite-no-agent-setup` take
@@ -487,11 +487,13 @@ that lets an agent join need `agents:create`; `import-agent-setup`, `import-agen
 replacing) and, for a new company, an instance admin, and with
 `import-skill-changes-need-skills-create` need `skills:create` to write company skills;
 `skill-changes-need-skills-create` makes creating or changing company skills need `skills:create`;
-and `onboarding-seed-agent-setup` makes the onboarding seed's agent need `agents:create`. `operator-setup-cleanup` calls
+`mcp-skill-review-needs-skills-create` makes approving or declining a connected app's skill need it
+too; and `onboarding-seed-agent-setup` makes the onboarding seed's agent need `agents:create`.
+`operator-setup-cleanup` calls
 `/opt/kyoube/core-patches/operator-setup.mjs` at start, which leaves existing operators only the
 operator role's six permissions, once, recorded in the core's database (table `kyoube_once`).
-The `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai` (`docs/mcp.md`): they
-name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
+The other `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai`
+(`docs/mcp.md`): they name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
 generic API tools, rewrite the setup page, and
 wire in `docker/core-patches/mcp-bridge.mjs`, which adds the `kyoube.apps` table, app and app-task tools and the `kyoube.files` file tools
 ([Assistant → MCP](#assistant--mcp)).

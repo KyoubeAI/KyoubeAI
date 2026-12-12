@@ -1395,6 +1395,35 @@ export const PATCHES = [
       "$3",
     expect: 1,
   },
+  // A connected app's skills. Core 2026.1202.0 added skills that connected apps publish over MCP
+  // (routes/mcp-skills.js): a person approves or declines each one, and an approved skill goes into the
+  // run of every agent that uses that connection (services/mcp-skill-runtime.js,
+  // applyMcpConnectionSkills), with the tools its frontmatter asks for pre-approved when the person
+  // approved them too. Both routes ask assertCanReview (routes/mcp-skills.js:32-49 in 2026.1207.0): the
+  // core's platform decision for skill_config:update, which for a person is skills:create or
+  // skills:suggest-changes but lets a missing grant through (deny_no_grant, deny_missing_consent,
+  // deny_missing_grant), then the company's skill policy for skills.install, which by default allows
+  // everything and is asked for every person as role "board". So an operator could approve one. This
+  // entry asks skills:create there, after the platform decision and before the policy, for a person who
+  // is neither the local board nor an instance admin, with the check and the refusal of
+  // skill-changes-need-skills-create. Owners and admins hold skills:create; an operator does not
+  // (operator-defaults-no-agent-setup). Agents never reach it (assertBoard). When the anchor stops
+  // matching, redo the entry.
+  {
+    id: "mcp-skill-review-needs-skills-create",
+    title: "connected apps' skills: a person approves or declines one only with permission to create skills",
+    standing: "KyoubeAI role boundaries: operators don't set up agents",
+    files: ["server/dist/routes/mcp-skills.js"],
+    // The platform decision's refusal followed by the policy call occurs once (assertCanReview). The
+    // insertion sits between the two, so a second apply matches nothing.
+    pattern: /(\n *throw forbidden\(platform\.explanation, \{ code: "skill_actor_restricted" \}\);\n( *)\}\n)(\2const decision = await companySkillPolicyService\(db\)\.evaluate\(\{\n)/g,
+    replacement:
+      "$1$2/* kyoube-operator-setup:mcp-skills (docs/groups.md) */\n" +
+      '$2if (req.actor.type === "board" && req.actor.source !== "local_implicit" && !req.actor.isInstanceAdmin && !(await accessService(db).hasPermission(companyId, "user", req.actor.userId, "skills:create")))\n' +
+      '$2    throw forbidden("Changing company skills requires permission to create skills", { code: "skill_change_skills_create_required", remediation: "Ask an owner or admin of the company." });\n' +
+      "$3",
+    expect: 1,
+  },
   // Company skills through import. importBundle (services/company-portability.js:4867-4871 in
   // 2026.1117.0) writes a bundle's company skills, whenever the plan includes skills or agents,
   // through companySkills.importPackageFiles(pickTextFiles(plan.source.files)) with no grant check:

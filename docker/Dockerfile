@@ -288,6 +288,12 @@ RUN test "$(grep -c 'kyoube-operator-setup:import' /app/server/dist/routes/compa
 RUN test "$(grep -c 'kyoube-operator-setup:skills' /app/server/dist/routes/company-skills.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/company-skills.js
 
+# A person's approval or decline of a connected app's skill needs skills:create (one standing core
+# patch above): the review check asks it after the core's platform decision. Check the marker is once
+# and the file still parses. Without it an operator approves a skill that agents then run.
+RUN test "$(grep -c 'kyoube-operator-setup:mcp-skills' /app/server/dist/routes/mcp-skills.js)" -eq 1 \
+ && cd /app/server && node --check dist/routes/mcp-skills.js
+
 # The onboarding seed's agent needs permission to create agents (one standing core patch above): a
 # person's seed that names an agent is decided like creating one. Check the marker is once and the
 # file still parses. Without it an operator creates or renames an agent through the seed.

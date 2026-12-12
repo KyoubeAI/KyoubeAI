@@ -210,8 +210,8 @@ policy files go, and the Groups page writes the upstream setting instead. Until 
 build fails naming the entry, and the fix is to redo it for that core, never to delete it.
 
 The fifth is the assistant MCP connector (`docs/mcp.md`). Seventeen `standing` entries, the `mcp-*`
-ids, serve the core's assistant MCP endpoint at `/mcp/kyoubeai`: they name that path in the core's
-OAuth discovery documents, rename the core's tools `kyoubeai_*` and title them, drop its two generic
+ids but `mcp-skill-review-needs-skills-create` (the tenth feature's), serve the core's assistant MCP
+endpoint at `/mcp/kyoubeai`: they name that path in the core's OAuth discovery documents, rename the core's tools `kyoubeai_*` and title them, drop its two generic
 API tools, rewrite its setup page, and hand the core's MCP calls to KyoubeAI code
 (`docker/core-patches/mcp-bridge.mjs`, shipped as `/opt/kyoube/core-patches/mcp-bridge.mjs`), which
 adds the `kyoube.apps` and `kyoube.files` tools. The same rule applies: when a core release moves an
@@ -251,7 +251,7 @@ who may manage agents can create a key that is the agent. The first two refuse e
 agent's own run uses its tools; the other two let only the company's owners and admins, and instance
 admins, create an agent's key. They hold no KyoubeAI logic, and the same rule applies to them.
 
-The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Fifteen `standing` entries
+The tenth is who sets up agents (`SECURITY.md`, "Who sets up agents"). Sixteen `standing` entries
 keep the eight agent-setup permissions (`agents:create`, `agents:configure`, `skills:create`,
 `environments:manage`, `tools:admin`, `tools:manage_connections`, `tools:manage_profiles` and
 `tools:manage_runtime`) from the core's Operator role, which holds them by default since core
@@ -278,7 +278,9 @@ rule for new agents and the core's own import-target rule for a new company;
 (`server/dist/services/company-portability.js`) makes the import service ask, before it writes
 company skills, an `assertCanChangeSkills` hook that those two route entries pass for a person and
 that asks `skills:create`; `skill-changes-need-skills-create` (`server/dist/routes/company-skills.js`)
-makes creating or changing company skills need `skills:create`; and `onboarding-seed-agent-setup`
+makes creating or changing company skills need `skills:create`; `mcp-skill-review-needs-skills-create`
+(`server/dist/routes/mcp-skills.js`) makes approving or declining a skill a connected app publishes
+need `skills:create`; and `onboarding-seed-agent-setup`
 (`server/dist/routes/onboarding-seed.js`) makes the onboarding seed's agent need `agents:create`.
 These hold no KyoubeAI logic. The remaining one, `operator-setup-cleanup`, makes the core's start-up
 backfill (`server/dist/services/principal-access-compatibility.js`) first call KyoubeAI code
