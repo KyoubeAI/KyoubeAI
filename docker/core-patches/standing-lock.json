@@ -275,6 +275,18 @@
           "server/dist/routes/public-mcp.js"
         ]
       }
+    },
+    {
+      "feature": "KyoubeAI agent runner: new agents use the CLI adapters",
+      "docs": "docs/operations.md#new-agents-use-the-cli-adapters",
+      "smoke": [
+        "new Claude agents get the CLI adapter with the core's native runner on"
+      ],
+      "entries": {
+        "new-agents-default-to-cli-adapters": [
+          "server/dist/services/agent-runner-selection.js"
+        ]
+      }
     }
   ],
   "transforms": {

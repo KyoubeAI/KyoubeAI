@@ -103,7 +103,7 @@ The workspace is the private root and these build-time or deployable members:
 | `docker/bootstrap/` | `@kyoube/bootstrap` | The `kyoube` CLI (`setup`, `ensure-plugins`, `agent-rules`, `layout`, `license`, `users`, `doctor`, `harness`, `connect`). |
 | `docker/system/` | *(not a package)* | What the image adds for the Terminal: passwordless `sudo`, the apt hook that keeps installed system packages (`apt-record`, `apt-restore`), `/etc/profile.d` and npm's prefix. |
 | `docker/rebrand/` | `@kyoube/rebrand` | The build-time brand transform: names, logo and artwork (see `docs/branding.md`). |
-| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing, agent tool and key, and operator agent-setup entries (see "Never patch the core"). |
+| `docker/core-patches/` | `@kyoube/core-patches` | Build-time fixes to upstream bugs, held only until the upstream fix ships, plus the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing, agent tool and key, operator agent-setup and agent runner default entries (see "Never patch the core"). |
 | `docker/theme/` | `@kyoube/theme` | The build-time Studio theme: brand tokens, a gated skin and display-text renames (see `docs/theme.md`). |
 | `plugins/kyoube-terminal/` | `@kyoube/plugin-terminal` | The browser terminal plugin. |
 | `plugins/kyoube-apps/` | `@kyoube/plugin-apps` | The organisation database (Data) and Apps in one worker, with typed decisions, groups and need-to-know settings, app connections, app tasks and the assistant connections' data tools: one module per domain under `src/` (`data/`, `apps/`, `decisions/`, `groups/`, `connections/`, `tasks/`, `mcp/` …). |
@@ -143,7 +143,7 @@ plugin. `docs/architecture.md`'s "Isolation from upstream" material and `docs/up
 this matters: it is what makes a core version bump a one-line change instead of a rebase. There are
 two standing exceptions that change presentation only, one standing exception that changes behaviour
 (licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task
-files, company deletion, feedback sharing, who may run an agent's tools or create its key, and who sets up agents, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
+files, company deletion, feedback sharing, who may run an agent's tools or create its key, who sets up agents, and new agents' default to the CLI adapters, below), and one temporary list that changes behaviour; all four are build-time transforms re-applied to the
 pristine core on every build, and all four fail the build when upstream moves what they rely on.
 The two presentation exceptions:
 
@@ -157,7 +157,7 @@ The two presentation exceptions:
   the stock layout. It may not change behaviour: anything that needs data or logic goes in
   `plugins/kyoube-studio`, on the public SDK. `docs/theme.md` has the details.
 
-The standing behaviour exception has ten parts. [`docs/core-patches.md`](docs/core-patches.md) lists every
+The standing behaviour exception has eleven parts. [`docs/core-patches.md`](docs/core-patches.md) lists every
 entry with its files, tests and smoke steps, and `docker/core-patches/standing-lock.json` locks them (see
 "Updating the core" below). The first is licensing. Two entries in `docker/core-patches/patches.mjs`
 marked `standing` register a Better Auth `user.create.before` hook in `server/dist/auth/better-auth.js`.
@@ -293,6 +293,16 @@ creating and changing an agent for the missing permission, is refused an agent i
 creates none, can change an agent once an owner gives the permission through the core's API, can
 change it at once when made an admin, loses it again when made an operator, and holds the six again
 after the agent-key check. The same rule applies to them.
+
+The eleventh is the agent runner default (`docs/operations.md`, "New agents use the CLI adapters").
+One `standing` entry, `new-agents-default-to-cli-adapters`, makes the core's
+`agentRunnerAvailability` in `server/dist/services/agent-runner-selection.js` answer the CLI adapter as
+the default runner for every harness that has one, while still offering the native runner. With the
+runner on, which upstream's Antigravity needs, core 2026.1207.0 would otherwise create every new
+Claude or Codex agent (and on x64 every new Pi, OpenCode or Grok one) on it, and KyoubeAI's onboarding,
+sign-in, Terminal and working rules are built around the CLI adapters. It holds no KyoubeAI logic, and
+`scripts/smoke.sh` checks that the runner is on, that a Claude agent is offered it with the CLI adapter
+as its default, and that a plain create comes back on the CLI adapter. The same rule applies to it.
 Because the cleanup runs once, a core bump also needs a read the build cannot do for it: check each
 new core's migrations and start-up backfills for grants they give operators, since one that gave
 operators any permission outside the six would give it back for good, and check the operator list
@@ -300,7 +310,7 @@ in `grantsForHumanRole` (the defaults entry's `expect: 1` fails the build if tha
 changes).
 
 The one narrow, temporary way to change behaviour is `docker/core-patches/patches.mjs`, a list whose
-temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing, agent tool and key, and operator agent-setup entries stay. The temporary
+temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing, agent tool and key, operator agent-setup and agent runner default entries stay. The temporary
 entries are fixes in the served UI and in the core's sources and compiled server, for example the
 first-run wizard's **Skip for now** and the Claude subscription sign-in reading the token from Claude's
 drawn screen. A
@@ -351,7 +361,9 @@ update:
 6. Do the reads the build cannot do: the new core's migrations and start-up backfills, for permissions
    they give operators (see the tenth part above); the operator list in `grantsForHumanRole`; the MCP
    connector's `requestId` contract (still `z.uuid()`, and `mcp_mutation_receipts.request_id` still a
-   uuid); and whatever the theme, branding and mobile sections in step 3 ask.
+   uuid); whether every way of making an agent that names no runner still takes its default from
+   `agentRunnerAvailability` (see the eleventh part above); and whatever the theme, branding and mobile
+   sections in step 3 ask.
 7. Run `scripts/smoke.sh` with `KYOUBE_SMOKE_LICENSE` set: it must end `skipped: none`, and every smoke
    step the lock names must pass.
 8. Where a feature behaves differently on the new core, the release notes say so.

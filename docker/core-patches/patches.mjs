@@ -9,7 +9,7 @@
  * that no longer has the bug — or that changed the code's shape — fails the
  * build with the patch's id, which is the cue to remove (or redo) it.
  *
- * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message, who may delete a company, who may run an agent's tools and who may create an agent's API key)
+ * One kind of entry is permanent: a `standing` entry (KyoubeAI licensing, user groups, agent questions, work-object visibility, the MCP connector, the New task dialog's files message, who may delete a company, who may run an agent's tools, who may create an agent's API key and new agents' default to the CLI adapters)
  * carries `standing: "<what it is for>"` in place of `upstream` and is never
  * deleted. When a core release moves the code it anchors on, the build fails
  * the same way, and the fix is to redo the entry for that core.
@@ -2189,6 +2189,38 @@ export const PATCHES = [
       "$2annotations: { readOnlyHint: !c.write && !c.configure, destructiveHint: !!c.destructive, idempotentHint: !c.write && !c.configure, openWorldHint: !!c.write || !!c.configure },\n" +
       "$3})), ...(!agentConnection && bridge ? await bridge.listTools(principal) : []), ...await extension?.listTools(principal) ?? []],\n" +
       "$4}; };",
+    expect: 1,
+  },
+  // ── Agent runner: new agents use the CLI adapters (standing: never deleted) ──
+  // docs/operations.md, "New agents use the CLI adapters". Core 2026.1207.0 puts a new agent on its
+  // native runner (paperclip_runner) whenever the runner adapter and the harness are on and the harness
+  // has a runner profile for the target's platform: agentRunnerAvailability
+  // (services/agent-runner-selection.js:34-64) answers defaultRunner "paperclip" for claude_local and
+  // codex_local on Linux glibc x64 and arm64, and pi_local, opencode_local and grok_local on x64. A
+  // create that names a harness and no runner ("auto") follows that answer (resolveAgentRunner, :205):
+  // the agent routes' create (routes/agents.js:4152), hire (:3891), a held setup's save (:4823) and Test
+  // (:2858), an agent's hire (services/agent-hiring.js:30), built-in agents (built-in-agents.js:1478),
+  // plugin-managed agents (plugin-managed-agents.js:542) and a company import (company-portability.js:3173);
+  // the UI's new-agent form, first-run wizard and agent page read the same answer from
+  // GET /api/adapters?companyId= (routes/adapters.js:110, route :172). KyoubeAI keeps the runner on, since
+  // upstream's Antigravity and the core's other runner-only harnesses need it, and new agents on their
+  // CLI adapters (claude_local, codex_local and the like), which its onboarding, subscription sign-in,
+  // Terminal page and working rules are built around. This entry makes the general path's `automatic`
+  // false, so its defaultRunner is "legacy" there; supportedRunners stays as the core computes it, so a
+  // person or the API may still choose the runner. The other paths are left as they are: Cursor Cloud's
+  // already defaults to its CLI adapter wherever that is supported, and runner-task and managed-cloud-image
+  // targets keep the core's answer. Explicit choices are unchanged: an agent created as paperclip_runner
+  // (upstream's Antigravity among them), runner "paperclip", Muse and Dot invitations, an import whose
+  // package names the runner. When the anchor stops matching, redo the entry.
+  {
+    id: "new-agents-default-to-cli-adapters",
+    title: "agent runner: a new agent defaults to its CLI adapter, with the native runner still offered",
+    standing: "KyoubeAI agent runner: new agents use the CLI adapters",
+    files: ["server/dist/services/agent-runner-selection.js"],
+    // The general path's last two lines occur once (agentRunnerAvailability, 2026.1207.0). The insertion
+    // follows `const automatic = `, so a second apply matches nothing.
+    pattern: /(\n( *)const automatic = )(supported && !\(harness === "claude_local" && target\.driver === "ssh" && target\.platform === "darwin"\);\n\2return \{ supportedRunners: supported \? \["paperclip", "legacy"\] : \["legacy"\], defaultRunner: automatic \? "paperclip" : "legacy" \};\n)/g,
+    replacement: "$1/* kyoube-cli-adapter-default (docs/operations.md) */ false && $3",
     expect: 1,
   },
 ];

@@ -27,13 +27,13 @@ describe("main", () => {
     }
   });
 
-  it("runs runner-default, which exits 0 and says why when it cannot apply the default", async () => {
+  it("runs runner-default, which exits 0 and says why when it cannot check the runner", async () => {
     const out: string[] = [];
     const original = console.log;
     console.log = (line?: unknown) => { out.push(String(line)); };
     try {
       expect(await main(["runner-default"], { KYOUBE_CONFIG_PATH: "/nonexistent/kyoube/config.json" })).toBe(0);
-      expect(out).toEqual([expect.stringMatching(/^kyoube: agent runner: could not turn the core's native runner off .*\/nonexistent\/kyoube\/config\.json/)]);
+      expect(out).toEqual([expect.stringMatching(/^kyoube: agent runner: could not turn the core's native runner back on .*\/nonexistent\/kyoube\/config\.json/)]);
     } finally {
       console.log = original;
     }

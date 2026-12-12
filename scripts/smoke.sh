@@ -655,20 +655,23 @@ for ADAPTER in claude_local pi_local hermes_local antigravity_local; do
   echo "    created agent for $ADAPTER"
 done
 
-step "new Claude agents get the CLI adapter: KyoubeAI turns the core's native runner off"
-# The regression test for the boot race. Core 2026.1117.0 creates a new Claude or Codex agent on its
-# native runner (paperclip_runner) when its one-second platform probe at start succeeded, and on the
-# CLI adapter when it did not (server/dist/lib/agent-runner-platform.js), so the same create gave
-# either type from one start to the next. A runner agent cannot pass its verification in this image.
-# docker/bootstrap/src/commands/runner-default.ts turns the runner adapter off once, before the
-# server starts, so the plain claude_local create above must have come back claude_local.
+step "new Claude agents get the CLI adapter with the core's native runner on"
+# Core 2026.1207.0 creates a new Claude or Codex agent (and on x64 a Pi, OpenCode or Grok one) on its
+# native runner (paperclip_runner) whenever that adapter is on: agentRunnerAvailability answers
+# defaultRunner "paperclip", and a create that names no runner follows it. KyoubeAI keeps the runner
+# on (upstream's Antigravity needs it) and new agents on the CLI adapters with the standing core patch
+# new-agents-default-to-cli-adapters. On this fresh instance nothing turns the runner off, the core
+# still offers it to a Claude agent (supportedRunners), the default is the CLI adapter, and the plain
+# claude_local create above must have come back claude_local.
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/adapters" >"$TMP/adapters.json"
-jq -e '[.[] | select(.type == "paperclip_runner")] | length == 1 and .[0].disabled == true' "$TMP/adapters.json" >/dev/null \
-  || { echo "GET /api/adapters does not show paperclip_runner disabled: $(jq -c '[.[] | select(.type == "paperclip_runner")]' "$TMP/adapters.json")" >&2; compose logs --no-color app 2>/dev/null | grep 'kyoube: agent runner' >&2; exit 1; }
+jq -e '[.[] | select(.type == "paperclip_runner")] | length == 1 and .[0].disabled == false' "$TMP/adapters.json" >/dev/null \
+  || { echo "GET /api/adapters does not show paperclip_runner enabled: $(jq -c '[.[] | select(.type == "paperclip_runner")]' "$TMP/adapters.json")" >&2; compose logs --no-color app 2>/dev/null | grep 'kyoube: agent runner' >&2; exit 1; }
+jq -e '[.[] | select(.type == "claude_local")] | length == 1 and .[0].defaultRunner == "legacy" and (.[0].supportedRunners | index("paperclip") != null)' "$TMP/adapters.json" >/dev/null \
+  || { echo "GET /api/adapters does not offer claude_local the runner with the CLI adapter as its default: $(jq -c '[.[] | select(.type == "claude_local") | {defaultRunner, supportedRunners}]' "$TMP/adapters.json")" >&2; exit 1; }
 jq -e '.adapterType == "claude_local"' "$TMP/agent-claude_local.json" >/dev/null \
   || { echo "a plain claude_local create came back $(jq -r '.adapterType' "$TMP/agent-claude_local.json"), not claude_local" >&2; exit 1; }
-compose exec -T app test -f /kyoubeai/kyoube/runner-default.json || { echo "the runner default's record /kyoubeai/kyoube/runner-default.json is missing" >&2; exit 1; }
-echo "    paperclip_runner is disabled, the default is recorded, and a plain claude_local create came back claude_local"
+compose exec -T app test ! -e /kyoubeai/kyoube/runner-default.json || { echo "a fresh instance has /kyoubeai/kyoube/runner-default.json, the record of 1.19 to 1.22 turning the runner off" >&2; exit 1; }
+echo "    paperclip_runner is enabled, claude_local is offered the runner with the CLI adapter as its default, and a plain claude_local create came back claude_local"
 
 step "the agent Test route still refuses an agent of another company"
 # Core 2026.1001 changed the agent Test route (upstream 9335b7d, which KyoubeAI

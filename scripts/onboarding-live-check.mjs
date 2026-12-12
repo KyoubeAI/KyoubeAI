@@ -82,12 +82,12 @@ async function main() {
           const hired = agents.filter((agent) => agent.name === AGENT_NAME);
           if (hired.length !== 1) problems.push(`expected one agent named "${AGENT_NAME}" after the skip, found ${hired.length}`);
           else if (hired[0].adapterType !== "claude_local") {
-            // Core 2026.1117.0 puts a new Claude agent on its native runner when that adapter is on and its
-            // platform probe at start succeeded. KyoubeAI turns the runner off before the server starts
-            // (docker/bootstrap/src/commands/runner-default.ts), so a paperclip_runner here means that did not happen.
+            // Core 2026.1207.0 puts a new Claude agent on its native runner whenever that adapter is on. KyoubeAI
+            // keeps the runner on and new agents on the CLI adapters with the standing core patch
+            // new-agents-default-to-cli-adapters, so a paperclip_runner here means the image runs without it.
             problems.push(`the skipped hire used ${hired[0].adapterType}, not the chosen claude_local`
               + (hired[0].adapterType === "paperclip_runner"
-                ? ": the core's native runner is on. Check KyoubeAI's runner default: the `kyoube: agent runner` line in the app's log, the `agent runner` line of kyoube doctor, `paperclip_runner` in /kyoubeai/adapter-settings.json, and that KYOUBE_NATIVE_RUNNER is not on"
+                ? ": the core chose its native runner for a new agent. Check the standing core patch new-agents-default-to-cli-adapters: its marker kyoube-cli-adapter-default in /app/server/dist/services/agent-runner-selection.js, and the build log's core-patches report"
                 : ""));
           }
         }

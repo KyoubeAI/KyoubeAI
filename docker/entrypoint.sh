@@ -62,10 +62,11 @@ fi
 
 run_as_node "$NODE" "$BOOTSTRAP" write-config
 
-# KyoubeAI's default for the core's native agent runner (docs/operations.md): off,
-# applied once and recorded, so new Claude and Codex agents use the CLI
-# adapters. The core reads adapter-settings.json once, when the server starts,
-# so this runs before it, in the foreground. KYOUBE_NATIVE_RUNNER=on skips it.
+# KyoubeAI's default for the core's native agent runner (docs/operations.md): on.
+# Where KyoubeAI 1.19 to 1.22 turned it off, this turns it back on once and
+# records that, so an admin's later choice stands; new agents keep the CLI
+# adapters through a standing core patch. The core reads adapter-settings.json
+# once, when the server starts, so this runs before it, in the foreground.
 # It never stops the start: on a failure it logs one line and the server starts.
 run_as_node "$NODE" "$BOOTSTRAP" runner-default || true
 

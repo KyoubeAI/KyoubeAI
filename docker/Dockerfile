@@ -318,6 +318,13 @@ RUN test "$(grep -c 'kyoube-operator-setup:cleanup' /app/server/dist/services/pr
 RUN test "$(grep -c 'kyoube-operator-setup:agent-invite' /app/server/dist/routes/access.js)" -eq 1 \
  && cd /app/server && node --check dist/routes/access.js
 
+# New agents use the CLI adapters with the core's native runner on (one standing core patch above):
+# the runner choice every new agent follows defaults to the harness's CLI adapter, and the runner
+# stays offered. Check the marker is once in the served file and that it still parses. Without it
+# a new Claude or Codex agent is created on the native runner.
+RUN test "$(grep -c 'kyoube-cli-adapter-default' /app/server/dist/services/agent-runner-selection.js)" -eq 1 \
+ && cd /app/server && node --check dist/services/agent-runner-selection.js
+
 # Feedback votes stay on the instance (three standing core patches above): a vote is never queued
 # for upload, the upload client is never built and the vote buttons never ask to share. Check the
 # marker is once in each server file and three times in the UI (one per vote button component),

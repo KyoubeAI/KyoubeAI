@@ -6,47 +6,40 @@ import type { Check } from "./doctor.js";
 
 /**
  * KyoubeAI's default for the core's native agent runner (docs/operations.md, "New agents use the CLI
- * adapters"): off, applied once.
+ * adapters"): on, with new agents on the CLI adapters.
  *
- * Core 2026.1117.0 creates a new Claude or Codex agent on its native runner (`paperclip_runner`)
- * whenever its boot-time platform probe succeeded, and on the CLI adapter (`claude_local`,
- * `codex_local`) when it did not: a one-second race at start (server/dist/lib/agent-runner-platform.js).
- * In this image a runner agent cannot pass its verification, and the Terminal's sign-in does not reach
- * it, so KyoubeAI turns the runner adapter off with the core's own setting: `disabledTypes` in
- * `$PAPERCLIP_HOME/adapter-settings.json`, the file the Adapters page writes. The core reads that file
- * once per process and keeps it in memory (adapter-plugin-store.js `readSettings`), so this runs
- * before the server starts, from docker/entrypoint.sh.
+ * Since 1.23 (core 2026.1207.0) the runner adapter (`paperclip_runner`) stays on: upstream's Antigravity
+ * and the core's other runner-only harnesses run on it. New agents still default to their CLI adapters
+ * (`claude_local`, `codex_local` and the like), which the standing core patch
+ * `new-agents-default-to-cli-adapters` (docker/core-patches) decides, not this file.
  *
- * Once applied, a record under /kyoubeai/kyoube/ says so and the setting is never touched again: an
- * admin who turns the runner on under Adapters keeps it on. `KYOUBE_NATIVE_RUNNER=on` leaves the
- * file alone and writes no such record; it is noted in a file of its own instead, for `kyoube doctor`
- * (a Terminal shell does not have the container's environment), and that note goes at the first start
- * without the switch, which then applies the default. Nothing here can stop the server from starting.
+ * KyoubeAI 1.19 to 1.22 turned the runner adapter off once with the core's own setting, `disabledTypes`
+ * in `$PAPERCLIP_HOME/adapter-settings.json` (the file the Adapters page writes), and recorded that in
+ * /kyoubeai/kyoube/runner-default.json. At the first start of 1.23 this takes the runner out of that list
+ * once, where that record exists and the runner is still in it, and records that the step ran in
+ * /kyoubeai/kyoube/runner-on.json, so it never runs again: an admin who turns the runner off afterwards
+ * keeps it off. A fresh instance has no record of 1.19's and is left as the core sets it, the runner
+ * on. The core reads that file once per process and keeps it in memory (adapter-plugin-store.js
+ * `readSettings`), so this runs before the server starts, from docker/entrypoint.sh.
+ * `KYOUBE_NATIVE_RUNNER`, which kept 1.19 to 1.22 from turning the runner off, is retired and not read.
+ * Nothing here can stop the server from starting.
  */
 export const NATIVE_RUNNER_ADAPTER = "paperclip_runner";
 const NAME = "agent runner";
-
-/** `KYOUBE_NATIVE_RUNNER=on` keeps KyoubeAI's default from being applied; anything else, unset included, applies it. */
-export function nativeRunnerChosen(env: NodeJS.ProcessEnv): boolean {
-  return (env.KYOUBE_NATIVE_RUNNER ?? "").trim().toLowerCase() === "on";
-}
 
 /** The core's own adapter settings file (adapter-plugin-store.js `adapterSettingsPath`). */
 export function adapterSettingsPath(home: string): string {
   return path.posix.join(home, "adapter-settings.json");
 }
 
-/** KyoubeAI's record that it applied the default, next to the layout record. */
-export function runnerRecordPath(home: string): string {
+/** KyoubeAI 1.19 to 1.22's record that it turned the runner off, next to the layout record. Read, never written. */
+export function runnerOffRecordPath(home: string): string {
   return path.posix.join(home, "kyoube", "runner-default.json");
 }
 
-/**
- * The note that the container last started with `KYOUBE_NATIVE_RUNNER=on`. It is not the record above:
- * the default is still applied at the first start without the switch, which removes the note.
- */
-export function runnerSwitchPath(home: string): string {
-  return path.posix.join(home, "kyoube", "runner-switch.json");
+/** The record that a start of 1.23 or later has taken 1.19's off back, so it is never taken back again. */
+export function runnerOnRecordPath(home: string): string {
+  return path.posix.join(home, "kyoube", "runner-on.json");
 }
 
 interface AdapterSettings {
@@ -152,65 +145,43 @@ async function present(file: string): Promise<boolean> {
 }
 
 export type RunnerDefaultOutcome =
-  /** `warning`: the switch could not be noted for doctor. */
-  | { status: "switch-on"; warning?: string }
-  /** `warning`: the note of an earlier start's switch could not be removed. */
-  | { status: "recorded"; warning?: string }
-  /** `recordError`: the setting is in place, but the record that it was applied could not be written. */
-  | { status: "applied"; added: boolean; warning?: string; recordError?: string };
+  /** A start of 1.23 or later already took 1.19's off back (or found nothing to take back): nothing to do. */
+  | { status: "recorded" }
+  /** No record that KyoubeAI turned the runner off (a fresh instance, or one that kept it with KYOUBE_NATIVE_RUNNER=on). */
+  | { status: "untouched" }
+  /** `turnedOn`: the runner was in the list and is out of it now. `recordError`: the setting is in place, but the record that the step ran could not be written. */
+  | { status: "applied"; turnedOn: boolean; recordError?: string };
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 /**
- * Applies the default once. The settings are written before the record, so a failure between the two
- * leaves the runner off and unrecorded (`recordError`), and the next start records it without adding it
- * twice. Throws when it cannot read or write the core's settings; `runRunnerDefault` turns that into one
- * line.
+ * Takes 1.19's off back once. The settings are written before the record, so a failure between the two
+ * leaves the runner on and unrecorded (`recordError`), and the next start records it without writing the
+ * settings again. Throws when it cannot read or write the core's settings; `runRunnerDefault` turns that
+ * into one line.
  */
-export async function applyRunnerDefault(home: string, env: NodeJS.ProcessEnv, now: Date, fs: RunnerFs = realFs): Promise<RunnerDefaultOutcome> {
-  const switchFile = runnerSwitchPath(home);
-  if (nativeRunnerChosen(env)) {
-    try {
-      if (!(await present(switchFile))) {
-        await writeAtomically(switchFile, `${JSON.stringify({ version: 1, nativeRunner: "on", at: now.toISOString() }, null, 2)}\n`, 0o600, fs);
-      }
-      return { status: "switch-on" };
-    } catch (error) {
-      return { status: "switch-on", warning: message(error) };
-    }
-  }
-  // The switch is gone: so is its note, and the default applies as on any start without it.
-  let warning: string | undefined;
-  try {
-    await rm(switchFile, { force: true });
-  } catch (error) {
-    warning = message(error);
-  }
-  const outcome = await applyDefault(home, now, fs);
-  return warning === undefined ? outcome : { ...outcome, warning };
-}
-
-async function applyDefault(home: string, now: Date, fs: RunnerFs): Promise<RunnerDefaultOutcome> {
-  const recordFile = runnerRecordPath(home);
+export async function applyRunnerDefault(home: string, now: Date, fs: RunnerFs = realFs): Promise<RunnerDefaultOutcome> {
+  const recordFile = runnerOnRecordPath(home);
   if (await present(recordFile)) return { status: "recorded" };
+  if (!(await present(runnerOffRecordPath(home)))) return { status: "untouched" };
   const file = adapterSettingsPath(home);
   const current = await readAdapterSettings(file);
-  const added = !current?.disabledTypes.includes(NATIVE_RUNNER_ADAPTER);
-  if (added) {
+  const turnedOn = current?.disabledTypes.includes(NATIVE_RUNNER_ADAPTER) ?? false;
+  if (current && turnedOn) {
     // The core's own shape and format (adapter-plugin-store.js `setAdapterDisabled`, `writeSettings`):
-    // every other key kept, the type appended to the list, two-space JSON.
-    const next = { ...(current?.value ?? {}), disabledTypes: [...(current?.disabledTypes ?? []), NATIVE_RUNNER_ADAPTER] };
-    await writeAtomically(file, JSON.stringify(next, null, 2), current?.mode ?? 0o644, fs);
+    // every other key kept, the type taken out of the list, two-space JSON.
+    const next = { ...current.value, disabledTypes: current.disabledTypes.filter((type) => type !== NATIVE_RUNNER_ADAPTER) };
+    await writeAtomically(file, JSON.stringify(next, null, 2), current.mode, fs);
   }
-  const record = { version: 1, appliedAt: now.toISOString(), adapterType: NATIVE_RUNNER_ADAPTER, added };
+  const record = { version: 1, appliedAt: now.toISOString(), adapterType: NATIVE_RUNNER_ADAPTER, turnedOn };
   try {
     await writeAtomically(recordFile, `${JSON.stringify(record, null, 2)}\n`, 0o600, fs);
   } catch (error) {
-    return { status: "applied", added, recordError: message(error) };
+    return { status: "applied", turnedOn, recordError: message(error) };
   }
-  return { status: "applied", added };
+  return { status: "applied", turnedOn };
 }
 
 export interface RunnerDefaultDeps {
@@ -233,56 +204,54 @@ function defaults(env: NodeJS.ProcessEnv): RunnerDefaultDeps {
 export async function runRunnerDefault(env: NodeJS.ProcessEnv, overrides: Partial<RunnerDefaultDeps> = {}): Promise<number> {
   const deps = { ...defaults(env), ...overrides };
   try {
-    const outcome = await applyRunnerDefault(await deps.home(), env, deps.now(), deps.fs);
-    if (outcome.status === "switch-on") {
-      deps.log(`kyoube: agent runner: KYOUBE_NATIVE_RUNNER=on, so KyoubeAI leaves the core's native runner as the core sets it${outcome.warning ? ` (could not note the switch for kyoube doctor (${outcome.warning}), so doctor may warn that the default is not applied)` : ""}`);
-      return 0;
-    }
-    if (outcome.warning) {
-      deps.log(`kyoube: agent runner: could not remove ${runnerSwitchPath(await deps.home())}, the note of an earlier start with KYOUBE_NATIVE_RUNNER=on (${outcome.warning}); kyoube doctor may report the switch as on`);
-    }
-    if (outcome.status === "applied" && outcome.recordError !== undefined) {
-      // Until the record exists, doctor reads the setting as an admin's, and the next start applies the
-      // default again, over an admin who turned the runner on in between.
-      deps.log(`kyoube: agent runner: ${outcome.added
-        ? "turned the core's native runner off (KyoubeAI's default), but could not record it"
-        : "the core's native runner is already off, but KyoubeAI could not record its default as applied"} (${outcome.recordError}). Until it is recorded, \`kyoube doctor\` reports the runner as off by an admin, and each start turns it off again if an admin has turned it on; fix what the error names, then docker compose restart app`);
-    } else if (outcome.status === "applied") {
-      deps.log(outcome.added
-        ? "kyoube: agent runner: turned the core's native runner off (KyoubeAI's default): new agents use the CLI adapters. An admin can turn it on under Adapters; KyoubeAI does not change it again"
-        : "kyoube: agent runner: the core's native runner is already off; KyoubeAI's default is recorded as applied");
+    const outcome = await applyRunnerDefault(await deps.home(), deps.now(), deps.fs);
+    if (outcome.status !== "applied") return 0;
+    if (outcome.recordError !== undefined) {
+      // Until the record exists, doctor warns, and the next start takes the runner out of the list again,
+      // over an admin who turned it off in between.
+      deps.log(`kyoube: agent runner: ${outcome.turnedOn
+        ? "turned the core's native runner back on, but could not record it"
+        : "the core's native runner is already on, but KyoubeAI could not record that"} (${outcome.recordError}). Until it is recorded, \`kyoube doctor\` warns, and each start turns the runner on again if an admin has turned it off; fix what the error names, then docker compose restart app`);
+    } else {
+      deps.log(outcome.turnedOn
+        ? "kyoube: agent runner: turned the core's native runner back on, which KyoubeAI 1.19 to 1.22 had turned off: upstream's Antigravity and the core's other runner harnesses are offered, and new agents still use the CLI adapters. An admin can turn it off under Adapters; KyoubeAI does not change it again"
+        : "kyoube: agent runner: the core's native runner is already on (an admin turned it on); KyoubeAI recorded that it has nothing to turn on");
     }
   } catch (error) {
-    deps.log(`kyoube: agent runner: could not turn the core's native runner off (${error instanceof Error ? error.message : String(error)}); the server starts with the core's own choice, which can put new agents on the native runner. \`kyoube doctor\` shows this until it is fixed`);
+    deps.log(`kyoube: agent runner: could not turn the core's native runner back on (${message(error)}); the server starts with the core's adapter settings as they are, so a runner KyoubeAI 1.19 to 1.22 turned off stays off and upstream's Antigravity is unavailable. \`kyoube doctor\` shows this until it is fixed; an admin can also turn the runner on under Adapters`);
   }
   return 0;
 }
 
 /**
- * `kyoube doctor`'s line, read from the files alone, without the server or the environment: the
- * switch is read from the note the last start left, so a Terminal shell, whose environment is closed
- * (plugins/kyoube-terminal/src/spawn-env.ts), says what `docker compose exec` says.
+ * `kyoube doctor`'s line, read from the files alone, without the server or the environment, so a
+ * Terminal shell, whose environment is closed (plugins/kyoube-terminal/src/spawn-env.ts), says what
+ * `docker compose exec` says. New agents use the CLI adapters whatever it reads: the standing core patch
+ * decides that, and the build fails without it.
  */
 export async function runnerDoctorCheck(home: string): Promise<Check> {
   const file = adapterSettingsPath(home);
   let off: boolean;
-  let recorded: boolean;
-  let switchOn: boolean;
+  let offRecorded: boolean;
+  let onRecorded: boolean;
   try {
     off = (await readAdapterSettings(file))?.disabledTypes.includes(NATIVE_RUNNER_ADAPTER) ?? false;
-    recorded = await present(runnerRecordPath(home));
-    switchOn = await present(runnerSwitchPath(home));
+    offRecorded = await present(runnerOffRecordPath(home));
+    onRecorded = await present(runnerOnRecordPath(home));
   } catch (error) {
     return {
       name: NAME, ok: true, warn: true,
-      detail: `cannot read the core's adapter settings (${error instanceof Error ? error.message : String(error)}), so KyoubeAI could not apply its default; the core may treat every adapter as on, and new agents may then start on the native runner. Fix or remove ${file}, then docker compose restart app`,
+      detail: `cannot read the core's adapter settings (${message(error)}), so KyoubeAI cannot tell whether the native runner is on; the core may treat every adapter as on. Fix or remove ${file}, then docker compose restart app`,
     };
   }
-  if (off) return { name: NAME, ok: true, detail: recorded ? "new agents use the CLI adapters (native runner off, KyoubeAI's default)" : "new agents use the CLI adapters (native runner off by an admin)" };
-  if (switchOn) return { name: NAME, ok: true, detail: "native runner on (KYOUBE_NATIVE_RUNNER=on)" };
-  if (recorded) return { name: NAME, ok: true, detail: "native runner on (chosen by an admin under Adapters)" };
-  return {
-    name: NAME, ok: true, warn: true,
-    detail: "KyoubeAI's default (native runner off) is not applied, so new agents may start on the native runner, which did not start in this image when tried (arm64). Read the `kyoube: agent runner` line in docker compose logs app, fix what it names, then docker compose restart app (or turn the runner off under Adapters)",
-  };
+  if (offRecorded && !onRecorded) {
+    return {
+      name: NAME, ok: true, warn: true,
+      detail: off
+        ? "native runner off: KyoubeAI 1.19 to 1.22 turned it off, and the start could not turn it back on, so upstream's Antigravity is unavailable (new agents use the CLI adapters). Read the `kyoube: agent runner` line in docker compose logs app, fix what it names, then docker compose restart app (or turn the runner on under Adapters)"
+        : "native runner on; new agents use the CLI adapters. KyoubeAI could not record that it has dealt with 1.19 to 1.22's off, so each start turns the runner on again if an admin turns it off. Read the `kyoube: agent runner` line in docker compose logs app, fix what it names, then docker compose restart app",
+    };
+  }
+  if (off) return { name: NAME, ok: true, detail: "native runner off (by an admin): upstream's Antigravity is unavailable" };
+  return { name: NAME, ok: true, detail: "native runner on; new agents use the CLI adapters" };
 }

@@ -456,50 +456,61 @@ has not appeared after ten minutes, and nothing otherwise.
 
 ## New agents use the CLI adapters
 
-Core 2026.1117 can run an agent on its own **native runner** (the `paperclip_runner` adapter)
-instead of through the harness's command line, and gives the runner to a new Claude or Codex agent,
-and on x64 to a new Pi, OpenCode or Grok agent, while that adapter is on (a new Cursor Cloud agent
-gets the runner only when it is chosen). KyoubeAI turns the adapter off once, so those agents are
-created on their CLI adapters (`claude_local`, `codex_local` and the like), the adapters its
-onboarding, subscription sign-in, Terminal page and working rules are built around:
+The core can run an agent on its own **native runner** (the `paperclip_runner` adapter) instead of
+through the harness's command line. Upstream's Antigravity (**Google Antigravity** in the Harness
+menu), Kimi Code Runner, Copilot and the core's other runner-only harnesses run on nothing else, so
+from 1.23 KyoubeAI keeps the runner on. With the runner on, core 2026.1207.0 would also put every new
+Claude or Codex agent on it, and on x64 every new Pi, OpenCode or Grok agent. KyoubeAI keeps those on
+their CLI adapters (`claude_local`, `codex_local` and the like), the adapters its onboarding,
+subscription sign-in, Terminal page and working rules are built around:
 
-- **A runner agent did not start when tried (arm64).** It failed its verification before any sign-in
-  was checked (`acpx_runtime_unavailable`), as it did in the upstream image; x64 was not tried.
-- **The Terminal's sign-in does not reach it.** Signing `claude` or `codex` in on the Terminal page
-  signs in the CLI, which a runner agent does not use.
-- **Otherwise the core picks by a race at start.** It gives its platform check one second when the
-  server starts, and a new agent gets the runner only when the check finished in time, so the same
-  create gave one kind of agent on one start and the other on the next.
+- **The Terminal's sign-in does not reach a runner agent.** Signing `claude` or `codex` in on the
+  Terminal page signs in the CLI, which a runner agent does not use.
+- **A Claude runner agent did not start when tried on core 2026.1117 (arm64).** It failed its
+  verification before any sign-in was checked (`acpx_runtime_unavailable`), as it did in the upstream
+  image. It has not been tried on 2026.1207, nor on x64.
 
-Before the server starts, the container adds `paperclip_runner` to `disabledTypes` in the core's own
-`/kyoubeai/adapter-settings.json`, the file the Adapters page writes (anything else in it is kept),
-records that it did in `/kyoubeai/kyoube/runner-default.json`, and logs `kyoube: agent runner:
-turned the core's native runner off …`. Once that record exists it never touches the setting again.
-Both files are on the home volume and come back with a restore. A settings file it cannot read is
-left as it is, with one `kyoube: agent runner: could not …` line in the log, and the server starts
-with the core's own choice: KyoubeAI could not apply its default; the core may treat every adapter as
-on, and `kyoube doctor` warns until the file is fixed.
+How it works:
 
-- **Turn the native runner on** as an instance admin under Settings → Adapters
-  (`/company/settings/instance/adapters`): it takes effect at once and stays on through restarts and
-  updates. To keep KyoubeAI from turning it off at all, set `KYOUBE_NATIVE_RUNNER=on` in `.env`
-  before the first 1.19 start (for an update, before you run `./update.sh`); the core's file is left
-  alone then (each such start only notes the switch in `/kyoubeai/kyoube/runner-switch.json`, which
-  `kyoube doctor` reads), and taking the line out later applies the default at the next start.
-- **If you create agents on the native runner on 1.18** (core 2026.1023.0 offers it), set
-  `KYOUBE_NATIVE_RUNNER=on` before you update, or turn the runner on under Adapters afterwards.
-  Agents already on the runner keep it either way, and the core does not look at the setting when it
-  runs one (`getServerAdapter` in `server/dist/adapters/registry.js`; read in the core's code, not
-  tried).
-- **While it is off**, the harnesses that exist only on the runner are not offered (Kimi Code Runner,
-  Copilot runtime, Muse, native Cursor Cloud and the Antigravity runner candidate), and an agent's
-  **Upgrade runner** is refused. The core refuses a runner agent from the New agent dialog, the API
-  and a hire; a company import keeps an agent that is on the runner in the package, the experimental
-  Muse and Dot invitations still create one, and an agent already on it keeps its adapter.
-- **`kyoube doctor`** shows `agent runner`: `new agents use the CLI adapters (native runner off,
-  KyoubeAI's default)`, `new agents use the CLI adapters (native runner off by an admin)`, `native
-  runner on (chosen by an admin under Adapters)` or `native runner on (KYOUBE_NATIVE_RUNNER=on)`. A
-  WARN means the default should be in place and is not; it says what to look at.
+- **New agents.** A standing core patch, `new-agents-default-to-cli-adapters`
+  ([core-patches.md](core-patches.md)), makes the CLI adapter the core's default runner for every
+  harness that has one. Every way of making an agent that leaves the runner to the core follows it:
+  the New agent dialog, the first-run wizard, an agent hiring an agent, and an API create or hire that
+  names a harness but no runner. The runner is still offered. An API create with `"runner":
+  "paperclip"`, or a company import whose package puts an agent on the runner, makes a runner agent,
+  and Google Antigravity and the other runner-only harnesses are made on the runner, as they must be.
+  The agent page's **Upgrade runner** is not shown for a Claude, Codex or Grok agent that runs in the
+  container (the core shows it only for one in a sandbox environment it can check first), so in the
+  UI the runner is reached through those runner-only harnesses. An environment that runs its tasks
+  only through the runner (an environment plugin's runner tasks, a managed cloud sandbox image) keeps
+  the core's own choice.
+- **Instances updated from 1.19 to 1.22.** Those releases turned the runner off once and recorded
+  it in `/kyoubeai/kyoube/runner-default.json`. At the first start of 1.23, before the server starts,
+  the container takes `paperclip_runner` out of `disabledTypes` in the core's own
+  `/kyoubeai/adapter-settings.json` (the file the Adapters page writes; anything else in it is kept),
+  records that it did in `/kyoubeai/kyoube/runner-on.json`, and logs `kyoube: agent runner: turned the
+  core's native runner back on …`. It does this only where the 1.19 record exists, and only once:
+  once `runner-on.json` exists it never touches the setting again. A runner an admin turned on under
+  1.19 to 1.22 is left on, and the record says there was nothing to do. A fresh instance has no 1.19
+  record, so its runner is on from the start and nothing is written. Both records are on the home
+  volume and come back with a restore. A settings file it cannot read is left as it is, with one
+  `kyoube: agent runner: could not …` line in the log, and the server starts with the setting as it
+  is.
+- **Turn the native runner off** as an instance admin under Settings → Adapters
+  (`/company/settings/instance/adapters`). It takes effect at once and stays off through restarts and
+  updates. While it is off, the runner-only harnesses (Google Antigravity, Kimi Code Runner, GitHub
+  Copilot and the like) are not offered, and the core refuses a runner agent from the New agent
+  dialog, the API and a hire, and an agent's move onto the runner; a company import keeps an agent
+  that is on the runner in the package, the experimental Muse and Dot invitations still create one,
+  and an agent already on it keeps its adapter.
+- **`KYOUBE_NATIVE_RUNNER` is retired.** On 1.19 to 1.22, `on` kept KyoubeAI from turning the runner
+  off. 1.23 neither reads it nor passes it to the container. If your `.env` still sets it,
+  `./update.sh` lists it as not used, and you can delete the line. To keep the runner off, turn it
+  off under Adapters.
+- **`kyoube doctor`** shows `agent runner`: `native runner on; new agents use the CLI adapters` or
+  `native runner off (by an admin): upstream's Antigravity is unavailable`. A WARN means the settings
+  file cannot be read, or a runner 1.19 to 1.22 turned off was not turned back on (or that was not
+  recorded); it says what to look at.
 
 ## Core settings you can change
 
@@ -551,7 +562,6 @@ through here.
 | `PAPERCLIP_SKILL_PACKAGE_STORAGE_ENABLED` | `true` | `false` keeps skill contents in PostgreSQL. It exists for a rolling upgrade in which old and new servers run at the same time, which a single compose stack never does. Not a way back to an older image: see [Going back](upgrading.md#rolling-back). |
 | `PAPERCLIP_CONTROLLER_INSTANCE_LEASE` | `on` | `off` stops the server from exiting when it loses its instance lease (see [When the database goes away](#when-the-database-goes-away)). |
 | `KYOUBE_CLASSIC_LAYOUT` | `on` | Each person is put on the Classic layout once, the first time KyoubeAI sees them. `off` leaves people on the core's default (Coordinator) layout. |
-| `KYOUBE_NATIVE_RUNNER` | `off` | KyoubeAI turns the core's native agent runner off once, at the first start, so new agents (Claude and Codex, and on x64 Pi, OpenCode and Grok) use the CLI adapters ([New agents use the CLI adapters](#new-agents-use-the-cli-adapters)). `on` before that start leaves the runner as the core sets it. Afterwards the Adapters page decides. |
 
 A value that is empty, negative or not a number counts as unset for the first three.
 

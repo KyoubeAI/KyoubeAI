@@ -57,16 +57,17 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    Test route fix that 1.1 also carried, `adapter-test-unsaved-harness-switch`, is upstream since core
    2026.1001, upstream commit 9335b7d, and was deleted.) Each patch has to match the core's code exactly once, or
    the image build fails and names the patch, so a core bump cannot carry one over silently. A flaw in
-   one of these patches is in scope here. The other fifty-five entries of `patches.mjs` are
+   one of these patches is in scope here. The other fifty-eight entries of `patches.mjs` are
    standing: licensing, user groups,
    need-to-know visibility, agent questions, assistant connections, company deletion, agent tools and
-   keys, operators' agent setup, feedback sharing and the New task dialog's files message. They are described in their own sections
+   keys, operators' agent setup, feedback sharing, the New task dialog's files message and new agents'
+   default to the CLI adapters. They are described in their own sections
    ([Groups](#groups), [Visibility](#visibility), [Assistant connections](#assistant-connections),
    [Who can delete a company](#who-can-delete-a-company),
    [Who can run an agent's tools](#who-can-run-an-agents-tools), [Who sets up agents](#who-sets-up-agents),
    [Feedback votes stay on the instance](#feedback-votes-stay-on-the-instance), `docs/licensing.md`
-   for the user limit, and `docs/architecture.md` for the files message), and a flaw in any of them
-   is in scope too.
+   for the user limit, `docs/architecture.md` for the files message and `docs/operations.md` for the
+   CLI adapters), and a flaw in any of them is in scope too.
 2. **Kyoube plugins — trusted code.** `kyoube.terminal`, `kyoube.apps` and `kyoube.files` are first-party
    code, reviewed and shipped with the image, running as core plugin workers. The apps plugin holds its
    **own** database credential — the `kyoube` Postgres login role (`LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT`,

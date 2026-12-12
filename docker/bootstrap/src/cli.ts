@@ -65,7 +65,7 @@ Commands:
   harness which <name>  Print where a harness CLI is (exit 1 when it is not installed)
   harness missing <adapterType...>  Print the harnesses those adapter types need that are not installed
   write-config          (internal) Render /kyoubeai/kyoube/config.json from the environment
-  runner-default        (internal) Turn the core's native agent runner off once, before the server starts (KYOUBE_NATIVE_RUNNER=on skips it)
+  runner-default        (internal) Turn the core's native agent runner back on once where KyoubeAI 1.19 to 1.22 turned it off, before the server starts
   harden-apps-db        (internal) Revoke from PUBLIC, in the Apps database, the built-in functions sql_select must not reach (at every start)
 `;
 

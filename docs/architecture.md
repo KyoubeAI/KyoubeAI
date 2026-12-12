@@ -500,6 +500,12 @@ wire in `docker/core-patches/mcp-bridge.mjs`, which adds the `kyoube.apps` table
 The last, `new-task-files-message`, is KyoubeAI's own behaviour rather than a wait for upstream: it
 posts the files added in the New task dialog as the task's first message, so they show in its
 conversation; core 2026.1117.0 also lists them in the task's Artifacts tab.
+Another, `new-agents-default-to-cli-adapters`, keeps new agents on the CLI adapters
+(`docs/operations.md`, "New agents use the CLI adapters"): it makes the core's
+`agentRunnerAvailability` answer the CLI adapter as the default runner for every harness that has
+one, while still offering the native runner, which KyoubeAI keeps on for upstream's Antigravity and
+the core's other runner-only harnesses. Without it core 2026.1207.0 creates every new Claude or Codex
+agent, and on x64 every new Pi, OpenCode or Grok one, on the runner.
 `docker/core-patches/patches.mjs` carries those standing entries and the fixes to upstream bugs that
 had to ship here first. For core 2026.1117.0 the temporary fixes are sixteen: nine in the served UI
 (the first-run wizard's "Skip for now", four `onboarding-skip-harness-*` entries; the pi task-chat
@@ -525,7 +531,7 @@ that code or already carries the fix fails the build with the patch's id — the
 entry. The one exception: an entry may also declare the shape of the upstream fix (`upstreamFix`), and
 on a core that carries it exactly once the entry is skipped with `<id>: already fixed upstream` in the
 build log, so the weekly build against the core's pre-releases keeps working; the entry is still deleted
-at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, work-object visibility, company deletion, feedback sharing, agent tools and keys, operators' agent setup, the MCP connector and `new-task-files-message`) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
+at the first stable core that carries the fix. The temporary entries are meant to go away, the standing ones (licensing, user groups, agent questions, work-object visibility, company deletion, feedback sharing, agent tools and keys, operators' agent setup, the MCP connector, `new-task-files-message` and the agent runner default) stay; `CONTRIBUTING.md` ("Never patch the core") has the rules, and
 `docs/upgrading.md` what to do when the step fails at a bump.
 
 **Where the server starts.** The container starts the server from `server/dist/index.js` through tsx

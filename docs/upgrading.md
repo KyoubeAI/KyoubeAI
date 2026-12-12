@@ -560,8 +560,8 @@ to a `json` field is stored.
   1.19.0. Once the instance answers (`docker compose ps` shows the app healthy), run `./update.sh`
   again: 1.19's script resumes the unfinished update without a new backup, keeps the pre-update
   backup for `--rollback`, runs `kyoube doctor` and marks the update finished. Both scripts add
-  `KYOUBE_CLASSIC_LAYOUT=on`, `KYOUBE_NATIVE_RUNNER=off` and five core settings, commented out, to
-  `.env` ([Core settings you can change](operations.md#core-settings-you-can-change)).
+  `KYOUBE_CLASSIC_LAYOUT=on`, `KYOUBE_NATIVE_RUNNER=off` (up to 1.22; 1.23 retired it) and five core
+  settings, commented out, to `.env` ([Core settings you can change](operations.md#core-settings-you-can-change)).
 - **The first start.** The core runs 118 database migrations (`0334` to `0451`); none drops a table
   or a column. They take a few seconds to a few minutes, depending on how much the instance holds.
   Once the server is up, the core copies the files of each skill version that did not come with the
@@ -614,7 +614,10 @@ to a `json` field is stored.
   core sets it ([operations.md](operations.md#new-agents-use-the-cli-adapters)). If you create agents
   on the native runner on 1.18, set it before you update, or turn the runner on under Adapters
   afterwards; agents already on the runner keep it either way, and the core does not look at the
-  setting when it runs one (read in the core's code, not tried).
+  setting when it runs one (read in the core's code, not tried). That holds up to 1.22. From 1.23 the
+  runner is on, a standing core patch keeps new agents on the CLI adapters, and the first 1.23 start
+  turns the runner back on where 1.19 to 1.22 turned it off. An update from 1.18 straight to 1.23 or
+  later therefore turns nothing off, and `KYOUBE_NATIVE_RUNNER` is not read.
 - **Native agents report through the core.** An agent on the core's native runner finishes with
   `paperclip_finish` and reports a blocker with `paperclip_block`, and the core sets the task's
   status; it refuses a status change the agent makes itself. The v3 rules and app tasks say so. A
