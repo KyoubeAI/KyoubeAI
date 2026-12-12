@@ -1777,6 +1777,73 @@ if [[ "$STATUS" != 403 ]] || ! jq -e '.code == "tool_session_agent_only"' "$TMP/
 fi
 echo "    an operator's and the owner's POST /api/plugins/tools/execute and /api/tool-gateway/sessions answer 403 plugin_tool_agent_only and tool_session_agent_only"
 
+step "kyoube tools in a new company"
+# Since core 2026.1202 an agent gets a plugin's tools only through a connection of the plugin's
+# connector installed for it or for its company; the core's migration made one only in the companies
+# that existed at the upgrade. The agent-rules pass, each minute, connects kyoube.apps' tools
+# company-wide in a company that has none (docker/bootstrap/src/plugin-tools.ts). So a company made
+# now has the connection within 90 s, and an agent there calls a Kyoube tool through the core's tool
+# path: a `process` agent's run (no model) calls POST /api/plugins/tools/execute with its own run
+# token, as the gateway's executePluginTool sees an agent's call. data_list_tables also needs the
+# agent's Data access, which an owner gives it (read).
+KYOUBE_TOOLS_GALLERY_KEY=plugin-6b796f7562652e61707073-default
+TOOLS_COMPANY_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -X POST "$BASE_URL/api/companies" --data '{"name":"Smoke Tools Co"}' | jq -r '.id')"
+[[ -n "$TOOLS_COMPANY_ID" && "$TOOLS_COMPANY_ID" != "null" ]] || { echo "could not create the company for the Kyoube tools" >&2; exit 1; }
+TOOLS_MADE_AT=$SECONDS
+for i in $(seq 1 90); do
+  curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$TOOLS_COMPANY_ID/tools/connections" >"$TMP/tools-connections.json" 2>/dev/null || true
+  jq -e --arg g "$KYOUBE_TOOLS_GALLERY_KEY" --arg c "$TOOLS_COMPANY_ID" \
+    '[.connections[]? | select((.config.sourceTemplateKey // .transportConfig.sourceTemplateKey) == $g and .status == "active" and .enabled == true and any(.installs[]?; .targetType == "company" and .targetId == $c))] | length == 1' \
+    "$TMP/tools-connections.json" >/dev/null 2>&1 && break
+  sleep 1
+  [[ $i -eq 90 ]] && { echo "the new company has no active company-wide Kyoube tools connection 90 s after it was made: $(jq -c '[.connections[]? | {name, status, enabled, galleryKey: (.config.sourceTemplateKey // .transportConfig.sourceTemplateKey)}]' "$TMP/tools-connections.json" 2>/dev/null || cat "$TMP/tools-connections.json")" >&2; compose logs --no-color app 2>/dev/null | grep 'kyoube: ' | tail -20 >&2; exit 1; }
+done
+TOOLS_CONNECTED_AFTER=$((SECONDS - TOOLS_MADE_AT))
+# The pass logs the company once its whole pass is done, a moment after the connection is finished.
+for i in $(seq 1 30); do
+  # The whole log first: piped, `grep -q` stops reading at the line and `compose logs` dies of SIGPIPE.
+  grep -q 'Kyoube tools connected in "Smoke Tools Co": every agent there can use them' <<<"$(compose logs --no-color app 2>/dev/null)" && break
+  sleep 1
+  [[ $i -eq 30 ]] && { echo "the connection is there, but the agent-rules pass did not log that it connected the Kyoube tools in Smoke Tools Co" >&2; exit 1; }
+done
+compose exec -T -u node app sh -c 'mkdir -p /kyoubeai/workspaces/smoke-tools && cat > /kyoubeai/workspaces/smoke-tools/tool-probe.mjs' <<'JS'
+import { existsSync, writeFileSync } from "node:fs";
+const out = "/kyoubeai/workspaces/smoke-tools/tool-probe.json";
+// Only the first run counts; a later wake must not overwrite what it saw.
+if (existsSync(out)) process.exit(0);
+const base = String(process.env.PAPERCLIP_API_URL || "").replace(/\/+$/, "").replace(/\/api$/, "");
+const response = await fetch(base + "/api/plugins/tools/execute", {
+  method: "POST",
+  headers: { authorization: "Bearer " + process.env.PAPERCLIP_API_KEY, "content-type": "application/json", "x-paperclip-run-id": String(process.env.PAPERCLIP_RUN_ID || "") },
+  body: JSON.stringify({ tool: "kyoube.apps:data_list_tables", parameters: {}, runContext: { agentId: process.env.PAPERCLIP_AGENT_ID, runId: process.env.PAPERCLIP_RUN_ID, companyId: process.env.PAPERCLIP_COMPANY_ID } }),
+});
+writeFileSync(out, JSON.stringify({ runId: process.env.PAPERCLIP_RUN_ID ?? null, status: response.status, body: await response.json().catch(() => null) }), { flag: "wx" });
+JS
+TOOLS_AGENT_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/companies/$TOOLS_COMPANY_ID/agents" \
+  --data '{"name":"smoke-tool-probe","adapterType":"process","adapterConfig":{"cwd":"/kyoubeai/workspaces/smoke-tools","command":"node","args":["/kyoubeai/workspaces/smoke-tools/tool-probe.mjs"]}}' | jq -r '.id')"
+[[ -n "$TOOLS_AGENT_ID" && "$TOOLS_AGENT_ID" != "null" ]] || { echo "could not create the agent that calls a Kyoube tool" >&2; exit 1; }
+# A new agent is "preparing" until the core's lifecycle worker makes it ready (core 2026.1023 on).
+for i in $(seq 1 60); do
+  [[ "$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$TOOLS_AGENT_ID" | jq -r '.lifecycleState // "ready"')" == ready ]] && break
+  sleep 1
+  [[ $i -eq 60 ]] && { echo "smoke-tool-probe is not ready after 60 s" >&2; exit 1; }
+done
+curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/plugins/kyoube.apps/actions/data.set_agent_grant" \
+  --data "{\"companyId\":\"$TOOLS_COMPANY_ID\",\"params\":{\"agentId\":\"$TOOLS_AGENT_ID\",\"level\":\"read\"}}" | jq -e '.data.level == "read"' >/dev/null
+TOOLS_RUN_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/agents/$TOOLS_AGENT_ID/wakeup" \
+  --data '{"reason":"smoke: call a Kyoube tool"}' | jq -r '.id')"
+[[ -n "$TOOLS_RUN_ID" && "$TOOLS_RUN_ID" != "null" ]] || { echo "a board wakeup started no run for smoke-tool-probe" >&2; exit 1; }
+for i in $(seq 1 90); do
+  compose exec -T app test -s /kyoubeai/workspaces/smoke-tools/tool-probe.json && break
+  sleep 1
+  [[ $i -eq 90 ]] && { echo "smoke-tool-probe's run reported nothing within 90 s" >&2; compose logs --no-color --tail 80 app >&2; exit 1; }
+done
+compose exec -T app cat /kyoubeai/workspaces/smoke-tools/tool-probe.json >"$TMP/tool-probe.json"
+jq -e --arg r "$TOOLS_RUN_ID" '.runId == $r and .status == 200 and .body.pluginId == "kyoube.apps" and .body.toolName == "data_list_tables" and .body.result.data == [] and (.body.result.error == null)' "$TMP/tool-probe.json" >/dev/null \
+  || { echo "the agent's Kyoube tool call in the new company did not succeed (a 404 tool_not_found means no connection reaches it): $(cat "$TMP/tool-probe.json")" >&2; exit 1; }
+echo "    Smoke Tools Co got the Kyoube tools connection ${TOOLS_CONNECTED_AFTER} s after it was made; its agent's run called kyoube.apps:data_list_tables (200, no tables yet)"
+
 step "operators don't set up agents: refused until an owner gives the permission, and a role change takes it back"
 # The core's Operator role used to hold the eight agent-setup permissions (agents:create,
 # agents:configure, skills:create, environments:manage and the four tools:* ones), so an operator
