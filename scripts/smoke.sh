@@ -1520,16 +1520,12 @@ JS
 fi
 
 step "assistant connections (MCP): sign in as a person, the directory rules, the table tools, files and app tasks"
-# The core's OAuth MCP server, served at /mcp/kyoubeai with kyoubeai_* tools (docs/mcp.md). An
-# assistant signs in as a person with the device grant: it registers, asks for a code, the person
-# approves the code in their browser session (the consent route), and the assistant takes the token.
+# The core's OAuth MCP server, served at /mcp/kyoubeai with kyoubeai_* tools (docs/mcp.md), always on
+# since core 2026.1202.0 (no setting to turn on). An assistant signs in as a person with the device
+# grant: it registers, asks for a code, the person approves the code in their browser session (the
+# consent route), and the assistant takes the token.
 # The admin's session is $COOKIES and the operator's $OP_COOKIES, so this runs before the operator leaves.
 MCP_URL="$BASE_URL/mcp/kyoubeai"
-STATUS="$(curl -sS -o "$TMP/mcp-settings.json" -w '%{http_code}' -b "$COOKIES" -c "$COOKIES" -H 'Content-Type: application/json' -H "Origin: $BASE_URL" \
-  -X PATCH "$BASE_URL/api/instance/settings/experimental" --data '{"enablePublicMcp":true}')"
-if ! { [[ "$STATUS" == 200 ]] && jq -e '.enablePublicMcp == true' "$TMP/mcp-settings.json" >/dev/null; }; then
-  echo "could not turn assistant connections on: $STATUS $(cat "$TMP/mcp-settings.json")" >&2; exit 1
-fi
 for i in $(seq 1 30); do
   STATUS="$(curl -sS -o "$TMP/mcp-resource.json" -w '%{http_code}' "$BASE_URL/.well-known/oauth-protected-resource/mcp/kyoubeai")"
   [[ "$STATUS" == 200 ]] && break

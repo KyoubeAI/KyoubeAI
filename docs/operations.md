@@ -700,8 +700,7 @@ reader keeps its old password until its company's next `sql_select`. Confirm wit
 use to test the assistant connection ([docs/mcp.md](mcp.md)). It creates three sample tables, the Lead
 desk app with one task template, the Launch plan project with three files, the Review Assistant agent
 ($5 a month), and an invite for `reviewer@kyoubeai.com` as admin of the company, so every tool works
-for them, schema changes included. It also turns assistant connections on for the instance if they
-are off. Run it from a checkout, with an instance-admin board key:
+for them, schema changes included. Run it from a checkout, with an instance-admin board key:
 
 ```bash
 KYOUBE_SEED_API_KEY="$(docker compose exec -T app sh -c 'cat /kyoubeai/kyoube/board-key.json' | jq -r .token)" \

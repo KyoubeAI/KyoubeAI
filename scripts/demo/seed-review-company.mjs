@@ -4,9 +4,9 @@
 // (docs/mcp.md). Every object is found by name. A re-run puts back the sample rows, files and agent
 // instructions, removes the tables, top-level project entries and apps reviewers added, and cancels
 // open app tasks and the agent's open tasks. docs/operations.md says what a re-run does not put back.
-// Outside the review company, the script reads the list of companies (to find the company by name),
-// may create the company when it is missing, and reads and may turn on the instance-wide assistant
-// connections setting; every other call names the review company's id or one of its objects. It
+// Outside the review company, the script reads the list of companies (to find the company by name)
+// and may create the company when it is missing; every other call names the review company's id or
+// one of its objects. Assistant connections are always on in the core, so it sets nothing for them. It
 // refuses to reset a project folder that is not the project's own managed folder. The script holds
 // no credentials: the instance-admin board key comes from the environment.
 //
@@ -462,17 +462,6 @@ async function seedCompany(http, summary) {
   return created.id;
 }
 
-async function seedMcpSetting(http, summary) {
-  const settings = await http.get("/api/instance/settings/experimental");
-  if (settings?.enablePublicMcp === true) {
-    summary.push(["setting", "assistant connections (instance-wide)", "unchanged"]);
-    return;
-  }
-  await http.patch("/api/instance/settings/experimental", { enablePublicMcp: true });
-  console.log("    assistant connections were off on this instance; turned them on (an instance-wide setting)");
-  summary.push(["setting", "assistant connections (instance-wide)", "updated"]);
-}
-
 async function seedAgent(http, api, companyId, summary) {
   const agents = (await http.get(`/api/companies/${companyId}/agents`)).filter((a) => a.status !== "terminated");
   let agent = findOne(agents, SEED.agent.name);
@@ -844,7 +833,6 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const companyId = await seedCompany(http, summary);
   const api = companyApi(http, companyId);
   console.log(`    company id ${companyId}`);
-  await seedMcpSetting(http, summary);
   const { agent, created: agentCreated } = await seedAgent(http, api, companyId, summary);
   await cancelAppTasks(api, summary);
   await cancelAgentTasks(http, companyId, agent, summary);

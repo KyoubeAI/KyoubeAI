@@ -786,12 +786,14 @@ describe("assistantConnectionsCheck", () => {
   const on = (url: string) => (url.includes("/.well-known/") ? reply(200, metadata) : reply(200, { version: 1, tools: url.includes("/kyoube.files/") ? [] : [{}, {}, {}] }));
   // The SPA fallback: what the core answers when it mounted no MCP routes (a public URL that is neither https nor loopback).
   const page = () => new Response("<!doctype html><html></html>", { status: 200, headers: { "Content-Type": "text/html" } });
-  const spaWithSetting = (enablePublicMcp: unknown, status = 200) => (url: string) =>
-    url.includes("/.well-known/") ? page() : url.endsWith("/api/instance/settings/experimental") ? reply(status, { enablePublicMcp }) : reply(404);
+  // Core 2026.1207.0 answers the experimental settings with enablePublicMcp always true (a stored false is
+  // ignored); the doctor reads only that the endpoint answers, so a body with or without the field is the same.
+  const spaWithSettings = (body: unknown, status = 200) => (url: string) =>
+    url.includes("/.well-known/") ? page() : url.endsWith("/api/instance/settings/experimental") ? reply(status, body) : reply(404);
 
-  it("is off, and fine, when the core answers 503", async () => {
-    const { check, calls } = await run(() => reply(503, { error: "disabled" }));
-    expect(check).toEqual({ name: "assistant connections", ok: true, detail: "off — Settings → Experimental → Assistant connections (MCP) to turn on (docs/mcp.md)" });
+  it("does not take a 503 for assistant connections being off, since the core has no off switch", async () => {
+    const { check, calls } = await run(() => reply(503, { error: "temporarily_unavailable" }));
+    expect(check).toEqual({ name: "assistant connections", ok: false, detail: "could not read the MCP sign-in metadata (503) (docs/mcp.md)" });
     expect(calls[0]!.url).toBe("http://127.0.0.1:3100/.well-known/oauth-protected-resource/mcp/kyoubeai");
   });
 
@@ -807,28 +809,31 @@ describe("assistantConnectionsCheck", () => {
     }
   });
 
-  it("is off, and fine, on a plain-http LAN address when the setting is off (the core mounts no MCP routes there)", async () => {
-    const { check, calls } = await run(spaWithSetting(false), { publicUrl: "http://192.168.1.10:3100" });
-    expect(check).toEqual({ name: "assistant connections", ok: true, detail: "off — Settings → Experimental → Assistant connections (MCP) to turn on (docs/mcp.md)" });
-    expect(calls[1]!.url).toBe("http://127.0.0.1:3100/api/instance/settings/experimental");
-    expect((calls[1]!.init?.headers as Record<string, string>).Authorization).toBe("Bearer key");
+  it("fails on a plain-http LAN address (the core mounts no MCP routes there) once the core answers, whatever the settings say about enablePublicMcp", async () => {
+    const notHttps = { name: "assistant connections", ok: false, detail: "on, but KYOUBE_PUBLIC_URL is not https:// — assistants cannot sign in (docs/mcp.md)" };
+    // 1207's answer (always true), an answer without the field, and a stored false the core now ignores.
+    for (const body of [{ enablePublicMcp: true }, {}, { enablePublicMcp: false }]) {
+      const { check, calls } = await run(spaWithSettings(body), { publicUrl: "http://192.168.1.10:3100" });
+      expect(check, JSON.stringify(body)).toEqual(notHttps);
+      expect(calls[1]!.url).toBe("http://127.0.0.1:3100/api/instance/settings/experimental");
+      expect((calls[1]!.init?.headers as Record<string, string>).Authorization).toBe("Bearer key");
+    }
+    // The body is not read, so one that is not JSON is the same.
+    const notJson = (url: string) => (url.includes("/.well-known/") ? page() : url.endsWith("/api/instance/settings/experimental") ? new Response("ok", { status: 200 }) : reply(404));
+    expect((await run(notJson, { publicUrl: "http://192.168.1.10:3100" })).check).toEqual(notHttps);
   });
 
-  it("fails on a plain-http LAN address when the setting is on", async () => {
-    const { check } = await run(spaWithSetting(true), { publicUrl: "http://192.168.1.10:3100" });
-    expect(check).toEqual({ name: "assistant connections", ok: false, detail: "on, but KYOUBE_PUBLIC_URL is not https:// — assistants cannot sign in (docs/mcp.md)" });
-  });
-
-  it("cannot tell on a plain-http LAN address when the setting is unreadable", async () => {
-    expect((await run(spaWithSetting(true, 403), { publicUrl: "http://192.168.1.10:3100" })).check).toEqual({
+  it("cannot tell on a plain-http LAN address when the core does not answer the settings", async () => {
+    expect((await run(spaWithSettings({ enablePublicMcp: true }, 403), { publicUrl: "http://192.168.1.10:3100" })).check).toEqual({
       name: "assistant connections", ok: false, detail: "could not read the MCP sign-in metadata (settings 403) (docs/mcp.md)",
     });
-    expect((await run(spaWithSetting("yes"), { publicUrl: "http://192.168.1.10:3100" })).check.detail).toBe("could not read the MCP sign-in metadata (settings unreadable) (docs/mcp.md)");
-    expect((await run(spaWithSetting(false), { publicUrl: "http://192.168.1.10:3100", boardKey: null })).check.detail).toBe("could not read the MCP sign-in metadata (no board key) (docs/mcp.md)");
+    expect((await run((url) => { if (url.includes("/.well-known/")) return page(); throw new Error("connect ECONNREFUSED"); }, { publicUrl: "http://192.168.1.10:3100" })).check.detail)
+      .toBe("could not read the MCP sign-in metadata (settings: connect ECONNREFUSED) (docs/mcp.md)");
+    expect((await run(spaWithSettings({ enablePublicMcp: true }), { publicUrl: "http://192.168.1.10:3100", boardKey: null })).check.detail).toBe("could not read the MCP sign-in metadata (no board key) (docs/mcp.md)");
   });
 
   it("does not take a page for the sign-in metadata at an https address", async () => {
-    const { check, calls } = await run(spaWithSetting(true));
+    const { check, calls } = await run(spaWithSettings({ enablePublicMcp: true }));
     expect(check).toEqual({ name: "assistant connections", ok: false, detail: "could not read the MCP sign-in metadata (200, not the metadata) (docs/mcp.md)" });
     expect(calls).toHaveLength(1);
     expect((await run((url) => (url.includes("/.well-known/") ? reply(200, { hello: 1 }) : reply(404)))).check.detail).toBe("could not read the MCP sign-in metadata (200, not the metadata) (docs/mcp.md)");

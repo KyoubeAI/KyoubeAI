@@ -583,11 +583,12 @@ export async function boardKeyDoctorCheck(input: { env: NodeJS.ProcessEnv; keyPa
 const LOCALHOST_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
 
 /**
- * The `assistant connections` line: whether the core's MCP endpoint is on, whether assistants can
- * sign in at the public URL, and whether the KyoubeAI table, app and file tools reach it. The sign-in
+ * The `assistant connections` line: whether assistants can sign in at the public URL, and whether
+ * the KyoubeAI table, app and file tools reach the core's MCP endpoint. The endpoint has no off
+ * switch since core 2026.1202.0 (`enablePublicMcp` is retired and read as true). The sign-in
  * metadata is read at the API origin, since doctor runs inside the container. At a public URL that
  * is neither https:// nor loopback the core mounts no MCP routes, so the metadata path falls to the
- * web app's page; the instance setting then says whether the feature is on.
+ * web app's page; the experimental settings answering with the board key then says the core is up.
  */
 export async function assistantConnectionsCheck(input: {
   publicUrl: string;
@@ -599,7 +600,6 @@ export async function assistantConnectionsCheck(input: {
   const name = "assistant connections";
   const fetchImpl = input.fetchImpl ?? fetch;
   const doFetch = (url: string, init?: RequestInit) => withTimeout(`GET ${url}`, 30_000, (signal) => fetchImpl(url, { ...init, signal }));
-  const off: Check = { name, ok: true, detail: "off — Settings → Experimental → Assistant connections (MCP) to turn on (docs/mcp.md)" };
   const notHttps: Check = { name, ok: false, detail: "on, but KYOUBE_PUBLIC_URL is not https:// — assistants cannot sign in (docs/mcp.md)" };
   const unreadable = (why: string): Check => ({ name, ok: false, detail: `could not read the MCP sign-in metadata (${why}) (docs/mcp.md)` });
   const wellKnown = `${new URL(input.apiBase).origin}/.well-known/oauth-protected-resource/mcp/kyoubeai`;
@@ -609,7 +609,6 @@ export async function assistantConnectionsCheck(input: {
   } catch (error) {
     return unreadable(error instanceof Error ? error.message : String(error));
   }
-  if (response.status === 503) return off;
 
   const publicUrl = input.publicUrl.replace(/\/+$/, "");
   const signInPossible = publicUrl.startsWith("https://") || LOCALHOST_URL.test(publicUrl);
@@ -627,11 +626,7 @@ export async function assistantConnectionsCheck(input: {
     if (!input.boardKey) return unreadable("no board key");
     try {
       const settings = await doFetch(`${input.apiBase}/api/instance/settings/experimental`, { headers: { Authorization: `Bearer ${input.boardKey}` } });
-      if (!settings.ok) return unreadable(`settings ${settings.status}`);
-      const enabled = ((await settings.json()) as { enablePublicMcp?: unknown } | null)?.enablePublicMcp;
-      if (enabled === false) return off;
-      if (enabled === true) return notHttps;
-      return unreadable("settings unreadable");
+      return settings.ok ? notHttps : unreadable(`settings ${settings.status}`);
     } catch (error) {
       return unreadable(`settings: ${error instanceof Error ? error.message : String(error)}`);
     }
