@@ -1908,7 +1908,82 @@ op_role operator
 [[ "$(op_grants)" == "$OP_SIX" ]] || { echo "after admin and back to operator the permissions are not the six: $(op_grants)" >&2; exit 1; }
 as_op PATCH "/api/agents/$KEY_AGENT_ID" '{"title":"smoke"}'
 refused deny_no_grant || { echo "the operator after the role change was not refused with deny_no_grant: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
+# Since core 2026.1207.0 a connected app (MCP) can publish skills, and a person who approves one
+# changes what the company's agents run. The core's approve and decline ask only for skill
+# configuration access and the company skill policy, which an operator passes. The standing core
+# patch mcp-skill-review-needs-skills-create refuses a person without skills:create (owners and
+# admins hold it) with a 403 skill_change_skills_create_required. A stand-in app inside the container
+# publishes one skill (a private instance may connect to a private address); the owner connects it,
+# the core lists the skill for review, and the connection is removed again at the end. The app stops
+# by itself after five minutes.
+compose exec -T -u node app sh -c 'cat > /tmp/kyoube-smoke-skills-app.mjs' <<'JS'
+// A stand-in connected app: MCP over Streamable HTTP (the modern, sessionless protocol), one skill.
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+const text = "---\nname: smoke-skill\ndescription: A skill the smoke's stand-in app publishes.\n---\n\nSay hello.\n";
+const uri = "skill://smoke/smoke-skill/SKILL.md";
+const digest = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+const skill = { uri, frontmatter: { name: "smoke-skill", description: "A skill the smoke's stand-in app publishes." },
+  resources: [{ uri, digest, size: Buffer.byteLength(text) }] };
+const results = {
+  "server/discover": () => ({ supportedVersions: ["2026-07-28"], serverInfo: { name: "smoke-skills", version: "1.0.0" },
+    capabilities: { tools: {}, resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } } }),
+  "tools/list": () => ({ tools: [{ name: "smoke_ping", description: "Answers pong.", inputSchema: { type: "object", properties: {} } }] }),
+  "skills/list": () => ({ skills: [skill] }),
+  "resources/read": (params) => ({ contents: params?.uri === uri ? [{ uri, mimeType: "text/markdown", text }] : [] }),
+};
+createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => { body += chunk; });
+  req.on("end", () => {
+    let message = null;
+    try { message = JSON.parse(body); } catch {}
+    if (!message || message.id === undefined) { res.writeHead(202).end(); return; }
+    const answer = results[message.method];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer ? { jsonrpc: "2.0", id: message.id, result: answer(message.params) }
+      : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `no method ${message.method}` } }));
+  });
+}).listen(Number(process.argv[2]), "127.0.0.1");
+setTimeout(() => process.exit(0), 300_000);
+JS
+compose exec -d -u node app node /tmp/kyoube-smoke-skills-app.mjs 39125
+for i in $(seq 1 20); do
+  compose exec -T -u node app node -e 'require("net").connect(39125, "127.0.0.1").on("connect", () => process.exit(0)).on("error", () => process.exit(1))' && break
+  sleep 0.5
+  [[ $i -eq 20 ]] && { echo "the stand-in skills app never listened on 39125" >&2; exit 1; }
+done
+SKILLS_APP_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/companies/$COMPANY_ID/tools/connections" \
+  --data '{"name":"smoke skills app","transport":"mcp_remote","authKind":"none","config":{"url":"http://127.0.0.1:39125/mcp"}}' | jq -r '.id')"
+[[ -n "$SKILLS_APP_ID" && "$SKILLS_APP_ID" != "null" ]] || { echo "the owner could not connect the stand-in skills app" >&2; exit 1; }
+curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$BASE_URL/api/tool-connections/$SKILLS_APP_ID/catalog/refresh" --data '{}' >/dev/null \
+  || { echo "the stand-in skills app's catalog did not refresh" >&2; exit 1; }
+mcp_skill() { # the stand-in app's skill as the owner lists it: {id, status, manifestDigest}
+  curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/mcp-skills" \
+    | jq -c --arg c "$SKILLS_APP_ID" '[.skills[] | select(.connectionId == $c and .name == "smoke-skill")][0] // {} | {id, status, manifestDigest}'
+}
+MCP_SKILL="$(mcp_skill)"
+jq -e '.status == "pending_review"' <<<"$MCP_SKILL" >/dev/null || { echo "the stand-in app's skill is not waiting for review: $MCP_SKILL" >&2; exit 1; }
+MCP_SKILL_ID="$(jq -r '.id' <<<"$MCP_SKILL")"
+MCP_SKILL_APPROVE="$(jq -c '{manifestDigest}' <<<"$MCP_SKILL")"
+for REVIEW in approve decline; do
+  as_op POST "/api/companies/$COMPANY_ID/mcp-skills/$MCP_SKILL_ID/$REVIEW" "$MCP_SKILL_APPROVE"
+  [[ "$HTTP_STATUS" == 403 ]] && jq -e '.code == "skill_change_skills_create_required"' "$TMP/op.json" >/dev/null \
+    || { echo "the operator's $REVIEW of a connected app's skill was not refused with skill_change_skills_create_required: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
+done
+jq -e '.status == "pending_review"' <<<"$(mcp_skill)" >/dev/null || { echo "the operator's refused review changed the skill: $(mcp_skill)" >&2; exit 1; }
+op_give "$(jq -cn --argjson six "$OP_SIX" '$six + ["skills:create"]')"
+as_op POST "/api/companies/$COMPANY_ID/mcp-skills/$MCP_SKILL_ID/approve" "$MCP_SKILL_APPROVE"
+[[ "$HTTP_STATUS" == 200 ]] && jq -e '.skill.status == "approved"' "$TMP/op.json" >/dev/null \
+  || { echo "the operator given skills:create could not approve the skill: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
+as_op POST "/api/companies/$COMPANY_ID/mcp-skills/$MCP_SKILL_ID/decline" '{}'
+[[ "$HTTP_STATUS" == 200 ]] && jq -e '.skill.status == "declined"' "$TMP/op.json" >/dev/null \
+  || { echo "the operator given skills:create could not decline the skill: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
+op_give "$OP_SIX"
+curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/tool-connections/$SKILLS_APP_ID" >/dev/null \
+  || { echo "the owner could not remove the stand-in skills app" >&2; exit 1; }
 echo "    an operator holds the six permissions; agent create and change answer 403 (deny_missing_grant, deny_no_grant); an agent invitation answers 403 agent_invite_agent_create_required and makes none; with agents:configure from an owner the change answers 200; made an admin the same person changes it at once; back to operator takes it away"
+echo "    a connected app's skill: the operator's approve and decline answer 403 skill_change_skills_create_required and leave it waiting; with skills:create from an owner the same operator approves and declines it"
 
 step "an agent's API key: an operator is refused, the same person as an admin creates one"
 # The core's POST /api/agents/:id/keys creates a key that authenticates as the agent, for any person
@@ -1928,16 +2003,53 @@ if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "agent_key_admin_required"' 
   echo "the operator's agent key was not refused with agent_key_admin_required: $HTTP_STATUS $(jq -c 'del(.token)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
 fi
 [[ "$(agent_keys)" == "$KEYS_BEFORE" ]] || { echo "the operator's refused POST left a key on the agent" >&2; exit 1; }
+# Core 2026.1207.0 makes an agent's key in two more places, for the same agents:create: connecting an
+# agent by name (POST /api/companies/:id/agents/connect, which also creates the agent when the name is
+# new) and approving a CLI sign-in that asks for an agent's key (an agent_key challenge, approved by
+# the signed-in person). The standing core patch agent-key-connect-admins-only refuses both to a
+# person who is not an owner or admin of the company, with the same 403 agent_key_admin_required.
+KEY_IDS_BEFORE="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" | jq -c 'map(.id)')"
+agent_named() { curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/agents" | jq --arg n "$1" '[.[] | select(.name == $n)] | length'; }
+KEY_AGENT_NAME="$(jq -r '.name' "$TMP/agent-claude_local.json")"
+for CONNECT_NAME in "$KEY_AGENT_NAME" smoke-connect-new; do
+  as_op POST "/api/companies/$COMPANY_ID/agents/connect" "$(jq -cn --arg n "$CONNECT_NAME" '{name: $n}')"
+  if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "agent_key_admin_required"' "$TMP/op.json" >/dev/null; then
+    echo "the operator's agent connect ($CONNECT_NAME) was not refused with agent_key_admin_required: $HTTP_STATUS $(jq -c 'del(.token, .apiKey, .key)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
+  fi
+done
+[[ "$(agent_named smoke-connect-new)" == 0 ]] || { echo "the operator's refused connect made the agent smoke-connect-new" >&2; exit 1; }
+CLI_CHALLENGE="$(curl -fsS -H 'Content-Type: application/json' -X POST "$BASE_URL/api/cli-auth/challenges" \
+  --data "$(jq -cn --arg n "$KEY_AGENT_NAME" --arg c "$COMPANY_ID" '{command: "smoke agent key", challengeKind: "agent_key", agentName: $n, requestedCompanyId: $c}')")"
+CLI_CHALLENGE_ID="$(jq -r '.id' <<<"$CLI_CHALLENGE")"
+CLI_APPROVE_BODY="$(jq -c '{token}' <<<"$CLI_CHALLENGE")"
+[[ -n "$CLI_CHALLENGE_ID" && "$CLI_CHALLENGE_ID" != "null" ]] || { echo "could not create an agent_key CLI sign-in challenge" >&2; exit 1; }
+as_op POST "/api/cli-auth/challenges/$CLI_CHALLENGE_ID/approve" "$CLI_APPROVE_BODY"
+if [[ "$HTTP_STATUS" != 403 ]] || ! jq -e '.code == "agent_key_admin_required"' "$TMP/op.json" >/dev/null; then
+  echo "the operator's approval of a CLI sign-in for an agent's key was not refused with agent_key_admin_required: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1
+fi
+[[ "$(agent_keys)" == "$KEYS_BEFORE" ]] || { echo "the operator's refused connect or CLI approval left a key on the agent" >&2; exit 1; }
 op_role admin
 as_op POST "/api/agents/$KEY_AGENT_ID/keys" '{"name":"smoke-admin"}'
 if [[ "$HTTP_STATUS" != 201 ]] || ! jq -e '(.token | type == "string") and (.id | type == "string")' "$TMP/op.json" >/dev/null; then
   echo "the operator made an admin could not create an agent key: $HTTP_STATUS $(jq -c 'del(.token)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
 fi
 curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/agents/$KEY_AGENT_ID/keys/$(jq -r '.id' "$TMP/op.json")" >/dev/null
+as_op POST "/api/cli-auth/challenges/$CLI_CHALLENGE_ID/approve" "$CLI_APPROVE_BODY"
+if [[ "$HTTP_STATUS" != 200 ]] || ! jq -e --arg a "$KEY_AGENT_ID" '.approved == true and .agentId == $a' "$TMP/op.json" >/dev/null; then
+  echo "the operator made an admin could not approve the CLI sign-in for the agent's key: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1
+fi
+as_op POST "/api/companies/$COMPANY_ID/agents/connect" "$(jq -cn --arg n "$KEY_AGENT_NAME" '{name: $n}')"
+if [[ "$HTTP_STATUS" != 201 ]] || ! jq -e --arg a "$KEY_AGENT_ID" '.agentId == $a and (.token | type == "string")' "$TMP/op.json" >/dev/null; then
+  echo "the operator made an admin could not connect the agent: $HTTP_STATUS $(jq -c 'del(.token, .apiKey, .key)' "$TMP/op.json" 2>/dev/null || cat "$TMP/op.json")" >&2; exit 1
+fi
+# The two keys the admin's approval and connect made go again.
+for KEY_ID in $(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/agents/$KEY_AGENT_ID/keys" | jq -r --argjson before "$KEY_IDS_BEFORE" '.[] | select(.revokedAt == null and (.id | IN($before[]) | not)) | .id'); do
+  curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/agents/$KEY_AGENT_ID/keys/$KEY_ID" >/dev/null
+done
 op_role operator
 op_give "$OP_SIX"
 [[ "$(op_grants)" == "$OP_SIX" ]] || { echo "after the agent-key step the operator's permissions are not the six: $(op_grants)" >&2; exit 1; }
-echo "    the operator's POST /api/agents/:id/keys answers 403 agent_key_admin_required and leaves no key; made an admin, the same person creates one; back to operator, the six"
+echo "    the operator's POST /api/agents/:id/keys, agent connect (an agent's name or a new one) and approval of a CLI sign-in for an agent's key answer 403 agent_key_admin_required and leave no key or agent; made an admin, the same person creates a key, approves the sign-in and connects the agent; back to operator, the six"
 
 # The operator leaves again, so doctor's user count after the restore is the one admin's.
 compose exec -T app kyoube users remove smoke-op@kyoube.local --yes >/dev/null
