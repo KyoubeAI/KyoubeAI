@@ -195,12 +195,17 @@ update.
   address AWS can reach, with `/oidc/companies/<id>/.well-known/openid-configuration` and
   `/oidc/companies/<id>/jwks.json` open through your proxy; the access-key method works anywhere.
 - **Google Workspace connects through your own Google OAuth client.** **Plugins → Google Workspace →
-  Connect** offers only **Use your own Google OAuth app**, with a note that connecting Google through
-  KyoubeAI works only on KyoubeAI Cloud. On your own instance, create an OAuth client in Google Cloud
+  Connect** offers only **Use your own Google OAuth app**. Its note, "Connecting Google through
+  KyoubeAI works only on KyoubeAI Cloud", names upstream's hosted service, Paperclip Cloud, which no
+  KyoubeAI instance is. On every KyoubeAI instance, create an OAuth client in Google Cloud
   ([Google's guide](https://developers.google.com/workspace/guides/create-credentials#oauth-client-id))
-  and enter it there. The connector is still behind its experimental switch. From 2026.1207.0 the core
-  deletes what it read from Google when access ends: the connection is removed, a grant is revoked,
-  or the member who connected leaves the company.
+  and enter it there. On a `localhost` or `127.0.0.1` `KYOUBE_PUBLIC_URL` with a `KYOUBE_PORT` other
+  than 3100, the core puts port 3100 in the OAuth redirect URI of the apps connected under Plugins,
+  Google Workspace among them, so their sign-in returns to `localhost:3100`. Connect them where
+  `KYOUBE_PUBLIC_URL` is the instance's real `https://` address, or on a local stack on port 3100.
+  The connector is still behind its experimental switch. From 2026.1207.0 the core deletes what it
+  read from Google when access ends: the connection is removed, a grant is revoked, or the member who
+  connected leaves the company.
 - **The first start migrates for a little longer.** The core's migrations `0452` to `0513` run at the
   first start; none drops a table. On a copy of a demo instance's backup they took 9.4 seconds, and the
   app was healthy 32 seconds after the restart. A long task and run history takes longer: `0511`, for

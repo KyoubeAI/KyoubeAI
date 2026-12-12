@@ -34,8 +34,10 @@ core's Connectors page becomes a Plugins marketplace.
 - **The AWS connector and GitHub review bots are always on**, offered in every company. The AWS role
   sign-in needs a public `https://` address AWS can reach.
 - **Google Workspace connects through your own Google OAuth client.** Its Connect page offers only
-  **Use your own Google OAuth app**; its note says connecting Google through KyoubeAI works only on
-  KyoubeAI Cloud. The connector is still experimental.
+  **Use your own Google OAuth app**. Its note, "Connecting Google through KyoubeAI works only on
+  KyoubeAI Cloud", names upstream's hosted service, Paperclip Cloud, which no KyoubeAI instance is: on
+  every KyoubeAI instance, connect Google with a Google OAuth client of your own. The connector is
+  still experimental.
 - **The first start runs the core's migrations `0452` to `0513`.** None drops a table. On a copy of a
   demo instance's backup they took 9.4 seconds, and the app was healthy 32 seconds after the restart;
   a long history takes longer. `0500` makes each existing task that came from a person's automation

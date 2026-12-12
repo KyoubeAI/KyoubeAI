@@ -211,7 +211,7 @@ MCP connector's core patches (the `mcp-*` entries but `mcp-skill-review-needs-sk
 `/mcp/kyoubeai`, with an OAuth token bound to one person and one company.
 
 1. **Claude → `/mcp/kyoubeai`.** The core's route (`server/dist/routes/public-mcp.js`) answers
-   `tools/list` with the core's own tools, renamed `kyoubeai_*` and titled, followed by KyoubeAI's 37
+   `tools/list` with the core's own tools, renamed `kyoubeai_*` and titled, followed by KyoubeAI's 38
    from the bridge. The bridge, `/opt/kyoube/core-patches/mcp-bridge.mjs`, reaches two plugins, and a
    tool's name prefix says which: `kyoubeai_data_*` and `kyoubeai_apps_*` are `kyoube.apps`,
    `kyoubeai_files_*` is `kyoube.files`. It fetches each plugin's tools through the core's internal
