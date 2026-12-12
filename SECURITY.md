@@ -392,15 +392,12 @@ root, so they start `/bin/sh` by absolute path with the system directories as th
 no `sh`, `tar`, `gzip` or `rm` placed in `.local/bin` runs while the volume is backed up or restored.
 Codex's sandbox bypass stays on, because its own sandbox cannot run in a container.
 
-No process the Antigravity adapter starts (a run, the model list, the environment test) inherits the
-server's `DATABASE_URL`, `KYOUBE_DATABASE_URL`, `BETTER_AUTH_*`, `KYOUBE_BOARD_API_KEY` or
-`POSTGRES_*` variables, and its run metadata records only the environment the adapter sets itself,
-not the server's inherited one. In that record (environment values, arguments, prompt and context)
-the password of any `scheme://user:password@host` is masked up to the last `@` before a space, quote,
-`?` or `#`, so a `@` or `/` inside it is covered; a `host:port/path@x` shape is masked too
-(over-masking is preferred to leaking). An agent still runs as the same user as the server, so it can
-read the server's environment through `/proc/<pid>/environ`; this keeps those secrets out of what a
-child inherits and out of run records, it does not isolate them.
+Up to 1.22, no process KyoubeAI's own Antigravity adapter (`antigravity_local`) started (a run, the
+model list, the environment test) inherited the server's `DATABASE_URL`, `KYOUBE_DATABASE_URL`,
+`BETTER_AUTH_*`, `KYOUBE_BOARD_API_KEY` or `POSTGRES_*` variables, and its run metadata recorded only
+the environment the adapter set itself, with the password of any `scheme://user:password@host`
+masked. 1.23 removes that adapter: Antigravity agents run on the core's own Antigravity, and those
+properties were the adapter's own.
 
 **Trusted runtime host.** `KYOUBE_TRUSTED_RUNTIME_HOST` defaults to `auto`: the entrypoint
 (`docker/entrypoint.sh`) exports `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` set to the container's hostname,

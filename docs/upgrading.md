@@ -302,9 +302,11 @@ update.
   tools (**Plugins → Kyoube Data & Apps**) in each company that has no connection of them, for the
   whole company with every tool on, and logs `kyoube: Kyoube tools connected in "<company>"`. On an
   existing company the core's own legacy-access job usually makes that connection at the update
-  instead. Either way it shows as created by whoever ran `kyoube setup`, and each agent still needs
-  its data access level (**Company Settings → Data access**). To take the tools away in a company,
-  remove the connection (on **Plugins → Kyoube Data & Apps**, its ⋯ menu, **Remove connection**) or
+  instead. A connection KyoubeAI makes shows as created by whoever ran `kyoube setup`; the one the
+  core makes at the update has no creator, and its row on **Plugins → Kyoube Data & Apps** shows
+  **Unknown** where the creator's name goes. Either one is the company's Kyoube tools connection, and
+  removing it takes the tools away for good. Each agent still needs its data access level (**Company
+  Settings → Data access**). To take the tools away in a company, remove the connection (on **Plugins → Kyoube Data & Apps**, its ⋯ menu, **Remove connection**) or
   disable it (`PATCH /api/tool-connections/:id` with `{"status": "disabled"}`); **Tool permissions** on
   the same page sets each tool to Off, Ask first or Allowed. KyoubeAI leaves a company that has a
   connection of them alone, a disabled or removed one included, and never connects them there again;

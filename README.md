@@ -140,8 +140,8 @@ kyoube harness list             # what is installed, which version, and whether 
 
 `kyoube harness install` runs the harness's official installer. The core image carries its own copies of
 Claude Code, Codex, Gemini CLI, Kimi Code and OpenCode as fallbacks; yours take precedence. **Hermes and pi
-are not in the image:** they can be chosen on an agent's **Runtime** tab straight away, but the agent's runs
-fail until you install them.
+are not in the image:** they can be chosen on an agent's **Harness / Runtime** page straight away, but the
+agent's runs fail until you install them.
 `kyoube doctor` flags any harness your agents use that is not installed or no longer runs. KyoubeAI has
 no installer for Grok: install it from its own instructions so that `grok` lands in
 `/kyoubeai/.local/bin`.
@@ -149,14 +149,14 @@ no installer for Grok: install it from its own instructions so that `grok` lands
 ### How agents reach a model
 
 - **AI connections** hold a subscription sign-in or an API key centrally, and hand it to each run. You add
-  one in **Plugins** or from an agent's **Runtime** tab, under **AI connection**. Claude Code, Codex,
-  OpenCode and Grok can use them, Gemini CLI a Google (Gemini API key) connection, and Hermes a model
-  gateway connection.
+  one in **Plugins** or from an agent's **Harness / Runtime** page, under **AI connection**. Claude Code,
+  Codex, OpenCode and Grok can use them, Gemini CLI a Google (Gemini API key) connection, and Hermes a
+  model gateway connection.
 - **Model gateways** are AI connections to OpenRouter, Amazon Bedrock or your own Responses, Messages or
   Chat Completions endpoint. Claude Code can run through OpenRouter, Bedrock or a Messages endpoint,
   Codex through OpenRouter or a Responses endpoint, and OpenCode and Hermes through OpenRouter or a Chat
-  Completions endpoint. Pick the connection on the agent's **Runtime** tab; the model picker takes a
-  model id you type.
+  Completions endpoint. Pick the connection on the agent's **Harness / Runtime** page; the model picker
+  takes a model id you type.
 - **The harness's own login**, made in the Terminal, or provider keys in `.env` (`ANTHROPIC_API_KEY`,
   `OPENAI_API_KEY`, `OPENROUTER_API_KEY`; `docker compose up -d` applies them). pi always works this way;
   the others do for agents that have no AI connection.
@@ -166,15 +166,15 @@ no installer for Grok: install it from its own instructions so that `grok` lands
 1. `kyoube harness install claude`. This is the official native installer, and it keeps Claude Code up to
    date.
 2. Connect it, one of these ways:
-   - **Pro or Max subscription, as an AI connection.** On the agent's **Runtime** tab, choose Claude Code,
-     then add a Claude subscription under **AI connection** (or add it in **Plugins**). It shows a
+   - **Pro or Max subscription, as an AI connection.** On the agent's **Harness / Runtime** page, choose
+     Claude Code, then add a Claude subscription under **AI connection** (or add it in **Plugins**). It shows a
      sign-in link: open it, sign in to Claude, and paste the code Claude shows back into the box under
      the link. Then click **Connect**. The connection holds a one-year token; connect it again once a
      year. No Terminal step is needed.
    - **Anthropic API key:** add it as an AI connection, or set `ANTHROPIC_API_KEY` in `.env`.
    - **Just your own login:** run `claude` in the Terminal and use `/login`. Agents without an AI
      connection use it, and Claude keeps it refreshed.
-3. Choose Claude Code and the connection on the agent's **Runtime** tab.
+3. Choose Claude Code and the connection on the agent's **Harness / Runtime** page.
 
 Claude subscription connections made before 1.1 hold an 8-hour token and stop working; connect them again
 once, as above. `kyoube connect claude`, the Terminal step of 1.1–1.14, is gone and says so.
@@ -184,22 +184,22 @@ once, as above. `kyoube connect claude`, the Terminal step of 1.1–1.14, is gon
 1. `kyoube harness install codex`.
 2. Add an OpenAI subscription (the page shows a device sign-in) or an OpenAI API key as an AI connection,
    or run `codex login` in the Terminal for agents without one.
-3. Choose Codex on the agent's **Runtime** tab. Keep **Bypass sandbox** on: Codex's own sandbox needs
-   kernel features a container does not have, and the container is the sandbox.
+3. Choose Codex on the agent's **Harness / Runtime** page. Keep **Bypass sandbox** on: Codex's own sandbox
+   needs kernel features a container does not have, and the container is the sandbox.
 
 ### Hermes Agent
 
 1. `kyoube harness install hermes`.
 2. Run `hermes setup` in the Terminal to pick a provider and model and enter keys (OpenRouter and others).
    Its settings, sessions and memory live in `~/.hermes`.
-3. Choose Hermes on the agent's **Runtime** tab. It uses its own settings, or a model gateway connection
-   (OpenRouter or a Chat Completions endpoint) picked there.
+3. Choose Hermes on the agent's **Harness / Runtime** page. It uses its own settings, or a model gateway
+   connection (OpenRouter or a Chat Completions endpoint) picked there.
 
 ### pi
 
 1. `kyoube harness install pi`.
 2. Run `pi` in the Terminal and use `/login`, or put provider keys in `~/.pi`.
-3. Choose pi on the agent's **Runtime** tab. pi does not use AI connections.
+3. Choose pi on the agent's **Harness / Runtime** page. pi does not use AI connections.
 
 ### Antigravity
 
@@ -228,9 +228,9 @@ describes, or give Gemini CLI a Google connection (a Gemini API key) and OpenCod
 
 ### Switching an agent's harness
 
-On the **Runtime** tab, pick the new harness and, in the same save, an AI connection that works with it,
-or none. The save is refused while the agent still has a connection for another provider. **Test** works
-before you save.
+On the agent's **Harness / Runtime** page, pick the new harness and, in the same save, an AI connection
+that works with it, or none. The save is refused while the agent still has a connection for another
+provider. **Test** works before you save.
 
 ### After an update or a core upgrade
 
@@ -319,10 +319,14 @@ connection, so the skill leads with the API.
 
 Since core 2026.1202.0 the core gives an agent a plugin's tools only through a connection of that plugin,
 so KyoubeAI connects the Kyoube tools (**Plugins → Kyoube Data & Apps**) once in each company that has
-none, for every agent there with every tool allowed. The connection shows as created by whoever ran
-`kyoube setup`. To take the tools away in a company, remove the connection (its ⋯ menu, **Remove
-connection**) or set tools to Off under its **Tool permissions**. KyoubeAI leaves a company that has a
-connection of them alone, and never connects them again where one was removed. Whatever the connection allows, each agent's data access level, below, still decides what a call may do.
+none, for every agent there with every tool allowed. On a company that existed before 1.23 the core
+usually makes that connection at the update itself. A connection KyoubeAI makes shows as created by
+whoever ran `kyoube setup`; the one the core makes has no creator and shows **Unknown** in its place.
+Either one is the company's Kyoube tools connection. To take the tools away in a company, remove it
+(its ⋯ menu, **Remove connection**) or set tools to Off under its **Tool permissions**. KyoubeAI leaves
+a company that has a connection of them alone, and never connects them again where one was removed.
+Whatever the connection allows, each agent's data access level, below, still decides what a call may
+do.
 
 Giving an agent access takes two steps. The **Kyoube Data** and **Kyoube Apps** skills reach every
 company's skill library by themselves: `kyoube ensure-plugins` installs them into every company at

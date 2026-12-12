@@ -6,8 +6,8 @@
  * only to say so to someone following an older guide.
  */
 export const RETIRED_MESSAGE =
-  "Claude sign-in no longer needs the Terminal. In Connections, add a Claude subscription (or choose it on an agent's " +
-  "Runtime tab), open the sign-in link it shows, then paste the code Claude gives you back into the browser.";
+  "Claude sign-in no longer needs the Terminal. In Plugins, add a Claude subscription (or choose it on an agent's " +
+  "Harness / Runtime page), open the sign-in link it shows, then paste the code Claude gives you back into the browser.";
 
 export async function runConnect(
   _positionals: string[],

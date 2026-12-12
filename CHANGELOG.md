@@ -76,8 +76,9 @@ core's Connectors page becomes a Plugins marketplace.
   tools only through a connection of it. Each pass of the agent-rules loop, with the rules on or off,
   connects `kyoube.apps`' Kyoube tools in a company that has no connection of them, for the whole
   company with every tool on, and logs `kyoube: Kyoube tools connected in "<company>"`; on an existing
-  company the core usually makes that connection at the update itself. It shows as created by whoever
-  ran `kyoube setup`, and each agent still needs its data access level. Remove or disable the
+  company the core usually makes that connection at the update itself. A connection KyoubeAI makes
+  shows as created by whoever ran `kyoube setup`; the one the core makes at the update has no creator
+  and shows **Unknown** in its place. Each agent still needs its data access level. Remove or disable the
   connection to take the tools away in a company: KyoubeAI never connects them there again, and
   `kyoube doctor`'s `kyoube tools` line names a company where they are removed. Re-installing
   `kyoube.apps` for a new capability keeps each company's connection and brings it back as it was.

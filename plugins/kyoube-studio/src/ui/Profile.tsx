@@ -92,7 +92,7 @@ function WorkingNow({ profile, onAssign }: { profile: AgentProfile; onAssign: ()
         <div className="ks-now-top"><span className="ks-state" data-state={failed ? "attention" : undefined}><i />{failed ? (checking ? "Waiting for its AI connection" : "Could not get ready") : (checking ? "Checking its AI connection" : "Getting ready")}</span></div>
         <p className="ks-now-note">{failed
           ? checking
-            ? "Its harness could not reach a model, so it takes no work yet. Sign it in or choose a connection on its Runtime tab; KyoubeAI checks again every minute."
+            ? "Its harness could not reach a model, so it takes no work yet. Sign it in or choose a connection on its Harness / Runtime page; KyoubeAI checks again every minute."
             : "Setting it up failed, so it takes no work yet; KyoubeAI checks again every minute."
           : checking
             ? "KyoubeAI is checking that its harness can reach a model. It takes work once the check passes."
