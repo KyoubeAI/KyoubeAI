@@ -1,21 +1,25 @@
 #!/usr/bin/env node
 /**
  * Proves the first-run wizard's escape hatch works in a real browser against
- * a running KyoubeAI: docker/core-patches adds "Skip for now" under an error
- * on the wizard's Connect step, and pressing it hires the agent without a
- * signed-in harness.
+ * a running KyoubeAI: docker/core-patches adds "Skip for now" to the wizard's
+ * Connect step, under its error or under its subscription sign-in, and
+ * pressing it hires the agent without a signed-in harness.
  *
  *   node scripts/onboarding-live-check.mjs <base-url> <email> <password> <board-token>
  *
  * It creates its own agentless company ("Onboarding Check"), whose dashboard
- * opens the wizard at the agent step; names the agent; picks the Claude
- * subscription tile and presses Connect, which fails on a fresh instance
- * (nobody is signed in, and the server runs in `authenticated` mode); then
- * presses Skip and expects the wizard's final step and the agent to exist.
+ * opens the wizard at the agent step; names the agent; and picks the Claude
+ * subscription tile, after checking that the tile list offers no skip
+ * (nobody has chosen a harness there). Since core 2026.1207.0 the tile starts
+ * the subscription sign-in at once, and the step waits on it with a passive,
+ * disabled footer and no error; nobody is signed in on a fresh instance, so
+ * the skip must be there while the sign-in waits. The check presses it and
+ * expects the wizard's final step and one agent on the chosen claude_local.
  * It leaves that company and its agent behind, so run it against a throwaway
  * stack such as the smoke's, never against a real instance.
  * Exit 0 on success, 1 on a failure, 2 when no Chrome is available.
- * Screenshots go to STUDIO_SHOTS_DIR when it is set.
+ * Screenshots go to STUDIO_SHOTS_DIR when it is set: the Connect step with the
+ * skip (onboarding-connect.png) and the final step (onboarding-skipped.png).
  */
 import { boardApi, requireChrome, shot, withSignedInPage } from "./lib/check-kit.mjs";
 
@@ -26,6 +30,8 @@ const [baseArg, email, password, boardToken] = process.argv.slice(2);
 const base = (baseArg ?? "").replace(/\/+$/, "");
 const api = boardApi(base, boardToken);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Whether the wizard shows the skip control, visible and enabled. */
+const skipShown = `[...document.querySelectorAll('[data-testid="onboarding-wizard"] button')].some((b) => b.getClientRects().length > 0 && !b.disabled && b.textContent.trim() === ${JSON.stringify(SKIP_LABEL)})`;
 
 /** Clicks the first visible, enabled button in the wizard whose text is `label` (or starts with it, for a tile). */
 function clickButton(label, { prefix = false } = {}) {
@@ -60,14 +66,19 @@ async function main() {
           input.dispatchEvent(new Event("input", { bubbles: true }));
         })()`);
         await page.waitForFunction(clickButton("Next"), { timeoutMs: 10_000 });
-        // Connect a model: the Claude subscription tile, then Connect.
+        // Connect a model. On the tile list nobody has chosen a harness yet, so there is nothing to skip.
+        await page.waitForFunction(`[...document.querySelectorAll('[data-testid="onboarding-wizard"] button')].some((b) => b.getClientRects().length > 0 && b.textContent.trim().startsWith("Claude"))`, { timeoutMs: 15_000 });
+        await sleep(1000);
+        if (await page.evaluate(skipShown)) problems.push(`the Connect step's tile list showed "${SKIP_LABEL}" before a subscription was chosen`);
+        // The Claude subscription tile starts the sign-in at once.
         await page.waitForFunction(clickButton("Claude", { prefix: true }), { timeoutMs: 15_000 });
-        await sleep(1500);
-        await page.waitForFunction(clickButton("Connect"), { timeoutMs: 15_000 });
         try {
-          await page.waitForFunction(`[...document.querySelectorAll('[data-testid="onboarding-wizard"] button')].some((b) => b.textContent.trim() === ${JSON.stringify(SKIP_LABEL)})`, { timeoutMs: 45_000 });
+          await page.waitForFunction(skipShown, { timeoutMs: 45_000 });
+          // For the screenshot: the sign-in card's own Sign in (or Retry sign in) beside the skip, when it comes.
+          await page.waitForFunction(`[...document.querySelectorAll('[data-testid="onboarding-wizard"] button')].some((b) => b.getClientRects().length > 0 && /^(Retry )?Sign in$/.test(b.textContent.trim()))`, { timeoutMs: 30_000 }).catch(() => {});
         } catch {
-          problems.push(`the Connect step showed no "${SKIP_LABEL}" control after the sign-in failed`);
+          const step = await page.evaluate(`(document.querySelector('[data-testid="onboarding-wizard"]')?.innerText ?? "").replace(/\\s+/g, " ").slice(0, 400)`).catch(() => "");
+          problems.push(`the Connect step showed no enabled "${SKIP_LABEL}" control while the subscription sign-in waited (the step read: ${step})`);
         }
         await shot(page, "onboarding-connect.png");
         if (problems.length === 0) {

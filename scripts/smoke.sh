@@ -709,9 +709,11 @@ elif [[ "$STUDIO_LIVE_RC" != "0" ]]; then
 fi
 
 step "the first-run wizard can skip the harness sign-in"
-# docker/core-patches adds "Skip for now" under an error on the wizard's
-# Connect step. This stack has no harness signed in, so Connect fails and the
-# skip must still hire the agent. The check creates its own agentless company.
+# docker/core-patches adds "Skip for now" to the wizard's Connect step, under
+# its error or, since core 2026.1207.0 starts a subscription's sign-in as soon
+# as its tile is chosen, under that sign-in. This stack has no harness signed
+# in, so the sign-in waits and the skip must still hire the agent on the CLI
+# adapter. The check creates its own agentless company.
 ONBOARDING_LIVE_RC=0
 node "$ROOT/scripts/onboarding-live-check.mjs" "$BASE_URL" smoke@kyoube.local smoke-password-123 "$TOKEN" || ONBOARDING_LIVE_RC=$?
 if [[ "$ONBOARDING_LIVE_RC" == "2" ]]; then
