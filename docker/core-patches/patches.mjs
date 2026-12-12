@@ -39,8 +39,8 @@
 export const CORE_VERSION = "2026.1207.0";
 
 /**
- * The label of the control the `onboarding-skip-harness-*` patches add under
- * a failed Connect step. Exported for the tests.
+ * The label of the control the `onboarding-skip-harness-*` patches add to the
+ * Connect step, under its error or its subscription sign-in. Exported for the tests.
  */
 export const SKIP_HARNESS_LABEL = "Skip for now and connect the harness later from the Terminal page";
 
@@ -664,7 +664,7 @@ export const PATCHES = [
     replacement: '$1.startsWith("Traceback")?[{kind:"stderr",ts:$2,text:$1}]:[{kind:"assistant",ts:$2,text:(/^(?:[-*+] |\\d+[.)] |\\||[a-z])/.test($1)?"\\n":"\\n\\n")+$1,delta:!0}]',
     expect: 1,
   },
-  // ── onboarding: "Skip for now" under a failed Connect step ──────────────
+  // ── onboarding: "Skip for now" on the Connect step ──────────────────────
   // The first-run agent wizard's Connect step ("Connect a model") hires no
   // agent until the chosen harness passes two checks: the subscription
   // sign-in through the server, where the server offers it, and the
@@ -682,8 +682,15 @@ export const PATCHES = [
   // gets (server/dist/services/cloud-posthog-config.js resolveOnboardingVariant
   // falls back to "baseline"; enableCloudTrialInference defaults to false).
   //
-  // Four patches, one feature. The footer gets a "Skip for now" button while
-  // the Connect step (the wizard's internal step 4) shows an error; it calls
+  // Since 2026.1207.0, choosing a Claude or Codex subscription starts that
+  // sign-in at once: the step shows the sign-in card (its own Sign in, code box
+  // and "Start sign-in again", or after a failure "Sign-in ended before the
+  // account was connected … Retry sign in") above a passive "Next", disabled,
+  // and sets no error, so a skip shown only under an error never appeared.
+  //
+  // Five patches, one feature. The footer gets a "Skip for now" button while
+  // the Connect step (the wizard's internal step 4) shows an error, or while
+  // a subscription sign-in drives the step (the footer is passive); it calls
   // the step's primary action with `true`, which goes straight to the hire
   // handler with `true`, ahead of whatever the step is doing (a retry, a
   // restart, a code to submit, the sign-in link), which then skips the two
@@ -694,7 +701,7 @@ export const PATCHES = [
   // the new button skips. The agent is created with the chosen harness and
   // no credential; signing in from the Terminal page afterwards is enough.
   // Since 2026.1117.0 the wizard is a chunk of its own
-  // (ui/dist/assets/OnboardingWizard-*.js); each of the four matches there
+  // (ui/dist/assets/OnboardingWizard-*.js); each of the five matches there
   // once, which is each `expect: 1`.
   {
     id: "onboarding-skip-harness-primary",
@@ -742,24 +749,48 @@ export const PATCHES = [
     expect: 1,
   },
   {
+    id: "onboarding-skip-harness-signin",
+    title: "onboarding: the Connect step's footer marks the state where a subscription sign-in drives the step",
+    upstream: "https://github.com/paperclipai/paperclip (ui/src/components/OnboardingWizard.tsx, resolveOnboardingConnectCta, passiveSubscriptionFooter; feature request pending)",
+    // Anchors on the footer function's first branches in 2026.1207.0 (its
+    // argument, "Retry sign-in", "Connecting…" and the passive "Next") and
+    // adds one property to the passive branch's result: the footer the
+    // person sees is unchanged, and onboarding-skip-harness-button reads the
+    // mark. The footer is passive whenever the subscription method is on,
+    // the tile list included, so the mark is true only in the phases where a
+    // chosen tile's sign-in exists: prepared (loading), shown with its Sign
+    // in, code box or Retry sign in (ready), or waiting. On the tile list,
+    // while a tile collapses or the step goes back to the tiles, nobody has
+    // chosen a harness to skip. The branches before it (a setup error, a
+    // sign-in to retry, connecting) leave it unmarked, so the skip is not
+    // offered while the footer has an action of its own or a hire is under way.
+    files: ["ui/dist/assets/*.js"],
+    pattern: /(:([\w$]+)\.retryLogin\?\{label:"Retry sign-in",icon:"arrow",disabled:!1\}:\2\.localLoginAction\?\.kind==="connecting"\|\|\2\.connectPhase==="connecting"\?\{label:"Connecting…",icon:"spinner",disabled:!0\}:\2\.passiveSubscriptionFooter\?\{label:"Next",icon:"arrow",disabled:!0)\}/g,
+    replacement: '$1,kyoubeSkipHarness:$2.connectPhase==="loading"||$2.connectPhase==="ready"||$2.connectPhase==="waiting"}',
+    expect: 1,
+  },
+  {
     id: "onboarding-skip-harness-button",
-    title: "onboarding: offer \"Skip for now\" under an error on the Connect step",
+    title: "onboarding: offer \"Skip for now\" under an error or a subscription sign-in on the Connect step",
     upstream: "https://github.com/paperclipai/paperclip (ui/src/components/OnboardingWizard.tsx, error block and FooterNav; feature request pending)",
     // Anchors on the error line and on the footer's own literals and shape in
     // 2026.1207.0 ("Continue", "Get started", "Creating...", "Connecting",
     // "Launching...", the step numbers, the compact Connect step, and the
     // "connect_model" analytics its button reports), and captures the step
-    // ($5), the busy flag ($7, from the Connect button's own disabled
-    // condition) and the Connect step's primary action ($8, which that button
-    // calls with nothing) from the footer's props. The footer call is
-    // re-emitted verbatim ($3). The UI is built with esbuild keepNames, which
-    // wraps the onPrimary arrow as `<name>(()=>{…},"onPrimary")`; the pattern
-    // accepts it with or without.
+    // ($5), the Connect step's footer state ($7, whose label the footer shows
+    // and which onboarding-skip-harness-signin marks while a subscription
+    // sign-in drives the step), the busy flag ($8, from the Connect button's
+    // own disabled condition) and the Connect step's primary action ($9, which
+    // that button calls with nothing) from the footer's props. The control is
+    // drawn under the error, or above the passive footer when there is none.
+    // The footer call is re-emitted verbatim ($3). The UI is built with
+    // esbuild keepNames, which wraps the onPrimary arrow as
+    // `<name>(()=>{…},"onPrimary")`; the pattern accepts it with or without.
     files: ["ui/dist/assets/*.js"],
-    pattern: /([\w$]+)&&\(0,([\w$]+)\.jsx\)\("div",\{className:"mt-3",children:\(0,\2\.jsx\)\("p",\{className:"text-xs text-destructive",children:\1\}\)\}\),(\(([\w$]+)\|\|([\w$]+)===1\)&&\(0,\2\.jsx\)\(([\w$]+),\{compact:\5===4&&[^;]*?,onBack:[^;]*?,primaryLabel:\5===1\?"Continue":\5===5\?"Get started":\5===4\?[\w$]+\.label:[^;]*?,loadingLabel:\5===1\?"Creating\.\.\.":[^;]*?\5===4\?"Connecting":"Launching\.\.\.",loading:\5===4\?!1:[^;]*?,primaryDisabled:[^;]*?:\5===4\?[\w$]+\.disabled\|\|([\w$]+):[^;]*?,onPrimary:(?:[\w$]+\()?\(\)=>\{\5===1\?[^;]*?:\5===3\?[^;]*?:\5===4\?\([\w$]+\(\{step:"connect_model",[^{}]*\}\),([\w$]+)\(\)\):[\w$]+\(\)\}(?:,"onPrimary"\))?\}\))/g,
+    pattern: /([\w$]+)&&\(0,([\w$]+)\.jsx\)\("div",\{className:"mt-3",children:\(0,\2\.jsx\)\("p",\{className:"text-xs text-destructive",children:\1\}\)\}\),(\(([\w$]+)\|\|([\w$]+)===1\)&&\(0,\2\.jsx\)\(([\w$]+),\{compact:\5===4&&[^;]*?,onBack:[^;]*?,primaryLabel:\5===1\?"Continue":\5===5\?"Get started":\5===4\?([\w$]+)\.label:[^;]*?,loadingLabel:\5===1\?"Creating\.\.\.":[^;]*?\5===4\?"Connecting":"Launching\.\.\.",loading:\5===4\?!1:[^;]*?,primaryDisabled:[^;]*?:\5===4\?[\w$]+\.disabled\|\|([\w$]+):[^;]*?,onPrimary:(?:[\w$]+\()?\(\)=>\{\5===1\?[^;]*?:\5===3\?[^;]*?:\5===4\?\([\w$]+\(\{step:"connect_model",[^{}]*\}\),([\w$]+)\(\)\):[\w$]+\(\)\}(?:,"onPrimary"\))?\}\))/g,
     replacement:
       '$1&&(0,$2.jsx)("div",{className:"mt-3",children:(0,$2.jsx)("p",{className:"text-xs text-destructive",children:$1})}),' +
-      `$5===4&&$1&&(0,$2.jsx)("div",{className:"mt-2",children:(0,$2.jsx)("button",{type:"button",className:"text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors",disabled:$7,onClick:()=>$8(!0),children:${JSON.stringify(SKIP_HARNESS_LABEL)}})}),` +
+      `$5===4&&($1||$7.kyoubeSkipHarness)&&(0,$2.jsx)("div",{className:"mt-2",children:(0,$2.jsx)("button",{type:"button",className:"text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors",disabled:$8,onClick:()=>$9(!0),children:${JSON.stringify(SKIP_HARNESS_LABEL)}})}),` +
       "$3",
     expect: 1,
   },

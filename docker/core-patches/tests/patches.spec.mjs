@@ -64,6 +64,12 @@ const LOCAL_LOGIN_2026_1207_0 =
 const ENV_GATE_2026_1207_0 =
   'if($a){const T=(!Ro({adapterType:t,runner:k,savedAgentId:_,environment:Ee})&&oe&&Nt.current===xn&&!na(oe)?oe:null)??await to(an,xn,u,(Oe,X,Un)=>{an=Oe,S={adapters:X,environmentId:Un}},w);if(!T||!u())return;if(na(T)){const Oe=t==="codex_local"&&T.adapterType==="paperclip_runner"?T.checks.find(X=>X.level==="error")?.message:void 0;L(Oe||(T.status==="fail"?ve?"Paperclip couldn\'t finish connecting this agent. Try connecting again.":"The environment test failed. Fix the reported checks before you hire this agent.":"No working authentication was found. Fix the reported checks before you hire this agent."));return}}';
 
+// What the Connect step's footer offers (`resolveOnboardingConnectCta`, `ic`). While a Claude or Codex
+// subscription sign-in drives the step (the sign-in card shows its own Sign in, code box and Retry), the
+// footer is passive: "Next", disabled.
+const CONNECT_CTA_2026_1207_0 =
+  'function ic(a){return a.setupError?{label:"Retry",icon:"arrow",disabled:!1}:a.retryLogin?{label:"Retry sign-in",icon:"arrow",disabled:!1}:a.localLoginAction?.kind==="connecting"||a.connectPhase==="connecting"?{label:"Connecting…",icon:"spinner",disabled:!0}:a.passiveSubscriptionFooter?{label:"Next",icon:"arrow",disabled:!0}:a.connectProgress?{label:a.adapterEnvLoading?"Testing…":a.connectProgress,icon:"spinner",disabled:!0}:(a.connectPhase==="ready"||a.connectPhase==="waiting")&&a.hasSubmitLoginCode?{label:"Submit code",icon:"arrow",disabled:!1}:a.connectPhase==="waiting"?{label:a.adapterType==="codex_local"?"Waiting for auth…":"Waiting for code…",icon:"spinner",disabled:!0}:a.connectPhase!=="ready"?{label:"Next",icon:"arrow",disabled:!0}:a.connectStepNeedsLogin?{label:`Sign in to ${a.connectSourceLabel}`,icon:"none",disabled:!a.connectAuthUrl}:a.localLoginAction?{label:a.localLoginAction.label,icon:a.localLoginAction.icon,disabled:a.localLoginAction.disabled}:{label:"Connect",icon:"arrow",disabled:a.connectDisabled}}';
+
 // The wizard's error line followed by its footer navigation: two array children of the step body.
 const ERROR_AND_FOOTER_2026_1207_0 =
   'oo&&(0,r.jsx)("div",{className:"mt-3",children:(0,r.jsx)("p",{className:"text-xs text-destructive",children:oo})}),' +
@@ -81,6 +87,7 @@ const primaryPatch = patch("onboarding-skip-harness-primary");
 const loginPatch = patch("onboarding-skip-harness-login");
 const gatePatch = patch("onboarding-skip-harness-gate");
 const buttonPatch = patch("onboarding-skip-harness-button");
+const signInPatch = patch("onboarding-skip-harness-signin");
 const piAgentEndPatch = patch("pi-transcript-once-agent-end");
 const piTurnEndPatch = patch("pi-transcript-once-turn-end");
 const piStreamPatch = patch("pi-transcript-once-stream");
@@ -520,8 +527,11 @@ describe("onboarding-skip-harness-gate", () => {
   });
 });
 
-/** Evaluates the (patched or unpatched) error+footer children with the wizard's render scope stubbed. */
-function renderErrorAndFooter(code, { step, error, loading = false }) {
+/**
+ * Evaluates the (patched or unpatched) error+footer children with the wizard's render scope stubbed.
+ * `footer` is what the Connect step's footer offers (`Yt`, from resolveOnboardingConnectCta).
+ */
+function renderErrorAndFooter(code, { step, error, loading = false, footer = { label: "Connect", icon: "arrow", disabled: false } }) {
   const r = { jsx: (type, props) => ({ type, props }) };
   const primaryCalls = [];
   const fn = new Function(
@@ -530,11 +540,73 @@ function renderErrorAndFooter(code, { step, error, loading = false }) {
   );
   const children = fn(
     r, error, true, "FooterNav", false, false, "idle", () => {}, () => true, 3, () => {}, (n) => n - 1, step,
-    { label: "Connect", icon: "arrow", disabled: false }, false, false, loading, { trim: () => "Co" }, { trim: () => "Ada" }, false,
+    footer, false, false, loading, { trim: () => "Co" }, { trim: () => "Ada" }, false,
     (fn) => fn, () => {}, "company-1", () => {}, () => {}, () => {}, (...args) => { primaryCalls.push(args); }, () => {},
   );
   return { children, primaryCalls };
 }
+
+/** The one stretch of text `after` adds to `before`, or null when `after` is not `before` with a single insertion. */
+function insertion(before, after) {
+  let start = 0;
+  while (start < before.length && before[start] === after[start]) start += 1;
+  let end = 0;
+  while (end < before.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1;
+  return start + end === before.length && after.length > before.length ? after.slice(start, after.length - end) : null;
+}
+
+/** Runs a resolveOnboardingConnectCta cut from the wizard (or the excerpt) on `state`. */
+function connectCta(source, state) {
+  return new Function(`return (${source})`)()(state);
+}
+
+// The footer states of the Connect step that matter here, and whether the skip belongs in them. The footer is
+// passive whenever the subscription method is on, from the tile list on; a sign-in exists only once a tile is
+// chosen: while it is prepared (loading), shows its Sign in, code box or Retry sign in (ready), or waits
+// (waiting). On the tile list (idle), while a chosen tile collapses or the step goes back to the tiles (unwind*),
+// the person has not chosen a harness to skip, and every state ahead of the passive branch has an action of its own.
+const CTA_STATES = {
+  passive: { skip: true, state: { passiveSubscriptionFooter: true, connectPhase: "ready" } },
+  passiveWhileLoading: { skip: true, state: { passiveSubscriptionFooter: true, connectPhase: "loading" } },
+  passiveWhileWaiting: { skip: true, state: { passiveSubscriptionFooter: true, connectPhase: "waiting" } },
+  tileList: { skip: false, state: { passiveSubscriptionFooter: true, connectPhase: "idle" } },
+  tileCollapsing: { skip: false, state: { passiveSubscriptionFooter: true, connectPhase: "collapsing" } },
+  backToTiles: { skip: false, state: { passiveSubscriptionFooter: true, connectPhase: "unwindRow" } },
+  setupError: { skip: false, state: { setupError: true, passiveSubscriptionFooter: true, connectPhase: "ready" } },
+  retryLogin: { skip: false, state: { retryLogin: true, connectPhase: "ready" } },
+  connecting: { skip: false, state: { passiveSubscriptionFooter: true, connectPhase: "connecting" } },
+  apiKey: { skip: false, state: { connectPhase: "ready", connectDisabled: false } },
+  notReady: { skip: false, state: { connectPhase: "loading" } },
+};
+
+describe("onboarding-skip-harness-signin", () => {
+  it("is declared with the safety fields every patch needs", () => declaredSafely(signInPatch));
+
+  it("matches the 2026.1207.0 footer function exactly once, whatever the minifier called its argument", () => {
+    const { count, text } = applyToText(CONNECT_CTA_2026_1207_0, signInPatch);
+    expect(count).toBe(1);
+    expect(text).toContain('a.passiveSubscriptionFooter?{label:"Next",icon:"arrow",disabled:!0,kyoubeSkipHarness:a.connectPhase==="loading"||a.connectPhase==="ready"||a.connectPhase==="waiting"}');
+    expect(applyToText(CONNECT_CTA_2026_1207_0.replaceAll("a.", "Ze.").replace("function ic(a)", "function $q(Ze)"), signInPatch).count).toBe(1);
+  });
+
+  it("does not match again once applied, and only inserts the mark", () => {
+    const once = applyToText(CONNECT_CTA_2026_1207_0, signInPatch).text;
+    expect(applyToText(once, signInPatch).count).toBe(0);
+    expect(insertion(CONNECT_CTA_2026_1207_0, once)).toBe(',kyoubeSkipHarness:a.connectPhase==="loading"||a.connectPhase==="ready"||a.connectPhase==="waiting"');
+  });
+
+  it("marks the passive footer while a chosen subscription's sign-in exists, and nothing else — the unpatched function marks nothing (the hole) — proven by running both", () => {
+    const after = applyToText(CONNECT_CTA_2026_1207_0, signInPatch).text;
+    for (const [name, { skip, state }] of Object.entries(CTA_STATES)) {
+      const before = connectCta(CONNECT_CTA_2026_1207_0, state);
+      expect(before.kyoubeSkipHarness, name).toBeUndefined();
+      const patched = connectCta(after, state);
+      // The footer the person sees is unchanged in every state.
+      expect({ label: patched.label, icon: patched.icon, disabled: patched.disabled }, name).toEqual(before);
+      expect(!!patched.kyoubeSkipHarness, name).toBe(skip);
+    }
+  });
+});
 
 describe("onboarding-skip-harness-button", () => {
   it("is declared with the safety fields every patch needs", () => declaredSafely(buttonPatch));
@@ -542,12 +614,13 @@ describe("onboarding-skip-harness-button", () => {
   it("matches the 2026.1207.0 error line and footer exactly once, whatever the minifier called the identifiers", () => {
     const { count, text } = applyToText(ERROR_AND_FOOTER_2026_1207_0, buttonPatch);
     expect(count).toBe(1);
-    expect(text).toContain('l===4&&oo&&(0,r.jsx)("div",{className:"mt-2"');
+    expect(text).toContain('l===4&&(oo||Yt.kyoubeSkipHarness)&&(0,r.jsx)("div",{className:"mt-2"');
     expect(text).toContain("disabled:M,onClick:()=>Jt(!0)");
     // The footer call is re-emitted untouched.
     expect(text).toContain(ERROR_AND_FOOTER_2026_1207_0.slice(ERROR_AND_FOOTER_2026_1207_0.indexOf("(Gr||")));
-    const renamed = ERROR_AND_FOOTER_2026_1207_0.replaceAll("oo", "$e").replaceAll("(0,r.jsx)", "(0,Kt.jsx)").replaceAll("Jt()", "Qq()").replaceAll("l===", "St===").replaceAll("currentStep:l", "currentStep:St").replaceAll("Bi(l)", "Bi(St)").replaceAll("||M", "||$b").replaceAll(":M,", ":$b,");
+    const renamed = ERROR_AND_FOOTER_2026_1207_0.replaceAll("oo", "$e").replaceAll("(0,r.jsx)", "(0,Kt.jsx)").replaceAll("Jt()", "Qq()").replaceAll("l===", "St===").replaceAll("currentStep:l", "currentStep:St").replaceAll("Bi(l)", "Bi(St)").replaceAll("||M", "||$b").replaceAll(":M,", ":$b,").replaceAll("Yt.", "Zq.");
     expect(applyToText(renamed, buttonPatch).count).toBe(1);
+    expect(applyToText(renamed, buttonPatch).text).toContain("St===4&&($e||Zq.kyoubeSkipHarness)&&");
   });
 
   it("does not match again once applied", () => {
@@ -585,6 +658,43 @@ describe("onboarding-skip-harness-button", () => {
     expect(renderErrorAndFooter(after, { step: 4, error: null }).children[1]).toBeFalsy();
     // While a hire is in flight the control is disabled.
     expect(renderErrorAndFooter(after, { step: 4, error: message, loading: true }).children[1].props.children.props.disabled).toBe(true);
+  });
+
+  it("also renders the skip control on step 4 while a subscription sign-in drives the step, with no error — the unpatched footer shows none there (the hole)", () => {
+    const after = applyToText(ERROR_AND_FOOTER_2026_1207_0, buttonPatch).text;
+    const signIn = { label: "Next", icon: "arrow", disabled: true, kyoubeSkipHarness: true };
+    // Unpatched: with no error the wizard draws no skip, whatever the sign-in is doing.
+    const hole = renderErrorAndFooter(ERROR_AND_FOOTER_2026_1207_0, { step: 4, error: null, footer: signIn });
+    expect(hole.children).toHaveLength(2);
+    expect(hole.children[0]).toBeFalsy();
+    expect(hole.children[1].type).toBe("FooterNav");
+
+    const shown = renderErrorAndFooter(after, { step: 4, error: null, footer: signIn });
+    expect(shown.children).toHaveLength(3);
+    expect(shown.children[0]).toBeFalsy();
+    const button = shown.children[1].props.children;
+    expect(button.type).toBe("button");
+    expect(button.props.children).toBe(SKIP_HARNESS_LABEL);
+    expect(button.props.disabled).toBe(false);
+    button.props.onClick();
+    expect(shown.primaryCalls).toEqual([[true]]);
+    expect(shown.children[2].props.primaryLabel).toBe("Next");
+    expect(shown.children[2].props.primaryDisabled).toBe(true);
+    // The same sign-in with an error line: one control, under the error.
+    const failed = renderErrorAndFooter(after, { step: 4, error: "Sign-in failed.", footer: signIn });
+    expect(failed.children[1].props.children.props.children).toBe(SKIP_HARNESS_LABEL);
+    // Not on another step, not for a footer that offers its own action, and disabled while a hire is in flight.
+    expect(renderErrorAndFooter(after, { step: 3, error: null, footer: signIn }).children[1]).toBeFalsy();
+    expect(renderErrorAndFooter(after, { step: 4, error: null, footer: { label: "Connect", icon: "arrow", disabled: false } }).children[1]).toBeFalsy();
+    expect(renderErrorAndFooter(after, { step: 4, error: null, footer: { label: "Next", icon: "arrow", disabled: true } }).children[1]).toBeFalsy();
+    expect(renderErrorAndFooter(after, { step: 4, error: null, footer: signIn, loading: true }).children[1].props.children.props.disabled).toBe(true);
+  });
+
+  it("only inserts the control: the error line and the footer call stay as they were", () => {
+    const after = applyToText(ERROR_AND_FOOTER_2026_1207_0, buttonPatch).text;
+    const added = insertion(ERROR_AND_FOOTER_2026_1207_0, after);
+    expect(added).toMatch(/^l===4&&\(oo\|\|Yt\.kyoubeSkipHarness\)&&\(0,r\.jsx\)\("div",\{className:"mt-2",children:\(0,r\.jsx\)\("button",/);
+    expect(added).toContain(JSON.stringify(SKIP_HARNESS_LABEL));
   });
 });
 
@@ -626,7 +736,7 @@ function hireScope(calls, { signIn = true, envResult = { status: "fail", checks:
 }
 
 describe("onboarding-skip-harness-* on the 2026.1207.0 wizard", () => {
-  const ids = ["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-button"];
+  const ids = PATCHES.map((entry) => entry.id).filter((id) => id.startsWith("onboarding-skip-harness-"));
   const patchWizard = () => ids.reduce((text, id) => {
     const result = applyToText(text, patch(id));
     expect(result.count, id).toBe(1);
@@ -634,12 +744,13 @@ describe("onboarding-skip-harness-* on the 2026.1207.0 wizard", () => {
   }, WIZARD_2026_1207_0);
 
   it("holds every excerpt above verbatim, once", () => {
-    for (const excerpt of [CONNECT_PRIMARY_2026_1207_0, LOCAL_LOGIN_2026_1207_0, ENV_GATE_2026_1207_0, ERROR_AND_FOOTER_2026_1207_0]) {
+    for (const excerpt of [CONNECT_PRIMARY_2026_1207_0, LOCAL_LOGIN_2026_1207_0, ENV_GATE_2026_1207_0, CONNECT_CTA_2026_1207_0, ERROR_AND_FOOTER_2026_1207_0]) {
       expect(WIZARD_2026_1207_0.split(excerpt)).toHaveLength(2);
     }
   });
 
-  it("takes each of the four patches exactly once, in order, and the patched chunk still parses", async () => {
+  it("takes each of the five patches exactly once, in order, and the patched chunk still parses", async () => {
+    expect(ids).toEqual(["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-signin", "onboarding-skip-harness-button"]);
     const patched = patchWizard();
     for (const id of ids) expect(applyToText(patched, patch(id)).count, id).toBe(0);
     const dir = await mkdtemp(path.join(tmpdir(), "core-patches-wizard-"));
@@ -675,6 +786,22 @@ describe("onboarding-skip-harness-* on the 2026.1207.0 wizard", () => {
     expect(handed).toEqual([[true], "opened the sign-in link"]);
     inWizardScope(primary.source, pending)(true);
     expect(handed).toEqual([[true], "opened the sign-in link", [true]]);
+  });
+
+  it("while a subscription sign-in drives the Connect step, the wizard's own footer function marks it and the skip control reads that mark", () => {
+    const patched = patchWizard();
+    const cta = wizardFunction(patched, "resolveOnboardingConnectCta");
+    const footerOf = (source, state) => connectCta(source, state);
+    // The unpatched wizard leaves the sign-in states unmarked, and the skip control is drawn only under an error.
+    expect(footerOf(wizardFunction(WIZARD_2026_1207_0, "resolveOnboardingConnectCta").source, CTA_STATES.passive.state).kyoubeSkipHarness).toBeUndefined();
+    expect(WIZARD_2026_1207_0).not.toContain(SKIP_HARNESS_LABEL);
+    expect(footerOf(cta.source, CTA_STATES.passive.state)).toEqual({ label: "Next", icon: "arrow", disabled: true, kyoubeSkipHarness: true });
+    expect(footerOf(cta.source, CTA_STATES.tileList.state).kyoubeSkipHarness).toBe(false);
+    expect(footerOf(cta.source, CTA_STATES.connecting.state).kyoubeSkipHarness).toBeUndefined();
+    // The footer state the skip control reads is the one the wizard computes with that function.
+    const footerVar = /,([\w$]+)=([\w$]+)\(\{passiveSubscriptionFooter:/.exec(patched);
+    expect(footerVar[2]).toBe(cta.id);
+    expect(patched).toContain(`l===4&&(oo||${footerVar[1]}.kyoubeSkipHarness)&&`);
   });
 
   it("the hire handler hires without the sign-in and the environment test only on `true` — proven by running the patched wizard's own handler", async () => {
@@ -988,7 +1115,7 @@ describe("applyPatches", () => {
     await writeFullCore(root);
     const report = await applyPatches(root, PATCHES);
     expect(report.map((entry) => entry.matched)).toEqual(PATCHES.map((entry) => entry.expect));
-    for (const id of ["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-button"]) {
+    for (const id of ["onboarding-skip-harness-primary", "onboarding-skip-harness-login", "onboarding-skip-harness-gate", "onboarding-skip-harness-signin", "onboarding-skip-harness-button"]) {
       expect(report.find((entry) => entry.id === id).files, id).toEqual([`ui/dist/assets/${WIZARD_2026_1207_0_CHUNK}`]);
     }
     expect(await readFile(file, "utf8")).toContain('.role!=="assistant")return[]');

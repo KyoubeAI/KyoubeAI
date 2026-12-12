@@ -507,8 +507,8 @@ one, while still offering the native runner, which KyoubeAI keeps on for upstrea
 the core's other runner-only harnesses. Without it core 2026.1207.0 creates every new Claude or Codex
 agent, and on x64 every new Pi, OpenCode or Grok one, on the runner.
 `docker/core-patches/patches.mjs` carries those standing entries and the fixes to upstream bugs that
-had to ship here first. For core 2026.1117.0 the temporary fixes are sixteen: nine in the served UI
-(the first-run wizard's "Skip for now", four `onboarding-skip-harness-*` entries; the pi task-chat
+had to ship here first. For core 2026.1207.0 the temporary fixes are seventeen: ten in the served UI
+(the first-run wizard's "Skip for now", five `onboarding-skip-harness-*` entries; the pi task-chat
 transcript, four `pi-transcript-*` entries; the Hermes one, `hermes-transcript-one-message`), one in
 the Hermes adapter's server source (`hermes-quiet-default`, upstream PR #12016, in
 `packages/adapters/hermes/src/server/execute.ts`), and six that make the core's own Claude

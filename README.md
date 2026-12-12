@@ -58,7 +58,7 @@ somewhere safe: restoring a backup onto a new machine needs its secrets.
 After you claim the instance, the first-run wizard sets up your company and its first agent. On its
 **Connect a model** step an API key works straight away. With only a Claude or OpenAI subscription,
 choose **Skip for now and connect the harness later from the Terminal page**, which appears under the
-step's error: the agent is created anyway. Then install the agent harnesses you want
+step's sign-in or its error: the agent is created anyway. Then install the agent harnesses you want
 ([Harnesses](#harnesses)).
 
 Options: `--url <address>` and `--port <n>` answer the address question, `--name <project>` names the
