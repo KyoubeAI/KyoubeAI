@@ -4,7 +4,7 @@ import type { LicenseStatus, SnapshotUser } from "@kyoube/license";
 // imports Node, so the browser bundle stays clean.
 
 export const PLUGIN_ID = "kyoube.license";
-export const PLUGIN_VERSION = "0.1.2";
+export const PLUGIN_VERSION = "0.1.3";
 /** The core's Settings → System plugins list (Instance Settings' plugins since core 2026.1207), where this plugin's page opens. */
 export const PLUGINS_SETTINGS_PATH = "/company/settings/instance/plugins";
 /** The Terminal plugin's page (plugins/kyoube-terminal, PAGE_ROUTE). */
