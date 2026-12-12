@@ -20,6 +20,7 @@ export async function runWriteConfig(env: NodeJS.ProcessEnv): Promise<number> {
     const seeded = await seedAdapterPluginsStore({
       home: config.home,
       adapterRoot: resolveAdapterRoot(env),
+      log: (line) => console.log(line),
     });
     if (seeded.length > 0) {
       console.log(`kyoube: registered ${seeded.length} bundled adapter(s): ${seeded.map((a) => a.type).join(", ")}`);

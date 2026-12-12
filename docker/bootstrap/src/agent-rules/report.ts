@@ -1,7 +1,8 @@
+import { ANTIGRAVITY_SIGN_IN, type MovedAgent } from "../antigravity-move.js";
 import type { GroupsApplyReport, GuardReport } from "./api.js";
 
 export interface Failure {
-  step: "list" | "governance" | "guard" | "rules" | "groups" | "asklevels" | "tools";
+  step: "list" | "governance" | "guard" | "rules" | "groups" | "asklevels" | "tools" | "antigravity";
   agent?: string;
   error: string;
 }
@@ -23,6 +24,14 @@ export interface CompanyReport {
    * absent in reports saved before core 2026.1207.0.
    */
   tools?: "connected" | "restored" | "present" | "removed" | "plugin-absent" | "failed" | null;
+  /**
+   * The Antigravity move (antigravity-move.ts): the agents this pass moved from KyoubeAI's retired
+   * `antigravity_local` to the core's own Antigravity, and how many agents are on the core's
+   * Antigravity once it is done (which starts the runtime setup). Absent in a company with neither,
+   * in `kyoube agent-rules off`, and in reports saved before 1.23. Agents it could not move are in
+   * `failures`, and agents waiting for approval in `skipped`.
+   */
+  antigravity?: { moved: MovedAgent[]; agents: number };
   /** Agents whose AGENTS.md this pass wrote. */
   rulesUpdated: string[];
   /** Agents whose metadata this pass gave a new ask level. Absent in reports saved before agent questions. */
@@ -65,6 +74,28 @@ export function toolsLines(report: PassReport): string[] {
     if (company.tools === "connected") return [`kyoube: Kyoube tools connected in "${company.name}": every agent there can use them`];
     if (company.tools === "restored") return [`kyoube: Kyoube tools connection brought back in "${company.name}" as it was before kyoube.apps was re-installed`];
     return [];
+  });
+}
+
+const names = (list: string[]) => list.join(", ");
+
+/**
+ * One line for each company where this pass moved agents from KyoubeAI's retired Antigravity adapter
+ * to the core's: who moved, whose model changed (old -> new), and the sign-in each needs before it
+ * runs again. An agent moves once, so each line is said once; a failure is in `failureLines`.
+ */
+export function antigravityLines(report: PassReport): string[] {
+  return report.companies.flatMap((company) => {
+    const moved = company.antigravity?.moved ?? [];
+    if (moved.length === 0) return [];
+    const changes = moved.filter((agent) => agent.modelChanged).map((agent) => agent.previousModel === null
+      ? `${agent.name} named no model and is on ${agent.model}`
+      : `The core's Antigravity has no model ${agent.previousModel}, so ${agent.name} is on ${agent.model}`);
+    return [
+      `kyoube: moved ${plural(moved.length, "agent", "agents")} in "${company.name}" from KyoubeAI's retired Antigravity adapter to the core's own Antigravity (Google Antigravity on the Harness / Runtime page): ${names(moved.map((agent) => agent.name))}. ` +
+        (changes.length > 0 ? `${changes.join("; ")}. ` : "") +
+        ANTIGRAVITY_SIGN_IN,
+    ];
   });
 }
 

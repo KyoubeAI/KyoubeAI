@@ -4,7 +4,9 @@ import { ensureRulesToken, resolveBoardApiKey, resolveBoardKeyPath, resolveRules
 import { createRulesApi, type RulesApi } from "../agent-rules/api.js";
 import { createBoardKeyApi, renewBoardKeyIfDue, RENEWAL_CHECK_MS, revokeReplacedKey, type BoardKeyApi, type BoardKeyRenewal } from "../board-key-renewal.js";
 import { applyPass, groupsPass, revertPass } from "../agent-rules/pass.js";
-import { failureLines, summarize, toolsLines } from "../agent-rules/report.js";
+import { antigravityLines, failureLines, summarize, toolsLines, type PassReport } from "../agent-rules/report.js";
+import { readAntigravityCatalog, type AntigravityCatalog } from "../antigravity-move.js";
+import { ensureAntigravityRuntime } from "../antigravity-runtime.js";
 import { assertStateWritable, mergeGovernancePrevious, readState, resolveStatePath, writeState } from "../agent-rules/state.js";
 import { createKeptToolsStore, resolveKeptToolsPath } from "../plugin-tools-kept.js";
 import { watch } from "../watch.js";
@@ -34,6 +36,13 @@ export interface RunAgentRulesDeps {
   sleep: (ms: number) => Promise<void>;
   log: (line: string) => void;
   now: () => Date;
+  /** Upstream's Antigravity model list and default, for the Antigravity move (antigravity-move.ts). */
+  readAntigravityModels: () => Promise<AntigravityCatalog>;
+  /**
+   * Installs the core's Antigravity runtime when it is missing (antigravity-runtime.ts). `--watch` starts
+   * it without waiting, once per start, at the first pass that finds an agent on the core's Antigravity.
+   */
+  ensureAntigravityRuntime: (home: string, log: (line: string) => void) => Promise<unknown>;
   /** Ends `--watch` after this many passes; tests only. */
   maxPasses?: number;
 }
@@ -48,7 +57,14 @@ const defaultDeps: RunAgentRulesDeps = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   log: (line) => console.log(line),
   now: () => new Date(),
+  readAntigravityModels: () => readAntigravityCatalog(),
+  ensureAntigravityRuntime: (home, log) => ensureAntigravityRuntime({ home, log, env: process.env }),
 };
+
+/** Agents on the core's Antigravity once the pass is done, in every company. */
+function antigravityAgents(report: PassReport): number {
+  return report.companies.reduce((sum, company) => sum + (company.antigravity?.agents ?? 0), 0);
+}
 
 const USAGE = "usage: kyoube agent-rules --once | --watch | off";
 
@@ -86,8 +102,11 @@ async function waitForPlugin(api: RulesApi, sleep: (ms: number) => Promise<void>
  * entrypoint starts it), and `off` takes everything back out. In `--watch` an
  * unchanged summary or failure is logged once, not every minute. Each pass also
  * connects the Kyoube tools in a company that has none, and brings back the
- * connections a re-install of kyoube.apps archived (plugin-tools.ts). With
- * KYOUBE_AGENT_RULES=off, `--once` and `--watch` run only that and the
+ * connections a re-install of kyoube.apps archived (plugin-tools.ts), and moves
+ * any agent still on KyoubeAI's retired Antigravity adapter to the core's own
+ * (antigravity-move.ts); `--watch` then installs the core's Antigravity runtime
+ * in the background once per start if an agent needs it (antigravity-runtime.ts).
+ * With KYOUBE_AGENT_RULES=off, `--once` and `--watch` run only those and the
  * user-groups step (docs/groups.md). `--watch` also renews the board key `kyoube setup` stored,
  * once it has less than a week left (board-key-renewal.ts): it checks at the
  * first pass and then hourly, whatever KYOUBE_AGENT_RULES is set to.
@@ -120,6 +139,7 @@ export async function runAgentRules(
   let lastKeyCheck = Number.NEGATIVE_INFINITY;
   let replacedKeyId: string | null = null;
   let passes = 0;
+  let runtimeSetupStarted = false;
 
   /**
    * One pass: "no-key" when there is no board key yet, else 1 when it left failures and 0 when not.
@@ -156,7 +176,12 @@ export async function runAgentRules(
     const rulesToken = await ensureRulesToken(rulesTokenPath);
     const api = deps.createApi({ apiBase: config.paperclipApiUrl, apiKey }, rulesToken);
     // The Kyoube tools connections kyoube ensure-plugins kept before re-installing kyoube.apps, which the pass brings back.
-    const passDeps = { api, now: deps.now, keptTools: createKeptToolsStore(resolveKeptToolsPath(config.home), deps.log) };
+    const passDeps = {
+      api,
+      now: deps.now,
+      keptTools: createKeptToolsStore(resolveKeptToolsPath(config.home), deps.log),
+      antigravityModels: deps.readAntigravityModels,
+    };
     const state = await readState(statePath, deps.log);
     // Pre-flight: unwritable state aborts the pass before any remote write happens. A probe
     // rather than a rewrite of the file, which could undo a save another pass made since the read.
@@ -190,8 +215,18 @@ export async function runAgentRules(
     const summary = summarize(result.report);
     const failures = failureLines(result.report).join("\n");
     const allFailures = failures + (writeErrorLine ? (failures ? "\n" : "") + writeErrorLine : "");
-    // A company gets its Kyoube tools connection once, so this is said once, never repeated.
+    // A company gets its Kyoube tools connection once, and an agent moves to the core's Antigravity
+    // once, so these are said once, never repeated.
     for (const line of toolsLines(result.report)) deps.log(line);
+    for (const line of antigravityLines(result.report)) deps.log(line);
+    if (mode === "watch" && !runtimeSetupStarted && antigravityAgents(result.report) > 0) {
+      // In the background: the loop never waits for a download, and a failure is logged and tried again
+      // at the next start.
+      runtimeSetupStarted = true;
+      void deps.ensureAntigravityRuntime(config.home, deps.log).catch((error: unknown) => {
+        deps.log(`kyoube: Antigravity runtime: setup failed (${error instanceof Error ? error.message : String(error)})`);
+      });
+    }
     if (mode !== "watch" || summary !== lastSummary) deps.log(summary);
     if (allFailures && (mode !== "watch" || allFailures !== lastFailures)) deps.log(allFailures);
     lastSummary = summary;

@@ -94,12 +94,38 @@ const ROLE_LABELS: Record<string, string> = {
   designer: "Designer", pm: "PM", qa: "QA", devops: "DevOps", researcher: "Researcher", general: "General",
 };
 
-/** The harness an agent runs on, as people call it. */
+/**
+ * The harness an agent runs on, as people call it. `antigravity_runtime` is the core's own Antigravity
+ * (an agent on its native runner); `antigravity_local` was KyoubeAI's, retired in 1.23, and an agent the
+ * move has not reached yet reads the same.
+ */
 const HARNESS_LABELS: Record<string, string> = {
-  antigravity_local: "Antigravity", claude_local: "Claude Code", pi_local: "pi", hermes_local: "Hermes", codex_local: "Codex", gemini_local: "Gemini CLI",
+  antigravity_runtime: "Antigravity", antigravity_local: "Antigravity", claude_local: "Claude Code", pi_local: "pi", hermes_local: "Hermes", codex_local: "Codex", gemini_local: "Gemini CLI",
   cursor_local: "Cursor", cursor: "Cursor", cursor_cloud: "Cursor Cloud", opencode_local: "OpenCode", grok_local: "Grok",
   kimi_local: "Kimi", openclaw_gateway: "OpenClaw",
 };
+
+/**
+ * The harness an agent on the core's native runner (`paperclip_runner`) runs, as the core names it
+ * (packages/shared agent-runner.js `agentHarnessType` in core 2026.1207.0); any other agent's adapter type as it is.
+ */
+function harnessType(adapterType: string, config: Record<string, unknown> | null | undefined): string {
+  if (adapterType !== "paperclip_runner") return adapterType;
+  const provider = config?.provider;
+  if (provider === undefined || provider === "codex") return "codex_local";
+  if (provider === "opencode") return "opencode_local";
+  if (provider === "acpx") {
+    const agent = String(config?.acpxAgent ?? "claude");
+    const known: Record<string, string> = { codex: "codex_local", claude: "claude_local", grok: "grok_local", cursor: "cursor", pi: "pi_local", kimi: "kimi_local", antigravity: "antigravity_runtime" };
+    return known[agent] ?? adapterType;
+  }
+  return adapterType;
+}
+
+function harnessLabel(agent: ProfileAgentLike): string | null {
+  if (!agent.adapterType) return null;
+  return HARNESS_LABELS[harnessType(agent.adapterType, agent.adapterConfig)] ?? agent.adapterType;
+}
 
 const STATUS_LABELS: Record<string, string> = {
   in_progress: "In progress", in_review: "Waiting for your review", blocked: "Blocked", todo: "To do",
@@ -232,7 +258,7 @@ export function buildProfile(
       status: agent.status,
       lifecycleState: agent.lifecycleState ?? null,
       lifecycleError: agent.lifecycleError ?? null,
-      harness: agent.adapterType ? HARNESS_LABELS[agent.adapterType] ?? agent.adapterType : null,
+      harness: harnessLabel(agent),
       about: agent.capabilities?.trim() || null,
       errorReason: agent.errorReason ?? null,
       pausedAt: iso(agent.pausedAt),

@@ -7,6 +7,7 @@ import { planGovernance, revertGovernance } from "./governance.js";
 import { ensureKyoubeTools, restoreKyoubeTools, settleKept, type KeptToolsCompanies, type KeptToolsConnection, type KeptToolsStore } from "../plugin-tools.js";
 import type { CompanyReport, Failure, PassReport } from "./report.js";
 import type { AgentRulesState } from "./state.js";
+import { moveAntigravityAgents, type AntigravityCatalog, type AntigravityMoveApi } from "../antigravity-move.js";
 
 export interface PassDeps {
   api: RulesApi;
@@ -16,6 +17,12 @@ export interface PassDeps {
    * (plugin-tools-kept.ts), which the tools step brings back. Without it nothing is brought back.
    */
   keptTools?: KeptToolsStore;
+  /**
+   * Upstream's Antigravity model list and default, read from the image (antigravity-move.ts
+   * `readAntigravityCatalog`), for the Antigravity move. Without it an agent still on KyoubeAI's
+   * retired adapter is reported as not moved.
+   */
+  antigravityModels?: () => Promise<AntigravityCatalog>;
 }
 
 /**
@@ -101,6 +108,55 @@ async function toolsStep(deps: PassDeps, companyId: string, entry: CompanyReport
   } catch (error) {
     entry.tools = "failed";
     entry.failures.push({ step: "tools", error: `could not connect the Kyoube tools: ${describeError(error, entry.name)}` });
+  }
+}
+
+/**
+ * What the Antigravity move asks, for one pass: whether the core's native runner is on and upstream's
+ * model list are each read once, and only when some company has an agent to move.
+ */
+function antigravityMoveApi(deps: PassDeps): AntigravityMoveApi {
+  let runner: Promise<boolean> | undefined;
+  let models: Promise<AntigravityCatalog> | undefined;
+  const readModels = deps.antigravityModels ?? (async () => { throw new Error("this kyoube has no reader for it"); });
+  return {
+    listAgents: (companyId) => deps.api.listAgentAdapters(companyId),
+    updateAgentAdapter: (agentId, adapterType, adapterConfig) => deps.api.updateAgentAdapter(agentId, adapterType, adapterConfig),
+    runnerEnabled: () => (runner ??= deps.api.runnerEnabled()),
+    models: () => (models ??= readModels()),
+  };
+}
+
+const agentCount = (count: number) => `${count} ${count === 1 ? "agent" : "agents"}`;
+
+/**
+ * The Antigravity move (antigravity-move.ts): every agent of the company still on KyoubeAI's retired
+ * `antigravity_local` moves to the core's own Antigravity. Runs with the rules on or off. An agent it
+ * cannot move cannot run, so each is this company's failure, and the next pass tries again; nothing
+ * here stops the pass.
+ */
+async function antigravityStep(move: AntigravityMoveApi, companyId: string, entry: CompanyReport): Promise<void> {
+  let result: Awaited<ReturnType<typeof moveAntigravityAgents>>;
+  try {
+    result = await moveAntigravityAgents(move, companyId);
+  } catch (error) {
+    entry.failures.push({ step: "antigravity", error: `could not list the agents to move to the core's own Antigravity: ${describeError(error, entry.name)}` });
+    return;
+  }
+  if (result.moved.length > 0 || result.upstreamAgents > 0) entry.antigravity = { moved: result.moved, agents: result.upstreamAgents };
+  entry.writes += result.moved.length;
+  for (const failed of result.failed) {
+    entry.failures.push({ step: "antigravity", agent: failed.name, error: `could not move it from KyoubeAI's retired Antigravity adapter to the core's own Antigravity, so it cannot run; the next pass tries again: ${failed.reason}` });
+  }
+  if (result.held) {
+    const count = result.held.agents.length;
+    entry.failures.push({
+      step: "antigravity",
+      error: `${agentCount(count)} on KyoubeAI's retired Antigravity adapter (${result.held.agents.map((agent) => agent.name).join(", ")}) ${count === 1 ? "was" : "were"} not moved to the core's own Antigravity, so ${count === 1 ? "it cannot" : "they cannot"} run: ${result.held.reason}`,
+    });
+  }
+  for (const waiting of result.waiting) {
+    entry.skipped.push({ agent: waiting.name, reason: "it waits for approval on KyoubeAI's retired Antigravity adapter, and the core keeps its configuration as it is until then: it moves to the core's own Antigravity at the first pass after its approval" });
   }
 }
 
@@ -311,8 +367,8 @@ async function clearAskLevels(api: RulesApi, companyId: string, entry: CompanyRe
 }
 
 /**
- * A pass while KYOUBE_AGENT_RULES=off (ruling R15): the Kyoube tools and group steps alone, in every
- * company. Groups are their own feature, so deleting a group still lifts its restrictions with the
+ * A pass while KYOUBE_AGENT_RULES=off (ruling R15): the Kyoube tools, the Antigravity move and the group
+ * steps alone, in every company. Groups are their own feature, so deleting a group still lifts its restrictions with the
  * rules off, and agents need their tools either way. No governance, guard or rules block; recorded
  * as `lastGroupsPass`, leaving `lastPass` as it was.
  */
@@ -320,25 +376,29 @@ export async function groupsPass(deps: PassDeps, state: AgentRulesState): Promis
   const report: PassReport = { at: deps.now().toISOString(), mode: "groups", companies: [], failures: [] };
   const companies = (await listCompanies(deps, report)) ?? [];
   const kept = await readKept(deps, report);
+  const move = antigravityMoveApi(deps);
   for (const company of companies) {
     const entry = companyReport(company);
     await toolsStep(deps, company.id, entry, kept[company.id]);
+    await antigravityStep(move, company.id, entry);
     await groupsStep(deps, company.id, entry);
     report.companies.push(entry);
   }
   return { report, state: { ...state, lastGroupsPass: report } };
 }
 
-/** One pass: in every company, the Kyoube tools (brought back after a re-install, else connected once), G1, then G2 through the plugin, then groups, ask levels and the rules block. Each step and each agent fails on its own. */
+/** One pass: in every company, the Kyoube tools (brought back after a re-install, else connected once), the Antigravity move, G1, then G2 through the plugin, then groups, ask levels and the rules block. Each step and each agent fails on its own. */
 export async function applyPass(deps: PassDeps, state: AgentRulesState): Promise<{ report: PassReport; state: AgentRulesState }> {
   const report: PassReport = { at: deps.now().toISOString(), mode: "apply", companies: [], failures: [] };
   const governancePrevious = { ...state.governancePrevious };
   const companies = (await listCompanies(deps, report)) ?? [];
   const kept = await readKept(deps, report);
+  const move = antigravityMoveApi(deps);
 
   for (const company of companies) {
     const entry = companyReport(company);
     await toolsStep(deps, company.id, entry, kept[company.id]);
+    await antigravityStep(move, company.id, entry);
     try {
       const plan = planGovernance(await deps.api.getGovernance(company.id));
       // Record governance even when unchanged, to preserve pre-existing people-only settings.

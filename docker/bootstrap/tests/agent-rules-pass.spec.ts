@@ -4,7 +4,8 @@ import { GROUP_ROUTES, GUARD_PLUGIN_ROUTES, STUDIO_ROUTES } from "../src/agent-r
 import { RULES_BLOCK, rulesBlock } from "../src/agent-rules/block.js";
 import type { Governance } from "../src/agent-rules/governance.js";
 import { applyPass, describeError, groupsPass, revertPass, syncReportError } from "../src/agent-rules/pass.js";
-import { failureLines, toolsLines } from "../src/agent-rules/report.js";
+import { antigravityLines, failureLines, toolsLines } from "../src/agent-rules/report.js";
+import { ANTIGRAVITY_SIGN_IN, type AntigravityCatalog, type MoveAgent } from "../src/antigravity-move.js";
 import { EMPTY_STATE } from "../src/agent-rules/state.js";
 import { CoreApiError } from "../src/core-api.js";
 import { keepKyoubeTools, KYOUBE_TOOLS_GALLERY_KEY, type KyoubeToolsApi } from "../src/plugin-tools.js";
@@ -98,6 +99,25 @@ class FakeApi implements RulesApi {
   async listEnabledEntries(): Promise<null> { throw new Error("not used"); }
   async listAskFirst(): Promise<[]> { throw new Error("not used"); }
   async updateConnection(): Promise<void> { throw new Error("not used"); }
+  /** Each company's agents as the Antigravity move reads them; none by default, so the other tests see no move. */
+  adapterAgents: Record<string, MoveAgent[]> = {};
+  runnerOn = true;
+  runnerReads = 0;
+  async listAgentAdapters(companyId: string) {
+    this.check(`adapters:${companyId}`);
+    return structuredClone(this.adapterAgents[companyId] ?? []);
+  }
+  async updateAgentAdapter(agentId: string, adapterType: "paperclip_runner", adapterConfig: Record<string, unknown>) {
+    this.check(`move:${agentId}`);
+    this.calls.push(`move ${agentId} ${String(adapterConfig.model)}`);
+    for (const list of Object.values(this.adapterAgents)) {
+      for (const row of list) if (row.id === agentId) Object.assign(row, { adapterType, adapterConfig: structuredClone(adapterConfig) });
+    }
+  }
+  async runnerEnabled() {
+    this.runnerReads += 1;
+    return this.runnerOn;
+  }
 }
 
 const deps = (api: RulesApi) => ({ api, now: () => NOW });
@@ -871,5 +891,135 @@ describe("ask levels", () => {
     expect(api.metadataWrites).toEqual([{ agentId: "a1", metadata: { note: "kept" } }, { agentId: "b1", metadata: { paperclipBuiltInAgent: marker } }]);
     expect(api.files.a1).toBe("You are an agent.\n");
     expect(report.companies[0]?.failures).toEqual([]);
+  });
+});
+
+describe("Antigravity move step (KyoubeAI's antigravity_local retired in 1.23)", () => {
+  const CATALOG: AntigravityCatalog = { models: ["gemini-3.8-flash-high", "gemini-3.1-pro-low"], defaultModel: "gemini-3.1-pro-low" };
+  const old = (id: string, name: string, model: string, status = "idle"): MoveAgent => ({
+    id, name, status, adapterType: "antigravity_local", adapterConfig: { model, effort: "high", timeoutSec: 20000 },
+  });
+  function moveDeps(api: FakeApi, reads: string[] = []) {
+    return { ...deps(api), antigravityModels: async () => { reads.push("models"); return CATALOG; } };
+  }
+
+  it("moves the company's agents in an apply pass, counts the writes and says it once, with the sign-in each needs", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [old("g1", "Ava", "gemini-3.8-flash-high"), old("g2", "Opus", "claude-opus-5-5-high"), old("g3", "Plain", "")];
+    const { report } = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(api.calls.filter((call) => call.startsWith("move"))).toEqual(["move g1 gemini-3.8-flash-high", "move g2 gemini-3.1-pro-low", "move g3 gemini-3.1-pro-low"]);
+    expect(report.companies[0]?.antigravity).toEqual({
+      moved: [
+        { agentId: "g1", name: "Ava", model: "gemini-3.8-flash-high", previousModel: "gemini-3.8-flash-high", modelChanged: false },
+        { agentId: "g2", name: "Opus", model: "gemini-3.1-pro-low", previousModel: "claude-opus-5-5-high", modelChanged: true },
+        { agentId: "g3", name: "Plain", model: "gemini-3.1-pro-low", previousModel: null, modelChanged: true },
+      ],
+      agents: 3,
+    });
+    expect(report.companies[0]?.failures).toEqual([]);
+    expect(report.companies[0]?.writes).toBe(2 + 3);
+    expect(antigravityLines(report)).toEqual([
+      "kyoube: moved 3 agents in \"Acme\" from KyoubeAI's retired Antigravity adapter to the core's own Antigravity (Google Antigravity on the Harness / Runtime page): Ava, Opus, Plain. " +
+        "The core's Antigravity has no model claude-opus-5-5-high, so Opus is on gemini-3.1-pro-low; Plain named no model and is on gemini-3.1-pro-low. " +
+        ANTIGRAVITY_SIGN_IN,
+    ]);
+    const second = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(second.report.companies[0]?.antigravity).toEqual({ moved: [], agents: 3 });
+    expect(antigravityLines(second.report)).toEqual([]);
+  });
+
+  it("moves them in a pass with the rules off too, before the group step", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [old("g1", "Ava", "gemini-3.8-flash-high")];
+    const { report } = await groupsPass(moveDeps(api), EMPTY_STATE);
+    expect(api.calls).toEqual(["move g1 gemini-3.8-flash-high", "groups c1 0"]);
+    expect(report.companies[0]?.antigravity?.moved.map((moved) => moved.name)).toEqual(["Ava"]);
+  });
+
+  it("never moves anyone in kyoube agent-rules off", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [old("g1", "Ava", "gemini-3.8-flash-high")];
+    await revertPass(moveDeps(api), EMPTY_STATE);
+    expect(api.calls.filter((call) => call.startsWith("move"))).toEqual([]);
+  });
+
+  it("reads the runner and the model list once a pass, whatever the number of companies", async () => {
+    const api = new FakeApi();
+    api.companies = [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }];
+    api.adapterAgents = { c1: [old("g1", "Ava", "gemini-3.8-flash-high")], c2: [old("g2", "Bo", "gemini-3.8-flash-high")] };
+    const reads: string[] = [];
+    await applyPass(moveDeps(api, reads), EMPTY_STATE);
+    expect(api.calls.filter((call) => call.startsWith("move"))).toEqual(["move g1 gemini-3.8-flash-high", "move g2 gemini-3.8-flash-high"]);
+    expect(api.runnerReads).toBe(1);
+    expect(reads).toEqual(["models"]);
+  });
+
+  it("reports the agents as not moved while the core's native runner is off, and the rest of the pass runs", async () => {
+    const api = new FakeApi();
+    api.runnerOn = false;
+    api.adapterAgents.c1 = [old("g1", "Ava", "gemini-3.8-flash-high"), old("g2", "Bo", "gemini-3.8-flash-high")];
+    const { report } = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(api.calls).toEqual(["governance c1", "guard c1", "groups c1 0", "write a1"]);
+    expect(report.companies[0]?.failures).toEqual([{
+      step: "antigravity",
+      error: "2 agents on KyoubeAI's retired Antigravity adapter (Ava, Bo) were not moved to the core's own Antigravity, so they cannot run: the core's native runner is off, and the core's Antigravity runs on it: an instance admin turns on KyoubeAI Runner under Settings → Adapters, and they move at the next pass",
+    }]);
+    expect(antigravityLines(report)).toEqual([]);
+  });
+
+  it("reports the agents as not moved when the model list cannot be read", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [old("g1", "Ava", "gemini-3.8-flash-high")];
+    const { report } = await applyPass({ ...deps(api), antigravityModels: async () => { throw new Error("could not load /app/packages/shared/dist/antigravity-models.generated.js: not found"); } }, EMPTY_STATE);
+    expect(api.calls.filter((call) => call.startsWith("move"))).toEqual([]);
+    expect(report.companies[0]?.failures).toEqual([{
+      step: "antigravity",
+      error: "1 agent on KyoubeAI's retired Antigravity adapter (Ava) was not moved to the core's own Antigravity, so it cannot run: upstream's Antigravity model list could not be read (could not load /app/packages/shared/dist/antigravity-models.generated.js: not found), so they were not moved; the next pass tries again",
+    }]);
+  });
+
+  it("reports an agent the core refused by name and still moves the others", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [old("g1", "Ava", "gemini-3.8-flash-high"), old("g2", "Bo", "gemini-3.8-flash-high")];
+    api.failing.add("move:g1");
+    const { report } = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(api.calls.filter((call) => call.startsWith("move"))).toEqual(["move g2 gemini-3.8-flash-high"]);
+    expect(report.companies[0]?.failures).toEqual([{ step: "antigravity", agent: "Ava", error: "could not move it from KyoubeAI's retired Antigravity adapter to the core's own Antigravity, so it cannot run; the next pass tries again: refused move:g1" }]);
+    expect(failureLines(report)).toContain("kyoube: agent rules: Acme / Ava: antigravity failed: could not move it from KyoubeAI's retired Antigravity adapter to the core's own Antigravity, so it cannot run; the next pass tries again: refused move:g1");
+    expect(antigravityLines(report)).toEqual([
+      `kyoube: moved 1 agent in "Acme" from KyoubeAI's retired Antigravity adapter to the core's own Antigravity (Google Antigravity on the Harness / Runtime page): Bo. ${ANTIGRAVITY_SIGN_IN}`,
+    ]);
+  });
+
+  it("reports an unreadable agent list as this company's failure, never as no agents", async () => {
+    const api = new FakeApi();
+    api.failing.add("adapters:c1");
+    const { report } = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(report.companies[0]?.failures).toEqual([{ step: "antigravity", error: "could not list the agents to move to the core's own Antigravity: refused adapters:c1" }]);
+    expect(api.calls).toEqual(["governance c1", "guard c1", "groups c1 0", "write a1"]);
+  });
+
+  it("names an agent waiting for approval as skipped until its approval", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [old("p1", "New", "gemini-3.8-flash-high", "pending_approval")];
+    const { report } = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(api.calls.filter((call) => call.startsWith("move"))).toEqual([]);
+    expect(report.companies[0]?.skipped).toContainEqual({ agent: "New", reason: "it waits for approval on KyoubeAI's retired Antigravity adapter, and the core keeps its configuration as it is until then: it moves to the core's own Antigravity at the first pass after its approval" });
+    expect(report.companies[0]?.failures).toEqual([]);
+  });
+
+  it("counts the agents already on the core's Antigravity, for the runtime setup", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [{ id: "u1", name: "Up", status: "idle", adapterType: "paperclip_runner", adapterConfig: { provider: "acpx", acpxAgent: "antigravity", model: "gemini-3.8-flash-high" } }];
+    const { report } = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(report.companies[0]?.antigravity).toEqual({ moved: [], agents: 1 });
+  });
+
+  it("leaves a company with no Antigravity agent without an antigravity entry", async () => {
+    const api = new FakeApi();
+    api.adapterAgents.c1 = [{ id: "x1", name: "Claude", status: "idle", adapterType: "claude_local", adapterConfig: {} }];
+    const { report } = await applyPass(moveDeps(api), EMPTY_STATE);
+    expect(report.companies[0]).not.toHaveProperty("antigravity");
+    expect(api.runnerReads).toBe(0);
   });
 });

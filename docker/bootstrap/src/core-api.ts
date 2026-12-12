@@ -62,6 +62,8 @@ export interface AgentSummary {
   name: string;
   adapterType: string;
   status: string;
+  /** The agent the core's native runner runs (`adapterConfig.acpxAgent` with `provider: "acpx"`), such as "antigravity"; absent for any other agent. */
+  acpxAgent?: string;
 }
 
 /** One active person in a company (`GET /api/companies/:companyId/members`), the role lower-cased. */
@@ -294,11 +296,14 @@ export function createCoreClient(opts: CoreClientOptions): CoreClient {
       const rows = Array.isArray(raw) ? raw : ((raw as { agents?: unknown[] } | null)?.agents ?? []);
       return rows.map((row) => {
         const record = (row ?? {}) as Record<string, unknown>;
+        const config = (record.adapterConfig ?? {}) as Record<string, unknown>;
+        const runs = record.adapterType === "paperclip_runner" && config.provider === "acpx" && typeof config.acpxAgent === "string" ? config.acpxAgent : null;
         return {
           id: String(record.id ?? ""),
           name: String(record.name ?? ""),
           adapterType: String(record.adapterType ?? ""),
           status: String(record.status ?? ""),
+          ...(runs ? { acpxAgent: runs } : {}),
         };
       });
     },

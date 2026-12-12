@@ -416,3 +416,67 @@ describe("createRulesApi", () => {
     });
   });
 });
+
+describe("the Antigravity move's core calls", () => {
+  const OLD = { model: "gemini-3.8-flash-high", effort: "high", cwd: "/kyoubeai/workspaces/ava" };
+
+  it("lists each agent with its adapter and configuration", async () => {
+    const { impl, seen } = fakeFetch(() => ({ status: 200, body: [
+      { id: "a1", name: "Ava", status: "idle", adapterType: "antigravity_local", adapterConfig: OLD, metadata: null },
+      { id: "a2", name: "Boss", status: "paused", adapterType: "claude_local", adapterConfig: { model: "claude-opus-5-5" } },
+      { id: "a3", name: "Plain", status: "idle", adapterType: "process" },
+    ] }));
+    expect(await api(impl).listAgentAdapters("c 1")).toEqual([
+      { id: "a1", name: "Ava", status: "idle", adapterType: "antigravity_local", adapterConfig: OLD },
+      { id: "a2", name: "Boss", status: "paused", adapterType: "claude_local", adapterConfig: { model: "claude-opus-5-5" } },
+      { id: "a3", name: "Plain", status: "idle", adapterType: "process", adapterConfig: {} },
+    ]);
+    expect(seen.map((req) => `${req.method} ${req.url}`)).toEqual(["GET http://app:3100/api/companies/c%201/agents"]);
+  });
+
+  it("refuses an agent list it cannot read, so the move never takes it as no agents", async () => {
+    for (const body of [
+      { agents: "nope" },
+      [{ name: "No id", status: "idle", adapterType: "antigravity_local", adapterConfig: OLD }],
+      [{ id: "a1", name: "No adapter", status: "idle", adapterConfig: OLD }],
+      [{ id: "a1", name: "No status", adapterType: "claude_local", adapterConfig: {} }],
+      [{ id: "a1", name: "Hidden config", status: "idle", adapterType: "antigravity_local" }],
+      [{ id: "a1", name: "Array config", status: "idle", adapterType: "antigravity_local", adapterConfig: [] }],
+    ]) {
+      const { impl } = fakeFetch(() => ({ status: 200, body }));
+      await expect(api(impl).listAgentAdapters("c1")).rejects.toThrow(/unreadable agent list for c1/);
+    }
+  });
+
+  it("moves an agent with one PATCH naming the runner and the new configuration, and passes the core's refusal on", async () => {
+    const config = { provider: "acpx", acpxAgent: "antigravity", model: "gemini-3.8-flash-high", acpxPermissionMode: "approve-all" };
+    const { impl, seen } = fakeFetch((req) => (req.url.endsWith("/a2")
+      ? { status: 409, body: { error: "Pending approval agent configuration cannot be changed before board approval" } }
+      : { status: 200, body: { id: "a1" } }));
+    const client = api(impl);
+    await client.updateAgentAdapter("a1", "paperclip_runner", config);
+    expect(seen[0]).toEqual({ url: "http://app:3100/api/agents/a1", method: "PATCH", body: { adapterType: "paperclip_runner", adapterConfig: config } });
+    await expect(client.updateAgentAdapter("a2", "paperclip_runner", config)).rejects.toThrow("Pending approval agent configuration cannot be changed before board approval");
+  });
+
+  it("reads whether the core's native runner is on from GET /api/adapters", async () => {
+    const cases: Array<[unknown, boolean]> = [
+      [[{ type: "claude_local", disabled: false, loaded: true }, { type: "paperclip_runner", disabled: false, loaded: true }], true],
+      [[{ type: "paperclip_runner", disabled: true, loaded: true }], false],
+      [[{ type: "paperclip_runner", disabled: false, loaded: false }], false],
+      [[{ type: "claude_local", disabled: false, loaded: true }], false],
+    ];
+    for (const [body, on] of cases) {
+      const { impl, seen } = fakeFetch(() => ({ status: 200, body }));
+      expect(await api(impl).runnerEnabled()).toBe(on);
+      expect(seen.map((req) => `${req.method} ${req.url}`)).toEqual(["GET http://app:3100/api/adapters"]);
+    }
+  });
+
+  it("refuses an adapter list it cannot read", async () => {
+    for (const body of [{ adapters: [] }, [{ type: "paperclip_runner", disabled: "no", loaded: true }], [{ disabled: false }]]) {
+      const { impl } = fakeFetch(() => ({ status: 200, body }));
+      await expect(api(impl).runnerEnabled()).rejects.toThrow(/unreadable adapter list/);
+    }
+  });
+});

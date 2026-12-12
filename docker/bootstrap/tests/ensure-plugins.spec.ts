@@ -454,10 +454,10 @@ describe("runEnsurePlugins", () => {
 
   it("still installs the Kyoube skills and returns 0 when registering a bundled adapter is refused", async () => {
     const adapterRoot = path.join(await mkdtemp(path.join(os.tmpdir(), "kyoube-ensure-adapters-")), "adapters");
-    await mkdir(path.join(adapterRoot, "antigravity"), { recursive: true });
+    await mkdir(path.join(adapterRoot, "example"), { recursive: true });
     await writeFile(
-      path.join(adapterRoot, "antigravity", "package.json"),
-      JSON.stringify({ name: "@kyoube/adapter-antigravity", version: "0.1.0", paperclip: { adapterType: "antigravity_local" } }),
+      path.join(adapterRoot, "example", "package.json"),
+      JSON.stringify({ name: "@kyoube/adapter-example", version: "0.1.0", paperclip: { adapterType: "example_local" } }),
     );
     const installed: string[] = [];
     const client: CoreClient = {

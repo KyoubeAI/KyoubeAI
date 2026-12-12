@@ -42,6 +42,9 @@ function api(overrides: Partial<RulesApi> = {}): RulesApi & { calls: string[] } 
     listEnabledEntries: async () => null,
     listAskFirst: async () => [],
     updateConnection: async () => {},
+    listAgentAdapters: async () => [],
+    updateAgentAdapter: async () => { calls.push("move"); },
+    runnerEnabled: async () => true,
     ...overrides,
   };
 }
@@ -88,6 +91,46 @@ describe("agentRulesEnabled", () => {
     expect(agentRulesEnabled({})).toBe(true);
     expect(agentRulesEnabled({ KYOUBE_AGENT_RULES: "on" })).toBe(true);
     expect(agentRulesEnabled({ KYOUBE_AGENT_RULES: " OFF " })).toBe(false);
+  });
+});
+
+describe("runAgentRules: the Antigravity move and its runtime", () => {
+  const UPSTREAM = { id: "u1", name: "Up", status: "idle", adapterType: "paperclip_runner", adapterConfig: { provider: "acpx", acpxAgent: "antigravity", model: "gemini-3.8-flash-high" } };
+  const RETIRED = { id: "g1", name: "Ava", status: "idle", adapterType: "antigravity_local", adapterConfig: { model: "gemini-3.8-flash-high" } };
+  const CATALOG = { models: ["gemini-3.8-flash-high", "gemini-3.1-pro-low"], defaultModel: "gemini-3.1-pro-low" };
+
+  it("starts the runtime setup once in --watch when an agent runs on the core's Antigravity, without waiting for it", async () => {
+    const { deps } = await setup(api({ listAgentAdapters: async () => [UPSTREAM] }));
+    const started: string[] = [];
+    const ensureAntigravityRuntime = (home: string) => { started.push(home); return new Promise<never>(() => {}); };
+    expect(await runAgentRules([], { watch: true }, ENV, { ...deps, ensureAntigravityRuntime, maxPasses: 3 })).toBe(0);
+    expect(started).toHaveLength(1);
+  });
+
+  it("does not start it in --once, nor in --watch while no agent runs on the core's Antigravity", async () => {
+    const started: string[] = [];
+    const ensureAntigravityRuntime = async (home: string) => { started.push(home); };
+    const once = await setup(api({ listAgentAdapters: async () => [UPSTREAM] }));
+    expect(await runAgentRules([], { once: true }, ENV, { ...once.deps, ensureAntigravityRuntime })).toBe(0);
+    const none = await setup(api());
+    expect(await runAgentRules([], { watch: true }, ENV, { ...none.deps, ensureAntigravityRuntime, maxPasses: 2 })).toBe(0);
+    expect(started).toEqual([]);
+  });
+
+  it("moves an agent with the model list it is given, says so once, and then starts the runtime setup for it", async () => {
+    const agents = [structuredClone(RETIRED)];
+    const fake = api({
+      listAgentAdapters: async () => structuredClone(agents),
+      updateAgentAdapter: async (agentId, adapterType, adapterConfig) => { Object.assign(agents.find((row) => row.id === agentId)!, { adapterType, adapterConfig }); },
+    });
+    const { deps, lines } = await setup(fake);
+    const started: string[] = [];
+    expect(await runAgentRules([], { watch: true }, ENV, {
+      ...deps, maxPasses: 2, readAntigravityModels: async () => CATALOG, ensureAntigravityRuntime: async (home: string) => { started.push(home); },
+    })).toBe(0);
+    expect(agents[0]?.adapterType).toBe("paperclip_runner");
+    expect(lines.filter((line) => line.startsWith("kyoube: moved"))).toHaveLength(1);
+    expect(started).toHaveLength(1);
   });
 });
 

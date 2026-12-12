@@ -16,14 +16,23 @@ export interface StudioPluginDeps {
  * An agent as Studio's pages get it. Tasks, approvals and comments are not
  * served here: the pages read them in the browser through the core's board
  * API as the signed-in person, so the core's visibility rules apply. Of the
- * adapter configuration only the skill keys go out: the rest (environment
- * variables, keys) must never reach a browser.
+ * adapter configuration only the skill keys go out, and for an agent on the
+ * core's native runner the names of what it runs (`provider`, `acpxAgent`),
+ * which say its harness: the rest (environment variables, keys) must never
+ * reach a browser.
  */
 function studioAgent(agent: HostAgent): ProfileAgentLike {
   const sync = agent.adapterConfig?.paperclipSkillSync as { desiredSkills?: unknown } | null | undefined;
   const skills = (Array.isArray(sync?.desiredSkills) ? sync.desiredSkills : [])
     .map((entry: unknown) => (typeof entry === "string" ? entry : (entry as { key?: unknown } | null)?.key))
     .filter((key): key is string => typeof key === "string");
+  const runs: Record<string, string> = {};
+  if (agent.adapterType === "paperclip_runner") {
+    for (const key of ["provider", "acpxAgent"] as const) {
+      const value = agent.adapterConfig?.[key];
+      if (typeof value === "string") runs[key] = value;
+    }
+  }
   return {
     id: agent.id,
     name: agent.name,
@@ -39,7 +48,7 @@ function studioAgent(agent: HostAgent): ProfileAgentLike {
     role: agent.role,
     reportsTo: agent.reportsTo,
     adapterType: agent.adapterType,
-    adapterConfig: { paperclipSkillSync: { desiredSkills: skills } },
+    adapterConfig: { ...runs, paperclipSkillSync: { desiredSkills: skills } },
     capabilities: agent.capabilities,
     pausedAt: agent.pausedAt,
     budgetMonthlyCents: agent.budgetMonthlyCents,

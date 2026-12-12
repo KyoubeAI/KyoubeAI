@@ -214,10 +214,12 @@ export const SWEEP_KNOWN_RESIDUALS = [
       "a skill's license notice: its attribution names upstream's adaptations, and rewriting an attribution would be a licensing problem, not a branding fix (the same reason the root LICENSE is allowlisted)",
   },
   {
-    // 2026.1117: the Antigravity native admission patch the vendored runner applies.
+    // 2026.1117: the Antigravity native admission patch the vendored runner applies. Since 1.23 people run
+    // the core's Antigravity (KyoubeAI's own adapter is retired), so its messages are a brand leak left in
+    // place, owner decision pending (docs/branding.md).
     pattern: /^(?:server\/dist\/vendor\/paperclip-runner|packages\/paperclip-runner\/dist)\/cli\/patch-antigravity-runtime\.admission\.py$/,
     reason:
-      "an Antigravity provisioning input: provision-antigravity.js refuses to provision unless this file's SHA-256 equals the distribution's pinned admissionSourceSha256 (\"Antigravity native admission patch source digest mismatch\"), so editing it would stop Antigravity from provisioning. Its messages only reach someone running the Antigravity harness, which the image does not ship",
+      "owner decision pending: an Antigravity provisioning input: provision-antigravity.js refuses to provision unless this file's SHA-256 equals the distribution's pinned admissionSourceSha256 (\"Antigravity native admission patch source digest mismatch\"), so editing it would stop the core's Antigravity from installing. Since 1.23 people run the core's Antigravity, and four of its messages name upstream and can reach a person in an Antigravity agent's run or Test: \"Paperclip admission: <reason>\" (each refusal of the native runtime), \"managed timers and recurring schedules belong to Paperclip\", \"Google sign-in must be renewed through Paperclip before this managed task can continue\" and \"Google personal sign-in must be renewed through Paperclip before model discovery\". Changing what a person reads would mean rewriting them where the server shows them, not in this file",
   },
   {
     // 2026.1117: the personal-Muse asset kit, all versions; also skipped by the rewrite (ROOTS).

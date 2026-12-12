@@ -19,6 +19,7 @@ import { coreDatabaseUrl, openCoreUsersDb } from "../license/core-db.js";
 import { visibilityDoctorChecks } from "../visibility/doctor.js";
 import { feedbackSharingDoctorCheck } from "../feedback-share.js";
 import { runnerDoctorCheck } from "./runner-default.js";
+import { antigravityRuntimeCheck, antigravityRuntimeState } from "../antigravity-runtime.js";
 import { appsSqlIsolationDoctorCheck } from "../apps-db.js";
 import { refusedRootReason, withoutTrailingSlash } from "@kyoube/plugin-kit/worker";
 
@@ -795,6 +796,8 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
   checks.push(await boardKeyDoctorCheck({ env, keyPath, apiBase: config.paperclipApiUrl }));
 
   let inUse: Map<string, number> | null = null;
+  /** Agents on the core's own Antigravity, for its runtime's line; null when the core could not be asked. */
+  let antigravityAgents: number | null = null;
   if (apiKey) {
     try {
       const authed = createCoreClient({ apiBase: config.paperclipApiUrl, apiKey });
@@ -824,13 +827,16 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
     try {
       const authed = createCoreClient({ apiBase: config.paperclipApiUrl, apiKey });
       const counts = new Map<string, number>();
+      let antigravity = 0;
       for (const company of await authed.listCompanies()) {
         for (const agent of await authed.listAgents(company.id)) {
           if (agent.status === "terminated" || !agent.adapterType) continue;
           counts.set(agent.adapterType, (counts.get(agent.adapterType) ?? 0) + 1);
+          if (agent.acpxAgent === "antigravity") antigravity += 1;
         }
       }
       inUse = counts;
+      antigravityAgents = antigravity;
     } catch (error) {
       checks.push({ name: "harnesses in use", ok: false, detail: error instanceof Error ? error.message : String(error) });
     }
@@ -842,6 +848,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv): Promise<number> {
   checks.push(...harnessChecks(statuses));
   if (inUse) checks.push(harnessesInUseCheck(statuses, inUse));
   checks.push(await runnerDoctorCheck(config.home));
+  checks.push(antigravityRuntimeCheck(await antigravityRuntimeState({ home: config.home }), antigravityAgents));
 
   const stateDir = path.posix.join(config.home, ".kyoube");
   checks.push(systemPackagesCheck(

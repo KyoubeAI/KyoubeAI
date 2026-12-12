@@ -73,6 +73,16 @@ describe("kyoube.studio worker", () => {
     expect(JSON.stringify(await harness.getData("agents", { companyId: COMPANY }))).not.toContain("sk-secret");
   });
 
+  it("sends which harness the core's native runner runs, so an agent on the core's Antigravity reads Antigravity, and still no secret", async () => {
+    const { harness } = await setup();
+    const config = { provider: "acpx", acpxAgent: "antigravity", model: "gemini-3.8-flash-high", env: { GEMINI_API_KEY: "gk-secret" }, paperclipSkillSync: { desiredSkills: [] } };
+    harness.seed({ agents: [{ ...(agent("w1", COMPANY, "Writer", "idle") as object), adapterType: "paperclip_runner", adapterConfig: config } as never] });
+    const read = await harness.getData<{ agent: Record<string, unknown> }>("agent", { companyId: COMPANY, agentRef: "writer" });
+    expect(read.agent).toMatchObject({ adapterType: "paperclip_runner", adapterConfig: { provider: "acpx", acpxAgent: "antigravity", paperclipSkillSync: { desiredSkills: [] } } });
+    expect(Object.keys(read.agent.adapterConfig as object).sort()).toEqual(["acpxAgent", "paperclipSkillSync", "provider"]);
+    expect(JSON.stringify(read)).not.toContain("gk-secret");
+  });
+
   it("serves the Workspace figures and marks owners and admins", async () => {
     const { harness } = await setup();
     expect(await harness.getData("workspace", { companyId: COMPANY, userId: "owner-1" })).toMatchObject({ agents: 2, people: 2, isAdmin: true });

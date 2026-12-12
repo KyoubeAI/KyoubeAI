@@ -19,12 +19,17 @@ describe("the harness catalogue", () => {
     expect(findHarness("opencode")?.install).toBe("npm install -g opencode-ai");
     expect(findHarness("kimi")?.install).toBe("npm install -g @moonshot-ai/kimi-code");
     expect(findHarness("grok")?.install).toBeNull();
-    expect(findHarness("agy")?.install).toBe("curl -fsSL https://antigravity.google/cli/install.sh | bash");
+  });
+
+  it("has no agy since 1.23: the core manages its own Antigravity runtime, and an agy people installed is left alone", () => {
+    expect(findHarness("agy")).toBeUndefined();
+    expect(harnessesForAdapterTypes(["antigravity_local", "paperclip_runner"])).toEqual([]);
+    expect(missingHarnesses([], ["antigravity_local"])).toEqual([]);
   });
 
   it("covers every local CLI adapter type, once", () => {
     expect(HARNESSES.flatMap((spec) => spec.adapterTypes).sort()).toEqual([
-      "antigravity_local", "claude_local", "codex_local", "gemini_local", "grok_local", "hermes_local", "kimi_local", "opencode_local", "pi_local",
+      "claude_local", "codex_local", "gemini_local", "grok_local", "hermes_local", "kimi_local", "opencode_local", "pi_local",
     ]);
     expect(new Set(HARNESSES.map((spec) => spec.name)).size).toBe(HARNESSES.length);
   });

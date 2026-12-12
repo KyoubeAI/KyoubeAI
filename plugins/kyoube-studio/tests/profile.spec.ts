@@ -61,8 +61,23 @@ describe("buildProfile", () => {
     expect(state).toBe("working");
     expect(profileOf("mkt").agent.harness).toBe("Claude Code");
     expect(profileOf("mkt").agent.roleLabel).toBe("CMO");
-    const agyProfile = buildProfile("mkt", [{ ...agents[2]!, adapterType: "antigravity_local" }], [], [], NOW);
-    expect(agyProfile.found && agyProfile.agent.harness).toBe("Antigravity");
+  });
+
+  it("names the harness of an agent on the core's native runner the way its own CLI adapter reads", () => {
+    const harness = (adapterType: string, adapterConfig?: Record<string, unknown>) => {
+      const profile = buildProfile("mkt", [{ ...agents[2]!, adapterType, adapterConfig }], [], [], NOW);
+      return profile.found ? profile.agent.harness : null;
+    };
+    // The core's own Antigravity, which replaced KyoubeAI's in 1.23; an agent the move has not reached yet reads the same.
+    expect(harness("paperclip_runner", { provider: "acpx", acpxAgent: "antigravity", model: "gemini-3.8-flash-high" })).toBe("Antigravity");
+    expect(harness("antigravity_local", { model: "gemini-3.8-flash-high" })).toBe("Antigravity");
+    expect(harness("paperclip_runner", { provider: "acpx", acpxAgent: "claude" })).toBe("Claude Code");
+    expect(harness("paperclip_runner", { provider: "acpx" })).toBe("Claude Code");
+    expect(harness("paperclip_runner", { provider: "acpx", acpxAgent: "pi" })).toBe("pi");
+    expect(harness("paperclip_runner", { provider: "codex" })).toBe("Codex");
+    expect(harness("paperclip_runner", {})).toBe("Codex");
+    expect(harness("paperclip_runner", { provider: "opencode" })).toBe("OpenCode");
+    expect(harness("paperclip_runner", { provider: "acpx", acpxAgent: "copilot" })).toBe("paperclip_runner");
   });
 
   it("shows what it is working on with its own latest notes, oldest first, as plain text", () => {

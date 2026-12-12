@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { RETIRED_ADAPTER_PACKAGE, RETIRED_ADAPTER_TYPE } from "./antigravity-move.js";
 
 export const DEFAULT_ADAPTER_ROOT = "/opt/kyoube/adapters";
 
@@ -109,18 +110,26 @@ export async function discoverBundledAdapters(
   return discovered;
 }
 
+/** The record of KyoubeAI's own Antigravity adapter, which 1.23 no longer ships (antigravity-move.ts). */
+function isRetiredRecord(record: AdapterPluginStoreRecord | null | undefined): boolean {
+  return record?.type === RETIRED_ADAPTER_TYPE || record?.packageName === RETIRED_ADAPTER_PACKAGE;
+}
+
 /**
  * Write the bundled adapters into the core's adapter-plugins.json before the core starts, so it loads
  * them at boot. The bundle replaces any record of the same type or package; every other record is kept.
+ * The record of KyoubeAI's retired Antigravity adapter (1.22 and before) is removed, with or without a
+ * bundle, so the core does not try to load a package the image no longer has; a store without it, and
+ * no bundle, is left exactly as it is.
  * Only a missing file counts as empty: an unreadable or malformed one throws rather than being overwritten.
  */
 export async function seedAdapterPluginsStore(options: {
   home: string;
   adapterRoot?: string;
   now?: Date;
+  log?: (line: string) => void;
 }): Promise<DiscoveredAdapter[]> {
   const bundles = await discoverBundledAdapters(options.adapterRoot ?? DEFAULT_ADAPTER_ROOT);
-  if (bundles.length === 0) return [];
 
   const storePath = resolveAdapterPluginStorePath(options.home);
   let records: AdapterPluginStoreRecord[] = [];
@@ -130,11 +139,21 @@ export async function seedAdapterPluginsStore(options: {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
+  if (raw === null && bundles.length === 0) return [];
   if (raw !== null) {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) throw new Error(`${storePath} does not hold a JSON array; left as it is`);
     records = parsed as AdapterPluginStoreRecord[];
   }
+  const kept = records.filter((record) => !isRetiredRecord(record));
+  const removedRetired = kept.length !== records.length;
+  records = kept;
+  if (removedRetired) {
+    (options.log ?? (() => {}))(
+      `kyoube: removed the record of KyoubeAI's retired Antigravity adapter (${RETIRED_ADAPTER_TYPE}) from adapter-plugins.json: the core's own Antigravity replaces it`,
+    );
+  }
+  if (bundles.length === 0 && !removedRetired) return [];
 
   const nowIso = (options.now ?? new Date()).toISOString();
   for (const bundle of bundles) {

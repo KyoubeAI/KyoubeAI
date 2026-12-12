@@ -1,5 +1,6 @@
 import { CoreApiError, createCoreClient, createJsonRequest, type CompanySummary, type CoreClientOptions } from "../core-api.js";
 import type { KyoubeToolsApi } from "../plugin-tools.js";
+import { RETIRED_ADAPTER_TYPE, RUNNER_ADAPTER_TYPE, type MoveAgent } from "../antigravity-move.js";
 import type { Governance } from "./governance.js";
 
 export interface AgentRef {
@@ -94,6 +95,16 @@ export interface RulesApi extends KyoubeToolsApi {
   getAskLevels(companyId: string): Promise<Record<string, "none" | "any">>;
   /** `PATCH /api/agents/:id` with the whole metadata object, which the core stores as given. */
   updateAgentMetadata(agentId: string, metadata: Record<string, unknown>): Promise<void>;
+  /**
+   * The company's agents with their adapter and its configuration, for the Antigravity move
+   * (antigravity-move.ts). Strict: an unreadable list throws, and so does an `antigravity_local` agent
+   * listed without its configuration, whose model the move would otherwise lose.
+   */
+  listAgentAdapters(companyId: string): Promise<MoveAgent[]>;
+  /** `PATCH /api/agents/:id` with the new adapter type and its configuration; the core's refusal throws with its message. */
+  updateAgentAdapter(agentId: string, adapterType: "paperclip_runner", adapterConfig: Record<string, unknown>): Promise<void>;
+  /** Whether `GET /api/adapters` lists the core's native runner loaded and not disabled. Strict: an unreadable list throws. */
+  runnerEnabled(): Promise<boolean>;
   /**
    * False while the core answers the plugin's routes 503, right after a start before its worker
    * runs, or 404 `Plugin not found`, before `ensure-plugins` has installed it (the first start after an update).
@@ -385,6 +396,44 @@ export function createRulesApi(opts: CoreClientOptions, rulesToken: string): Rul
     },
     async updateAgentMetadata(agentId, metadata) {
       await request<unknown>(`/api/agents/${id(agentId)}`, { method: "PATCH", body: { metadata } });
+    },
+    async listAgentAdapters(companyId) {
+      // routes/agents.js:3380. The board key's user may read configurations, so each row carries its
+      // adapterConfig (env secrets redacted, which the move never sends). The core leaves terminated
+      // agents out of this list.
+      const raw: unknown = await request<unknown>(`/api/companies/${id(companyId)}/agents`);
+      const rows: unknown = Array.isArray(raw) ? raw : record(raw).agents;
+      const unreadable = (why: string) => new Error(`the core returned an unreadable agent list for ${companyId}: ${why}`);
+      if (!Array.isArray(rows)) throw unreadable("no agent array");
+      return rows.map((row: unknown) => {
+        const item = record(row);
+        if (typeof item.id !== "string" || item.id.length === 0) throw unreadable("an agent has no id");
+        if (typeof item.adapterType !== "string" || item.adapterType.length === 0) throw unreadable(`${item.id} has no adapterType`);
+        if (typeof item.status !== "string") throw unreadable(`${item.id} has no status`);
+        const config = item.adapterConfig;
+        const isObject = typeof config === "object" && config !== null && !Array.isArray(config);
+        if (!isObject && (item.adapterType === RETIRED_ADAPTER_TYPE || config !== undefined)) throw unreadable(`${item.id} has no readable adapterConfig`);
+        return { id: item.id, name: text(item.name), status: item.status, adapterType: item.adapterType, adapterConfig: isObject ? (config as Record<string, unknown>) : {} };
+      });
+    },
+    async updateAgentAdapter(agentId, adapterType, adapterConfig) {
+      // routes/agents.js:4731. A change of adapter type goes through assertSelectableAdapterType, which
+      // refuses an adapter an admin turned off (:4833-4835, :1578-1583); the move checks first.
+      await request<unknown>(`/api/agents/${id(agentId)}`, { method: "PATCH", body: { adapterType, adapterConfig } });
+    },
+    async runnerEnabled() {
+      const raw: unknown = await request<unknown>("/api/adapters");
+      const unreadable = (why: string) => new Error(`the core returned an unreadable adapter list: ${why}`);
+      if (!Array.isArray(raw)) throw unreadable("not an array");
+      const adapters = raw.map((row: unknown) => {
+        const item = record(row);
+        if (typeof item.type !== "string" || item.type.length === 0) throw unreadable("an adapter has no type");
+        if (item.disabled !== undefined && typeof item.disabled !== "boolean") throw unreadable(`${item.type} has a disabled that is not true or false`);
+        if (item.loaded !== undefined && typeof item.loaded !== "boolean") throw unreadable(`${item.type} has a loaded that is not true or false`);
+        return item;
+      });
+      const runner = adapters.find((item) => item.type === RUNNER_ADAPTER_TYPE);
+      return runner !== undefined && runner.disabled !== true && runner.loaded !== false;
     },
     ...tools,
     async pluginReady() {
