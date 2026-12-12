@@ -2688,8 +2688,9 @@ grep -Eq '^ok +harnesses in use .*pi_local \(1\)' "$TMP/doctor.log" || { echo "d
 grep -Eq '^ok +pi cli +pi 0\.0\.0-smoke — yours \(/kyoubeai/\.local/bin/pi\)' "$TMP/doctor.log" || { echo "doctor did not list the stand-in pi as yours" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +claude cli .*core image \(/usr/local/bin/claude\)' "$TMP/doctor.log" || { echo "doctor did not list the core image's claude" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
 grep -Eq '^ok +system packages +1 kept: tree' "$TMP/doctor.log" || { echo "doctor did not report the kept tree package" >&2; cat "$TMP/doctor.log" >&2; exit 1; }
-# The runner default came back with the home volume, record included.
-grep -Eq "^ok +agent runner +new agents use the CLI adapters \(native runner off, KyoubeAI's default\)" "$TMP/doctor.log" || { echo "doctor did not report the native runner off by KyoubeAI's default after the restore:" >&2; grep 'agent runner' "$TMP/doctor.log" >&2; exit 1; }
+# The core's native runner is on after the restore, as before it: this instance started fresh, so it
+# has no runner records, and nothing in the backup turns the runner off.
+grep -Eq '^ok +agent runner +native runner on; new agents use the CLI adapters$' "$TMP/doctor.log" || { echo "doctor did not report the native runner on, with new agents on the CLI adapters, after the restore:" >&2; grep 'agent runner' "$TMP/doctor.log" >&2; exit 1; }
 # Every restored company: the smoke's own, and the one onboarding-live-check created.
 COMPANY_COUNT="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies" | jq 'length')"
 grep -Eq "^ok +skills .* ${COMPANY_COUNT}/${COMPANY_COUNT} companies" "$TMP/doctor.log" \
