@@ -10,8 +10,10 @@ setup() {
   # Answers the preflight questions, logs everything (and the image .env names at each build), and (when asked) fails
   # the first `compose up` or `compose build`, reports images as missing, or fails `pull`. An image that is there has the id
   # $STUB_IMAGE_ID and was created at $STUB_IMAGE_CREATED (empty: no time to compare). The app container ($STUB_APP_CID,
-  # none by default) runs the image $STUB_CONTAINER_IMAGE. The database lists the agents' harnesses as $STUB_AGENTS, and
-  # `kyoube harness missing` answers $STUB_MISSING. `kyoube agent-rules` fails when $STUB_FAIL_AGENT_RULES is set.
+  # none by default) runs the image $STUB_CONTAINER_IMAGE. The database lists the agents' harnesses as $STUB_AGENTS and
+  # the sign-in accounts that share a provider and account id as $STUB_AUTH_DUPLICATES, and cannot be read at all when
+  # $STUB_DB_UNREADABLE is set; `kyoube harness missing` answers $STUB_MISSING. `kyoube agent-rules` fails when
+  # $STUB_FAIL_AGENT_RULES is set.
   cat > "$STUB_BIN/docker" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$STUB_LOG"
@@ -23,7 +25,10 @@ case "$*" in
   "compose ps -q app") [ -n "${STUB_APP_STOPPED:-}" ] || echo app123 ;;
   "compose start app") [ -z "${STUB_FAIL_START:-}" ] || exit 1 ;;
   "inspect -f {{.Image}} "*) echo "${STUB_CONTAINER_IMAGE:-sha256:stub}" ;;
-  "compose exec -T db psql "*) [ -z "${STUB_AGENTS:-}" ] || echo "$STUB_AGENTS" ;;
+  "compose exec -T db psql "*" from account "*)
+    [ -z "${STUB_DB_UNREADABLE:-}" ] || exit 1
+    [ -z "${STUB_AUTH_DUPLICATES:-}" ] || echo "$STUB_AUTH_DUPLICATES" ;;
+  "compose exec -T db psql "*) [ -z "${STUB_DB_UNREADABLE:-}" ] || exit 1; [ -z "${STUB_AGENTS:-}" ] || echo "$STUB_AGENTS" ;;
   "compose exec -T -u node app kyoube harness missing "*) [ -z "${STUB_MISSING:-}" ] || echo "$STUB_MISSING" ;;
   "compose exec -T -u node app kyoube agent-rules "*) [ -z "${STUB_FAIL_AGENT_RULES:-}" ] || exit 1 ;;
   "compose up "*) if [ -n "${STUB_FAIL_UP:-}" ] && [ ! -e "$STUB_LOG.up" ]; then touch "$STUB_LOG.up"; exit 1; fi ;;
@@ -1321,7 +1326,9 @@ stayed_put() {
   [[ "$output" == *"could not download ghcr.io/kyoubeai/kyoubeai:1.2.0"* ]]
   [ ! -e "$MARKS/backups" ]
   [ ! -e "$INST/.kyoube/update-state" ]
-  ! grep -E '^compose (up|build|stop|exec)' "$STUB_LOG" || false
+  ! grep -E '^compose (up|build|stop)' "$STUB_LOG" || false
+  # the agents' harnesses are read before the question, for what it says first; nothing else ran in a container
+  ! grep -E '^compose exec' "$STUB_LOG" | grep -v '^compose exec -T db psql ' || false
 }
 
 @test "update.sh goes on when the image download works on the third try" {
@@ -1513,4 +1520,184 @@ FLOOR_WARNING="backups taken while this instance ran 1.19.0 or later must not be
   [[ "$output" == *"the restore failed"* ]]
   [ "$(grep -E '^compose up ' "$STUB_LOG" | tail -1)" = "compose up -d --no-build --no-deps --no-start app" ]
   grep -Fx "KYOUBE_VERSION=1.1.0" "$INST/.env"
+}
+
+# ---- The move to 1.23 (core 2026.1207.0): migration 0465 makes each sign-in account's provider and account id unique,
+# the core's native runner is on after the first start, and agents on the retired antigravity_local adapter move to
+# the core's own Antigravity. ----
+
+AUTH_DUPLICATES_QUERY="select provider_id, account_id, count(*) from account group by provider_id, account_id having count(*) > 1"
+RUNNER_NOTICE="the core's native runner (KyoubeAI Runner) is on"
+
+# core1207_repo: origin gets v1.22.0 (core 2026.1117.0) and v1.23.0 (core 2026.1207.0); the stack runs 1.22.0 and the
+# checkout is on v1.22.0.
+core1207_repo() {
+  sed -i 's/^KYOUBE_CORE_VERSION=.*/KYOUBE_CORE_VERSION=2026.1117.0/' "$SEED/.env.example"
+  git -C "$SEED" commit -qam "release 1.22.0" && git -C "$SEED" tag v1.22.0
+  sed -i 's/^KYOUBE_CORE_VERSION=.*/KYOUBE_CORE_VERSION=2026.1207.0/' "$SEED/.env.example"
+  git -C "$SEED" commit -qam "release 1.23.0" && git -C "$SEED" tag v1.23.0
+  git -C "$INST" fetch -q --tags origin
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.22.0
+  printf 'KYOUBE_VERSION=1.22.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+}
+
+# only_read_the_database: nothing happened (no backup, no rollback point, no download, nothing started, stopped or
+# built) except reads of the database, and the sign-in accounts were among them.
+only_read_the_database() {
+  [ ! -e "$MARKS/backups" ] || { echo "a backup was taken"; return 1; }
+  [ ! -e "$INST/.kyoube/env.before-update" ] || { echo "the rollback point was replaced"; return 1; }
+  if grep -E '^(pull|compose (up|build|stop|start))' "$STUB_LOG"; then echo "docker was changed"; return 1; fi
+  if grep -E '^compose exec' "$STUB_LOG" | grep -v '^compose exec -T db psql '; then echo "something ran in a container"; return 1; fi
+  grep -F "$AUTH_DUPLICATES_QUERY" "$STUB_LOG" >/dev/null || { echo "the sign-in accounts were not read"; return 1; }
+}
+
+# antigravity_sign_in: ANTIGRAVITY_SIGN_IN as docker/bootstrap/src/antigravity-move.ts exports it, the sentence the
+# bootstrap's report and kyoube doctor give.
+antigravity_sign_in() {
+  awk '/export const ANTIGRAVITY_SIGN_IN/ { f = 1 } f && /"/ { s = $0; sub(/^[^"]*"/, "", s); sub(/";[[:space:]]*$/, "", s); print s; exit }' \
+    "$BATS_TEST_DIRNAME/../../docker/bootstrap/src/antigravity-move.ts"
+}
+
+# line_of TEXT: the first line of $output that contains TEXT (empty when none does).
+line_of() { printf '%s\n' "$output" | grep -nF -- "$1" | head -1 | cut -d: -f1 || true; }
+
+@test "an update across 1.23.0 stops before the backup or any image change when sign-in accounts share a provider and account id, naming the rows and the query" {
+  core1207_repo
+  cp "$INST/.env" "$BATS_TEST_TMPDIR/env-before"
+  STUB_AUTH_DUPLICATES='credential|user-1|2' run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"credential|user-1|2"* ]]
+  [[ "$output" == *"$AUTH_DUPLICATES_QUERY"* ]]
+  [[ "$output" == *"migration 0465"* ]]
+  [[ "$output" == *"Nothing was changed."* ]]
+  [[ "$output" == *"docs/upgrading.md"* ]]
+  [[ "$output" == *"then run ./update.sh again"* ]]
+  only_read_the_database
+  git -C "$INST" tag --points-at HEAD | grep -Fx v1.22.0
+  cmp "$INST/.env" "$BATS_TEST_TMPDIR/env-before"
+}
+
+@test "an update across 1.23.0 with no duplicate sign-in accounts checks them before the backup and goes on" {
+  core1207_repo
+  run_update --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Update KyoubeAI v1.22.0 -> v1.23.0"* ]]
+  [ "$(backups_taken)" = 1 ]
+  grep -Fx "KYOUBE_VERSION=1.23.0" "$INST/.env"
+  checked="$(grep -nF "$AUTH_DUPLICATES_QUERY" "$STUB_LOG" | head -1 | cut -d: -f1)"
+  [ -n "$checked" ]
+  [ "$checked" -lt "$(call_line "backup.sh ran")" ]
+}
+
+@test "an update across 1.23.0 goes on with a warning when the database cannot be read for the sign-in account check" {
+  core1207_repo
+  STUB_DB_UNREADABLE=1 run_update --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning: could not read the core's database to check for duplicate sign-in accounts"* ]]
+  [ "$(backups_taken)" = 1 ]
+  grep -Fx "KYOUBE_VERSION=1.23.0" "$INST/.env"
+}
+
+@test "an --edge update onto core 2026.1207.0 stops before the backup or the build when sign-in accounts share a provider and account id" {
+  printf 'KYOUBE_VERSION=dev\nKYOUBE_IMAGE=kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  sed -i 's/^KYOUBE_CORE_VERSION=.*/KYOUBE_CORE_VERSION=2026.1207.0/' "$SEED/.env.example"
+  git -C "$SEED" commit -qam "core 2026.1207.0"
+  head_before="$(git -C "$INST" rev-parse HEAD)"
+  STUB_AUTH_DUPLICATES='credential|user-1|2' run_update --edge --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"credential|user-1|2"* ]]
+  [[ "$output" == *"$AUTH_DUPLICATES_QUERY"* ]]
+  [[ "$output" == *"Nothing was changed."* ]]
+  [[ "$output" == *"then run ./update.sh --edge again"* ]]
+  only_read_the_database
+  [ "$(git -C "$INST" rev-parse HEAD)" = "$head_before" ]
+}
+
+@test "an unfinished update across 1.23.0 is not restarted while sign-in accounts share a provider and account id, and says how to go on" {
+  core1207_repo
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.23.0
+  printf 'KYOUBE_VERSION=1.23.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  FROM=v1.22.0 write_unfinished v1.23.0 "$(git -C "$INST" rev-parse v1.22.0)"
+  STUB_AUTH_DUPLICATES='credential|user-1|2' run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"credential|user-1|2"* ]]
+  [[ "$output" == *"$AUTH_DUPLICATES_QUERY"* ]]
+  [[ "$output" == *"The update to v1.23.0 is not finished."* ]]
+  [[ "$output" == *"run ./update.sh to continue it, or ./update.sh --rollback to undo it"* ]]
+  ! grep -E '^compose (up|stop)' "$STUB_LOG" || false
+  [ "$(grep '^done=' "$INST/.kyoube/update-state")" = "done=0" ]
+  [ ! -e "$MARKS/backups" ]
+}
+
+@test "an update across 1.23.0 says before the backup that the core's native runner will be on, also when no agent is on Antigravity" {
+  core1207_repo
+  STUB_AGENTS='pi_local 1' run_update --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$RUNNER_NOTICE"* ]]
+  [[ "$output" == *"It runs upstream's Antigravity, and new agents still use the CLI adapters"* ]]
+  [[ "$output" == *"turns it off under Settings → Adapters after the update"* ]]
+  [[ "$output" != *"retired Antigravity adapter"* ]]
+  [ "$(line_of "Update KyoubeAI v1.22.0 -> v1.23.0")" -lt "$(line_of "$RUNNER_NOTICE")" ]
+  [ "$(line_of "$RUNNER_NOTICE")" -lt "$(line_of "==> backing up")" ]
+}
+
+@test "an update across 1.23.0 says how many agents move to the core's Antigravity and how they sign in, in the bootstrap's own words, and offers no agy" {
+  sentence="$(antigravity_sign_in)"
+  [ "${#sentence}" -gt 40 ]
+  [[ "$sentence" == "Each moved agent needs an Antigravity sign-in"* ]]
+  core1207_repo
+  STUB_AGENTS=$'antigravity_local 2\npi_local 1' STUB_MISSING=pi run_update --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"2 agents on KyoubeAI's retired Antigravity adapter move to the core's own Antigravity"* ]]
+  [[ "$output" == *"$sentence"* ]]
+  [[ "$output" == *"$RUNNER_NOTICE"* ]]
+  [ "$(line_of "$sentence")" -lt "$(line_of "==> backing up")" ]
+  # the core installs its own Antigravity runtime: agy is neither asked about nor offered
+  grep -Fx "compose exec -T -u node app kyoube harness missing pi_local" "$STUB_LOG"
+  ! grep -F "antigravity_local" "$STUB_LOG" | grep -F "harness" || false
+  ! grep -F "harness install agy" "$STUB_LOG" || false
+  [[ "$output" != *"agy"* ]]
+}
+
+@test "one agent on the retired Antigravity adapter is counted as one" {
+  core1207_repo
+  STUB_AGENTS='antigravity_local 1' run_update --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"1 agent on KyoubeAI's retired Antigravity adapter moves to the core's own Antigravity"* ]]
+  ! grep -F "kyoube harness missing" "$STUB_LOG" || false
+}
+
+@test "an update from 1.23.0 on neither checks the sign-in accounts nor repeats the runner notice, but still names agents left on the retired Antigravity adapter" {
+  core1207_repo
+  git -C "$SEED" commit -q --allow-empty -m "release 1.23.1" && git -C "$SEED" tag v1.23.1
+  git -C "$INST" fetch -q --tags origin
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.23.0
+  printf 'KYOUBE_VERSION=1.23.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  STUB_AUTH_DUPLICATES='credential|user-1|2' STUB_AGENTS='antigravity_local 1' run_update --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Update KyoubeAI v1.23.0 -> v1.23.1"* ]]
+  ! grep -F "$AUTH_DUPLICATES_QUERY" "$STUB_LOG" || false
+  [[ "$output" != *"$RUNNER_NOTICE"* ]]
+  [[ "$output" == *"1 agent on KyoubeAI's retired Antigravity adapter moves to the core's own Antigravity"* ]]
+}
+
+@test "update.sh's Antigravity sign-in sentence is the bootstrap's ANTIGRAVITY_SIGN_IN, word for word" {
+  sentence="$(antigravity_sign_in)"
+  [ "${#sentence}" -gt 40 ]
+  grep -F -- "$sentence" "$BATS_TEST_DIRNAME/../../update.sh"
+}
+
+@test "from 1.22, the update.sh of a checkout already on v1.23.0 checks the sign-in accounts and gives the notice, as the docs say to update" {
+  core1207_repo
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.23.0
+  STUB_AUTH_DUPLICATES='credential|user-1|2' run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the stack runs v1.22.0; this checkout is at v1.23.0"* ]]
+  [[ "$output" == *"credential|user-1|2"* ]]
+  only_read_the_database
+  run_update --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$RUNNER_NOTICE"* ]]
+  grep -Fx "KYOUBE_VERSION=1.23.0" "$INST/.env"
+  [ "$(grep '^ref=' "$INST/.kyoube/update-state")" = "ref=$(git -C "$INST" rev-parse v1.22.0)" ]
 }

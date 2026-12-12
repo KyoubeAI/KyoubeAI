@@ -114,6 +114,84 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 - **For maintainers:** adding a major version is a code change with its own tests
   (`plugins/kyoube-apps/scripts/sql-node-inventory.mjs` says how).
 
+## Moving to 1.23
+
+1.23 moves the core from 2026.1117.0 to 2026.1207.0, past 2026.1202.0.
+
+**Update with the `update.sh` of 1.23.** An update runs the `update.sh` of the release you are updating
+from, and the checks below are in the script of 1.23. From 1.22 or earlier, check out 1.23.0 first and
+run its script:
+
+```bash
+git fetch --tags
+git checkout v1.23.0
+./update.sh
+```
+
+It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.23.0, backing up
+first, and `./update.sh --rollback` returns to that release. On a source build, run `git pull` before
+`./update.sh --edge`. A plain `./update.sh` on 1.22 updates without these checks, so run the query
+below by hand before it.
+
+- **Sign-in accounts that share a provider and an account id stop the update.** Core 2026.1202.0
+  moves Better Auth to its 1.7.16 security release, and its migration `0465` makes each pair of
+  `provider_id` and `account_id` in the core's `account` table unique. If two sign-in accounts share a
+  pair, the migration fails and the first start of 1.23 stops. Before it asks anything, `./update.sh`
+  looks for such pairs with upstream's own query. If it finds any, it lists each as
+  `provider_id|account_id|count` with the query, and stops before the backup, the download or any
+  other change. If it cannot read the database, it warns and goes on. An update into 1.23 that stopped
+  part way, such as one the script of 1.22 began, is not started again while a pair is there, and
+  `./update.sh --rollback` still undoes it. Only an update from 1.22 or earlier is checked; once
+  `0465` has run, the index keeps such pairs out.
+
+  To check by hand:
+
+  ```bash
+  docker compose exec -T db psql -U kyoubeai -d kyoubeai -c \
+    "select provider_id, account_id, count(*) from account group by provider_id, account_id having count(*) > 1"
+  ```
+
+  No rows means there is nothing to do. KyoubeAI signs people in with an email and a password only,
+  so each pair is `credential` and one person's user id: two password rows for one person. Take a
+  backup (`bash scripts/backup.sh`), then list the rows of each pair, newest first:
+
+  ```bash
+  docker compose exec -T db psql -U kyoubeai -d kyoubeai -c \
+    "select id, provider_id, account_id, user_id, updated_at from account where (provider_id, account_id) in (select provider_id, account_id from account group by provider_id, account_id having count(*) > 1) order by provider_id, account_id, updated_at desc"
+  ```
+
+  Keep the newest row of each pair, which holds the password set last, and delete the others by their
+  `id`. Then run `./update.sh` again.
+
+  ```bash
+  docker compose exec -T db psql -U kyoubeai -d kyoubeai -c "delete from account where id = '<id>'"
+  ```
+
+- **What the update says before it asks.** On an update from 1.22 or earlier, `./update.sh` says that
+  after the first start the core's native runner (KyoubeAI Runner) is on. It runs upstream's
+  Antigravity, and new agents still use the CLI adapters
+  ([operations.md](operations.md#new-agents-use-the-cli-adapters)). An instance admin who wants it off
+  turns it off under Settings → Adapters after the update. When agents here use KyoubeAI's retired
+  Antigravity adapter (`antigravity_local`), it also says how many move to the core's own Antigravity
+  (Google Antigravity on the Harness / Runtime page) when 1.23 starts, terminated agents not counted,
+  and what each moved agent then needs: an Antigravity sign-in (Google account) or a Gemini API key,
+  chosen as a managed connection on the agent's Harness / Runtime page, then **Retry now**. It no
+  longer offers to install `agy`: KyoubeAI installs the runtime the core's Antigravity pins in the
+  background when an agent needs it.
+- **1.23.0 is not a rollback floor.** `./update.sh --rollback` returns to 1.22 by restoring the backup
+  the update took, which holds both databases and the home volume. The core's migrations, the agents'
+  move to the core's Antigravity and the runner setting go back with it, so the runner is off again
+  where 1.19 to 1.22 turned it off. Unlike core 2026.1117.0 with skill files
+  ([1.19.0 is a rollback floor](#1190-is-a-rollback-floor)), cores 2026.1202.0 and 2026.1207.0 move
+  nothing out of PostgreSQL at start on a KyoubeAI instance. Migrations `0452` to `0513` add tables,
+  columns and indexes and change rows in place. The new background work deletes content (data read
+  from connected apps, Google data when access ends) instead of moving it. The core's moves to object
+  storage need S3 storage and were already in 2026.1117.0 (run logs and traces), or run only when
+  Paperclip Cloud asks for them (agent files, skill packages, workspaces). 1.19.0 stays the floor. A
+  backup taken on 1.23 is still newer than a 1.22 image: the `scripts/restore.sh` of 1.22 refuses it
+  unless you pass `--force-version`, and an older image on newer data is unsupported
+  ([Rolling back](#rolling-back)).
+
 ## Moving to 1.22
 
 1.22 keeps the core at 2026.1117.0, and there is nothing to change before you update. From 1.21.4, run

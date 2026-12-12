@@ -105,6 +105,70 @@ harness_types_in_use() {
     "select adapter_type || ' ' || count(*) from agents where status <> 'terminated' group by adapter_type order by 1" </dev/null 2>/dev/null | tr -d '\r' || true
 }
 
+# KyoubeAI 1.23.0 is the first release on core 2026.1207.0. Its first start runs the core's migrations 0452 to 0513, of
+# which 0465 makes each sign-in account's provider and account id unique, and it keeps the core's native runner on.
+CORE_1207="2026.1207.0"
+# The sign-in accounts 0465 cannot make unique (upstream's own check, in its 2026.1202.0 notes).
+AUTH_DUPLICATES_QUERY="select provider_id, account_id, count(*) from account group by provider_id, account_id having count(*) > 1"
+# What an agent moved off KyoubeAI's retired antigravity_local adapter needs, word for word as the bootstrap's
+# ANTIGRAVITY_SIGN_IN (docker/bootstrap/src/antigravity-move.ts) says it; a test holds the two together.
+ANTIGRAVITY_SIGN_IN="Each moved agent needs an Antigravity sign-in (Google account) or a Gemini API key: choose it as a managed connection on the agent's Harness / Runtime page, then press Retry now."
+
+# duplicate_auth_accounts: one "provider_id|account_id|count" line for each pair that more than one sign-in account
+# shares; nothing when there is none. Status 1 when the database cannot be read.
+duplicate_auth_accounts() {
+  docker compose exec -T db psql -U kyoubeai -d kyoubeai -Atc "$AUTH_DUPLICATES_QUERY" </dev/null 2>/dev/null | tr -d '\r'
+}
+
+# core_of COMMIT: the core the code at COMMIT is built for (KYOUBE_CORE_VERSION in its .env.example); nothing when it
+# names none.
+core_of() {
+  { git show "$1:.env.example" 2>/dev/null || true; } | tr -d '\r' | sed -n 's/^KYOUBE_CORE_VERSION=//p' | tail -1
+}
+
+# crosses_1207 FROM TO: true when the update takes the stack from code FROM, built for a core before 2026.1207.0
+# (KyoubeAI 1.22 and earlier), to code TO, built for 2026.1207.0 or later. Code is placed by its core pin, which a
+# commit followed with --edge has too. FROM code whose pin cannot be read counts as before it: the check and the
+# notice are then given once too often rather than once too few.
+crosses_1207() {
+  local from to re='^[0-9]+(\.[0-9]+)*$'
+  to="$(core_of "$2")"; from="$(core_of "$1")"
+  [[ "$to" =~ $re ]] && version_ge "$to" "$CORE_1207" || return 1
+  if [[ "$from" =~ $re ]] && version_ge "$from" "$CORE_1207"; then return 1; fi
+  return 0
+}
+
+# check_auth_accounts NEXT: dies, naming the rows and the query, when sign-in accounts share a provider and account id,
+# since the first start on core 2026.1207.0 would stop at migration 0465 on them; NEXT says what stands and what to run
+# once they are resolved. Warns and goes on when the database cannot be read.
+check_auth_accounts() {
+  local rows
+  if ! rows="$(duplicate_auth_accounts)"; then
+    warn "could not read the core's database to check for duplicate sign-in accounts, so the update goes on without that check. If the first start stops at migration 0465 (docker compose logs app), see docs/upgrading.md, \"Moving to 1.23\""
+    return 0
+  fi
+  [ -n "$rows" ] || return 0
+  die "some sign-in accounts share a provider and an account id. Core $CORE_1207 makes each such pair unique (migration 0465), and its first start would stop on these (provider_id|account_id|count):
+$(printf '%s\n' "$rows" | sed 's/^/    /')
+This query lists them in the core's database: $AUTH_DUPLICATES_QUERY
+$1"
+}
+
+# notice_1207 CROSSING: what the first start of the new code changes for the people here, said before the question.
+# CROSSING=1 when the update crosses into core 2026.1207.0 (crosses_1207). USED is harness_types_in_use's answer.
+notice_1207() {
+  local moving
+  if [ "$1" = 1 ]; then
+    say "    After the first start of the new version the core's native runner (KyoubeAI Runner) is on. It runs upstream's Antigravity, and new agents still use the CLI adapters. An instance admin who wants it off turns it off under Settings → Adapters after the update."
+  fi
+  moving="$(printf '%s\n' "${USED:-}" | awk '$1 == "antigravity_local" { print $2 + 0 }')"
+  case "${moving:-0}" in
+    0) ;;
+    1) say "    1 agent on KyoubeAI's retired Antigravity adapter moves to the core's own Antigravity (Google Antigravity on the Harness / Runtime page) when the new version starts. $ANTIGRAVITY_SIGN_IN" ;;
+    *) say "    $moving agents on KyoubeAI's retired Antigravity adapter move to the core's own Antigravity (Google Antigravity on the Harness / Runtime page) when the new version starts. $ANTIGRAVITY_SIGN_IN" ;;
+  esac
+}
+
 # BACKUP_APP_STOPPED=1 while run_backup has the app stopped; the traps below start it again if the script is
 # interrupted or dies in that window. BACKUP_PID is the running backup's job, the leader of its own process group.
 BACKUP_APP_STOPPED=0
@@ -245,9 +309,11 @@ restart_and_check() { # TARGET_LABEL
 }
 
 # offer_harnesses: for each harness the agents here use (USED) that the updated image lacks, offer to install it.
+# antigravity_local is left out: from 1.23 its agents move to the core's own Antigravity, whose runtime the core pins
+# and the agent-rules loop installs in the background, and the image has no agy to offer.
 offer_harnesses() {
   local types missing name
-  types="$(printf '%s\n' "${USED:-}" | awk 'NF { print $1 }')"
+  types="$(printf '%s\n' "${USED:-}" | awk 'NF && $1 != "antigravity_local" { print $1 }')"
   [ -n "$types" ] || return 0
   # shellcheck disable=SC2086  # $types is one adapter type per line; splitting makes them arguments
   missing="$(dc_exec_node app kyoube harness missing $types </dev/null | tr -d '\r')" \
@@ -399,7 +465,7 @@ require_forward() {
 }
 
 update_release() {
-  local want="$1" current target from image_repo new_ref point stack newcode here
+  local want="$1" current target from image_repo new_ref point stack newcode here crossing
   current="$(head_release_tag)"
   git fetch --tags --quiet origin || die "could not fetch releases from origin; check the network and run ./update.sh again"
   if [ -n "$want" ]; then
@@ -453,13 +519,19 @@ update_release() {
   new_ref="$image_repo:${target#v}"
   say "Update KyoubeAI $from -> $target"
   say "Release notes: https://github.com/KyoubeAI/KyoubeAI/blob/$target/CHANGELOG.md"
+  crossing=0
+  if crosses_1207 "$point" "$newcode"; then
+    crossing=1
+    check_auth_accounts "Nothing was changed. Keep one account of each pair and delete the others (docs/upgrading.md, \"Moving to 1.23\"), then run ./update.sh again."
+  fi
+  USED="$(harness_types_in_use)"
+  [ -z "$USED" ] || say "    agents use: $(printf '%s' "$USED" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+  notice_1207 "$crossing"
   confirm "A backup is taken first. Continue?" || { say "Nothing was changed."; exit 1; }
   if ! docker image inspect "$new_ref" >/dev/null 2>&1; then
     pull_image "$new_ref" "==> downloading $new_ref before changing anything (attempt %s of 3)" \
       "could not download $new_ref; nothing was changed. If the error said 'denied', see docs/operations.md, 'The published image on GHCR'; otherwise check the network, then run ./update.sh again"
   fi
-  USED="$(harness_types_in_use)"
-  [ -z "$USED" ] || say "    agents use: $(printf '%s' "$USED" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
   run_backup
   save_state release "$from" "$target" "$point"
   release_apply "$target" "$from"
@@ -482,7 +554,7 @@ release_apply() {
 }
 
 update_edge() {
-  local branch upstream behind from to newcode newlabel why="" recorded
+  local branch upstream behind from to newcode newlabel why="" recorded crossing
   if ! branch="$(git symbolic-ref --quiet --short HEAD)"; then
     recorded="$(env_get "$STATE" branch)"; [ -n "$recorded" ] || recorded="$(env_get "$LAST_BRANCH" branch)"
     die "--edge follows a branch, but this checkout is not on one (a release tag or a commit is checked out); git checkout ${recorded:-<your branch>} first${recorded:+ (the branch the last --edge update followed)}"
@@ -533,8 +605,14 @@ update_edge() {
   if [ "$POS_KIND" = guess ] && [ "$POS_STALE" = 1 ] && [ "$POS_COMMIT" = "$(git rev-parse HEAD)" ]; then
     say "    no earlier commit of this branch is known here, so ./update.sh --rollback returns the data but not older code"
   fi
-  confirm "A backup is taken first. Continue?" || { say "Nothing was changed."; exit 1; }
+  crossing=0
+  if crosses_1207 "$POS_COMMIT" "$newcode"; then
+    crossing=1
+    check_auth_accounts "Nothing was changed. Keep one account of each pair and delete the others (docs/upgrading.md, \"Moving to 1.23\"), then run ./update.sh --edge again."
+  fi
   USED="$(harness_types_in_use)"
+  notice_1207 "$crossing"
+  confirm "A backup is taken first. Continue?" || { say "Nothing was changed."; exit 1; }
   run_backup
   save_state edge "$from" "$to" "$POS_COMMIT"
   edge_apply "$from"
@@ -574,14 +652,20 @@ edge_apply() {
 
 # resume_update MODE WANT: the last update stopped before it finished. Continue it when this run asks for the same
 # update (no new backup, the rollback point stays); refuse anything else so the rollback point is not replaced.
+# An update into core 2026.1207.0 is not started again while sign-in accounts would stop its migration 0465: that
+# is where an update from 1.22, which runs 1.22's update.sh and so checks nothing, ends up when they do.
 resume_update() {
-  local mode="$1" want="$2" smode to from resume="./update.sh"
+  local mode="$1" want="$2" smode to from resume="./update.sh" newcode
   smode="$(env_get "$STATE" mode)"; to="$(env_get "$STATE" to)"; from="$(env_get "$STATE" from)"; BACKUP="$(env_get "$STATE" backup)"
   if [ "$smode" = edge ]; then resume="./update.sh --edge"; fi
   if [ "$mode" != "$smode" ] || { [ "$mode" = release ] && [ -n "$want" ] && [ "v$want" != "$to" ]; }; then
     die "an update to $to did not finish: run $resume to resume it, or ./update.sh --rollback to undo it"
   fi
   say "resuming the unfinished update to $to (the pre-update backup $BACKUP is kept for --rollback)"
+  if [ "$mode" = edge ]; then newcode="${to##*@}"; else newcode="refs/tags/$to"; fi
+  if crosses_1207 "$(env_get "$STATE" ref)" "$newcode"; then
+    check_auth_accounts "The update to $to is not finished. Keep one account of each pair and delete the others (docs/upgrading.md, \"Moving to 1.23\"), then run $resume to continue it, or ./update.sh --rollback to undo it."
+  fi
   USED="$(harness_types_in_use)"
   if [ "$mode" = edge ]; then edge_apply "$from"; else release_apply "$to" "$from"; fi
 }
