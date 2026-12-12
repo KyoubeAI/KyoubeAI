@@ -400,7 +400,7 @@ export function createRulesApi(opts: CoreClientOptions, rulesToken: string): Rul
     async listAgentAdapters(companyId) {
       // routes/agents.js:3380. The board key's user may read configurations, so each row carries its
       // adapterConfig (env secrets redacted, which the move never sends). The core leaves terminated
-      // agents out of this list.
+      // agents out of this list, so the move finds those in the core database (antigravity-db.ts).
       const raw: unknown = await request<unknown>(`/api/companies/${id(companyId)}/agents`);
       const rows: unknown = Array.isArray(raw) ? raw : record(raw).agents;
       const unreadable = (why: string) => new Error(`the core returned an unreadable agent list for ${companyId}: ${why}`);

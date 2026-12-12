@@ -62,6 +62,8 @@ async function setup(fake = api()) {
     sleep: async (ms: number) => { sleeps.push(ms); },
     log: (line: string) => lines.push(line),
     now: () => new Date("2026-10-01T10:00:00Z"),
+    // No core database in these tests: none of its terminated agents is on the retired adapter.
+    readTerminatedAntigravityAgents: async () => [],
   };
   return { home, config, lines, sleeps, deps, fake };
 }
@@ -131,6 +133,21 @@ describe("runAgentRules: the Antigravity move and its runtime", () => {
     expect(agents[0]?.adapterType).toBe("paperclip_runner");
     expect(lines.filter((line) => line.startsWith("kyoube: moved"))).toHaveLength(1);
     expect(started).toHaveLength(1);
+  });
+
+  it("reads the terminated agents from the core database with the command's environment and moves them through the core", async () => {
+    const moved: string[] = [];
+    const fake = api({ updateAgentAdapter: async (agentId) => { moved.push(agentId); } });
+    const { deps, lines } = await setup(fake);
+    const envs: NodeJS.ProcessEnv[] = [];
+    const readTerminatedAntigravityAgents = async (env: NodeJS.ProcessEnv) => {
+      envs.push(env);
+      return [{ ...structuredClone(RETIRED), id: "t1", name: "Tess", status: "terminated", companyId: "c1" }];
+    };
+    expect(await runAgentRules([], { once: true }, ENV, { ...deps, readAntigravityModels: async () => CATALOG, readTerminatedAntigravityAgents })).toBe(0);
+    expect(envs).toEqual([ENV]);
+    expect(moved).toEqual(["t1"]);
+    expect(lines.find((line) => line.startsWith("kyoube: moved"))).toContain("Tess (terminated)");
   });
 });
 

@@ -43,6 +43,8 @@ class FakeCore implements AntigravityMoveApi {
   listError: Error | null = null;
   updates: Array<{ agentId: string; adapterType: string; adapterConfig: Record<string, unknown> }> = [];
   reads: string[] = [];
+  /** The core database's terminated agents; unset, as before a test gives one, the move reads none. */
+  listTerminatedAgents?: (companyId: string) => Promise<MoveAgent[]>;
 
   constructor(agents: MoveAgent[]) {
     this.agents = agents;
@@ -57,7 +59,9 @@ class FakeCore implements AntigravityMoveApi {
     if (refusal) throw new Error(refusal);
     this.updates.push({ agentId, adapterType, adapterConfig: structuredClone(adapterConfig) });
     // The core keeps the adapter-agnostic and instruction keys itself (routes/agents.js:4878-4885).
-    const agent = this.agents.find((row) => row.id === agentId)!;
+    // A terminated agent is not in the list the fake serves, as the core's own list leaves it out.
+    const agent = this.agents.find((row) => row.id === agentId);
+    if (!agent) return;
     agent.adapterType = adapterType;
     agent.adapterConfig = { ...adapterConfig, cwd: agent.adapterConfig.cwd };
   }
@@ -126,18 +130,66 @@ describe("moveAntigravityAgents", () => {
     expect(result.moved).toEqual([{ agentId: "a1", name: "Opus", model: "gemini-3.1-pro-low", previousModel: "claude-opus-5-5-high", modelChanged: true }]);
   });
 
-  it("leaves every other adapter alone, the core's own Antigravity included, and moves a terminated agent so it can be revived", async () => {
+  it("leaves every other adapter alone, the core's own Antigravity included", async () => {
     const upstream = agent("u1", "Already", "paperclip_runner", { provider: "acpx", acpxAgent: "antigravity", model: "gemini-4-neon-high" });
     const core = new FakeCore([
       agent("c1a", "Claude", "claude_local", { model: "claude-opus-5-5" }),
       agent("r1", "Runner Claude", "paperclip_runner", { provider: "acpx", acpxAgent: "claude", model: "claude-opus-5-5" }),
       upstream,
-      agent("gone", "Gone", "antigravity_local", OLD_CONFIG, "terminated"),
+      agent("a1", "Ava", "antigravity_local"),
     ]);
     const result = await moveAntigravityAgents(core, "c1");
-    expect(core.updates.map((update) => update.agentId)).toEqual(["gone"]);
-    expect(result.moved.map((moved) => moved.name)).toEqual(["Gone"]);
+    expect(core.updates.map((update) => update.agentId)).toEqual(["a1"]);
+    expect(result.moved.map((moved) => moved.name)).toEqual(["Ava"]);
     expect(result.upstreamAgents).toBe(2);
+  });
+
+  it("moves a terminated agent the core's list leaves out, found through the core database, through the same core call", async () => {
+    // GET /api/companies/:id/agents leaves terminated agents out (core services/agents.js:18-20); PATCH /api/agents/:id
+    // changes a terminated agent's adapter (checked on core 2026.1207.0), so only the finding goes through the database.
+    const core = new FakeCore([agent("a1", "Ava", "antigravity_local")]);
+    const reads: string[] = [];
+    core.listTerminatedAgents = async (companyId) => {
+      reads.push(companyId);
+      return [
+        agent("gone", "Gone", "antigravity_local", { model: "claude-opus-5-5-high", dangerouslySkipPermissions: false }, "terminated"),
+        agent("a1", "Ava", "antigravity_local", { model: "gemini-3.8-flash-high" }, "terminated"),
+      ];
+    };
+    const result = await moveAntigravityAgents(core, "c1");
+    expect(reads).toEqual(["c1"]);
+    expect(core.updates).toEqual([
+      { agentId: "a1", adapterType: "paperclip_runner", adapterConfig: { provider: "acpx", acpxAgent: "antigravity", model: "gemini-3.8-flash-high", acpxPermissionMode: "approve-all" } },
+      { agentId: "gone", adapterType: "paperclip_runner", adapterConfig: { provider: "acpx", acpxAgent: "antigravity", model: "gemini-3.1-pro-low", acpxPermissionMode: "approve-reads" } },
+    ]);
+    expect(result.moved).toEqual([
+      { agentId: "a1", name: "Ava", model: "gemini-3.8-flash-high", previousModel: "gemini-3.8-flash-high", modelChanged: false },
+      { agentId: "gone", name: "Gone", model: "gemini-3.1-pro-low", previousModel: "claude-opus-5-5-high", modelChanged: true, terminated: true },
+    ]);
+    // A terminated agent does not run, so it does not call for the runtime.
+    expect(result.upstreamAgents).toBe(1);
+    expect(result.unreadTerminated).toBeUndefined();
+  });
+
+  it("still moves the listed agents when the database read of terminated agents fails, and says that only the terminated ones are held", async () => {
+    const core = new FakeCore([agent("a1", "Ava", "antigravity_local")]);
+    core.listTerminatedAgents = async () => { throw new Error("connect ECONNREFUSED 172.18.0.2:5432"); };
+    const result = await moveAntigravityAgents(core, "c1");
+    expect(core.updates.map((update) => update.agentId)).toEqual(["a1"]);
+    expect(result.moved.map((moved) => moved.name)).toEqual(["Ava"]);
+    expect(result.held).toBeNull();
+    expect(result.unreadTerminated).toBe(
+      "could not read the company's terminated agents from the core database (connect ECONNREFUSED 172.18.0.2:5432), so any of them still on KyoubeAI's retired Antigravity adapter were not moved; the next pass tries again",
+    );
+  });
+
+  it("holds the terminated agents with the listed ones while the core's native runner is off", async () => {
+    const core = new FakeCore([agent("a1", "Ava", "antigravity_local")]);
+    core.runnerOn = false;
+    core.listTerminatedAgents = async () => [agent("gone", "Gone", "antigravity_local", OLD_CONFIG, "terminated")];
+    const result = await moveAntigravityAgents(core, "c1");
+    expect(core.updates).toEqual([]);
+    expect(result.held?.agents).toEqual([{ agentId: "a1", name: "Ava" }, { agentId: "gone", name: "Gone" }]);
   });
 
   it("lists an agent the core refused under failed with the core's message, moves the others and never throws", async () => {

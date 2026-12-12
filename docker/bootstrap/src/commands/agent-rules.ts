@@ -7,6 +7,8 @@ import { applyPass, groupsPass, revertPass } from "../agent-rules/pass.js";
 import { antigravityLines, failureLines, summarize, toolsLines, type PassReport } from "../agent-rules/report.js";
 import { readAntigravityCatalog, type AntigravityCatalog } from "../antigravity-move.js";
 import { ensureAntigravityRuntime } from "../antigravity-runtime.js";
+import { readTerminatedAntigravityAgents, type TerminatedAntigravityAgent } from "../antigravity-db.js";
+import { coreDatabaseUrl } from "../license/core-db.js";
 import { assertStateWritable, mergeGovernancePrevious, readState, resolveStatePath, writeState } from "../agent-rules/state.js";
 import { createKeptToolsStore, resolveKeptToolsPath } from "../plugin-tools-kept.js";
 import { watch } from "../watch.js";
@@ -43,6 +45,11 @@ export interface RunAgentRulesDeps {
    * it without waiting, once per start, at the first pass that finds an agent on the core's Antigravity.
    */
   ensureAntigravityRuntime: (home: string, log: (line: string) => void) => Promise<unknown>;
+  /**
+   * Terminated agents still on KyoubeAI's retired Antigravity adapter, from the core database at the
+   * command's DATABASE_URL (antigravity-db.ts): the core's agent list leaves them out. Read once a pass.
+   */
+  readTerminatedAntigravityAgents: (env: NodeJS.ProcessEnv) => Promise<TerminatedAntigravityAgent[]>;
   /** Ends `--watch` after this many passes; tests only. */
   maxPasses?: number;
 }
@@ -59,6 +66,7 @@ const defaultDeps: RunAgentRulesDeps = {
   now: () => new Date(),
   readAntigravityModels: () => readAntigravityCatalog(),
   ensureAntigravityRuntime: (home, log) => ensureAntigravityRuntime({ home, log, env: process.env }),
+  readTerminatedAntigravityAgents: (env) => readTerminatedAntigravityAgents(coreDatabaseUrl(env)),
 };
 
 /** Agents on the core's Antigravity once the pass is done, in every company. */
@@ -181,6 +189,7 @@ export async function runAgentRules(
       now: deps.now,
       keptTools: createKeptToolsStore(resolveKeptToolsPath(config.home), deps.log),
       antigravityModels: deps.readAntigravityModels,
+      terminatedAntigravityAgents: () => deps.readTerminatedAntigravityAgents(env),
     };
     const state = await readState(statePath, deps.log);
     // Pre-flight: unwritable state aborts the pass before any remote write happens. A probe

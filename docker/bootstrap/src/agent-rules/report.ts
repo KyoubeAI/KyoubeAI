@@ -26,8 +26,8 @@ export interface CompanyReport {
   tools?: "connected" | "restored" | "present" | "removed" | "plugin-absent" | "failed" | null;
   /**
    * The Antigravity move (antigravity-move.ts): the agents this pass moved from KyoubeAI's retired
-   * `antigravity_local` to the core's own Antigravity, and how many agents are on the core's
-   * Antigravity once it is done (which starts the runtime setup). Absent in a company with neither,
+   * `antigravity_local` to the core's own Antigravity, terminated ones included, and how many agents
+   * that are not terminated are on the core's Antigravity once it is done (which starts the runtime setup). Absent in a company with neither,
    * in `kyoube agent-rules off`, and in reports saved before 1.23. Agents it could not move are in
    * `failures`, and agents waiting for approval in `skipped`.
    */
@@ -81,8 +81,8 @@ const names = (list: string[]) => list.join(", ");
 
 /**
  * One line for each company where this pass moved agents from KyoubeAI's retired Antigravity adapter
- * to the core's: who moved, whose model changed (old -> new), and the sign-in each needs before it
- * runs again. An agent moves once, so each line is said once; a failure is in `failureLines`.
+ * to the core's: who moved (a terminated agent marked so), whose model changed (old -> new), and the
+ * sign-in each needs before it runs again. An agent moves once, so each line is said once; a failure is in `failureLines`.
  */
 export function antigravityLines(report: PassReport): string[] {
   return report.companies.flatMap((company) => {
@@ -92,7 +92,7 @@ export function antigravityLines(report: PassReport): string[] {
       ? `${agent.name} named no model and is on ${agent.model}`
       : `The core's Antigravity has no model ${agent.previousModel}, so ${agent.name} is on ${agent.model}`);
     return [
-      `kyoube: moved ${plural(moved.length, "agent", "agents")} in "${company.name}" from KyoubeAI's retired Antigravity adapter to the core's own Antigravity (Google Antigravity on the Harness / Runtime page): ${names(moved.map((agent) => agent.name))}. ` +
+      `kyoube: moved ${plural(moved.length, "agent", "agents")} in "${company.name}" from KyoubeAI's retired Antigravity adapter to the core's own Antigravity (Google Antigravity on the Harness / Runtime page): ${names(moved.map((agent) => (agent.terminated ? `${agent.name} (terminated)` : agent.name)))}. ` +
         (changes.length > 0 ? `${changes.join("; ")}. ` : "") +
         ANTIGRAVITY_SIGN_IN,
     ];

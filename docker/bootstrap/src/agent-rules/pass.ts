@@ -8,6 +8,7 @@ import { ensureKyoubeTools, restoreKyoubeTools, settleKept, type KeptToolsCompan
 import type { CompanyReport, Failure, PassReport } from "./report.js";
 import type { AgentRulesState } from "./state.js";
 import { moveAntigravityAgents, type AntigravityCatalog, type AntigravityMoveApi } from "../antigravity-move.js";
+import type { TerminatedAntigravityAgent } from "../antigravity-db.js";
 
 export interface PassDeps {
   api: RulesApi;
@@ -23,6 +24,11 @@ export interface PassDeps {
    * retired adapter is reported as not moved.
    */
   antigravityModels?: () => Promise<AntigravityCatalog>;
+  /**
+   * Every company's terminated agents still on KyoubeAI's retired Antigravity adapter, read from the
+   * core database (antigravity-db.ts), which the core's agent list leaves out. Without it they are not moved.
+   */
+  terminatedAntigravityAgents?: () => Promise<TerminatedAntigravityAgent[]>;
 }
 
 /**
@@ -113,14 +119,20 @@ async function toolsStep(deps: PassDeps, companyId: string, entry: CompanyReport
 
 /**
  * What the Antigravity move asks, for one pass: whether the core's native runner is on and upstream's
- * model list are each read once, and only when some company has an agent to move.
+ * model list are each read once, and only when some company has an agent to move; the terminated
+ * agents in the core database are read once for every company.
  */
 function antigravityMoveApi(deps: PassDeps): AntigravityMoveApi {
   let runner: Promise<boolean> | undefined;
   let models: Promise<AntigravityCatalog> | undefined;
+  let terminated: Promise<TerminatedAntigravityAgent[]> | undefined;
   const readModels = deps.antigravityModels ?? (async () => { throw new Error("this kyoube has no reader for it"); });
+  const readTerminated = deps.terminatedAntigravityAgents;
   return {
     listAgents: (companyId) => deps.api.listAgentAdapters(companyId),
+    ...(readTerminated
+      ? { listTerminatedAgents: async (companyId: string) => (await (terminated ??= readTerminated())).filter((agent) => agent.companyId === companyId) }
+      : {}),
     updateAgentAdapter: (agentId, adapterType, adapterConfig) => deps.api.updateAgentAdapter(agentId, adapterType, adapterConfig),
     runnerEnabled: () => (runner ??= deps.api.runnerEnabled()),
     models: () => (models ??= readModels()),
@@ -145,6 +157,7 @@ async function antigravityStep(move: AntigravityMoveApi, companyId: string, entr
   }
   if (result.moved.length > 0 || result.upstreamAgents > 0) entry.antigravity = { moved: result.moved, agents: result.upstreamAgents };
   entry.writes += result.moved.length;
+  if (result.unreadTerminated) entry.failures.push({ step: "antigravity", error: result.unreadTerminated });
   for (const failed of result.failed) {
     entry.failures.push({ step: "antigravity", agent: failed.name, error: `could not move it from KyoubeAI's retired Antigravity adapter to the core's own Antigravity, so it cannot run; the next pass tries again: ${failed.reason}` });
   }

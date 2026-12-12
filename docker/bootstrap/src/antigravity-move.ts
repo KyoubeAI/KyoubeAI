@@ -57,6 +57,11 @@ export interface MoveAgent {
 /** What the move asks of the core and the image; each read is strict, so a failure is never read as "nothing". */
 export interface AntigravityMoveApi {
   listAgents(companyId: string): Promise<MoveAgent[]>;
+  /**
+   * The company's terminated agents still on `antigravity_local`, read from the core database
+   * (antigravity-db.ts): the core's agent list leaves terminated agents out. Without it they are not moved.
+   */
+  listTerminatedAgents?(companyId: string): Promise<MoveAgent[]>;
   updateAgentAdapter(agentId: string, adapterType: "paperclip_runner", adapterConfig: Record<string, unknown>): Promise<void>;
   /** Whether `GET /api/adapters` lists `paperclip_runner` loaded and not disabled. */
   runnerEnabled(): Promise<boolean>;
@@ -71,6 +76,8 @@ export interface MovedAgent {
   /** The model it had on our adapter; null when it named none. */
   previousModel: string | null;
   modelChanged: boolean;
+  /** Set for a terminated agent, found through the core database. It does not run: core 2026.1207.0 has no way back from terminated. */
+  terminated?: true;
 }
 
 export interface AntigravityMoveResult {
@@ -81,8 +88,10 @@ export interface AntigravityMoveResult {
   waiting: Array<{ agentId: string; name: string }>;
   /** Set when the pass could not move anyone in this company, with why; the next pass tries again. */
   held: { reason: string; agents: Array<{ agentId: string; name: string }> } | null;
-  /** Agents on the core's Antigravity once this pass is done, the ones it moved included. */
+  /** Agents on the core's Antigravity once this pass is done, the ones it moved included; terminated agents are not counted. */
   upstreamAgents: number;
+  /** Set when the database read of the company's terminated agents failed, with why: only those wait for the next pass. */
+  unreadTerminated?: string;
 }
 
 /** Whether an agent runs on the core's own Antigravity. */
@@ -129,16 +138,30 @@ function message(error: unknown): string {
 /**
  * Moves every agent of the company still on `antigravity_local` to the core's Antigravity: one
  * `PATCH /api/agents/:id` each. The core's company agent list leaves terminated agents out, so those
- * stay as they are; any agent the list returns moves. An unreadable agent list throws. While the core's native runner is off, or upstream's model list cannot be read,
- * it moves no one and says why in `held`; it never turns the runner on. An agent the core refuses is
- * listed in `failed` and the others still move.
+ * are found through the core database (`listTerminatedAgents`) and moved through the same call, which
+ * the core accepts for a terminated agent. Core 2026.1207.0 cannot bring a terminated agent back (its
+ * lifecycle policy refuses resume, modules/agent-lifecycle/domain/policy.js), so this only keeps every
+ * agent record off an adapter the image no longer has, as Step 2 asks. An unreadable agent list throws;
+ * a failed database read holds only the terminated agents (`unreadTerminated`). While the core's native
+ * runner is off, or upstream's model list cannot be read, it moves no one and says why in `held`; it
+ * never turns the runner on. An agent the core refuses is listed in `failed` and the others still move.
  */
 export async function moveAntigravityAgents(api: AntigravityMoveApi, companyId: string): Promise<AntigravityMoveResult> {
   const agents = await api.listAgents(companyId);
   const result: AntigravityMoveResult = { moved: [], failed: [], waiting: [], held: null, upstreamAgents: agents.filter(isUpstreamAntigravity).length };
   const retired = agents.filter((agent) => agent.adapterType === RETIRED_ADAPTER_TYPE);
   result.waiting = retired.filter((agent) => agent.status === "pending_approval").map((agent) => ({ agentId: agent.id, name: agent.name }));
-  const toMove = retired.filter((agent) => agent.status !== "pending_approval");
+  let terminated: MoveAgent[] = [];
+  if (api.listTerminatedAgents) {
+    const listed = new Set(agents.map((agent) => agent.id));
+    try {
+      terminated = (await api.listTerminatedAgents(companyId))
+        .filter((agent) => agent.adapterType === RETIRED_ADAPTER_TYPE && agent.status === "terminated" && !listed.has(agent.id));
+    } catch (error) {
+      result.unreadTerminated = `could not read the company's terminated agents from the core database (${message(error)}), so any of them still on KyoubeAI's retired Antigravity adapter were not moved; the next pass tries again`;
+    }
+  }
+  const toMove = [...retired.filter((agent) => agent.status !== "pending_approval"), ...terminated];
   if (toMove.length === 0) return result;
 
   const named = toMove.map((agent) => ({ agentId: agent.id, name: agent.name }));
@@ -168,8 +191,12 @@ export async function moveAntigravityAgents(api: AntigravityMoveApi, companyId: 
     const { adapterConfig, modelChanged } = upstreamAntigravityConfig(agent.adapterConfig, catalog.models, catalog.defaultModel);
     try {
       await api.updateAgentAdapter(agent.id, RUNNER_ADAPTER_TYPE, adapterConfig);
-      result.moved.push({ agentId: agent.id, name: agent.name, model: adapterConfig.model as string, previousModel: configuredModel(agent.adapterConfig), modelChanged });
-      result.upstreamAgents += 1;
+      const isTerminated = agent.status === "terminated";
+      result.moved.push({
+        agentId: agent.id, name: agent.name, model: adapterConfig.model as string, previousModel: configuredModel(agent.adapterConfig), modelChanged,
+        ...(isTerminated ? { terminated: true as const } : {}),
+      });
+      if (!isTerminated) result.upstreamAgents += 1;
     } catch (error) {
       result.failed.push({ agentId: agent.id, name: agent.name, reason: message(error) });
     }
