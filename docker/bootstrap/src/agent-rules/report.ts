@@ -106,7 +106,7 @@ export function summarize(report: PassReport): string {
   const failures = plural(failureLines(report).length, "failure", "failures");
   if (report.mode === "revert") return `kyoube: agent rules removed: ${companies}, ${changes}, ${failures}`;
   const skipped = report.companies.reduce((sum, company) => sum + company.skipped.length, 0);
-  if (report.mode === "groups") return `kyoube: agent rules are off (KYOUBE_AGENT_RULES=off); user groups only: ${companies}, ${changes}, ${skipped} skipped, ${failures}`;
+  if (report.mode === "groups") return `kyoube: agent rules are off (KYOUBE_AGENT_RULES=off); Kyoube tools, Antigravity agents and user groups only: ${companies}, ${changes}, ${skipped} skipped, ${failures}`;
   const tests = report.companies.map((company) => company.guard?.selfTest.status);
   const selfTest = tests.includes("fail") ? "fail" : tests.includes("pass") ? "pass" : "not applicable";
   return `kyoube: agent rules: ${companies}, ${changes}, ${skipped} skipped, ${failures}; self-test ${selfTest}`;

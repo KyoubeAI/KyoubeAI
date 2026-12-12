@@ -35,7 +35,7 @@ KyoubeAI's design rests on three zones of trust, each with a different guarantee
    model (auth, deployment modes, the MCP tool gateway) is documented upstream — see
    [Out of scope](#out-of-scope). The image build does change it in three ways: the rebrand and the
    theme (presentation only, `docs/branding.md`, `docs/theme.md`), and the fixes in
-   `docker/core-patches/patches.mjs`. Sixteen of those fixes wait for upstream: nine in the served UI
+   `docker/core-patches/patches.mjs`. Seventeen of those fixes wait for upstream: ten in the served UI
    (the first-run wizard's "Skip for now", and display fixes for the pi and Hermes task chat), one in
    the Hermes adapter's server source (`hermes-quiet-default`: an unset Quiet output passes Hermes
    `-Q`, as the agent form already showed), and six in the core's own Claude subscription sign-in
@@ -345,7 +345,7 @@ permissions its invitation names and know who filed the request. A person an own
 (`POST /api/companies/:companyId/teams/catalog/:catalogId/install`): the core asks only
 `agents:create` there and imports the catalogue team's bundle, its company skills included, without
 asking for `skills:create` (`routes/teams-catalog.js`, `services/teams-catalog.js`). With the
-experimental Dot binding on (`enableOpenAiDot` and `enablePublicMcp`), pairing a ChatGPT Dot with a
+experimental Dot binding on (`enableOpenAiDot`), pairing a ChatGPT Dot with a
 Dot runner agent (provider `openai_dot`), and revoking the pairing, are open to any signed-in member
 but a viewer (`/api/companies/:companyId/agents/:agentId/dot-binding`); creating a Dot's invitation
 needs `agents:create`. The core's pages may still show operators **New agent** and agent settings; the
@@ -355,8 +355,8 @@ writes, whatever permissions they hold.
 
 ## Terminal
 
-Company **owners and admins** (the roles are configurable under **Settings → Plugins → Kyoube
-Terminal**) get a browser terminal into the `app` container as the `node` user — this is **full
+Company **owners and admins** (the roles are configurable under **Settings → System plugins →
+Kyoube Terminal**) get a browser terminal into the `app` container as the `node` user — this is **full
 instance access**: the Postgres superuser password, every agent harness's stored credentials, the
 board API key, and the ability to run anything the container's user can run. It is not a sandboxed or
 scoped surface, and it is not intended to be one; treat it exactly like shell access to the whole
@@ -2286,7 +2286,7 @@ and never derives or accepts a path from the browser), for people who can alread
 the caller's identity is the actor the core supplies, never a client-supplied id, and it must be a
 signed-in user (agents are refused; they have the folder already). The user's company role is checked
 against the plugin's `readRoles` (default: every role) or `writeRoles` (default: every role but
-`viewer`) under **Settings → Plugins → Kyoube Files**. Reads take the same 30-second membership cache as
+`viewer`) under **Settings → System plugins → Kyoube Files**. Reads take the same 30-second membership cache as
 the Data page; every mutation reads the members API afresh, so a demoted or removed member can browse
 for at most 30 more seconds and can change nothing from the moment the change lands. Which folder is
 the project's is remembered too, for less time: the core's answer to the plugin's two lookups of a
@@ -2409,12 +2409,15 @@ answered and the failure is logged on the server as a warning with the same fiel
 Assistant connections (`docs/mcp.md`) let a person's own AI assistant (Claude, Claude Code, Codex,
 OpenCode) work with their company over MCP. The server, its OAuth sign-in, the consent page, the
 connection grants, the scope checks and the receipts are the core's. KyoubeAI changes them at build
-time with the standing `mcp-*` patches in `docker/core-patches/patches.mjs`: the endpoint is served at
+time with the standing MCP connector patches in `docker/core-patches/patches.mjs` (the `mcp-*` entries
+but `mcp-skill-review-needs-skills-create`, which is part of [Who sets up
+agents](#who-sets-up-agents)): the endpoint is served at
 `/mcp/kyoubeai` instead of `/mcp/paperclip`, the tools are renamed `kyoubeai_*` and titled, the two
 generic tools (`kyoubeai_search_api`, `kyoubeai_call_api`) are removed from the list and refused by
 the executor, and a bridge (`docker/core-patches/mcp-bridge.mjs`) adds the `kyoube.apps` table and app
-tools and the `kyoube.files` project-file tools. The feature is off until an instance admin turns it
-on (Settings → Experimental), and sign-in needs an `https://` public URL or localhost.
+tools and the `kyoube.files` project-file tools. The endpoint is always on: since core 2026.1202.0
+the core has no switch for it, so an instance that must not take assistant calls blocks
+`/mcp/kyoubeai` at its reverse proxy. Sign-in needs an `https://` public URL or localhost.
 
 - **A call acts as the signed-in person, and only as them.** The bridge adds no authority of its own.
   It reads the tool list and runs a tool through the core's internal dispatch, as the connection's

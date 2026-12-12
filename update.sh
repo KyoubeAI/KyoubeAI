@@ -148,7 +148,7 @@ check_auth_accounts() {
     return 0
   fi
   [ -n "$rows" ] || return 0
-  die "some sign-in accounts share a provider and an account id. Core $CORE_1207 makes each such pair unique (migration 0465), and its first start would stop on these (provider_id|account_id|count):
+  die "some sign-in accounts share a provider and an account id. Core 2026.1202.0 makes each such pair unique (migration 0465), so the first start on core $CORE_1207 would stop on these (provider_id|account_id|count):
 $(printf '%s\n' "$rows" | sed 's/^/    /')
 This query lists them in the core's database: $AUTH_DUPLICATES_QUERY
 $1"
@@ -159,7 +159,7 @@ $1"
 notice_1207() {
   local moving
   if [ "$1" = 1 ]; then
-    say "    After the first start of the new version the core's native runner (KyoubeAI Runner) is on. It runs upstream's Antigravity, and new agents still use the CLI adapters. An instance admin who wants it off turns it off under Settings → Adapters after the update."
+    say "    After the first start of the new version, the core's native runner (KyoubeAI Runner) is on. It runs upstream's Antigravity, and new agents still use the CLI adapters. An instance admin who wants it off turns it off under Settings → Adapters after the update."
   fi
   moving="$(printf '%s\n' "${USED:-}" | awk '$1 == "antigravity_local" { print $2 + 0 }')"
   case "${moving:-0}" in

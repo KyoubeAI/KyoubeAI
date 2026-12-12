@@ -321,7 +321,7 @@ one: `update environments set description = replace(description, 'Paperclip', 'K
 ### History
 
 **Closed during acceptance (2026-09-14).** The acceptance sweep found two places the file set had
-missed: the example plugins' `package.json`/`manifest.ts` descriptions that Settings → Plugins lists
+missed: the example plugins' `package.json`/`manifest.ts` descriptions that Settings → System plugins lists
 (`GET /api/plugins/examples`), and the usage text of
 `skills/paperclip/scripts/paperclip-upload-artifact.sh`. The file set now covers `packages/plugins/**`
 sources and the scripts skills ship, and the smoke asserts the plugin catalogue is branded.
@@ -334,5 +334,5 @@ labels said Paperclip, and the `[paperclip]` log-prefix emitters in `packages/ad
 never been rewritten while the rebranded UI bundle already expected `[kyoubeai]` — so run-log lines
 lost their system classification. The `packages` root now covers `packages/**` with the code-aware
 rules, `--verify` gained the whole-image sweep, and 16 signed-in pages read over CDP (dashboard,
-agents, a hermes agent's page/Configuration/Skills, Settings → Plugins/Experimental/Environments/root,
+agents, a hermes agent's page/Configuration/Skills, Settings → System plugins/Experimental/Environments/root,
 Activity, Timeline, Inbox, Terminal, Apps, Skills library) show **zero** occurrences of the old name.

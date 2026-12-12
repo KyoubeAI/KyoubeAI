@@ -329,7 +329,7 @@ docker compose logs --tail 200 app  # the last 200 lines, for a bug report
 ```
 
 Plugin workers log through the host, so their output is in the `app` log too, prefixed by the
-plugin. The per-plugin view under **Settings → Plugins** is the better place to read one plugin's
+plugin. The per-plugin view under **Settings → System plugins** is the better place to read one plugin's
 own errors, and it is what to check first when a plugin sits in a status other than `ready`.
 
 Two audit trails are not in the container logs at all:
@@ -495,7 +495,8 @@ How it works:
   record, so its runner is on from the start and nothing is written. Both records are on the home
   volume and come back with a restore. A settings file it cannot read is left as it is, with one
   `kyoube: agent runner: could not …` line in the log, and the server starts with the setting as it
-  is.
+  is. This also turns the runner on where an admin had turned it off by hand on 1.19 to 1.22: if you
+  want it off, turn it off again under Settings → Adapters after the update, as below.
 - **Turn the native runner off** as an instance admin under Settings → Adapters
   (`/company/settings/instance/adapters`). It takes effect at once and stays off through restarts and
   updates. While it is off, the runner-only harnesses (Google Antigravity, Kimi Code Runner, GitHub
@@ -506,7 +507,9 @@ How it works:
 - **`KYOUBE_NATIVE_RUNNER` is retired.** On 1.19 to 1.22, `on` kept KyoubeAI from turning the runner
   off. 1.23 neither reads it nor passes it to the container. If your `.env` still sets it,
   `./update.sh` lists it as not used, and you can delete the line. To keep the runner off, turn it
-  off under Adapters.
+  off under Adapters. An instance that set it to `on` so that new agents went on the runner now
+  makes them on the CLI adapters like any other; ask for the runner when you create one through the
+  API (`"runner": "paperclip"`), or choose a runner-only harness.
 - **`kyoube doctor`** shows `agent runner`: `native runner on; new agents use the CLI adapters` or
   `native runner off (by an admin): upstream's Antigravity is unavailable`. A WARN means the settings
   file cannot be read, or a runner 1.19 to 1.22 turned off was not turned back on (or that was not

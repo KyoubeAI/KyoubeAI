@@ -128,7 +128,7 @@ agent holds the core's defaults for new agents (`agents:configure`, `skills:crea
 permissions an invitation names and approve an agent's join request only when you know who filed
 it. Someone an owner gave `agents:create` alone can add company skills by installing a team from the
 core's teams catalogue, which asks only `agents:create`. With the experimental Dot binding on
-(`enableOpenAiDot` and `enablePublicMcp`), any signed-in member but a viewer can pair a ChatGPT Dot
+(`enableOpenAiDot`), any signed-in member but a viewer can pair a ChatGPT Dot
 with a Dot runner agent (provider `openai_dot`), and revoke the pairing. So an operator is still
 trusted with the server, every company on it included
 ([Who sets up agents](../SECURITY.md#who-sets-up-agents)). If someone should not have that, invite
@@ -532,7 +532,7 @@ would refuse, and `off` turns private tasks off.
 
 Creating and changing groups needs any valid licence (see [licensing.md](licensing.md)). Without
 one, the Groups page shows your groups read-only with a pointer to the licence page
-(**Settings → Plugins → KyoubeAI Licence**).
+(**Settings → System plugins → KyoubeAI Licence**).
 
 Enforcement never depends on the licence. Existing groups keep restricting apps, agents and data
 levels when the licence is free, expired or removed, and you can still delete them. Switching
@@ -569,11 +569,12 @@ Agent restrictions use the core's own mechanism, written by the agent rules loop
   inbox takes work from anyone who emails it. Setting up an inbox needs `tools:manage_connections`,
   which owners and admins hold, and from KyoubeAI 1.21 an operator only where an owner has given it
   ([Operators](#operators)).
-- **Operators' role.** The loop does not change what operators may set up. Fifteen standing core
+- **Operators' role.** The loop does not change what operators may set up. Sixteen standing core
   patches in `docker/core-patches/patches.mjs` (their code is marked `kyoube-operator-setup`) keep
   the eight agent-setup permissions from operators: in the core's role defaults and invitations, in role
   changes, where the core decides an agent's hire or join request, imports a company bundle (its
-  agents and its company skills), changes company skills, applies the onboarding seed or creates an
+  agents and its company skills), changes company skills, approves or declines a skill a connected
+  app publishes, applies the onboarding seed or creates an
   invitation that lets an agent join without asking for them, in the permissions an agent joining
   through an operator's invitation gets, and once at the first start of 1.21 for existing operators,
   who keep only the six

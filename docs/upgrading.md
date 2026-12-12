@@ -89,7 +89,8 @@ connection brought back in "<company>"` in the log).
 The watcher looks only once the core answers, so just after a start (when `./update.sh`
 runs doctor) the line can warn that the plugin watcher is still at work: run `kyoube doctor` again
 a minute later. With no watcher running, a plugin behind the image or not installed fails the line.
-A plugin stuck in another status has its own log under **Settings → Plugins → *plugin* → Logs**.
+A plugin stuck in another status has its own log under **Settings → System plugins → *plugin* →
+Status → Recent Logs**.
 
 If a plugin is deliberately disabled by an operator, `ensure-plugins` leaves it alone and says so —
 that is not a failure, but `doctor` will not call it `ready` either.
@@ -116,7 +117,8 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 
 ## Moving to 1.23
 
-1.23 moves the core from 2026.1117.0 to 2026.1207.0, past 2026.1202.0.
+1.23 moves the core from 2026.1117.0 to 2026.1207.0, past 2026.1202.0. Read [Before you
+update](#before-you-update) first.
 
 **Update with the `update.sh` of 1.23.** An update runs the `update.sh` of the release you are updating
 from, and the checks below are in the script of 1.23. From 1.22 or earlier, check out 1.23.0 first and
@@ -130,8 +132,13 @@ git checkout v1.23.0
 
 It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.23.0, backing up
 first, and `./update.sh --rollback` returns to that release. On a source build, run `git pull` before
-`./update.sh --edge`. A plain `./update.sh` on 1.22 updates without these checks, so run the query
-below by hand before it.
+`./update.sh --edge`. A plain `./update.sh` on 1.22 runs the script of 1.22, which neither checks the
+sign-in accounts before the backup nor shows the notice below, so run the query below by hand before
+it. If its first start of 1.23 stops at migration `0465` (`docker compose logs app`), fix the accounts
+as below and run `./update.sh` again: the checkout is 1.23's by then, and its script resumes the
+update.
+
+### Before you update
 
 - **Sign-in accounts that share a provider and an account id stop the update.** Core 2026.1202.0
   moves Better Auth to its 1.7.16 security release, and its migration `0465` makes each pair of
@@ -167,6 +174,44 @@ below by hand before it.
   docker compose exec -T db psql -U kyoubeai -d kyoubeai -c "delete from account where id = '<id>'"
   ```
 
+- **No `ACPX_AUTH_*` variable on the server.** Since core 2026.1202.0 a run on the core's ACP engine
+  (every Claude Code agent without `engine: cli`, among others) refuses to start while an
+  `ACPX_AUTH_*` variable is set in the server's environment, since it would sign every agent in with
+  that one credential: `Remove ACPX_AUTH_… from the KyoubeAI server environment`. KyoubeAI's
+  compose file passes none to the app. If a compose override of yours adds one, remove it, and give
+  each agent an AI connection instead. The same goes for the core's
+  deployment-wide OAuth client variables (`PAPERCLIP_TOOL_OAUTH_*`), which the compose file does not
+  pass either: from 2026.1207.0 they reach only the gallery app they are set for, and a pasted custom
+  MCP server needs an OAuth client of its own.
+- **Assistant connections are always on.** Core 2026.1202.0 retires the experimental switch: the
+  Settings → Experimental toggle is gone and a stored off is ignored, so every instance with an
+  `https://` or `localhost` address serves `/mcp/kyoubeai` and its sign-in. A connection still exists
+  only after a person approves it for one company. If you kept the feature off, block `/mcp/kyoubeai`
+  at your reverse proxy ([mcp.md](mcp.md#keeping-assistants-out)). `kyoube doctor` no longer reports
+  it as off.
+- **The AWS connector and GitHub review bots are always on.** Core 2026.1207.0 takes both out of
+  Experimental and ignores a stored off, and review bots no longer need the Chat connectors switch,
+  so both are offered in every company. The AWS role sign-in needs a public `https://`
+  address AWS can reach, with `/oidc/companies/<id>/.well-known/openid-configuration` and
+  `/oidc/companies/<id>/jwks.json` open through your proxy; the access-key method works anywhere.
+- **Google Workspace connects through your own Google OAuth client.** **Plugins → Google Workspace →
+  Connect** offers only **Use your own Google OAuth app**, with a note that connecting Google through
+  KyoubeAI works only on KyoubeAI Cloud. On your own instance, create an OAuth client in Google Cloud
+  ([Google's guide](https://developers.google.com/workspace/guides/create-credentials#oauth-client-id))
+  and enter it there. The connector is still behind its experimental switch. From 2026.1207.0 the core
+  deletes what it read from Google when access ends: the connection is removed, a grant is revoked,
+  or the member who connected leaves the company.
+- **The first start migrates for a little longer.** The core's migrations `0452` to `0513` run at the
+  first start; none drops a table. On a copy of a demo instance's backup they took 9.4 seconds, and the
+  app was healthy 32 seconds after the restart. A long task and run history takes longer: `0511`, for
+  one, sorts every task into a scope in batches. `./update.sh` waits `KYOUBE_START_TIMEOUT` (600
+  seconds by default); if it gives up while the log still shows migrations, let the start finish and
+  run `./update.sh` again.
+- **Some existing tasks become private.** Migration `0500` makes each existing task that came from a
+  person's automation conversation, a responsibility dashboard or bar, or a status update private to
+  the person who created it, even with the experimental Responsibilities off. Others see such a task
+  only as the core's private tasks allow, and Kyoube's plugins cannot read it
+  ([groups.md](groups.md#private-tasks-and-projects)).
 - **What the update says before it asks.** On an update from 1.22 or earlier, `./update.sh` says that
   after the first start the core's native runner (KyoubeAI Runner) is on. It runs upstream's
   Antigravity, and new agents still use the CLI adapters
@@ -191,6 +236,106 @@ below by hand before it.
   backup taken on 1.23 is still newer than a 1.22 image: the `scripts/restore.sh` of 1.22 refuses it
   unless you pass `--force-version`, and an older image on newer data is unsupported
   ([Rolling back](#rolling-back)).
+
+### What people see
+
+- **Plugins.** The sidebar's Connectors page is now the **Plugins** marketplace, with categories and a
+  page for each plugin; Review is now Reviews, and the connection page and the Connect account dialog
+  are redesigned. Settings' Plugins is now **System plugins**: a Kyoube plugin's settings are under
+  **Settings → System plugins → *plugin***, and its log under that page's **Status → Recent Logs**. The
+  Workspace page's cards say Plugins and System plugins.
+- **Runs say what they are doing while they start:** Getting ready, Waking up, Preparing workspace,
+  Restoring or Resuming session, Connecting tools, Starting agent, in place of "Thinking".
+- **Personal archiving.** Archive a task for yourself from Mine, Unread or a task row, with Undo and an
+  Archived view; new activity brings it back.
+- **Reactions on artifact comments.** Mark a comment done, checked, thumbs-up or question; a person's
+  question reaction wakes the assignee once, and done does not resolve the thread.
+- **Phones.** Task detail, chat, goals, the Coordinator inbox, tables, popovers, settings and
+  navigation work on phones. The core now places toasts and lays out the agent header on phones
+  itself; KyoubeAI keeps only its cap of two toasts.
+- **Onboarding.** The first chat opens with a welcome and three choices and starts no run until you
+  pick one. **Skip for now and connect the harness later from the Terminal page** now also shows under
+  the Connect step's subscription sign-in, while it waits for the code and after it ends. An agent
+  created that way stays "verifying" with an authentication error: once you have connected its harness
+  from the Terminal, press **Retry** on the agent.
+- **A task with a pull request deliverable waits for the merge.** From core 2026.1202.0 the core accepts
+  Done for such a task only once GitHub shows the pull request merged; an open, draft or closed one
+  keeps the task open, with feedback to the agent.
+- **Antigravity is the core's own harness.** Every agent on KyoubeAI's retired Antigravity adapter
+  (`antigravity_local`), terminated ones included, moves to the core's Antigravity (**Google
+  Antigravity** on the Harness / Runtime page) at the first pass of the agent-rules loop after the
+  start, with the rules on or off. Each keeps its name, instructions and reporting line, and its model
+  when the core lists the same id; otherwise it gets `gemini-3.1-pro-low`, and the log line
+  (`kyoube: moved … agents in "<company>" …`) names the change. On a copy of the demo instance, 5 of 34
+  agents changed model, 3 of them from Claude Opus 5.5. The sign-in is one per company, the company's
+  **Antigravity** connection. Each moved agent needs an Antigravity sign-in (Google account) or a
+  Gemini API key: choose it as a managed connection on the agent's Harness / Runtime page, then press
+  **Retry now**. Do this before you give a moved agent work: until then its Overview still says "On
+  duty" and does not ask for the sign-in, and a task given to it fails. The runtime the core's
+  Antigravity pins downloads in the background once an agent is on it, under the home volume;
+  `kyoube doctor`'s `antigravity runtime` line warns while it is missing and an agent is on
+  Antigravity.
+  `kyoube harness install agy` and the `agy` harness are gone; an `agy` installed earlier stays in
+  `/kyoubeai/.local/bin`, unused ([README](../README.md#antigravity)).
+- **The core's native runner is on.** The core's Antigravity runs on nothing else. The first start of
+  1.23 turns the runner on once wherever the default of 1.19 to 1.22 turned it off, also where an admin
+  later turned it off by hand: check Settings → Adapters after the update, and turn it off again if you
+  want it off. New agents still use the CLI adapters, through the standing core patch
+  `new-agents-default-to-cli-adapters`, and the agent page no longer shows **Upgrade runner** for
+  existing Claude, Codex and Grok agents, so the runner is reached through runner-only harnesses or the
+  API. `KYOUBE_NATIVE_RUNNER` is retired: an instance that set it to `on` now makes new agents on the
+  CLI adapters too ([operations.md](operations.md#new-agents-use-the-cli-adapters)).
+
+### Security fixes from the core
+
+- Links clicked in chat, artifacts, interactions, MCP app views and plugin pages open only for
+  `http(s)` or same-origin addresses.
+- Tool-call request bodies are kept out of failed-request logs.
+- A tool review in an agent chat can be approved only by the chat's owner and the people who may
+  resolve reviews.
+- An agent's own connection installs are enforced on every transport, not only for plugin tools.
+
+### What KyoubeAI does underneath
+
+- **The Kyoube tools are connected once per company.** Since core 2026.1202.0 an agent reaches a
+  plugin's tools only through a connection of that plugin. KyoubeAI connects `kyoube.apps`' Kyoube
+  tools (**Plugins → Kyoube Data & Apps**) in each company that has no connection of them, for the
+  whole company with every tool on, and logs `kyoube: Kyoube tools connected in "<company>"`. On an
+  existing company the core's own legacy-access job usually makes that connection at the update
+  instead. Either way it shows as created by whoever ran `kyoube setup`, and each agent still needs
+  its data access level (**Company Settings → Data access**). To take the tools away in a company,
+  remove the connection (on **Plugins → Kyoube Data & Apps**, its ⋯ menu, **Remove connection**) or
+  disable it (`PATCH /api/tool-connections/:id` with `{"status": "disabled"}`); **Tool permissions** on
+  the same page sets each tool to Off, Ask first or Allowed. KyoubeAI leaves a company that has a
+  connection of them alone, a disabled or removed one included, and never connects them there again;
+  `kyoube doctor`'s `kyoube tools` line names a company whose only connections of them are removed.
+- **New core surfaces are refused to restricted people.** In a need-to-know company, an operator or
+  viewer who does not see everything is refused, whole, what core 2026.1207.0 adds that reaches tasks
+  across the company: a task's key-value labels (`PATCH /issues/:id/kv-labels`), the experimental
+  Responsibilities, the headless API's per-task actions and company-wide routes, and live events of
+  the new types, which reach them empty. Nothing of those is filtered for them. Their Inbox follows
+  the core's new one, worked out over the items they may see: each view's count, the **For you**
+  badge (with no day boundary), waiting and snooze, and receipts only of tasks they may see. Each of
+  their Inbox requests now reads the core twice ([SECURITY.md](../SECURITY.md#visibility)).
+- **Three more standing core patches.** `agent-key-connect-admins-only` lets only an owner or admin,
+  or an instance admin, connect an agent through the headless API or approve a CLI sign-in that asks
+  for an agent's key, as `POST /api/agents/:id/keys` already required
+  ([SECURITY.md](../SECURITY.md#who-can-run-an-agents-tools)).
+  `mcp-skill-review-needs-skills-create` makes approving or declining a skill a connected app
+  publishes need `skills:create`, so operators are refused
+  ([SECURITY.md](../SECURITY.md#who-sets-up-agents)). `new-agents-default-to-cli-adapters` keeps new
+  agents on the CLI adapters with the runner on. The register lists 58 standing entries and 17
+  temporary ones ([core-patches.md](core-patches.md)).
+- **Core patches redone, none removed.** Where the new core moved the code they anchor on, the core
+  patches, the theme and the rebrand were redone. The first-run wizard's **Skip for now** gained one
+  temporary entry, `onboarding-skip-harness-signin`, for the subscription sign-in. KyoubeAI's own
+  Antigravity adapter (`packages/adapter-antigravity`) is removed from the image.
+- **Plugin versions.** Kyoube Studio moves to 0.9.1 (an agent on the core's Antigravity shows its
+  harness as Antigravity, not `paperclip_runner`, and the Workspace page's cards say Plugins and System
+  plugins), `kyoube.apps` to 0.18.1,
+  `kyoube.files` to 0.6.1 and `kyoube.license` to 0.1.3 (their texts name **Settings → System
+  plugins**). Each comes up at its new version on the first start, with its settings and connections
+  as they were.
 
 ## Moving to 1.22
 
@@ -355,7 +500,7 @@ one-time cleanup below, and `ensure-plugins` upgrades nothing. From 1.20.2, run 
   only when you know who filed it. Someone an owner gave `agents:create` alone can add company skills
   by installing a team from the core's teams catalogue
   (`POST /api/companies/:companyId/teams/catalog/:catalogId/install`), which asks only
-  `agents:create`. With the experimental Dot binding on (`enableOpenAiDot` and `enablePublicMcp`), any
+  `agents:create`. With the experimental Dot binding on (`enableOpenAiDot`), any
   signed-in member but a viewer can pair a ChatGPT Dot with a Dot runner agent (provider
   `openai_dot`) and revoke the pairing. So invite people you do not trust with the server as viewers.
 - **Rolling back.** `./update.sh --rollback` restores the backup the update took, the whole
@@ -1183,9 +1328,10 @@ tracked, so `bump-core.sh` cannot touch it) and `docker compose up -d --build`.
   (delete the entry — that is the intended outcome) or changed the code's shape (check the upstream
   file the entry names; redo the pattern only if the bug is still there). The `standing` entries
   (licensing, user groups, agent questions, work-object visibility, company deletion, feedback
-  sharing, agent tools and keys, operators' agent setup, the MCP connector and
+  sharing, agent tools and keys, operators' agent setup, the MCP connector,
   `new-task-files-message`, which posts the files added in the New
-  task dialog as the task's first message) are never deleted: when one fails, redo it for the new
+  task dialog as the task's first message, and `new-agents-default-to-cli-adapters`, which keeps new
+  agents on the CLI adapters) are never deleted: when one fails, redo it for the new
   core, as `CONTRIBUTING.md` ("Never patch the core") describes. Never loosen a pattern to make the
   build pass. An entry that declares its upstream fix (`upstreamFix`) does not stop the build
   on a core that carries that fix: the log says `<id>: already fixed upstream`, and the entry is

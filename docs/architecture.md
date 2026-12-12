@@ -30,7 +30,7 @@ docker compose
 ├── app   (this repo's image; FROM ghcr.io/paperclipai/paperclip:<KYOUBE_CORE_VERSION>)
 │   │
 │   ├─ core server + UI  (upstream; rebranded, themed and patched at build time, see "Core patches")
-│   │    ├─ adapters: claude_local · pi_local · hermes_local (core) · antigravity_local (bundled, /opt/kyoube/adapters)
+│   │    ├─ adapters: claude_local · pi_local · hermes_local … (core) · paperclip_runner (core's native runner: Google Antigravity)
 │   │    ├─ plugin runtime
 │   │    │     ├─ worker  kyoube.terminal   — node-pty PTY sessions
 │   │    │     ├─ worker  kyoube.apps       — DataService + AppService + user groups (docs/groups.md)
@@ -70,8 +70,7 @@ out of the server through `ctx.http.fetch`, to the company's chosen `/v1/systemo
 read through `ctx.secrets`; the notify plugin calls out only to browsers' push services, through Node's
 own `fetch` (see "Core event → push"). Everything Kyoube adds
 is one of these plugins, the `@kyoube/app-sdk` package the apps plugin injects into apps
-(`packages/kyoube-app-sdk`), the Antigravity CLI adapter (`packages/adapter-antigravity`, see "Bundled
-adapters"), and the `kyoube` bootstrap CLI (`docker/bootstrap`) that installs them. The plugins and the
+(`packages/kyoube-app-sdk`), and the `kyoube` bootstrap CLI (`docker/bootstrap`) that installs them. The plugins and the
 CLI share their common helpers through `@kyoube/plugin-kit` (`packages/plugin-kit`), which each of them
 bundles at build time; nothing loads it at run time.
 
@@ -208,7 +207,8 @@ An app's calls run on the same bridge budget as data calls, with a ceiling of 30
 ### Assistant → MCP
 
 A person's assistant (Claude, Claude Code, Codex, OpenCode) calls the core's MCP endpoint, which the
-`mcp-*` core patches serve at `/mcp/kyoubeai`, with an OAuth token bound to one person and one company.
+MCP connector's core patches (the `mcp-*` entries but `mcp-skill-review-needs-skills-create`) serve at
+`/mcp/kyoubeai`, with an OAuth token bound to one person and one company.
 
 1. **Claude → `/mcp/kyoubeai`.** The core's route (`server/dist/routes/public-mcp.js`) answers
    `tools/list` with the core's own tools, renamed `kyoubeai_*` and titled, followed by KyoubeAI's 37
@@ -492,15 +492,15 @@ too; and `onboarding-seed-agent-setup` makes the onboarding seed's agent need `a
 `operator-setup-cleanup` calls
 `/opt/kyoube/core-patches/operator-setup.mjs` at start, which leaves existing operators only the
 operator role's six permissions, once, recorded in the core's database (table `kyoube_once`).
-The other `mcp-*` entries serve the core's assistant MCP endpoint as `/mcp/kyoubeai`
+The MCP connector's entries, the other `mcp-*` ones, serve the core's assistant MCP endpoint as `/mcp/kyoubeai`
 (`docs/mcp.md`): they name it in the OAuth discovery documents, rename its tools `kyoubeai_*`, title them, drop the two
 generic API tools, rewrite the setup page, and
 wire in `docker/core-patches/mcp-bridge.mjs`, which adds the `kyoube.apps` table, app and app-task tools and the `kyoube.files` file tools
 ([Assistant → MCP](#assistant--mcp)).
-The last, `new-task-files-message`, is KyoubeAI's own behaviour rather than a wait for upstream: it
+`new-task-files-message` is KyoubeAI's own behaviour rather than a wait for upstream: it
 posts the files added in the New task dialog as the task's first message, so they show in its
 conversation; core 2026.1117.0 also lists them in the task's Artifacts tab.
-Another, `new-agents-default-to-cli-adapters`, keeps new agents on the CLI adapters
+The last, `new-agents-default-to-cli-adapters`, keeps new agents on the CLI adapters
 (`docs/operations.md`, "New agents use the CLI adapters"): it makes the core's
 `agentRunnerAvailability` answer the CLI adapter as the default runner for every harness that has
 one, while still offering the native runner, which KyoubeAI keeps on for upstream's Antigravity and
@@ -603,14 +603,19 @@ failed read skips the step for that company and is never applied as "no groups".
 ### Bundled adapters
 
 The core loads external agent adapters from the records in `adapter-plugins.json` in its home
-(`/kyoubeai/adapter-plugins.json`, not per instance). The image carries one, `antigravity_local`
-(`packages/adapter-antigravity`, deployed to `/opt/kyoube/adapters/antigravity`), which runs the Antigravity
-CLI (`agy`). `kyoube write-config` writes its record before the core starts, replacing any record of the
-same type and keeping every other one; a store it cannot read is left alone. Each `ensure-plugins` pass then
-checks `GET /api/adapters` and re-registers the bundle through `POST /api/adapters/install` (local path)
-when it is missing, registered from npm, or at another version. That pass is best effort: a refused install
-(adapter management hidden by `PAPERCLIP_HIDDEN_SETTINGS`, or a cloud-managed instance) is logged and the
-rest of the pass goes on.
+(`/kyoubeai/adapter-plugins.json`, not per instance). Up to 1.22 the image carried one,
+`antigravity_local` (`packages/adapter-antigravity`), which ran Google's Antigravity CLI (`agy`). Since
+1.23 it carries none: the core's own Antigravity, which runs on its native runner, replaces it. Before
+the core starts, `kyoube write-config` removes that adapter's record from the store and keeps every
+other record; a store it cannot read is left alone. Each agent-rules pass, with the rules on or off,
+moves the agents still on `antigravity_local`, terminated ones included, to the core's Antigravity
+through `PATCH /api/agents/:id` (`docker/bootstrap/src/antigravity-move.ts`). Each keeps its name,
+instructions and reporting line, and its model when the core lists the same id; otherwise it gets
+`gemini-3.1-pro-low`, and the pass's log line names the change. The first pass that finds an agent on
+the core's Antigravity installs the runtime the core pins, in the background, under the home volume
+(`docker/bootstrap/src/antigravity-runtime.ts`). The seeding and the `ensure-plugins` re-registration
+(`GET /api/adapters`, then `POST /api/adapters/install` for a bundle that is missing, registered from
+npm or at another version) stay for any adapter a later image bundles under `/opt/kyoube/adapters`.
 
 ### SDK `apiVersion` and the stable-contract rule
 

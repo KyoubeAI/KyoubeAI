@@ -217,8 +217,11 @@ It leaves the Handoffs sections, and does not put back the two "ask QA / ask you
 removed from the core's default text.
 
 User groups are not part of the rules. With `KYOUBE_AGENT_RULES=off` the loop keeps running, but each
-pass only syncs user groups: no company setting, no manager protection, no rules blocks. Its summary
-starts `agent rules are off (KYOUBE_AGENT_RULES=off); user groups only`, and `kyoube doctor` shows
+pass only connects the Kyoube tools in a company that has no connection of them, moves agents off
+KyoubeAI's retired Antigravity adapter ([upgrading.md](upgrading.md#moving-to-123)) and syncs user
+groups: no company setting, no manager protection, no rules blocks. Its summary starts
+`agent rules are off (KYOUBE_AGENT_RULES=off); Kyoube tools, Antigravity agents and user groups only`,
+and `kyoube doctor` shows
 `agent rules` as off plus a `user groups` line for the last sync. `kyoube agent-rules off` never
 touches group restrictions; delete the groups to lift them ([groups.md](groups.md)).
 

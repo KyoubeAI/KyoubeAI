@@ -10,7 +10,7 @@ When an instance has as many users as it's allowed, the next new account is refu
 sign-up, an invited person creating an account, and every other way in. The person signing up sees:
 
 > This KyoubeAI instance has reached its user limit (5 of 5). An instance admin can add a licence
-> key under Settings → Plugins → KyoubeAI Licence.
+> key under Settings → System plugins → KyoubeAI Licence.
 
 Everyone who already has an account keeps working. The limit never locks anyone out.
 
@@ -19,7 +19,7 @@ Everyone who already has an account keeps working. The limit never locks anyone 
 A key looks like `KYB1.` followed by two long blocks of letters and digits. An instance admin can
 apply it in either of two ways:
 
-- **In the app:** open **Settings → Plugins → KyoubeAI Licence**, paste the key, and press
+- **In the app:** open **Settings → System plugins → KyoubeAI Licence**, paste the key, and press
   **Apply**.
 - **From the Terminal page:** `kyoube license set <key>`.
 

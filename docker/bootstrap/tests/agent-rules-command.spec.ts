@@ -158,14 +158,15 @@ describe("runAgentRules", () => {
     expect(lines[0]).toContain("usage: kyoube agent-rules");
   });
 
-  // Ruling R15: groups are their own feature; with the rules off a pass runs the group step alone.
+  // Ruling R15: groups are their own feature. With the rules off a pass connects the Kyoube tools, moves
+  // Antigravity agents (neither has anything to do here) and syncs the groups, and runs no rule step.
   const groupCalls = (calls: string[]): Partial<RulesApi> => ({
     getAgentAccess: async () => { calls.push("access"); return [{ agentId: "a1", allowedUserIds: [] }]; },
     applyGroups: async () => { calls.push("apply"); return { protected: ["a1"], unprotected: [], people: [], skipped: [], failures: [] }; },
     reportGroupSync: async () => { calls.push("report"); },
   });
 
-  it("with the rules off, --watch runs only the group step each pass and says so", async () => {
+  it("with the rules off, --watch runs the group step and none of the rules each pass and says so", async () => {
     const calls: string[] = [];
     const { deps, lines, sleeps, fake, home } = await setup(api(groupCalls(calls)));
     const statePath = path.join(home, ".kyoube", "agent-rules.json");
@@ -175,7 +176,7 @@ describe("runAgentRules", () => {
     expect(fake.calls).toEqual([]); // no governance, guard or rules block
     expect(calls).toEqual(["access", "apply", "report", "access", "apply", "report"]);
     expect(sleeps).toEqual([PASS_INTERVAL_MS]);
-    expect(lines).toEqual(["kyoube: agent rules are off (KYOUBE_AGENT_RULES=off); user groups only: 1 company, 1 change, 0 skipped, 0 failures"]);
+    expect(lines).toEqual(["kyoube: agent rules are off (KYOUBE_AGENT_RULES=off); Kyoube tools, Antigravity agents and user groups only: 1 company, 1 change, 0 skipped, 0 failures"]);
     const saved = JSON.parse(await readFile(statePath, "utf8"));
     expect(saved.lastPass).toMatchObject({ mode: "apply", at: "2026-10-01T09:00:00.000Z" });
     expect(saved.governancePrevious).toEqual({ c1: { request_confirmation: null } });
@@ -230,7 +231,7 @@ describe("runAgentRules", () => {
       const { deps, lines } = await setup(fake);
       expect(await runAgentRules([], { watch: true }, env, { ...deps, maxPasses: 2 })).toBe(0);
       expect(fake.calls.filter((call) => call === "connect" || call === "finish")).toEqual(["connect", "finish"]);
-      expect(lines.filter((line) => line.includes("Kyoube tools"))).toEqual(['kyoube: Kyoube tools connected in "Acme": every agent there can use them']);
+      expect(lines.filter((line) => line.startsWith("kyoube: Kyoube tools"))).toEqual(['kyoube: Kyoube tools connected in "Acme": every agent there can use them']);
     }
   });
 
@@ -253,7 +254,7 @@ describe("runAgentRules", () => {
     expect(await runAgentRules([], { watch: true }, ENV, { ...deps, maxPasses: 2 })).toBe(0);
     expect(core.live("c1")).toEqual(before);
     expect(await createKeptToolsStore(resolveKeptToolsPath(home)).read()).toEqual({});
-    expect(lines.filter((line) => line.includes("Kyoube tools"))).toEqual(['kyoube: Kyoube tools connection brought back in "Acme" as it was before kyoube.apps was re-installed']);
+    expect(lines.filter((line) => line.startsWith("kyoube: Kyoube tools"))).toEqual(['kyoube: Kyoube tools connection brought back in "Acme" as it was before kyoube.apps was re-installed']);
   });
 
   it("--once exits 1 and prints each failure", async () => {

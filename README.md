@@ -77,7 +77,7 @@ Compose project (for a second instance on one machine), `--yes` accepts every de
 | "did not become healthy" | Read the log lines it printed. `docker compose logs -f app` shows more. A big database can need longer than the default 600 seconds: put `KYOUBE_START_TIMEOUT=1200` in `.env` and run `./install.sh` again. It sets both how long the app's healthcheck allows for a start and how long install and update wait. |
 | Sign-in fails with a 403 or an origin error | The address in the browser must match `KYOUBE_PUBLIC_URL` in `.env` exactly. Behind a proxy, set `TRUST_PROXY` ([docs/operations.md](docs/operations.md#reaching-kyoubeai-from-other-machines)). |
 | "blocks the browser claim" | `KYOUBE_DEPLOYMENT_EXPOSURE` is `public`. Set it to `private`, run `./install.sh`, claim, then switch back and run `docker compose up -d`. |
-| `kyoube doctor` shows a plugin that is not `=ready` | Read the plugin's log under **Settings → Plugins → *plugin* → Logs**, and `docker compose logs -f app`. |
+| `kyoube doctor` shows a plugin that is not `=ready` | Read the plugin's log under **Settings → System plugins → *plugin* → Status → Recent Logs**, and `docker compose logs -f app`. |
 
 ## Update
 
@@ -94,6 +94,9 @@ It downloads the newest release's image before it changes anything, then:
 4. restarts;
 5. offers to install any harness your agents use that is not installed;
 6. runs `kyoube doctor`.
+
+From 1.22 or earlier, update to 1.23 with its own script: `git fetch --tags`, `git checkout v1.23.0`, then
+`./update.sh` ([Moving to 1.23](docs/upgrading.md#moving-to-123)).
 
 `--version <x.y.z>` picks a release (not one older than the release you are on), and `--yes` answers every
 question. An update that stops part way continues when you run `./update.sh` again, without a second
@@ -112,9 +115,10 @@ fast-forwards the current branch and rebuilds. [docs/upgrading.md](docs/upgradin
 
 ## Harnesses
 
-Agents work through an agent harness: Claude Code, Codex, Hermes Agent, pi, Antigravity CLI, Gemini CLI,
-OpenCode or Kimi Code. You install the ones you want from the **Terminal** (the **Workspace** page, then **Terminal**, for
-company owners and admins), the same way you would on your own machine.
+Agents work through an agent harness: Claude Code, Codex, Hermes Agent, pi, Gemini CLI, OpenCode or Kimi
+Code, which you install from the **Terminal** (the **Workspace** page, then **Terminal**, for company owners
+and admins) the same way you would on your own machine, or Google Antigravity, which the core runs itself
+([Antigravity](#antigravity)).
 
 What you install stays:
 
@@ -130,14 +134,14 @@ carries it to a new machine. The Terminal runs as the same user as your agents a
 Terminal access as root on the container ([SECURITY.md](SECURITY.md#terminal)).
 
 ```bash
-kyoube harness install claude   # also: codex, hermes, pi, agy, gemini, opencode, kimi
+kyoube harness install claude   # also: codex, hermes, pi, gemini, opencode, kimi
 kyoube harness list             # what is installed, which version, and whether it is yours
 ```
 
 `kyoube harness install` runs the harness's official installer. The core image carries its own copies of
-Claude Code, Codex, Gemini CLI, Kimi Code and OpenCode as fallbacks; yours take precedence. **Hermes, pi
-and the Antigravity CLI are not in the image:** they can be chosen on an agent's **Runtime** tab straight
-away, but the agent's runs fail until you install them.
+Claude Code, Codex, Gemini CLI, Kimi Code and OpenCode as fallbacks; yours take precedence. **Hermes and pi
+are not in the image:** they can be chosen on an agent's **Runtime** tab straight away, but the agent's runs
+fail until you install them.
 `kyoube doctor` flags any harness your agents use that is not installed or no longer runs. KyoubeAI has
 no installer for Grok: install it from its own instructions so that `grok` lands in
 `/kyoubeai/.local/bin`.
@@ -145,7 +149,7 @@ no installer for Grok: install it from its own instructions so that `grok` lands
 ### How agents reach a model
 
 - **AI connections** hold a subscription sign-in or an API key centrally, and hand it to each run. You add
-  one in **Connectors** or from an agent's **Runtime** tab, under **AI connection**. Claude Code, Codex,
+  one in **Plugins** or from an agent's **Runtime** tab, under **AI connection**. Claude Code, Codex,
   OpenCode and Grok can use them, Gemini CLI a Google (Gemini API key) connection, and Hermes a model
   gateway connection.
 - **Model gateways** are AI connections to OpenRouter, Amazon Bedrock or your own Responses, Messages or
@@ -163,7 +167,7 @@ no installer for Grok: install it from its own instructions so that `grok` lands
    date.
 2. Connect it, one of these ways:
    - **Pro or Max subscription, as an AI connection.** On the agent's **Runtime** tab, choose Claude Code,
-     then add a Claude subscription under **AI connection** (or add it in **Connectors**). It shows a
+     then add a Claude subscription under **AI connection** (or add it in **Plugins**). It shows a
      sign-in link: open it, sign in to Claude, and paste the code Claude shows back into the box under
      the link. Then click **Connect**. The connection holds a one-year token; connect it again once a
      year. No Terminal step is needed.
@@ -197,25 +201,24 @@ once, as above. `kyoube connect claude`, the Terminal step of 1.1–1.14, is gon
 2. Run `pi` in the Terminal and use `/login`, or put provider keys in `~/.pi`.
 3. Choose pi on the agent's **Runtime** tab. pi does not use AI connections.
 
-### Antigravity CLI
+### Antigravity
 
-1. `kyoube harness install agy` in the Terminal. Do this first: Antigravity shows on the **Runtime** tab
-   with its models even before `agy` is installed, and its runs fail until it is. This is Google's official
-   installer; it puts `agy` in `/kyoubeai/.local/bin`.
-2. Sign in, one of these ways:
-   - **Google account:** run `agy` in the Terminal and choose **Google OAuth**. It prints a sign-in link;
-     open it, sign in, and paste the code the page shows back into the Terminal. Then leave `agy` with
-     Ctrl+D. The sign-in is kept in `~/.gemini/antigravity-cli`.
-   - **Gemini API key:** add `"modelProvider": "gemini"` to `~/.gemini/antigravity-cli/settings.json` and
-     set `GEMINI_API_KEY` in the agent's environment. The key alone does nothing.
-3. Choose Antigravity on the agent's **Runtime** tab and pick a model (the list comes from `agy models` once
-   `agy` is installed). **Test** checks that `agy` is installed and signed in, and says what to do if not.
-   Antigravity does not use AI connections, and there is no sign-in on the agent page: the core's sign-in
-   panel is only for agents in a managed sandbox.
+Google Antigravity is one of the core's own harnesses: choose **Google Antigravity** on the agent's
+**Harness / Runtime** page. It runs on the core's native runner (KyoubeAI Runner), which KyoubeAI keeps on
+([docs/operations.md](docs/operations.md#new-agents-use-the-cli-adapters)), and on Google's Antigravity
+runtime at the version the core pins. There is nothing to install from the Terminal: once an agent is on
+Antigravity, KyoubeAI installs that runtime in the background, on the `kyoubeai-home` volume, so it
+survives updates, and `kyoube doctor`'s `antigravity runtime` line warns while it is missing.
 
-Antigravity is not one of the core's own adapters: KyoubeAI ships it in the image
-(`packages/adapter-antigravity`) and registers it with the core at every start. Agents keep their
-conversation across runs, and start a new one when their workspace moves.
+1. Sign it in. Each Antigravity agent needs an Antigravity sign-in (Google account) or a Gemini API key:
+   choose it as a managed connection on the agent's Harness / Runtime page, then press **Retry now**. The
+   sign-in is the company's **Antigravity** connection, so one serves every Antigravity agent there.
+2. Do this before you give the agent work. Until it is signed in, its Overview still says "On duty" and
+   does not ask for a sign-in, and a task given to it fails.
+
+Agents on KyoubeAI's own Antigravity adapter of 1.22 and earlier move to the core's Antigravity by
+themselves ([Moving to 1.23](docs/upgrading.md#moving-to-123)). `kyoube harness install agy` is gone; an
+`agy` installed earlier stays in `/kyoubeai/.local/bin`, and nothing runs it.
 
 ### Gemini CLI, OpenCode, Kimi Code
 
@@ -256,7 +259,7 @@ every day: a search field, one **New task** button, Home, Inbox, Chat, Tasks and
 group (Data, Apps, Routines) and a **Team** roster where every agent has a face, a live status dot and a
 line saying what it is doing. Everything else is on the **Workspace** page at the bottom of the sidebar,
 and still one ⌘K away: All agents and the org chart, Audit, Timeline, Costs, Approvals, Skills, Artifacts,
-Connectors, Settings, and for owners and admins Plugins and Terminal.
+Plugins, Settings, and for owners and admins System plugins and Terminal.
 
 This is the core's **Classic** layout, which KyoubeAI puts each person on once. The core's own default,
 the Coordinator layout, can be chosen under Settings → Experimental; it works, but it is not restyled
@@ -298,7 +301,7 @@ inside the `app` container as the `node` user, with `HOME=/kyoubeai` (the persis
 passwordless `sudo`, so you can install and manage anything there: harnesses, their logins, and system
 packages ([Harnesses](#harnesses)). Sessions are audited (open, close and kill, never content), idle
 sessions close after 30 minutes, and a session survives page reloads: use **attach** under *Sessions in
-this company*. Roles, timeouts and the shell are set under **Settings → Plugins → Kyoube Terminal**.
+this company*. Roles, timeouts and the shell are set under **Settings → System plugins → Kyoube Terminal**.
 
 The terminal is equivalent to root access to the whole container, including the database credentials
 and every agent's tokens. Keep `allowedRoles` tight, and use it only over a private network or TLS.
@@ -313,6 +316,13 @@ core's own database. People use it from the **Data** page. Agents use the REST r
 operations exist as `kyoube.apps:data_*` tools, but the core (2026.831.1 through 2026.1012.0) only hands
 those to a run through an MCP gateway, which it creates only for agents that already have an MCP
 connection, so the skill leads with the API.
+
+Since core 2026.1202.0 the core gives an agent a plugin's tools only through a connection of that plugin,
+so KyoubeAI connects the Kyoube tools (**Plugins → Kyoube Data & Apps**) once in each company that has
+none, for every agent there with every tool allowed. The connection shows as created by whoever ran
+`kyoube setup`. To take the tools away in a company, remove the connection (its ⋯ menu, **Remove
+connection**) or set tools to Off under its **Tool permissions**. KyoubeAI leaves a company that has a
+connection of them alone, and never connects them again where one was removed. Whatever the connection allows, each agent's data access level, below, still decides what a call may do.
 
 Giving an agent access takes two steps. The **Kyoube Data** and **Kyoube Apps** skills reach every
 company's skill library by themselves: `kyoube ensure-plugins` installs them into every company at
@@ -388,7 +398,7 @@ the project folder in a panel on the right of the screen, with the same browser 
 has no backdrop, so the chat stays usable beside it, and it follows you from task to task, switching
 to each task's project, until you close it.
 
-Who may do what is a per-instance setting (**Settings → Plugins → Kyoube Files**). By default every
+Who may do what is a per-instance setting (**Settings → System plugins → Kyoube Files**). By default every
 company role can browse and download, and everyone but `viewer` can change files. Files larger than
 1 MiB open as download-only, and single uploads are capped at 5 MiB (the core's JSON body limit keeps
 the ceiling at 7); larger transfers belong in the Terminal or with an agent. Every change is written to
@@ -412,9 +422,10 @@ refuses and what it does not cover. The security model is in
 Claude, Claude Code, Codex, OpenCode and other MCP clients can connect to a company at
 `<KYOUBE_PUBLIC_URL>/mcp/kyoubeai`. You sign in and approve the connection in KyoubeAI. The assistant
 then works with tasks, agents, projects, skills, data tables, apps and project files as you, never with more access
-than you have. An instance admin turns it on under **Settings → Experimental → Assistant connections
-(MCP)**. It needs an `https://` address, or `localhost` for a client on the same machine. `kyoube
-doctor` prints an **Add to Claude** link once it is on (on `localhost`, the Claude Code command).
+than you have. It is always on: the core has no switch for it, so to keep assistants out, block
+`/mcp/kyoubeai` at your reverse proxy ([docs/mcp.md](docs/mcp.md#keeping-assistants-out)). It needs an
+`https://` address, or `localhost` for a client on the same machine. `kyoube doctor` prints an **Add to
+Claude** link (on `localhost`, the Claude Code command).
 [docs/mcp.md](docs/mcp.md) has the setup for each assistant, the tools and their tiers, and the limits.
 
 ## Development

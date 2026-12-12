@@ -151,7 +151,7 @@ The two presentation exceptions:
 - `docker/theme/` applies the Studio design: it overrides the core's CSS tokens, adds a stylesheet
   aimed only at stable hooks (route links, ARIA labels, icon names, our own `data-kyoube-*`
   markers), inlines a small boot flag, and renames a few labels (Dashboard → Home, the core's last
-  "Apps" breadcrumbs → Connectors) and the default theme (dark). Every rule declares how often it must match, and
+  "Apps" breadcrumbs → Plugins) and the default theme (dark). Every rule declares how often it must match, and
   every rule that hides or moves core UI is gated on the Studio plugin being present, so a miss shows
   the stock layout. It may not change behaviour: anything that needs data or logic goes in
   `plugins/kyoube-studio`, on the public SDK. `docs/theme.md` has the details.
@@ -292,6 +292,11 @@ creating and changing an agent for the missing permission, is refused an agent i
 creates none, can change an agent once an owner gives the permission through the core's API, can
 change it at once when made an admin, loses it again when made an operator, and holds the six again
 after the agent-key check. The same rule applies to them.
+Because the cleanup runs once, a core bump also needs a read the build cannot do for it: check each
+new core's migrations and start-up backfills for grants they give operators, since one that gave
+operators any permission outside the six would give it back for good, and check the operator list
+in `grantsForHumanRole` (the defaults entry's `expect: 1` fails the build if that list's text
+changes).
 
 The eleventh is the agent runner default (`docs/operations.md`, "New agents use the CLI adapters").
 One `standing` entry, `new-agents-default-to-cli-adapters`, makes the core's
@@ -302,11 +307,6 @@ Claude or Codex agent (and on x64 every new Pi, OpenCode or Grok one) on it, and
 sign-in, Terminal and working rules are built around the CLI adapters. It holds no KyoubeAI logic, and
 `scripts/smoke.sh` checks that the runner is on, that a Claude agent is offered it with the CLI adapter
 as its default, and that a plain create comes back on the CLI adapter. The same rule applies to it.
-Because the cleanup runs once, a core bump also needs a read the build cannot do for it: check each
-new core's migrations and start-up backfills for grants they give operators, since one that gave
-operators any permission outside the six would give it back for good, and check the operator list
-in `grantsForHumanRole` (the defaults entry's `expect: 1` fails the build if that list's text
-changes).
 
 The one narrow, temporary way to change behaviour is `docker/core-patches/patches.mjs`, a list whose
 temporary entries are meant to go away; only the standing licensing, user-groups, agent-questions, work-object visibility, MCP connector, New task files, company deletion, feedback sharing, agent tool and key, operator agent-setup and agent runner default entries stay. The temporary

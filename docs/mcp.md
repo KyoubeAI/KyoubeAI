@@ -7,8 +7,9 @@ project files. It
 always acts as you, with your own access, never as a KyoubeAI agent.
 
 The server is the core's own MCP endpoint, served by KyoubeAI at `/mcp/kyoubeai`. KyoubeAI adds its
-table, app and file tools to it, renames every tool `kyoubeai_*`, and gives each one a title. The connection
-is off until an instance admin turns it on.
+table, app and file tools to it, renames every tool `kyoubeai_*`, and gives each one a title. The endpoint
+is always on: since core 2026.1202.0 the core has no switch for it
+([Keeping assistants out](#keeping-assistants-out)).
 
 ## Two layers of permission
 
@@ -28,29 +29,25 @@ So a connection with configure access, held by a member whose data level is `wri
 but cannot drop a table. The refusal comes back to the assistant as a message, for example
 `forbidden: … requires schema access (you have write)`.
 
-## Turning it on
+## Setting it up
 
-1. Sign in as an instance admin and open **Settings → Experimental**. Turn on **Assistant connections
-   (MCP)**. It takes effect at once; turning it off blocks every assistant call, and saved connections
-   are kept.
-2. Give the instance an `https://` address in `KYOUBE_PUBLIC_URL`. Assistants sign in with OAuth, and
+1. Give the instance an `https://` address in `KYOUBE_PUBLIC_URL`. Assistants sign in with OAuth, and
    the sign-in only works over `https://`, or on `localhost` for a client on the same machine (Claude
    Code, Codex, OpenCode). Claude on the web, Desktop and mobile always needs public HTTPS.
-3. Behind a reverse proxy or tunnel, set `TRUST_PROXY` too
+2. Behind a reverse proxy or tunnel, set `TRUST_PROXY` too
    ([operations.md](operations.md#reaching-kyoubeai-from-other-machines)), so the sign-in pages are
    built with the address people use.
-4. If a firewall or WAF sits in front of the instance, let Anthropic's range `160.79.104.0/21` reach
+3. If a firewall or WAF sits in front of the instance, let Anthropic's range `160.79.104.0/21` reach
    it. Claude on the web, Desktop and mobile calls your instance from there. Claude Code, Codex and
    OpenCode call it from the machine they run on.
 
 `kyoube doctor` reports the state on its `assistant connections` line:
 
 ```
-ok   assistant connections off — Settings → Experimental → Assistant connections (MCP) to turn on (docs/mcp.md)
 ok   assistant connections on at https://kyoube.example.com/mcp/kyoubeai, 38 KyoubeAI tools — Add to Claude: https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=KyoubeAI&connectorUrl=https%3A%2F%2Fkyoube.example.com%2Fmcp%2Fkyoubeai
 ok   assistant connections on at http://localhost:3100/mcp/kyoubeai, 38 KyoubeAI tools — Claude Code: claude mcp add --transport http kyoubeai http://localhost:3100/mcp/kyoubeai
 FAIL assistant connections on, but KYOUBE_PUBLIC_URL is not https:// — assistants cannot sign in (docs/mcp.md)
-FAIL assistant connections on, but the table and app tools are unavailable — see Settings → Plugins → kyoube.apps → Logs
+FAIL assistant connections on, but the table and app tools are unavailable — see Settings → System plugins → Kyoube Data & Apps → Status → Recent Logs
 WARN assistant connections on at http://localhost:3100/mcp/kyoubeai, 30 KyoubeAI tools; files tools missing (kyoube.files not answering) — Claude Code: claude mcp add …
 ```
 
@@ -58,12 +55,23 @@ On a `localhost` address the line gives the Claude Code command instead of the *
 link, since Claude on the web cannot reach `localhost`. The failure means the `kyoube.apps` plugin is
 not answering, and the warning that `kyoube.files` is not (the count then leaves out the 8 file tools).
 The core's own tools still work. On an instance with no company yet, the line ends
-`— no company yet` instead of the link.
+`— no company yet` instead of the link. `could not read the MCP sign-in metadata (…)` means the core
+did not answer the sign-in documents at `/.well-known/oauth-protected-resource/mcp/kyoubeai`: check that
+the app is up (`docker compose ps`) and read `docker compose logs app`.
+
+### Keeping assistants out
+
+There is no setting that turns assistant connections off: since core 2026.1202.0 every instance with an
+`https://` or `localhost` address serves the endpoint and its sign-in. A connection still exists only
+after a person approves it for one company, and that person or an admin can revoke it
+([Managing connections](#managing-connections)). To keep assistants out of an instance altogether,
+block `/mcp/kyoubeai` at your reverse proxy: every assistant call goes there. `/mcp/paperclip`, the
+core's own address, already answers 404 here.
 
 ## Connecting an assistant
 
 The server address is `<KYOUBE_PUBLIC_URL>/mcp/kyoubeai`. The setup page gives the exact steps for
-each assistant with your address filled in. Open it from **Connectors → Assistant Connection (MCP)**
+each assistant with your address filled in. Open it from **Plugins → Assistant Connection (MCP)**
 (**Set up manually**), or at `<KYOUBE_PUBLIC_URL>/mcp/setup`. The same page offers an invitation you
 can paste into an assistant so that it sets itself up.
 
@@ -138,7 +146,8 @@ the company and the access the connection has.
 
 The core's own tools cover work: `kyoubeai_connection`, tasks (`kyoubeai_search_tasks`,
 `kyoubeai_create_task`, `kyoubeai_update_task` and the rest), comments, documents, deliverables,
-approvals, agents, projects and skills. Ask the assistant for its tool list to see them all. The core's
+approvals, agents, the company's people (`kyoubeai_list_people`, from core 2026.1207.0), projects and
+skills: 36 tools, listed under [Every tool](#every-tool). The core's
 two generic tools, `search_api` and `call_api`, are removed: they reached every operation through one
 tool, which hides what a call does.
 
@@ -233,7 +242,7 @@ shows you before it runs a tool. Read that prompt before you approve a `kyoubeai
 access ("Read and edit work", "Configure agents, projects, skills, tables and apps"). **Revoke
 connection** stops its future calls at once. Work it already started, such as a task assigned to an
 agent, carries on. The same list is under **Your connected assistants** on the setup page in
-Connectors.
+Plugins.
 
 Each write or configure call is recorded in the company's activity log as `mcp.tool_called`, with the
 tool name. Changes to tables also go to `kyoube_meta.audit`, as they do from the Data page.
