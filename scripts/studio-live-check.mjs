@@ -16,7 +16,7 @@
  * draws every agent, its reporting lines and team panels, opens the side panel
  * and enters presentation mode (from `?present=1` and from the Present button,
  * leaving with Esc), and that every filter route of the agent list, and every
- * filter it draws (tabs, or since core 2026.1117 the harness popover), stays on
+ * filter it draws (tabs, or since core 2026.1117 the popover's filters), stays on
  * the list (naming any tab a core bump adds, which Studio must learn).
  * With a board token it disables kyoube.studio, checks that the stock sidebar
  * comes back, and enables it again.
@@ -261,12 +261,15 @@ async function main() {
       //
       // Up to core 2026.1023 the filters were tabs, each a route of its own. Core
       // 2026.1117 draws no tabs: it still answers those routes (with the whole
-      // list, at /agents/all) and filters by harness in a popover behind a
-      // "Filter agents" button, in place. So each filter route is opened by URL,
-      // each filter the list draws (tabs or the popover's options) is pressed,
-      // and every one must leave the browser on the list with no Studio profile
-      // open. A list that draws neither tabs nor the button is reported, so this
-      // part cannot pass by finding nothing.
+      // list, at /agents/all) and filters in place, in a popover behind a
+      // "Filter agents" button; since 2026.1207 that popover holds one list per
+      // filter (Model, Status, Harness, Connection), each a <select>. So each
+      // filter route is opened by URL, each filter the list draws (tabs, or each
+      // choice of each list in the popover) is chosen, and every one must leave
+      // the browser on the list with no Studio profile open. A list that draws
+      // neither tabs nor the button, a popover with no lists, or a choice the
+      // list does not take (the button's title names the filters in force) is
+      // reported, so this part cannot pass by finding nothing.
       const knownTabs = ["all", "active", "paused", "error", "builtin"];
       const stayedOnList = async (what) => {
         await sleep(1200);
@@ -281,30 +284,48 @@ async function main() {
         await stayedOnList(`the "${name}" filter route`);
       }
       const filterButton = `main button[aria-label="Filter agents"]`;
-      const filterOptions = `[role="group"][aria-label="Harness"] button`;
+      const filterLists = `[aria-label="Agent filter choices"] select`;
       await page.goto(`${base}/${prefix}/agents/all`, SETTLED);
       await page.waitForFunction(`document.querySelectorAll('main [role="tab"]').length > 0 || !!document.querySelector('${filterButton}')`, { timeoutMs: 15_000 }).catch(() => {});
       const tabCount = await page.evaluate(`document.querySelectorAll('main [role="tab"]').length`);
       const hasFilterButton = await page.evaluate(`!!document.querySelector('${filterButton}')`);
       if (tabCount === 0 && !hasFilterButton) problems.push("agent list: neither filter tabs nor a filter button found");
       if (hasFilterButton) {
-        await page.evaluate(`document.querySelector('${filterButton}').click()`);
-        await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > 0`, { timeoutMs: 5_000 }).catch(() => {});
-        const optionCount = await page.evaluate(`document.querySelectorAll('${filterOptions}').length`);
-        if (optionCount === 0) problems.push("agent list: the filter button opened no filters");
-        for (let i = 0; i < optionCount; i += 1) {
-          if (!(await page.evaluate(`!!document.querySelector('${filterOptions}')`))) {
+        /** Opens the popover when it is closed; true once its lists are there. */
+        const openFilters = async () => {
+          if (!(await page.evaluate(`!!document.querySelector('${filterLists}')`))) {
             await page.evaluate(`document.querySelector('${filterButton}')?.click()`);
-            await page.waitForFunction(`document.querySelectorAll('${filterOptions}').length > ${i}`, { timeoutMs: 5_000 }).catch(() => {});
+            await page.waitForFunction(`document.querySelectorAll('${filterLists}').length > 0`, { timeoutMs: 5_000 }).catch(() => {});
           }
-          const label = await page.evaluate(`(() => {
-            const option = document.querySelectorAll('${filterOptions}')[${i}];
-            if (!option) return null;
-            option.click();
-            return option.textContent.trim();
-          })()`);
-          if (label === null) problems.push(`agent list: filter ${i + 1} of ${optionCount} could not be pressed`);
-          else await stayedOnList(`the "${label}" filter`);
+          return page.evaluate(`!!document.querySelector('${filterLists}')`);
+        };
+        /** Chooses `value` in the list labelled `list` as a person would (React reads the change event); false when there is no such list. */
+        const choose = (list, value) => page.evaluate(`(() => {
+          const select = [...document.querySelectorAll('${filterLists}')].find((s) => s.getAttribute("aria-label") === ${JSON.stringify(list)});
+          if (!select) return false;
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(value)});
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        })()`);
+        const lists = (await openFilters())
+          ? await page.evaluate(`JSON.stringify([...document.querySelectorAll('${filterLists}')].map((s) => ({ label: s.getAttribute("aria-label"), choices: [...s.options].filter((o) => o.value !== "").map((o) => ({ value: o.value, text: o.textContent.trim() })) })))`).then(JSON.parse)
+          : [];
+        if (lists.length === 0) problems.push("agent list: the filter button opened no filters");
+        if (lists.length > 0 && lists.every((list) => list.choices.length === 0)) problems.push(`agent list: none of the filters (${lists.map((list) => list.label).join(", ")}) offers a choice`);
+        for (const list of lists) {
+          for (const choice of list.choices) {
+            const what = `the ${list.label} filter "${choice.text}"`;
+            if (!(await openFilters()) || !(await choose(list.label, choice.value))) {
+              problems.push(`agent list: ${what} could not be chosen`);
+              continue;
+            }
+            const applied = await page.waitForFunction(`/^Filters: [1-9]/.test(document.querySelector('${filterButton}')?.getAttribute("title") ?? "")`, { timeoutMs: 5_000 }).then(() => true, () => false);
+            if (!applied) problems.push(`agent list: choosing ${what} put no filter in force`);
+            await stayedOnList(what);
+            if ((await openFilters()) && (await choose(list.label, ""))) {
+              await page.waitForFunction(`document.querySelector('${filterButton}')?.getAttribute("title") === "Filter agents"`, { timeoutMs: 5_000 }).catch(() => {});
+            }
+          }
         }
       }
       for (let i = 0; i < tabCount; i += 1) {
