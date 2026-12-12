@@ -906,7 +906,7 @@ async function writeFullCore(root) {
     await writeFile(path.join(root, target), await readFile(path.join(HERE, "fixtures", name), "utf8"));
   }
   // The public MCP files the mcp-* patches change, verbatim (tests/mcp-endpoint.spec.mjs). Its
-  // app.js is the whole 2026.1117.0 file, which also holds the visibility gate's anchor, so it
+  // app.js is the whole 2026.1207.0 file, which also holds the visibility gate's anchor, so it
   // replaces the visibility excerpt written above.
   await cp(path.join(HERE, "fixtures", "mcp-2026.1207.0"), root, { recursive: true });
   // The New task dialog's upload helper (new-task-files-message), a byte-exact slice of the 2026.1117.0

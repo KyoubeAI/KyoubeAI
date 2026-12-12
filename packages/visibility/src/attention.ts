@@ -477,7 +477,7 @@ type FoundDecision = { companyId: string; originIssueId: string | null; ruleKey?
  *   aging items, is never given);
  * - approvals, budget alerts and any other kind are left out, as their cards are, and so is a receipt
  *   whose task the core did not name.
- * The core reads at most 20 receipts (RECEIPT_LIMIT, services/attention-receipts.js:16) before this
+ * The core reads at most 20 receipts (RECEIPT_LIMIT, services/attention-receipts.js:19) before this
  * filter, so a receipt left out here can keep a later visible one off the list.
  */
 async function receiptTasks(receipts: unknown[], companyId: string, findDecision: AttentionInput["findDecision"]): Promise<Array<string[] | null>> {

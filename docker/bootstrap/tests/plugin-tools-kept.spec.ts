@@ -74,4 +74,29 @@ describe("the kept Kyoube tools connections on the home volume", () => {
     expect(await createKeptToolsStore(file, (line) => warnings.push(line)).read()).toEqual({ c1: [kept("k1")], c3: [kept("k7")] });
     expect(warnings).toEqual([expect.stringMatching(/ignoring 6 unreadable entries/)]);
   });
+
+  it("say so once for each content of the file, however often they are read", async () => {
+    const file = resolveKeptToolsPath(await home());
+    await mkdir(path.dirname(file), { recursive: true });
+    const warnings: string[] = [];
+    const store = createKeptToolsStore(file, (line) => warnings.push(line));
+    const readTwice = async () => { await store.read(); await store.read(); };
+    await writeFile(file, "{ not json");
+    await readTwice();
+    await writeFile(file, "{ still not json");
+    await readTwice();
+    await writeFile(file, JSON.stringify({ version: 1, companies: { c1: ["k1"] } }));
+    await readTwice();
+    // Mended, then broken the same way again: said again.
+    await writeFile(file, JSON.stringify({ version: 1, companies: {} }));
+    await readTwice();
+    await writeFile(file, "{ not json");
+    await readTwice();
+    expect(warnings).toEqual([
+      expect.stringMatching(/^kyoube: ignoring malformed /),
+      expect.stringMatching(/^kyoube: ignoring malformed /),
+      expect.stringMatching(/ignoring 1 unreadable entries/),
+      expect.stringMatching(/^kyoube: ignoring malformed /),
+    ]);
+  });
 });

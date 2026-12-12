@@ -3,7 +3,7 @@ import { createCoreClient, type CoreClientOptions } from "../core-api.js";
 import { ensureRulesToken, resolveBoardApiKey, resolveBoardKeyPath, resolveRulesTokenPath } from "../key-store.js";
 import { createRulesApi, type RulesApi } from "../agent-rules/api.js";
 import { createBoardKeyApi, renewBoardKeyIfDue, RENEWAL_CHECK_MS, revokeReplacedKey, type BoardKeyApi, type BoardKeyRenewal } from "../board-key-renewal.js";
-import { applyPass, groupsPass, revertPass } from "../agent-rules/pass.js";
+import { applyPass, groupsPass, revertPass, type PassDeps } from "../agent-rules/pass.js";
 import { antigravityLines, failureLines, summarize, toolsLines, type PassReport } from "../agent-rules/report.js";
 import { readAntigravityCatalog, type AntigravityCatalog } from "../antigravity-move.js";
 import { ensureAntigravityRuntime } from "../antigravity-runtime.js";
@@ -47,7 +47,8 @@ export interface RunAgentRulesDeps {
   ensureAntigravityRuntime: (home: string, log: (line: string) => void) => Promise<unknown>;
   /**
    * Terminated agents still on KyoubeAI's retired Antigravity adapter, from the core database at the
-   * command's DATABASE_URL (antigravity-db.ts): the core's agent list leaves them out. Read once a pass.
+   * command's DATABASE_URL (antigravity-db.ts): the core's agent list leaves them out. Read once a pass,
+   * until a pass finds no agent left on that adapter.
    */
   readTerminatedAntigravityAgents: (env: NodeJS.ProcessEnv) => Promise<TerminatedAntigravityAgent[]>;
   /** Ends `--watch` after this many passes; tests only. */
@@ -148,6 +149,12 @@ export async function runAgentRules(
   let replacedKeyId: string | null = null;
   let passes = 0;
   let runtimeSetupStarted = false;
+  // The Kyoube tools connections kyoube ensure-plugins kept before re-installing kyoube.apps, which the pass
+  // brings back: one store for the life of the command, so it says a malformed file once, not every minute.
+  const keptTools = createKeptToolsStore(resolveKeptToolsPath(config.home), deps.log);
+  // Set once a pass finds no agent on KyoubeAI's retired Antigravity adapter in any company, live or terminated
+  // (pass.ts). Nothing puts an agent on it any more, so later passes stop reading the core database for one.
+  let retiredAntigravityGone = false;
 
   /**
    * One pass: "no-key" when there is no board key yet, else 1 when it left failures and 0 when not.
@@ -183,13 +190,17 @@ export async function runAgentRules(
     // Created on the first run (mode 600, as node), then reused; the plugins read the same file.
     const rulesToken = await ensureRulesToken(rulesTokenPath);
     const api = deps.createApi({ apiBase: config.paperclipApiUrl, apiKey }, rulesToken);
-    // The Kyoube tools connections kyoube ensure-plugins kept before re-installing kyoube.apps, which the pass brings back.
-    const passDeps = {
+    const passDeps: PassDeps = {
       api,
       now: deps.now,
-      keptTools: createKeptToolsStore(resolveKeptToolsPath(config.home), deps.log),
+      keptTools,
       antigravityModels: deps.readAntigravityModels,
-      terminatedAntigravityAgents: () => deps.readTerminatedAntigravityAgents(env),
+      ...(retiredAntigravityGone
+        ? {}
+        : {
+            terminatedAntigravityAgents: () => deps.readTerminatedAntigravityAgents(env),
+            noRetiredAntigravityLeft: () => { retiredAntigravityGone = true; },
+          }),
     };
     const state = await readState(statePath, deps.log);
     // Pre-flight: unwritable state aborts the pass before any remote write happens. A probe

@@ -29,6 +29,13 @@ export interface PassDeps {
    * core database (antigravity-db.ts), which the core's agent list leaves out. Without it they are not moved.
    */
   terminatedAntigravityAgents?: () => Promise<TerminatedAntigravityAgent[]>;
+  /**
+   * Called after a pass that found no agent on KyoubeAI's retired Antigravity adapter in any company:
+   * none in the core's agent lists, none among the terminated agents read from the core database.
+   * Nothing puts an agent on that adapter any more, so the caller can stop passing
+   * `terminatedAntigravityAgents` (commands/agent-rules.ts).
+   */
+  noRetiredAntigravityLeft?: () => void;
 }
 
 /**
@@ -118,20 +125,37 @@ async function toolsStep(deps: PassDeps, companyId: string, entry: CompanyReport
 }
 
 /**
+ * Every company's terminated agents on KyoubeAI's retired Antigravity adapter, read from the core
+ * database once for the pass, and only when it has a company. Undefined without a reader or when the
+ * read fails: a failed read, also one that throws before it starts, is the pass's failure, said once,
+ * and the move then takes only the agents the core lists.
+ */
+async function readTerminated(deps: PassDeps, companies: CompanySummary[], report: PassReport): Promise<TerminatedAntigravityAgent[] | undefined> {
+  if (!deps.terminatedAntigravityAgents || companies.length === 0) return undefined;
+  try {
+    return await deps.terminatedAntigravityAgents();
+  } catch (error) {
+    report.failures.push({
+      step: "antigravity",
+      error: `could not read the terminated agents from the core database (${describeError(error)}), so any of them still on KyoubeAI's retired Antigravity adapter were not moved; the next pass tries again`,
+    });
+    return undefined;
+  }
+}
+
+/**
  * What the Antigravity move asks, for one pass: whether the core's native runner is on and upstream's
  * model list are each read once, and only when some company has an agent to move; the terminated
- * agents in the core database are read once for every company.
+ * agents are the pass's one read of the core database (`readTerminated`).
  */
-function antigravityMoveApi(deps: PassDeps): AntigravityMoveApi {
+function antigravityMoveApi(deps: PassDeps, terminated: TerminatedAntigravityAgent[] | undefined): AntigravityMoveApi {
   let runner: Promise<boolean> | undefined;
   let models: Promise<AntigravityCatalog> | undefined;
-  let terminated: Promise<TerminatedAntigravityAgent[]> | undefined;
   const readModels = deps.antigravityModels ?? (async () => { throw new Error("this kyoube has no reader for it"); });
-  const readTerminated = deps.terminatedAntigravityAgents;
   return {
     listAgents: (companyId) => deps.api.listAgentAdapters(companyId),
-    ...(readTerminated
-      ? { listTerminatedAgents: async (companyId: string) => (await (terminated ??= readTerminated())).filter((agent) => agent.companyId === companyId) }
+    ...(terminated
+      ? { listTerminatedAgents: async (companyId: string) => terminated.filter((agent) => agent.companyId === companyId) }
       : {}),
     updateAgentAdapter: (agentId, adapterType, adapterConfig) => deps.api.updateAgentAdapter(agentId, adapterType, adapterConfig),
     runnerEnabled: () => (runner ??= deps.api.runnerEnabled()),
@@ -145,15 +169,16 @@ const agentCount = (count: number) => `${count} ${count === 1 ? "agent" : "agent
  * The Antigravity move (antigravity-move.ts): every agent of the company still on KyoubeAI's retired
  * `antigravity_local` moves to the core's own Antigravity. Runs with the rules on or off. An agent it
  * cannot move cannot run, so each is this company's failure, and the next pass tries again; nothing
- * here stops the pass.
+ * here stops the pass. True when the company had an agent on the retired adapter, moved or not, or
+ * its agents could not be listed.
  */
-async function antigravityStep(move: AntigravityMoveApi, companyId: string, entry: CompanyReport): Promise<void> {
+async function antigravityStep(move: AntigravityMoveApi, companyId: string, entry: CompanyReport): Promise<boolean> {
   let result: Awaited<ReturnType<typeof moveAntigravityAgents>>;
   try {
     result = await moveAntigravityAgents(move, companyId);
   } catch (error) {
     entry.failures.push({ step: "antigravity", error: `could not list the agents to move to the core's own Antigravity: ${describeError(error, entry.name)}` });
-    return;
+    return true;
   }
   if (result.moved.length > 0 || result.upstreamAgents > 0) entry.antigravity = { moved: result.moved, agents: result.upstreamAgents };
   entry.writes += result.moved.length;
@@ -171,6 +196,12 @@ async function antigravityStep(move: AntigravityMoveApi, companyId: string, entr
   for (const waiting of result.waiting) {
     entry.skipped.push({ agent: waiting.name, reason: "it waits for approval on KyoubeAI's retired Antigravity adapter, and the core keeps its configuration as it is until then: it moves to the core's own Antigravity at the first pass after its approval" });
   }
+  return result.unreadTerminated !== undefined || result.moved.length + result.failed.length + result.waiting.length + (result.held?.agents.length ?? 0) > 0;
+}
+
+/** After the last company: tells the caller when the pass found no agent on the retired adapter anywhere (`noRetiredAntigravityLeft`). */
+function settleRetiredAntigravity(deps: PassDeps, terminated: TerminatedAntigravityAgent[] | undefined, found: boolean): void {
+  if (terminated !== undefined && terminated.length === 0 && !found) deps.noRetiredAntigravityLeft?.();
 }
 
 /** The connections waiting to be brought back, read once per pass; an unreadable store is the pass's failure and brings nothing back. */
@@ -389,14 +420,17 @@ export async function groupsPass(deps: PassDeps, state: AgentRulesState): Promis
   const report: PassReport = { at: deps.now().toISOString(), mode: "groups", companies: [], failures: [] };
   const companies = (await listCompanies(deps, report)) ?? [];
   const kept = await readKept(deps, report);
-  const move = antigravityMoveApi(deps);
+  const terminated = await readTerminated(deps, companies, report);
+  const move = antigravityMoveApi(deps, terminated);
+  let retiredFound = false;
   for (const company of companies) {
     const entry = companyReport(company);
     await toolsStep(deps, company.id, entry, kept[company.id]);
-    await antigravityStep(move, company.id, entry);
+    retiredFound = (await antigravityStep(move, company.id, entry)) || retiredFound;
     await groupsStep(deps, company.id, entry);
     report.companies.push(entry);
   }
+  settleRetiredAntigravity(deps, terminated, retiredFound);
   return { report, state: { ...state, lastGroupsPass: report } };
 }
 
@@ -406,12 +440,14 @@ export async function applyPass(deps: PassDeps, state: AgentRulesState): Promise
   const governancePrevious = { ...state.governancePrevious };
   const companies = (await listCompanies(deps, report)) ?? [];
   const kept = await readKept(deps, report);
-  const move = antigravityMoveApi(deps);
+  const terminated = await readTerminated(deps, companies, report);
+  const move = antigravityMoveApi(deps, terminated);
+  let retiredFound = false;
 
   for (const company of companies) {
     const entry = companyReport(company);
     await toolsStep(deps, company.id, entry, kept[company.id]);
-    await antigravityStep(move, company.id, entry);
+    retiredFound = (await antigravityStep(move, company.id, entry)) || retiredFound;
     try {
       const plan = planGovernance(await deps.api.getGovernance(company.id));
       // Record governance even when unchanged, to preserve pre-existing people-only settings.
@@ -444,6 +480,7 @@ export async function applyPass(deps: PassDeps, state: AgentRulesState): Promise
     await editAgents(deps.api, company.id, entry, (agent) => (content) => applyRules(content, levels.get(agent.id) ?? askLevelOf(agent.metadata)));
     report.companies.push(entry);
   }
+  settleRetiredAntigravity(deps, terminated, retiredFound);
 
   return { report, state: { ...state, governancePrevious, lastPass: report } };
 }

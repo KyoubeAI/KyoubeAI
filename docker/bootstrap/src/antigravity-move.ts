@@ -27,7 +27,8 @@ export const RUNNER_ADAPTER_TYPE = "paperclip_runner";
  * What a moved agent needs before it runs again, in the words the core's UI uses: the "Antigravity"
  * connection, with its "Antigravity sign-in" (a Google account) and "Gemini API key" methods, chosen on
  * the agent's Harness / Runtime page under "Choose a managed connection"; the page's "Retry now" checks
- * the agent again. The pass's report, `kyoube doctor` and update.sh's notice say it in these words.
+ * the agent again. The pass's report (agent-rules/report.ts) says it in these words, and update.sh's
+ * notice in a verbatim copy.
  */
 export const ANTIGRAVITY_SIGN_IN =
   "Each moved agent needs an Antigravity sign-in (Google account) or a Gemini API key: choose it as a managed connection on the agent's Harness / Runtime page, then press Retry now.";

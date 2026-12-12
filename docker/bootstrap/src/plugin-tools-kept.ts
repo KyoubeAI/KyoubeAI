@@ -32,12 +32,22 @@ function isKept(value: unknown): value is KeptToolsConnection {
 }
 
 export function createKeptToolsStore(file: string, warn: (line: string) => void = (line) => console.warn(line)): KeptToolsStore {
+  // The agent-rules loop reads the file every minute through one store, so a warning is said once for
+  // each content of the file: again only after the file changes, or after it was read without one.
+  let warnedAbout: string | null = null;
+  const warnOnce = (raw: string, line: string) => {
+    if (raw !== warnedAbout) warn(line);
+    warnedAbout = raw;
+  };
   const load = async (): Promise<KeptToolsCompanies> => {
     let raw: string;
     try {
       raw = await readFile(file, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        warnedAbout = null;
+        return {};
+      }
       throw error;
     }
     let companies: unknown;
@@ -45,7 +55,7 @@ export function createKeptToolsStore(file: string, warn: (line: string) => void 
       companies = (JSON.parse(raw) as { companies?: unknown }).companies;
     } catch (error) {
       // Read every minute by the agent-rules loop: a hand-broken file must not stop it.
-      warn(`kyoube: ignoring malformed ${file} (${error instanceof Error ? error.message : String(error)}); no Kyoube tools connection is waiting to be brought back`);
+      warnOnce(raw, `kyoube: ignoring malformed ${file} (${error instanceof Error ? error.message : String(error)}); no Kyoube tools connection is waiting to be brought back`);
       return {};
     }
     const out: KeptToolsCompanies = {};
@@ -59,7 +69,8 @@ export function createKeptToolsStore(file: string, warn: (line: string) => void 
       unreadable += list.length - entries.length;
       if (entries.length > 0) out[companyId] = entries;
     }
-    if (unreadable > 0) warn(`kyoube: ignoring ${unreadable} unreadable entries in ${file}`);
+    if (unreadable > 0) warnOnce(raw, `kyoube: ignoring ${unreadable} unreadable entries in ${file}`);
+    else warnedAbout = null;
     return out;
   };
   return {

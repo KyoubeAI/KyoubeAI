@@ -149,6 +149,41 @@ describe("runAgentRules: the Antigravity move and its runtime", () => {
     expect(moved).toEqual(["t1"]);
     expect(lines.find((line) => line.startsWith("kyoube: moved"))).toContain("Tess (terminated)");
   });
+
+  it("stops reading the core database in --watch once a pass finds no agent left on the retired adapter", async () => {
+    const terminated = [{ ...structuredClone(RETIRED), id: "t1", name: "Tess", status: "terminated", companyId: "c1" }];
+    const fake = api({ updateAgentAdapter: async () => { terminated.length = 0; } });
+    const { deps } = await setup(fake);
+    let reads = 0;
+    const readTerminatedAntigravityAgents = async () => { reads += 1; return structuredClone(terminated); };
+    expect(await runAgentRules([], { watch: true }, ENV, { ...deps, maxPasses: 4, readAntigravityModels: async () => CATALOG, readTerminatedAntigravityAgents })).toBe(0);
+    // The first pass moves Tess, the second finds no one left, and the last two read nothing.
+    expect(reads).toBe(2);
+  });
+
+  it("keeps reading it while an agent on the retired adapter is left where the pass could not move it", async () => {
+    const { deps } = await setup(api({ listAgentAdapters: async () => [structuredClone(RETIRED)], runnerEnabled: async () => false }));
+    let reads = 0;
+    const readTerminatedAntigravityAgents = async () => { reads += 1; return []; };
+    await runAgentRules([], { watch: true }, ENV, { ...deps, maxPasses: 3, readAntigravityModels: async () => CATALOG, readTerminatedAntigravityAgents });
+    expect(reads).toBe(3);
+  });
+});
+
+describe("runAgentRules: the kept Kyoube tools connections", () => {
+  it("says a malformed file of them once in --watch, and again only when the file changes", async () => {
+    const { deps, home, lines } = await setup();
+    const file = resolveKeptToolsPath(home);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "{ not json");
+    let passes = 0;
+    const sleep = async () => {
+      passes += 1;
+      if (passes === 2) await writeFile(file, "{ still not json");
+    };
+    expect(await runAgentRules([], { watch: true }, ENV, { ...deps, sleep, maxPasses: 4 })).toBe(0);
+    expect(lines.filter((line) => line.startsWith("kyoube: ignoring malformed"))).toHaveLength(2);
+  });
 });
 
 describe("runAgentRules", () => {

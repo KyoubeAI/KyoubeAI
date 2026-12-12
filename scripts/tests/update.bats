@@ -1552,7 +1552,7 @@ only_read_the_database() {
 }
 
 # antigravity_sign_in: ANTIGRAVITY_SIGN_IN as docker/bootstrap/src/antigravity-move.ts exports it, the sentence the
-# bootstrap's report and kyoube doctor give.
+# bootstrap's pass report gives.
 antigravity_sign_in() {
   awk '/export const ANTIGRAVITY_SIGN_IN/ { f = 1 } f && /"/ { s = $0; sub(/^[^"]*"/, "", s); sub(/";[[:space:]]*$/, "", s); print s; exit }' \
     "$BATS_TEST_DIRNAME/../../docker/bootstrap/src/antigravity-move.ts"
@@ -1627,6 +1627,20 @@ line_of() { printf '%s\n' "$output" | grep -nF -- "$1" | head -1 | cut -d: -f1 |
   ! grep -E '^compose (up|stop)' "$STUB_LOG" || false
   [ "$(grep '^done=' "$INST/.kyoube/update-state")" = "done=0" ]
   [ ! -e "$MARKS/backups" ]
+}
+
+@test "an unfinished update to 1.23.0 whose state names no earlier commit counts as crossing into core 2026.1207.0 and checks the sign-in accounts" {
+  core1207_repo
+  git -C "$INST" -c advice.detachedHead=false checkout -q v1.23.0
+  printf 'KYOUBE_VERSION=1.23.0\nKYOUBE_IMAGE=ghcr.io/kyoubeai/kyoubeai\nCOMPOSE_PROJECT_NAME=inst\n' > "$INST/.env"
+  # No ref: the core of the code before the update cannot be read, so it counts as before 2026.1207.0
+  # (never as the checkout's own .env.example).
+  FROM=v1.22.0 write_unfinished v1.23.0 ""
+  STUB_AUTH_DUPLICATES='credential|user-1|2' run_update --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"credential|user-1|2"* ]]
+  [[ "$output" == *"The update to v1.23.0 is not finished."* ]]
+  [ "$(grep '^done=' "$INST/.kyoube/update-state")" = "done=0" ]
 }
 
 @test "an update across 1.23.0 says before the backup that the core's native runner will be on, also when no agent is on Antigravity" {

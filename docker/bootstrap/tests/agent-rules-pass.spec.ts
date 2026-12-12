@@ -6,6 +6,7 @@ import type { Governance } from "../src/agent-rules/governance.js";
 import { applyPass, describeError, groupsPass, revertPass, syncReportError } from "../src/agent-rules/pass.js";
 import { antigravityLines, failureLines, toolsLines } from "../src/agent-rules/report.js";
 import { ANTIGRAVITY_SIGN_IN, type AntigravityCatalog, type MoveAgent } from "../src/antigravity-move.js";
+import type { TerminatedAntigravityAgent } from "../src/antigravity-db.js";
 import { EMPTY_STATE } from "../src/agent-rules/state.js";
 import { CoreApiError } from "../src/core-api.js";
 import { keepKyoubeTools, KYOUBE_TOOLS_GALLERY_KEY, type KyoubeToolsApi } from "../src/plugin-tools.js";
@@ -1017,17 +1018,70 @@ describe("Antigravity move step (KyoubeAI's antigravity_local retired in 1.23)",
     ]);
   });
 
-  it("reports a failed database read of terminated agents as each company's failure, and still moves the listed agents", async () => {
+  it("reports a failed database read of terminated agents once, as the pass's failure, also when it throws before it starts, and still moves the listed agents", async () => {
+    const unset = new Error("DATABASE_URL is not set: run this inside the app container (docker compose exec app kyoube ...)");
+    const readers: Record<string, () => Promise<TerminatedAntigravityAgent[]>> = {
+      rejects: async () => { throw unset; },
+      // coreDatabaseUrl throws before the read starts, so no promise is made.
+      throws: () => { throw unset; },
+    };
+    for (const [kind, reader] of Object.entries(readers)) {
+      const api = new FakeApi();
+      api.companies = [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }];
+      api.adapterAgents = { c1: [old("g1", "Ava", "gemini-3.8-flash-high")], c2: [] };
+      let reads = 0;
+      const terminatedAntigravityAgents = () => { reads += 1; return reader(); };
+      const { report } = await applyPass({ ...moveDeps(api), terminatedAntigravityAgents }, EMPTY_STATE);
+      expect(reads, kind).toBe(1);
+      expect(api.calls.filter((call) => call.startsWith("move")), kind).toEqual(["move g1 gemini-3.8-flash-high"]);
+      expect(report.companies[0]?.antigravity?.moved.map((moved) => moved.name), kind).toEqual(["Ava"]);
+      expect(report.failures, kind).toEqual([{
+        step: "antigravity",
+        error: "could not read the terminated agents from the core database (DATABASE_URL is not set: run this inside the app container (docker compose exec app kyoube ...)), so any of them still on KyoubeAI's retired Antigravity adapter were not moved; the next pass tries again",
+      }]);
+      expect(report.companies.map((company) => company.failures), kind).toEqual([[], []]);
+    }
+  });
+
+  it("says when a pass found no agent on the retired adapter in any company, live or terminated, with the rules on or off", async () => {
+    for (const run of [applyPass, groupsPass]) {
+      const api = new FakeApi();
+      api.companies = [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }];
+      api.adapterAgents = { c1: [{ id: "x1", name: "Claude", status: "idle", adapterType: "claude_local", adapterConfig: {} }], c2: [] };
+      let told = 0;
+      await run({ ...moveDeps(api), terminatedAntigravityAgents: async () => [], noRetiredAntigravityLeft: () => { told += 1; } }, EMPTY_STATE);
+      expect(told, run.name).toBe(1);
+    }
+  });
+
+  it("does not say so while an agent is on the retired adapter or the pass could not tell", async () => {
+    const terminated = { ...old("t1", "Tess", "gemini-3.8-flash-high", "terminated"), companyId: "c1" };
+    const cases: Array<[string, (api: FakeApi) => void, () => Promise<TerminatedAntigravityAgent[]>]> = [
+      ["a terminated agent moved this pass", () => {}, async () => [terminated]],
+      ["a live agent moved this pass", (api) => { api.adapterAgents.c2 = [old("g1", "Ava", "gemini-3.8-flash-high")]; }, async () => []],
+      ["a live agent held while the runner is off", (api) => { api.runnerOn = false; api.adapterAgents.c2 = [old("g1", "Ava", "gemini-3.8-flash-high")]; }, async () => []],
+      ["a live agent the core refused", (api) => { api.failing.add("move:g1"); api.adapterAgents.c2 = [old("g1", "Ava", "gemini-3.8-flash-high")]; }, async () => []],
+      ["an agent waiting for approval", (api) => { api.adapterAgents.c2 = [old("p1", "New", "gemini-3.8-flash-high", "pending_approval")]; }, async () => []],
+      ["an unreadable agent list", (api) => { api.failing.add("adapters:c2"); }, async () => []],
+      ["an unreadable database", () => {}, async () => { throw new Error("connection refused"); }],
+    ];
+    for (const [name, arrange, terminatedAntigravityAgents] of cases) {
+      const api = new FakeApi();
+      api.companies = [{ id: "c1", name: "Acme" }, { id: "c2", name: "Beta" }];
+      arrange(api);
+      let told = 0;
+      await applyPass({ ...moveDeps(api), terminatedAntigravityAgents, noRetiredAntigravityLeft: () => { told += 1; } }, EMPTY_STATE);
+      expect(told, name).toBe(0);
+    }
+  });
+
+  it("neither reads the core database nor says anything in a pass with no company", async () => {
     const api = new FakeApi();
-    api.adapterAgents.c1 = [old("g1", "Ava", "gemini-3.8-flash-high")];
-    const terminatedAntigravityAgents = async () => { throw new Error("DATABASE_URL is not set: run this inside the app container (docker compose exec app kyoube ...)"); };
-    const { report } = await applyPass({ ...moveDeps(api), terminatedAntigravityAgents }, EMPTY_STATE);
-    expect(api.calls.filter((call) => call.startsWith("move"))).toEqual(["move g1 gemini-3.8-flash-high"]);
-    expect(report.companies[0]?.antigravity?.moved.map((moved) => moved.name)).toEqual(["Ava"]);
-    expect(report.companies[0]?.failures).toEqual([{
-      step: "antigravity",
-      error: "could not read the company's terminated agents from the core database (DATABASE_URL is not set: run this inside the app container (docker compose exec app kyoube ...)), so any of them still on KyoubeAI's retired Antigravity adapter were not moved; the next pass tries again",
-    }]);
+    api.companies = [];
+    let reads = 0;
+    let told = 0;
+    await applyPass({ ...moveDeps(api), terminatedAntigravityAgents: async () => { reads += 1; return []; }, noRetiredAntigravityLeft: () => { told += 1; } }, EMPTY_STATE);
+    expect([reads, told]).toEqual([0, 0]);
   });
 
   it("reports an unreadable agent list as this company's failure, never as no agents", async () => {

@@ -121,8 +121,9 @@ duplicate_auth_accounts() {
 }
 
 # core_of COMMIT: the core the code at COMMIT is built for (KYOUBE_CORE_VERSION in its .env.example); nothing when it
-# names none.
+# names none, and nothing for an empty COMMIT, which git would read as the index's .env.example.
 core_of() {
+  [ -n "$1" ] || return 0
   { git show "$1:.env.example" 2>/dev/null || true; } | tr -d '\r' | sed -n 's/^KYOUBE_CORE_VERSION=//p' | tail -1
 }
 
