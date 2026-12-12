@@ -290,7 +290,7 @@ TOKEN="$(post_json "$BASE_URL/api/board-api-keys" '{"name":"kyoube-smoke"}' | jq
 [[ -n "$TOKEN" && "$TOKEN" != "null" ]] || { echo "no board token" >&2; exit 1; }
 
 step "the plugin catalogue is branded"
-# Settings → Plugins lists the example plugins from their package.json /
+# Settings → System plugins lists the example plugins from their package.json /
 # manifest.ts descriptions, which live under packages/plugins (source, not
 # dist) — the one surface the acceptance pass found unbranded.
 curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/plugins/examples" >"$TMP/plugin-examples.json"

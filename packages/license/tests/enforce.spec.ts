@@ -30,7 +30,7 @@ describe("checkSeat", () => {
   });
 
   it("words the refusal as the spec does", () => {
-    expect(seatLimitMessage(5, 5)).toBe("This KyoubeAI instance has reached its user limit (5 of 5). An instance admin can add a licence key under Settings → Plugins → KyoubeAI Licence.");
+    expect(seatLimitMessage(5, 5)).toBe("This KyoubeAI instance has reached its user limit (5 of 5). An instance admin can add a licence key under Settings → System plugins → KyoubeAI Licence.");
   });
 
   it("raises the limit to the key's seats", async () => {

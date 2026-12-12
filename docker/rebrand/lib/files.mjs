@@ -17,7 +17,7 @@
  * Two file kinds are admitted for reasons of their own:
  * - `packages/plugins/**` sources, because `GET /api/plugins/examples` serves
  *   the example plugins' `package.json` and `src/manifest.ts` `description`
- *   strings verbatim to Settings → Plugins.
+ *   strings verbatim to Settings → System plugins.
  * - the scripts the skills ship (`.sh`, `.py`, `.js`, `.mjs`), because the
  *   usage text an agent runs them for is user-facing.
  *

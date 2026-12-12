@@ -8,7 +8,7 @@ export const HOOK_MARKER = "kyoube-license-seat-limit";
 export const ENFORCE_MODULE_PATH = "/opt/kyoube/license/enforce.mjs";
 /** The core module the hook is patched into. */
 export const AUTH_MODULE_PATH = "/app/server/dist/auth/better-auth.js";
-export const LICENCE_PAGE = "Settings → Plugins → KyoubeAI Licence";
+export const LICENCE_PAGE = "Settings → System plugins → KyoubeAI Licence";
 export const SEAT_LIMIT_CODE = "SEAT_LIMIT_REACHED";
 export const CHECK_FAILED_CODE = "LICENSE_CHECK_FAILED";
 export const CHECK_FAILED_MESSAGE = "KyoubeAI could not check its user limit, so no account was created. An instance admin can run kyoube doctor to see why.";

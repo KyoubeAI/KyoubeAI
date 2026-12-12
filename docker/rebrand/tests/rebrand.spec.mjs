@@ -158,7 +158,7 @@ describe("runRebrand", () => {
     expect(await read(root, "packages/shared/dist/labels.js")).toContain('label:"KyoubeAI Runner"');
     expect(await read(root, "packages/shared/dist/labels.js")).toContain('type:"paperclip_runner"');
     expect(await read(root, "skills/paperclip/SKILL.md")).toBe("---\nname: paperclip\n---\n# KyoubeAI Skill\nTriggered by KyoubeAI.");
-    // The example plugins' sources back Settings → Plugins (GET /api/plugins/examples).
+    // The example plugins' sources back Settings → System plugins (GET /api/plugins/examples).
     const pluginPkg = await read(root, "packages/plugins/plugin-example/package.json");
     expect(pluginPkg).toContain('"A KyoubeAI plugin that does things"');
     expect(pluginPkg).toContain('"@paperclipai/plugin-example"');

@@ -636,7 +636,7 @@ export async function assistantConnectionsCheck(input: {
   const endpoint = `${publicUrl}/mcp/kyoubeai`;
   if (!input.companyId) return { name, ok: true, detail: `on at ${endpoint} — no company yet` };
 
-  const unavailable: Check = { name, ok: false, detail: "on, but the table and app tools are unavailable — see Settings → Plugins → kyoube.apps → Logs" };
+  const unavailable: Check = { name, ok: false, detail: "on, but the table and app tools are unavailable — see Settings → System plugins → Kyoube Data & Apps → Status → Recent Logs" };
   if (!input.boardKey) return unavailable;
   try {
     const headers = { Authorization: `Bearer ${input.boardKey}` };

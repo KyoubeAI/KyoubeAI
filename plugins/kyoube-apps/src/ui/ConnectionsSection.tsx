@@ -51,7 +51,7 @@ export function ConnectionsSection() {
   return (
     <section className="flex min-w-0 flex-col gap-3" data-kyoube-section="connections">
       <h2 className="text-sm font-semibold">Connections</h2>
-      <p className="text-foreground/70">Connections let apps and agents call outside services with a company secret; they never see the key. Set them up under Settings → Plugins → Kyoube Data &amp; Apps, with this company selected.</p>
+      <p className="text-foreground/70">Connections let apps and agents call outside services with a company secret; they never see the key. Set them up under Settings → System plugins → Kyoube Data &amp; Apps, with this company selected.</p>
       {error && <div className="text-red-600">{error}</div>}
       {status && (
         <>

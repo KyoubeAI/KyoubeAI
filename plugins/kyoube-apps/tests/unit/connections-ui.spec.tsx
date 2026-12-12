@@ -77,7 +77,7 @@ describe("Connections on the Data access page", () => {
     expect(text).toContain("slack");
     expect(text).toContain("Pinger (read-write)");
     expect(text).toContain("baseUrl must be https");
-    expect(text).toContain("Settings → Plugins → Kyoube Data & Apps");
+    expect(text).toContain("Settings → System plugins → Kyoube Data & Apps");
     // No secret reference or id is ever asked for or shown.
     expect(text).not.toMatch(/secretId|secret_ref/);
     const grid = container.querySelector("[data-kyoube-grid='connection-grants']")!;

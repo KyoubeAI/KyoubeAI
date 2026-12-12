@@ -121,7 +121,7 @@ export function ProjectFiles({ projectId, layout }: { projectId: string; layout:
 
   if (accessError) return <div className="p-4 text-sm text-red-600">Could not open project files: {accessError}</div>;
   if (!access) return <div className="p-4 text-sm text-foreground/60">Loading…</div>;
-  if (!access.canRead) return <div className="p-4 text-sm">Your company role{access.role ? ` (${access.role})` : ""} cannot browse project files. Ask an admin to add it under Settings → Plugins → Kyoube Files.</div>;
+  if (!access.canRead) return <div className="p-4 text-sm">Your company role{access.role ? ` (${access.role})` : ""} cannot browse project files. Ask an admin to add it under Settings → System plugins → Kyoube Files.</div>;
   const workspace = access.workspaces.find((item) => item.id === workspaceId) ?? access.workspaces[0] ?? null;
   if (!workspace) return <div className="p-4 text-sm text-foreground/60">This project has no folder.</div>;
 

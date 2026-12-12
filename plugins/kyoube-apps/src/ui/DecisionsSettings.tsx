@@ -36,7 +36,7 @@ export function DecisionsSettingsView({ view, onChange }: { view: DecisionSettin
           {provider.keyResolves ? "key resolves" : "key does not resolve"}. {usage.used} of {usage.cap} requests used today (UTC).
         </p>
       ) : (
-        <p className="text-foreground/70">No provider is set for this company. An instance admin sets the provider, model and API key secret under Settings → Plugins → Kyoube Data &amp; Apps, with this company selected.</p>
+        <p className="text-foreground/70">No provider is set for this company. An instance admin sets the provider, model and API key secret under Settings → System plugins → Kyoube Data &amp; Apps, with this company selected.</p>
       )}
       {provider.problem && <p className="text-red-600">{provider.problem}</p>}
       <p className="text-foreground/70">Turning a use on sends that use's data to the provider above. Each switch covers one use.</p>

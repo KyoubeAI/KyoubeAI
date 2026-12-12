@@ -886,7 +886,7 @@ describe("assistantConnectionsCheck", () => {
   });
 
   it("fails when the catalogue cannot be fetched", async () => {
-    const detail = "on, but the table and app tools are unavailable — see Settings → Plugins → kyoube.apps → Logs";
+    const detail = "on, but the table and app tools are unavailable — see Settings → System plugins → Kyoube Data & Apps → Status → Recent Logs";
     expect((await run((url) => (url.includes("/.well-known/") ? reply(200, metadata) : reply(403)))).check).toEqual({ name: "assistant connections", ok: false, detail });
     expect((await run((url) => { if (url.includes("/.well-known/")) return reply(200, metadata); throw new Error("boom"); })).check.detail).toBe(detail);
     expect((await run(on, { boardKey: null })).check.detail).toBe(detail);

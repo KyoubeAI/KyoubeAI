@@ -43,7 +43,7 @@ export function LicenceChip(_props: { context?: PluginHostContext }) {
   return (
     <a
       {...navigation.linkProps(PLUGINS_SETTINGS_PATH)}
-      title="Open Settings → Plugins → KyoubeAI Licence"
+      title="Open Settings → System plugins → KyoubeAI Licence"
       className={`${CHIP_CLASS} inline-flex h-8 items-center rounded-md border border-amber-500/50 bg-amber-500/10 px-2 text-xs font-medium text-foreground`}
     >
       <style>{CHIP_CSS}</style>

@@ -114,7 +114,7 @@ function CompanyGroups({ companyId }: { companyId: string }) {
             {data.sync ? `Agent rules last synced ${minutesAgo(data.sync.syncedAt)} min ago` : "Agent rules have not synced yet"}
             {data.sync?.error && <span className="ml-2 text-red-600">{data.sync.error}</span>}
           </p>
-          {!unlocked && <div role="alert" className="rounded border border-amber-500 p-3">Managing groups needs a KyoubeAI licence (Settings → Plugins → KyoubeAI Licence). Existing groups are still enforced, and you can delete them.</div>}
+          {!unlocked && <div role="alert" className="rounded border border-amber-500 p-3">Managing groups needs a KyoubeAI licence (Settings → System plugins → KyoubeAI Licence). Existing groups are still enforced, and you can delete them.</div>}
           <section className="flex flex-col gap-2 rounded border p-3">
             <h2 className="font-medium">Visibility</h2>
             <p>
