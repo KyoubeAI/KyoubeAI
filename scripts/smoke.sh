@@ -1970,16 +1970,16 @@ MCP_SKILL_ID="$(jq -r '.id' <<<"$MCP_SKILL")"
 MCP_SKILL_APPROVE="$(jq -c '{manifestDigest}' <<<"$MCP_SKILL")"
 for REVIEW in approve decline; do
   as_op POST "/api/companies/$COMPANY_ID/mcp-skills/$MCP_SKILL_ID/$REVIEW" "$MCP_SKILL_APPROVE"
-  [[ "$HTTP_STATUS" == 403 ]] && jq -e '.code == "skill_change_skills_create_required"' "$TMP/op.json" >/dev/null \
+  { [[ "$HTTP_STATUS" == 403 ]] && jq -e '.code == "skill_change_skills_create_required"' "$TMP/op.json" >/dev/null; } \
     || { echo "the operator's $REVIEW of a connected app's skill was not refused with skill_change_skills_create_required: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 done
 jq -e '.status == "pending_review"' <<<"$(mcp_skill)" >/dev/null || { echo "the operator's refused review changed the skill: $(mcp_skill)" >&2; exit 1; }
 op_give "$(jq -cn --argjson six "$OP_SIX" '$six + ["skills:create"]')"
 as_op POST "/api/companies/$COMPANY_ID/mcp-skills/$MCP_SKILL_ID/approve" "$MCP_SKILL_APPROVE"
-[[ "$HTTP_STATUS" == 200 ]] && jq -e '.skill.status == "approved"' "$TMP/op.json" >/dev/null \
+{ [[ "$HTTP_STATUS" == 200 ]] && jq -e '.skill.status == "approved"' "$TMP/op.json" >/dev/null; } \
   || { echo "the operator given skills:create could not approve the skill: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 as_op POST "/api/companies/$COMPANY_ID/mcp-skills/$MCP_SKILL_ID/decline" '{}'
-[[ "$HTTP_STATUS" == 200 ]] && jq -e '.skill.status == "declined"' "$TMP/op.json" >/dev/null \
+{ [[ "$HTTP_STATUS" == 200 ]] && jq -e '.skill.status == "declined"' "$TMP/op.json" >/dev/null; } \
   || { echo "the operator given skills:create could not decline the skill: $HTTP_STATUS $(cat "$TMP/op.json")" >&2; exit 1; }
 op_give "$OP_SIX"
 curl -fsS -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE_URL/api/tool-connections/$SKILLS_APP_ID" >/dev/null \
