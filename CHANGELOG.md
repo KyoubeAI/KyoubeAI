@@ -4,7 +4,7 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
-## 1.23.0 - 2026-12-12
+## 1.23.0 - 2026-12-14
 
 KyoubeAI 1.23.0 moves to Paperclip core 2026.1207.0, past 2026.1202.0. Antigravity becomes one of the
 core's own harnesses, and agents on KyoubeAI's Antigravity adapter move to it by themselves; the
