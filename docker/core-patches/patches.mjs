@@ -663,6 +663,22 @@ export const PATCHES = [
     expect: 1,
     upstreamFix: /\n *\.\.\.\(structuredContent \? \{ structuredContent \} : \{\}\),\n/g,
   },
+  // While the server loads, the core runs `getconf GNU_LIBC_VERSION` once to learn whether its native
+  // runner supports the machine. getconf answers in milliseconds, but the core gave it one second and the
+  // process is busy loading modules: when that takes longer, the timer runs out before the answer is read,
+  // the answer is lost without an error, and until the next restart Claude, Codex and Cursor Cloud agents are
+  // not offered the runner and a choice of it is refused. Ten seconds, as upstream has it: issue #24640,
+  // PR #22176 (open). The comment tells this entry's output from upstream's own line.
+  {
+    id: "runner-start-probe-waits",
+    title: "Native runner: a slow start no longer hides it from Claude, Codex and Cursor Cloud agents",
+    upstream: "https://github.com/paperclipai/paperclip/pull/22176",
+    files: ["server/dist/lib/agent-runner-platform.js"],
+    pattern: /encoding: "utf8", timeout: 1_000, killSignal: "SIGKILL", maxBuffer: 1_024,/g,
+    replacement: 'encoding: "utf8", timeout: 10_000 /* KyoubeAI: was 1_000 */, killSignal: "SIGKILL", maxBuffer: 1_024,',
+    expect: 1,
+    upstreamFix: /encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 1_024,/g,
+  },
   // The Hermes transcript parser made every stdout line its own agent
   // message, so a reply's paragraphs, list items and table rows became
   // separate bubbles (a wrapped line starting "6." even became a numbered

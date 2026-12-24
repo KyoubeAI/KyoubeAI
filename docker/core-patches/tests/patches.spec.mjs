@@ -894,6 +894,9 @@ async function writeFullCore(root) {
   // The agent connection and the CLI sign-in agent-key-connect-admins-only changes, verbatim (tests/agent-key-connect.spec.mjs).
   await writeFile(path.join(root, "server/dist/services/headless-identity.js"), await readFile(path.join(HERE, "fixtures", "agent-key-connect-headless-2026.1207.0.js"), "utf8"));
   await writeFile(path.join(root, "server/dist/services/board-auth.js"), await readFile(path.join(HERE, "fixtures", "agent-key-connect-cli-2026.1207.0.js"), "utf8"));
+  // The core's look at the machine as it starts, which runner-start-probe-waits changes, whole (tests/runner-start-probe.spec.mjs).
+  await mkdir(path.join(root, "server/dist/lib"), { recursive: true });
+  await writeFile(path.join(root, "server/dist/lib/agent-runner-platform.js"), await readFile(path.join(HERE, "fixtures", "agent-runner-platform-2026.1207.0.js"), "utf8"));
   // The runner choice new-agents-default-to-cli-adapters changes, verbatim (tests/cli-adapter-default.spec.mjs).
   await writeFile(path.join(root, "server/dist/services/agent-runner-selection.js"), await readFile(path.join(HERE, "fixtures", "agent-runner-selection-2026.1207.0.js"), "utf8"));
   await mkdir(path.join(root, "packages", "adapters", "hermes", "src", "server"), { recursive: true });
