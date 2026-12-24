@@ -26,6 +26,12 @@
  * Content-Security-Policy directive 'webrtc'", so the check passes with the residual printed
  * (SECURITY.md, Apps).
  *
+ * The links probe mounts the real `AppRunner` and SDK on a page served from this machine and clicks
+ * in it (docs/apps.md, "Opening links"): a declared site opens in a new tab at once, an undeclared
+ * one shows the bar and opens nothing until Open is pressed, a path opens on the page's own origin,
+ * and `window.open` inside the frame is still blocked. The addresses are under `.invalid`, which
+ * never resolves.
+ *
  * No network: `--host-resolver-rules=MAP * ~NOTFOUND` fails every lookup, and
  * the policy under test blocks the fetch in the attacker fixtures regardless.
  *
@@ -35,9 +41,12 @@
  * no Chrome is installed and CI=true (a CI runner that lost its Chrome must not
  * pass by skipping).
  */
+import esbuild from "esbuild";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { APP_CSP, buildSrcdoc, newAppNonce } from "../plugins/kyoube-apps/src/ui/apps/srcdoc.ts";
 import { ALL_SRCDOC_CASES } from "../plugins/kyoube-apps/tests/fixtures/srcdoc-cases.ts";
 import { Page, withBrowser } from "./lib/cdp.mjs";
@@ -164,6 +173,115 @@ async function webRtcProblems(chrome, dir) {
   return [];
 }
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The app the links probe runs: each click anywhere in it does the next step, and says so in a toast. */
+const LINK_APP = `<!doctype html><html><body style="margin:0"><button id="go" style="width:100vw;height:100vh">Next</button><script>
+var steps = [
+  function () { var opened = null; try { opened = window.open("https://popup.invalid/"); } catch (e) {} kyoube.ui.toast(opened ? "window.open worked" : "window.open blocked"); },
+  function () { ask("https://declared.invalid/docs?a=1"); },
+  function () { ask("https://undeclared.invalid/collect?d=secret"); },
+  function () { ask("/a-page-here?x=1"); },
+];
+// Not named open: that would replace window.open, which the first step is there to try.
+function ask(url) { kyoube.ui.openLink(url).then(function () { kyoube.ui.toast("opened " + url); }, function (e) { kyoube.ui.toast(e.code + " " + url); }); }
+document.getElementById("go").addEventListener("click", function () { var step = steps.shift(); if (step) step(); });
+kyoube.ready().then(function () { kyoube.ui.toast("ready"); });
+</script></body></html>`;
+
+/** The real runner, bridge, link controller and SDK, as one script for a page of our own. */
+async function bundleRunner() {
+  const bundle = async (options) => (await esbuild.build({ bundle: true, write: false, platform: "browser", format: "iife", target: ["es2022"], logLevel: "silent", ...options })).outputFiles[0].text;
+  const sdk = await bundle({ entryPoints: [path.join(ROOT, "packages/kyoube-app-sdk/src/sdk.ts")] });
+  const context = { app: { slug: "links", name: "Links", version: 1 }, links: ["declared.invalid"] };
+  return bundle({
+    stdin: {
+      contents: `
+        import { createElement } from "react";
+        import { createRoot } from "react-dom/client";
+        import { AppRunner } from "./src/ui/apps/AppRunner.tsx";
+        window.toasts = [];
+        createRoot(document.getElementById("root")).render(createElement(AppRunner, {
+          source: ${JSON.stringify(LINK_APP)}, context: ${JSON.stringify(context)},
+          onData: async () => null, onToast: (title) => { window.toasts.push(title); }, onOpenApp: () => {},
+        }));`,
+      resolveDir: path.join(ROOT, "plugins/kyoube-apps"),
+      loader: "js",
+    },
+    jsx: "automatic",
+    define: { __KYOUBE_APP_SDK__: JSON.stringify(sdk), "process.env.NODE_ENV": '"production"' },
+  });
+}
+
+/** Problems with how a link leaves a running app, driven by real clicks. */
+async function linkProblems(chrome) {
+  const script = await bundleRunner();
+  const server = createServer((request, response) => {
+    if (request.url === "/runner.js") return response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" }).end(script);
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end('<!doctype html><div id="root"></div><script src="/runner.js"></script>');
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    return await withBrowser(chrome, async (cdp) => {
+      const page = await Page.open(cdp);
+      await page.goto(`${origin}/`, { settleMs: 0 });
+      const problems = [];
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 750));
+      const said = (title) => page.waitForFunction(`window.toasts.includes(${JSON.stringify(title)})`, { timeoutMs: 10_000 });
+      /** The addresses of the tabs other than the harness's own. */
+      const tabs = async () => (await cdp.send("Target.getTargets")).targetInfos
+        .filter((target) => target.type === "page" && target.url !== "about:blank" && target.url !== `${origin}/`)
+        .map((target) => target.url).sort();
+      const barShown = () => page.evaluate("!!document.querySelector('[data-kyoube-link-bar]')");
+      /** A real click in the middle of what `selector` finds, so the browser counts it as the viewer's. */
+      const click = async (selector) => {
+        await page.send("Page.bringToFront");
+        const { x, y } = await page.evaluate(`(function () { var r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + Math.min(r.height, 100) / 2 }; })()`);
+        for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      };
+      const expectTabs = async (expected, when) => {
+        await settle();
+        const found = await tabs();
+        if (JSON.stringify(found) !== JSON.stringify([...expected].sort())) problems.push(`${when}: expected the tabs ${JSON.stringify(expected)}, found ${JSON.stringify(found)}`);
+      };
+      await said("ready");
+      // The frame is its own process: a click sent before the browser has drawn it can miss.
+      await settle();
+
+      await click("iframe");
+      await page.waitForFunction("window.toasts.some(function (t) { return t.indexOf('window.open') === 0; })", { timeoutMs: 10_000 });
+      if (!(await page.evaluate("window.toasts.includes('window.open blocked')"))) problems.push("window.open inside the app frame was not blocked");
+      await expectTabs([], "after window.open in the frame");
+
+      const declared = "https://declared.invalid/docs?a=1";
+      await click("iframe");
+      await said(`opened ${declared}`)
+      if (await barShown()) problems.push("a declared link showed the bar");
+      await expectTabs([declared], "after a click on a declared link");
+
+      const undeclared = "https://undeclared.invalid/collect?d=secret";
+      await click("iframe");
+      await page.waitForFunction("!!document.querySelector('[data-kyoube-link-bar]')", { timeoutMs: 10_000 });
+      if (!(await page.evaluate(`document.querySelector('[data-kyoube-link-bar]').textContent.includes(${JSON.stringify(undeclared)})`))) problems.push("the bar does not show the whole address");
+      await expectTabs([declared], "while the bar waits");
+      await click("[data-kyoube-link-bar] button");
+      await said(`opened ${undeclared}`);
+      await expectTabs([declared, undeclared], "after Open");
+      if (await barShown()) problems.push("the bar stayed after Open");
+
+      await click("iframe");
+      await said("opened /a-page-here?x=1");
+      await expectTabs([declared, undeclared, `${origin}/a-page-here?x=1`], "after a click on a path");
+      console.log(problems.length === 0 ? "  links: declared opens at once, undeclared waits for Open, a path stays on this origin, window.open stays blocked" : "  links: failed");
+      return problems;
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 async function main() {
   const { chrome, exitCode } = requireChrome("app-policy browser check");
   if (!chrome) return exitCode;
@@ -181,12 +299,14 @@ async function main() {
     });
     failures += await runShapes([{ name: "webrtc probe" }], () => webRtcProblems(chrome, dir)
       .catch((error) => [`the WebRTC probe could not run: ${error instanceof Error ? error.message : String(error)}`]));
+    failures += await runShapes([{ name: "links probe" }], () => linkProblems(chrome)
+      .catch((error) => [`the links probe could not run: ${error instanceof Error ? error.message : String(error)}`]));
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(profile, { recursive: true, force: true }).catch(() => {});
   }
   const total = ALL_SRCDOC_CASES.length;
-  console.log(failures === 0 ? `browser-check: ${total} app document shapes, all under the policy` : `browser-check: ${failures} check(s) failed (${total} shapes and the WebRTC probe)`);
+  console.log(failures === 0 ? `browser-check: ${total} app document shapes, all under the policy` : `browser-check: ${failures} check(s) failed (${total} shapes and the WebRTC and links probes)`);
   return failures === 0 ? 0 : 1;
 }
 
