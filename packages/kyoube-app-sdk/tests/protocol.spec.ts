@@ -16,6 +16,7 @@ describe("protocol guards", () => {
     expect(isKyoubeRequest(null)).toBe(false);
     expect(ALLOWED_METHODS).toContain("ui.toast");
     expect(ALLOWED_METHODS).toContain("ui.download");
+    expect(ALLOWED_METHODS).toContain("ui.openLink");
   });
   // Ruling P4-R18: every request the SDK sends — the handshake included — carries the
   // per-mount nonce the runner inlined ahead of it. A message without one did not come

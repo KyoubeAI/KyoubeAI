@@ -25,6 +25,8 @@ export interface KyoubeContext {
   decisions: { available: boolean; sets: string[] };
   /** The external API connections this app declares, and whether each can be called right now. */
   connections: Array<{ name: string; access: "read" | "read-write"; available: boolean }>;
+  /** The sites this version's manifest names in `links`, which `ui.openLink` opens without asking. An older KyoubeAI leaves it out. */
+  links: string[];
   /**
    * The task templates this app declares (`kyoube.tasks.start`). `available` means the installation
    * supports tasks and this version declares templates; it is not a per-viewer permission, so a start
@@ -111,6 +113,13 @@ export interface Kyoube {
      * viewer said no; don't retry) or `disabled`.
      */
     download(filename: string, data: string | Blob | ArrayBuffer | ArrayBufferView): Promise<void>;
+    /**
+     * Opens `url` in a new tab: an https address, or a path on this KyoubeAI that starts with one `/`.
+     * Call it from a click handler. A site the manifest's `links` doesn't name is shown to the viewer
+     * first. Rejects with `kyoube.Error` code `invalid`, `limit`, `declined` (the viewer said no;
+     * don't retry) or `disabled`. An older KyoubeAI lacks it: check `typeof` before calling.
+     */
+    openLink(url: string): Promise<void>;
   };
   /** Ask a decision set the manifest declares, about a stored row or about unsaved values of the set's fields. */
   decide(set: string, input: { rowId: string } | { values: Record<string, unknown> }): Promise<KyoubeDecision>;

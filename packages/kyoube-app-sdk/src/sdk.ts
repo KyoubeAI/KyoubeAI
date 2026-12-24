@@ -168,6 +168,8 @@ function bytesOf(data: unknown): Uint8Array | null {
       toast: (title: string, tone: "info" | "success" | "warn" | "error" = "info") => call("ui.toast", { title, tone }),
       openApp: (slug: string) => call("ui.openApp", { slug }),
       download: (filename: string, data: string | Blob | ArrayBuffer | ArrayBufferView) => download(filename, data),
+      // The host checks the address and opens it in a new tab (docs/apps.md, "Opening links").
+      openLink: (url: string) => call("ui.openLink", { url }).then(() => undefined),
     },
     // Typed decisions (docs/decisions.md): the app names a set its manifest declares and a row or
     // unsaved values; the host builds the state from the set's declared fields and nothing else.

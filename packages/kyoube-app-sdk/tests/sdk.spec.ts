@@ -319,3 +319,28 @@ describe("ui.download", () => {
     await expect(saved).rejects.toMatchObject({ code: "declined" });
   });
 });
+
+type LinkApi = { openLink(url: string): Promise<unknown> };
+
+describe("ui.openLink", () => {
+  const linkApi = (env: Awaited<ReturnType<typeof install>>) => (env.sdk() as unknown as { ui: LinkApi }).ui;
+
+  it("sends the address as it was written and resolves to undefined", async () => {
+    vi.useFakeTimers();
+    const env = await install("nonce-abcdefghijklmnop");
+    const opened = linkApi(env).openLink("https://kyoubeai.com/docs?a=1");
+    const sent = env.posts.map((post) => post.message).find((message) => message.method === "ui.openLink");
+    expect(sent).toMatchObject({ method: "ui.openLink", nonce: "nonce-abcdefghijklmnop", params: { url: "https://kyoubeai.com/docs?a=1" } });
+    env.deliver({ source: env.parent, data: { kyoube: 1, id: sent!.id, result: null } });
+    await expect(opened).resolves.toBeUndefined();
+  });
+
+  it("surfaces the host's refusal code", async () => {
+    vi.useFakeTimers();
+    const env = await install("nonce-abcdefghijklmnop");
+    const opened = linkApi(env).openLink("javascript:alert(1)");
+    const sent = env.posts.map((post) => post.message).find((message) => message.method === "ui.openLink");
+    env.deliver({ source: env.parent, data: { kyoube: 1, id: sent!.id, error: { code: "invalid", message: "invalid: only https links can be opened" } } });
+    await expect(opened).rejects.toMatchObject({ code: "invalid" });
+  });
+});
