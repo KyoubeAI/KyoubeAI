@@ -115,28 +115,45 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 - **For maintainers:** adding a major version is a code change with its own tests
   (`plugins/kyoube-apps/scripts/sql-node-inventory.mjs` says how).
 
+## Moving to 1.24
+
+1.24 keeps the core at 2026.1207.0, and there is nothing to change before you update. From 1.23, run
+`./update.sh`; `./update.sh --rollback` returns to the release you were on. From 1.22 or earlier, read
+[Moving to 1.23](#moving-to-123) first and update with the script of 1.24.0, as it says.
+
+- **Apps can open links in a new tab.** `kyoube.apps` moves to 0.19.0 on the next start, and nothing
+  migrates. The apps you have keep working as they are. To let one open links, publish a version that
+  calls `kyoube.ui.openLink` and, for sites it should open without asking, names them in the
+  manifest's `links`; a person confirms new sites when publishing
+  ([Opening links](apps.md#opening-links)).
+- **An app made for 1.24 on an older KyoubeAI.** 1.23 and earlier refuse a manifest that has `links`,
+  and have no `kyoube.ui.openLink`, so an app shared between instances should check for it and leave
+  `links` out until they are all on 1.24.
+- **Rolling back.** `./update.sh --rollback` restores the backup the update took, so app versions
+  published since the update go with it.
+
 ## Moving to 1.23
 
 1.23 moves the core from 2026.1117.0 to 2026.1207.0, past 2026.1202.0. Read [Before you
 update](#before-you-update) first.
 
-**Update with the `update.sh` of 1.23.** An update runs the `update.sh` of the release you are updating
-from, and the checks below are in the script of 1.23. From 1.22 or earlier, check out 1.23.1 first and
+**Update with the `update.sh` of 1.23 or later.** An update runs the `update.sh` of the release you are updating
+from, and the checks below are in the scripts of 1.23 and later. From 1.22 or earlier, check out 1.24.0 first and
 run its script:
 
 ```bash
 git fetch --tags
-git checkout v1.23.1
+git checkout v1.24.0
 ./update.sh
 ```
 
-It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.23.1, backing up
+It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.24.0, backing up
 first, and `./update.sh --rollback` returns to that release. On a source build, run `git pull` before
 `./update.sh --edge`. A plain `./update.sh` on 1.22 runs the script of 1.22, which neither checks the
 sign-in accounts before the backup nor shows the notice below, so run the query below by hand before
-it. If its first start of 1.23 stops at migration `0465` (`docker compose logs app`), fix the accounts
-as below and run `./update.sh` again: the checkout is 1.23's by then, and its script resumes the
-update.
+it. If the first start after it stops at migration `0465` (`docker compose logs app`), fix the accounts
+as below and run `./update.sh` again: the checkout is the new release's by then, and its script resumes
+the update.
 
 ### Before you update
 

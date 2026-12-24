@@ -1,6 +1,6 @@
 {
   "name": "kyoubeai",
-  "version": "1.23.1",
+  "version": "1.24.0",
   "private": true,
   "type": "module",
   "description": "Multi-user AI operating system for organisations",

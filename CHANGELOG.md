@@ -6,6 +6,18 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## 1.24.0 - 2026-12-25
+
+KyoubeAI 1.24.0 lets apps open links in a new tab, on the same core, Paperclip 2026.1207.0.
+
+### Upgrading
+
+- **From 1.23, run `./update.sh`**; `./update.sh --rollback` returns to the release you were on. The
+  core is unchanged, nothing migrates, and `kyoube.apps` moves to 0.19.0 on the next start. Apps you
+  already have work as before: one that wants to open links needs a new version that calls
+  `kyoube.ui.openLink`. From 1.22 or earlier, update with this release's script: `git fetch --tags`,
+  `git checkout v1.24.0`, `./update.sh` ([Moving to 1.24](docs/upgrading.md#moving-to-124)).
+
 ### Added
 
 - **Apps can open links in a new tab.** `kyoube.ui.openLink(url)` asks the host page to check an
