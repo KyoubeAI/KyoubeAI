@@ -27,9 +27,10 @@
  * (SECURITY.md, Apps).
  *
  * The links probe mounts the real `AppRunner` and SDK on a page served from this machine and clicks
- * in it (docs/apps.md, "Opening links"): a declared site opens in a new tab at once, an undeclared
- * one shows the bar and opens nothing until Open is pressed, a path opens on the page's own origin,
- * and `window.open` inside the frame is still blocked. The addresses are under `.invalid`, which
+ * in it (docs/apps.md, "Opening links"): a declared site and a page of the company that only shows
+ * something open in a new tab at once, anything else shows the bar and opens nothing until Open is
+ * pressed a second later, also behind a Save bar or under fast clicks, and `window.open` inside the
+ * frame is still blocked. The addresses are under `.invalid`, which
  * never resolves.
  *
  * No network: `--host-resolver-rules=MAP * ~NOTFOUND` fails every lookup, and
@@ -180,6 +181,7 @@ const LINK_APP = `<!doctype html><html><body style="margin:0"><button id="go" st
 var steps = [
   function () { var opened = null; try { opened = window.open("https://popup.invalid/"); } catch (e) {} kyoube.ui.toast(opened ? "window.open worked" : "window.open blocked"); },
   function () { ask("https://declared.invalid/docs?a=1"); },
+  function () { ask("https://declared.invalid/docs?a=2"); },
   function () { ask("https://undeclared.invalid/collect?d=secret"); },
   function () { ask("/acme/data?x=1"); },
   function () { ask("/acme/data?x=2"); },
@@ -188,7 +190,12 @@ var steps = [
 // Not named open: that would replace window.open, which the first step is there to try.
 function ask(url) { kyoube.ui.openLink(url).then(function () { kyoube.ui.toast("opened " + url); }, function (e) { kyoube.ui.toast(e.code + " " + url); }); }
 document.getElementById("go").addEventListener("click", function () { var step = steps.shift(); if (step) step(); });
-kyoube.ready().then(function () { kyoube.ui.toast("ready"); });
+kyoube.ready().then(function () {
+  kyoube.ui.toast("ready");
+  // Nobody has clicked, so both ask: the file first, and the link must not take its place under a double click.
+  kyoube.ui.download("a.csv", "a").then(function () { kyoube.ui.toast("saved"); }, function (e) { kyoube.ui.toast(e.code + " a.csv"); });
+  ask("https://undeclared.invalid/behind-the-save-bar");
+});
 </script></body></html>`;
 
 /** The real runner, bridge, link controller and SDK, as one script for a page of our own. */
@@ -229,6 +236,7 @@ async function linkProblems(chrome) {
   try {
     return await withBrowser(chrome, async (cdp) => {
       const page = await Page.open(cdp);
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "deny" });
       await page.goto(home, { settleMs: 0 });
       const problems = [];
       const settle = () => new Promise((resolve) => setTimeout(resolve, 750));
@@ -253,16 +261,28 @@ async function linkProblems(chrome) {
       // The frame is its own process: a click sent before the browser has drawn it can miss.
       await settle();
 
+      // A click on the host page, or on what opened the app, is not a click in the app for six seconds.
+      const hostClickPasses = () => new Promise((resolve) => setTimeout(resolve, 6_200));
+      const openIsOff = () => page.evaluate("document.querySelector('[data-kyoube-link-bar] button').getAttribute('aria-disabled') === 'true'");
+      const openIsOn = () => page.waitForFunction("document.querySelector('[data-kyoube-link-bar] button').getAttribute('aria-disabled') !== 'true'", { timeoutMs: 5_000 });
+      const barAsks = () => page.waitForFunction("!!document.querySelector('[data-kyoube-link-bar]')", { timeoutMs: 10_000 });
+
+      await page.waitForFunction("!!document.querySelector('[data-kyoube-save-bar]')", { timeoutMs: 10_000 });
+      if (await barShown()) problems.push("the link bar shows together with the Save bar");
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      await click("[data-kyoube-save-bar] button", 2);
+      await said("saved");
+      await barAsks();
+      await expectTabs([], "after a double click on Save with a link waiting behind it");
+      await openIsOn();
+      await click("[data-kyoube-link-bar] button:last-child");
+      await said("declined https://undeclared.invalid/behind-the-save-bar");
+
       await click("iframe");
       await page.waitForFunction("window.toasts.some(function (t) { return t.indexOf('window.open') === 0; })", { timeoutMs: 10_000 });
       if (!(await page.evaluate("window.toasts.includes('window.open blocked')"))) problems.push("window.open inside the app frame was not blocked");
       await expectTabs([], "after window.open in the frame");
 
-      // A click on the host page, or on what opened the app, is not a click in the app for six seconds.
-      const hostClickPasses = () => new Promise((resolve) => setTimeout(resolve, 6_200));
-      const openIsOff = () => page.evaluate("document.querySelector('[data-kyoube-link-bar] button').disabled");
-      const openIsOn = () => page.waitForFunction("!document.querySelector('[data-kyoube-link-bar] button').disabled", { timeoutMs: 5_000 });
-      const barAsks = () => page.waitForFunction("!!document.querySelector('[data-kyoube-link-bar]')", { timeoutMs: 10_000 });
       await hostClickPasses();
 
       const declared = "https://declared.invalid/docs?a=1";
@@ -270,18 +290,27 @@ async function linkProblems(chrome) {
       await said(`opened ${declared}`)
       if (await barShown()) problems.push("a declared link showed the bar");
       await expectTabs([declared], "after a click on a declared link");
+      // Opening a tab is a click of the host page's own making, which must not count as the viewer's.
+      const next = "https://declared.invalid/docs?a=2";
+      await click("iframe");
+      await page.waitForFunction(`window.toasts.includes(${JSON.stringify(`opened ${next}`)}) || !!document.querySelector('[data-kyoube-link-bar]')`, { timeoutMs: 10_000 });
+      if (await barShown()) return ["a second declared link right after the first showed the bar"];
+      await expectTabs([declared, next], "after a second click right after the first");
 
       const undeclared = "https://undeclared.invalid/collect?d=secret";
       await click("iframe");
       await barAsks();
       if (!(await openIsOff())) problems.push("Open worked the moment the bar appeared");
-      await click("[data-kyoube-link-bar] button", 2);
+      for (let count = 0; count < 6; count += 1) {
+        await click("[data-kyoube-link-bar] button");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
       if (!(await page.evaluate(`document.querySelector('[data-kyoube-link-bar]').textContent.includes(${JSON.stringify(undeclared)})`))) problems.push("the bar does not show the whole address");
-      await expectTabs([declared], "while the bar waits");
+      await expectTabs([declared, next], "while the bar waits");
       await openIsOn();
       await click("[data-kyoube-link-bar] button");
       await said(`opened ${undeclared}`);
-      await expectTabs([declared, undeclared], "after Open");
+      await expectTabs([declared, next, undeclared], "after Open");
       if (await barShown()) problems.push("the bar stayed after Open");
 
       // Open was a click on the host page: the app cannot use it for a page that would open at once.
@@ -291,17 +320,17 @@ async function linkProblems(chrome) {
       await openIsOn();
       await click("[data-kyoube-link-bar] button");
       await said("opened /acme/data?x=1");
-      await expectTabs([declared, undeclared, page1], "after Open on a page of the company");
+      await expectTabs([declared, next, undeclared, page1], "after Open on a page of the company");
       await hostClickPasses();
 
       await click("iframe");
       await said("opened /acme/data?x=2");
       if (await barShown()) problems.push("a page of the company showed the bar");
-      await expectTabs([declared, undeclared, page1, page2], "after a click on a page of the company");
+      await expectTabs([declared, next, undeclared, page1, page2], "after a click on a page of the company");
 
       await click("iframe");
       await barAsks();
-      await expectTabs([declared, undeclared, page1, page2], "while one of the server's own addresses waits");
+      await expectTabs([declared, next, undeclared, page1, page2], "while one of the server's own addresses waits");
       console.log(problems.length === 0 ? "  links: declared and company pages open at once, everything else waits for Open, Open waits a second, window.open stays blocked" : "  links: failed");
       return problems;
     });

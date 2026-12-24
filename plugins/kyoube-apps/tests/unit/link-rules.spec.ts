@@ -70,8 +70,8 @@ describe("isUnaskedPage", () => {
     return isUnaskedPage(link.url, company);
   };
 
-  it("takes the pages of the company the app runs in", () => {
-    for (const path of ["/ACM", "/ACM/", "/ACM/data?table=deals", "/ACM/issues/ACM-12#comments", "/ACM/app-artifact/sales-crm", "/ACM/agents/head-of-sales/runs"]) expect(opens(path), path).toBe(true);
+  it("takes the pages of the company that only show something", () => {
+    for (const path of ["/ACM/data?table=deals", "/ACM/data", "/ACM/issues/ACM-12#comments", "/ACM/Issues", "/ACM/app-artifact/sales-crm", "/ACM/projects/x/overview", "/ACM/goals/x", "/ACM/artifacts"]) expect(opens(path), path).toBe(true);
   });
 
   it("takes an uploaded file", () => {
@@ -92,8 +92,8 @@ describe("isUnaskedPage", () => {
     expect(opens("/ACM/data", null)).toBe(false);
   });
 
-  it("does not take the pages that set up connections, settings and the company", () => {
-    for (const path of ["/ACM/apps/connect?appKey=x", "/ACM/Apps/chat/1", "/ACM/company/import?url=https://evil.example/", "/ACM/company/settings/secrets", "/ACM/settings/x", "/ACM/tools", "/ACM/onboarding", "/ACM/%61pps/connect"]) expect(opens(path), path).toBe(false);
+  it("does not take any other page: the New agent page, for one, makes an agent from what its address holds", () => {
+    for (const path of ["/ACM/agents/new?name=x&adapterType=claude_local", "/ACM/agents", "/ACM/instance/settings/adapters", "/ACM/terminal", "/ACM/routines", "/ACM", "/ACM/", "/ACM/a-page-of-a-later-version", "/ACM/apps/connect?appKey=x", "/ACM/Apps/chat/1", "/ACM/company/import?url=https://evil.example/", "/ACM/company/settings/secrets", "/ACM/settings/x", "/ACM/tools", "/ACM/onboarding", "/ACM/%61pps/connect"]) expect(opens(path), path).toBe(false);
   });
 
   it("does not take a path a proxy or the server could read as another", () => {

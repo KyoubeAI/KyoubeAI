@@ -2157,13 +2157,16 @@ Eight residuals are known and accepted, documented in full in `docs/apps.md`:
   page to open an `https` address, or an address of this KyoubeAI, in a new tab (`noopener noreferrer`);
   the sandbox still has no `allow-popups` and the frame cannot open anything itself. The host refuses
   every other scheme and any username or password, and allows 5 links per 10 seconds. It shows the
-  viewer the address in full, with Open and Dismiss, and Open does nothing for the first second, so a
-  double click meant for the app cannot land on it. Two kinds of address skip that, and only just
-  after a click in the app (one the host page saw itself in the last 6 seconds does not count): one
-  whose host is in the published manifest's `links`, and, on this KyoubeAI, a page of the company the
-  app runs in or an uploaded file. The server's own addresses here (`/api`, `/mcp`, sign-in, invites),
-  other companies' pages and the pages that set up connections, settings or the company are always
-  shown first, whatever `links` says, because opening one can act with the viewer's sign-in. A person
+  viewer the address in full, with Open and Dismiss. Open does nothing until the bar has been there
+  for a second, and a press in that time starts the second again, so that a double click meant for
+  something else does not open it. Two kinds of address skip that, and only just
+  after a click in the app (a click the host page saw itself in the last 6 seconds does not count): one
+  whose host is in the published manifest's `links`, and, on this KyoubeAI, an uploaded file or one of
+  the pages that only show something (apps, artifacts, data, goals, issues, projects) in the company the
+  app runs in. Every other address here is shown first, whatever `links` says, because opening one can
+  act with the viewer's sign-in: the New agent page makes an agent from what its address holds, and the
+  assistant sign-in at `/mcp/oauth/authorize` fetches an address given in its query. That goes by the
+  address the viewer has open: this KyoubeAI under another name or port counts as another site. A person
   confirms each new entry of `links` at publish (`linksConfirmed`), and agents cannot publish or roll
   back to such a version. The residual: a declared site receives whatever the app puts in the address, including data its viewer
   can read (`*` makes that any website), and on a click that looked like something else. The check is

@@ -159,7 +159,8 @@ function AppFrame(props: AppRunnerProps) {
   const { guard, watcher, downloads, links } = mount.current;
 
   useEffect(() => {
-    const seen = () => { hostInputAt.current = Date.now(); };
+    // Only the viewer's own: opening a tab or saving a file clicks an anchor on this page too.
+    const seen = (event: Event) => { if (event.isTrusted) hostInputAt.current = Date.now(); };
     for (const type of HOST_INPUT_EVENTS) window.addEventListener(type, seen, { capture: true, passive: true });
     return () => { for (const type of HOST_INPUT_EVENTS) window.removeEventListener(type, seen, { capture: true }); };
   }, []);
@@ -239,6 +240,8 @@ function AppFrame(props: AppRunnerProps) {
   }, [guard]);
 
   if (stopped) return <div className="rounded border p-4 text-sm text-red-600">{stopNotice(stopped)}</div>;
+  // One bar at a time: with the two stacked, Open would move up to where Save was just pressed.
+  const linkOnShow = pendingSave ? null : pendingLink;
   // `bg-background`, not white: an app that paints for `prefers-color-scheme:
   // dark` (as the skill asks apps to) would otherwise sit on a white sheet
   // wherever its own background is transparent. No height class: the layout
@@ -250,9 +253,9 @@ function AppFrame(props: AppRunnerProps) {
   return (
     <>
       {pendingSave && <SaveBar pending={pendingSave} appName={appName} />}
-      {pendingLink && <LinkBar pending={pendingLink} appName={appName} />}
+      {linkOnShow && <LinkBar pending={linkOnShow} appName={appName} />}
       <iframe ref={frame} onLoad={onLoad} title="Kyoube app" sandbox="allow-scripts allow-forms allow-modals allow-downloads" srcDoc={srcdoc} className="w-full rounded border bg-background" style={{ display: "block", boxSizing: "border-box" }} />
-      <div aria-live="polite" style={VISUALLY_HIDDEN}>{[pendingSave ? saveSentence(appName, pendingSave) : "", pendingLink ? linkSentence(appName, pendingLink) : ""].filter(Boolean).join(" ")}</div>
+      <div aria-live="polite" style={VISUALLY_HIDDEN}>{[pendingSave ? saveSentence(appName, pendingSave) : "", linkOnShow ? linkSentence(appName, linkOnShow) : ""].filter(Boolean).join(" ")}</div>
     </>
   );
 }
@@ -281,15 +284,23 @@ const linkSentence = (appName: string, pending: PendingLink): string => `${appNa
  * `link.ts`). The address is there whole, wrapped rather than cut: what it carries is the point of
  * asking. A long one scrolls in its own box, so the buttons and the app stay on the screen. The
  * app's name keeps its writing direction to itself. Focus never moves here, as with the Save bar.
+ * Open is `aria-disabled` while it is off, so that a press then is seen and starts the wait again.
  */
 export function LinkBar(props: { pending: PendingLink; appName: string }) {
+  const { shown } = props.pending;
+  // Before the first paint, so Open is never drawn as ready, and again once the bar has been painted.
+  useLayoutEffect(() => {
+    shown();
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(shown); });
+    return () => { cancelAnimationFrame(frame); };
+  }, [shown]);
   return (
     <div role="region" aria-label="Open a link" data-kyoube-link-bar="" className="rounded border text-sm" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 8 }}>
       <span style={{ flex: "1 1 16rem", minWidth: 0, maxHeight: "9rem", overflowY: "auto", overflowWrap: "anywhere" }}>
         <strong><bdi>{props.appName}</bdi></strong> wants to open <strong dir="ltr">{props.pending.url}</strong> in a new tab.
       </span>
       <span style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
-        <button type="button" className={button} disabled={!props.pending.ready} style={{ opacity: props.pending.ready ? 1 : 0.5 }} onClick={props.pending.open}>Open</button>
+        <button type="button" className={button} aria-disabled={!props.pending.ready} style={{ opacity: props.pending.ready ? 1 : 0.5 }} onClick={props.pending.open}>Open</button>
         <button type="button" className={button} onClick={props.pending.dismiss}>Dismiss</button>
       </span>
     </div>

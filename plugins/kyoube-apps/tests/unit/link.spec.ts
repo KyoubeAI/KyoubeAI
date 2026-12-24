@@ -29,10 +29,10 @@ function controller(active: boolean, links: string[] = ["kyoubeai.com"]) {
     open: (url) => { opened.push(url); },
     onPrompt: (p) => { prompts.push(p); },
     setTimeout: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
-    clearTimeout: (handle) => { (handle as { cleared: boolean }).cleared = true; },
+    clearTimeout: (handle) => { if (handle) (handle as { cleared: boolean }).cleared = true; }, // like a browser's, takes none
   });
-  /** Lets the second pass in which Open does nothing. */
-  const wait = () => { timers.filter((t) => t.ms === OPEN_DELAY_MS && !t.cleared).at(-1)!.fn(); };
+  /** The bar appears, and the second passes in which Open does nothing. */
+  const wait = () => { prompts.at(-1)!.shown(); timers.filter((t) => t.ms === OPEN_DELAY_MS && !t.cleared).at(-1)!.fn(); };
   return { c, opened, prompts, timers, wait, current: () => prompts.at(-1) ?? null };
 }
 
@@ -108,7 +108,7 @@ describe("createLinkController", () => {
     expect(k.current()).toMatchObject({ ready: false });
     k.current()!.open();
     expect(k.opened).toEqual([]);
-    k.timers.at(-1)!.fn(); // 25 seconds pass, and the app asks again at once
+    k.timers.find((t) => t.ms === LINK_PROMPT_MS)!.fn(); // 25 seconds pass, and the app asks again at once
     await expect(first).rejects.toThrow(/^declined:/);
     const lookalike = link("https://evi1.example/?d=secret");
     const second = k.c.request(lookalike);
@@ -122,14 +122,38 @@ describe("createLinkController", () => {
     expect(k.opened).toEqual([lookalike.url]);
   });
 
+  it("starts the second when the bar appears, and again when it reappears or Open is pressed too early", async () => {
+    const k = controller(true);
+    const done = k.c.request(other);
+    const delays = () => k.timers.filter((t) => t.ms === OPEN_DELAY_MS);
+    expect(delays()).toHaveLength(0);
+    k.current()!.shown();
+    expect(delays()).toHaveLength(1);
+    k.current()!.open(); // too early
+    expect(delays().map((t) => t.cleared)).toEqual([true, false]);
+    delays()[1]!.fn();
+    expect(k.current()).toMatchObject({ ready: true });
+    k.current()!.shown(); // it was behind the Save bar and is back
+    expect(k.current()).toMatchObject({ ready: false });
+    k.current()!.open();
+    expect(k.opened).toEqual([]);
+    delays().at(-1)!.fn();
+    k.current()!.open();
+    await done;
+    expect(k.opened).toEqual([other.url]);
+  });
+
   it("does not bring a settled link back when its second passes", async () => {
     const k = controller(true);
     const done = k.c.request(other);
+    k.current()!.shown();
+    const { shown } = k.current()!;
     const second = k.timers.find((t) => t.ms === OPEN_DELAY_MS)!;
     k.current()!.dismiss();
     await expect(done).rejects.toThrow(/^declined:/);
     expect(second.cleared).toBe(true);
     second.fn();
+    shown();
     expect(k.current()).toBeNull();
   });
 

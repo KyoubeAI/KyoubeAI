@@ -3,7 +3,7 @@ import { isLinkDeclared, type CleanLink } from "./link-rules.js";
 /** How long a link the viewer has to confirm waits before it is answered `declined`: inside the SDK's own 30 s call timeout, as for a save (download.ts). */
 export const LINK_PROMPT_MS = 25_000;
 
-/** How long Open does nothing after an address appears: the bar takes the place of the app's top edge, so a second click meant for the app would land on it. */
+/** How long Open does nothing after the bar appears, or after a press in that time: the bar takes the place of what was there, so a second click meant for that would land on it. */
 export const OPEN_DELAY_MS = 1_000;
 
 /** Longer than a browser lets a click count as "just now" (5 s in Chrome). */
@@ -44,8 +44,10 @@ export function openInNewTab(url: string, env: OpenEnv): void {
 /** The link waiting for the viewer, as the link bar shows it. */
 export interface PendingLink {
   url: string;
-  /** False for the first second (`OPEN_DELAY_MS`), while `open` does nothing. */
+  /** False until the bar has been there for a second (`OPEN_DELAY_MS`), while `open` only starts that second again. */
   ready: boolean;
+  /** The bar calls this whenever it appears: the second counts from then, not from when the app asked. */
+  shown(): void;
   open(): void;
   dismiss(): void;
 }
@@ -99,19 +101,29 @@ export function createLinkController(opts: {
       return new Promise<void>((resolve, reject) => {
         const entry: Waiting = { resolve, reject, timer: null, delay: null };
         waiting = entry;
+        const wait = (): void => {
+          opts.clearTimeout(entry.delay);
+          entry.delay = opts.setTimeout(() => { if (waiting === entry) show(true); }, OPEN_DELAY_MS);
+        };
+        const shown = (): void => {
+          if (waiting !== entry) return;
+          show(false);
+          wait();
+        };
         const show = (ready: boolean): void => {
           opts.onPrompt({
             url: link.url,
             ready,
+            shown,
             open: () => {
-              if (waiting !== entry || !ready) return;
+              if (waiting !== entry) return;
+              if (!ready) { wait(); return; }
               opts.open(link.url);
               settle(entry, null);
             },
             dismiss: () => { settle(entry, new Error("declined: the viewer dismissed the link")); },
           });
         };
-        entry.delay = opts.setTimeout(() => { if (waiting === entry) show(true); }, OPEN_DELAY_MS);
         entry.timer = opts.setTimeout(() => { settle(entry, new Error("declined: the viewer did not open the link")); }, LINK_PROMPT_MS);
         show(false);
       });
