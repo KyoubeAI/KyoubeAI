@@ -5,6 +5,7 @@ import { button } from "../forms.js";
 import { appNameOf } from "../phone.js";
 import { createDownloadController, formatSize, saveFile, type DownloadController, type PendingSave } from "./download.js";
 import { keepFrameFitted } from "./frame-height.js";
+import { createLinkController, openInNewTab, type LinkController, type PendingLink } from "./link.js";
 import { buildSrcdoc, newAppNonce } from "./srcdoc.js";
 import { createTaskWatcher, type TaskWatcher } from "./task-watch.js";
 
@@ -65,7 +66,7 @@ export function AppRunner(props: AppRunnerProps) {
  * file without the bridge's checks: an accepted residual (SECURITY.md, Apps). The bytes go only to
  * the viewer's disk and nothing is sent while the app runs, but an html or svg file saved that way
  * can send what it holds to a server if the viewer opens it. `allow-popups` is deliberately absent; apps navigate through
- * `ui.openApp` instead. `tests/unit/ui.spec.tsx` asserts the attribute is exactly those four tokens
+ * `ui.openApp` instead, and ask the host to open a web address with `ui.openLink` (`link.ts`). `tests/unit/ui.spec.tsx` asserts the attribute is exactly those four tokens
  * and that the srcdoc carries `APP_CSP` (ruling P4-R38): before that, adding `allow-same-origin` here
  * passed every test in the repository.
  */
@@ -86,6 +87,8 @@ function AppFrame(props: AppRunnerProps) {
   const [stopped, setStopped] = useState<StopReason | null>(null);
   // The save waiting for the viewer, if any; the controller below owns it.
   const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
+  // The link waiting for the viewer, likewise.
+  const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
   const appName = appNameOf(props.context, "This app");
   const stop = useCallback((reason: StopReason) => {
     // `live` is cleared synchronously, before React re-renders, so a message
@@ -94,6 +97,7 @@ function AppFrame(props: AppRunnerProps) {
     live.current = false;
     mount.current?.watcher.stopAll();
     mount.current?.downloads.dispose();
+    mount.current?.links.dispose();
     setStopped(reason);
   }, []);
   // The nonce and the guard are minted once per mount and never recomputed:
@@ -102,7 +106,7 @@ function AppFrame(props: AppRunnerProps) {
   // keyed on the app's identity — so a new document always gets a new pair.
   // The task watcher belongs to the mount as well: its polls are for this
   // frame's watches, and each one it ends frees that watch's slot in the guard.
-  const mount = useRef<{ nonce: string; guard: AppGuard; watcher: TaskWatcher; downloads: DownloadController } | null>(null);
+  const mount = useRef<{ nonce: string; guard: AppGuard; watcher: TaskWatcher; downloads: DownloadController; links: LinkController } | null>(null);
   if (!mount.current) {
     const nonce = newAppNonce();
     const guard = createAppGuard(nonce, { onStop: stop });
@@ -131,15 +135,24 @@ function AppFrame(props: AppRunnerProps) {
     // Downloads belong to the mount like the watcher: a save waiting for the viewer is this frame's,
     // and ends (as `disabled`) when the runner stops or unmounts.
     const downloads = createDownloadController({
-      isActive: () => (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true,
+      isActive: viewerJustClicked,
       save: (file) => { saveFile(file, { document, url: URL, defer: (fn) => { window.setTimeout(fn, 10_000); } }); },
       onPrompt: (pending) => { setPendingSave(pending); },
       setTimeout: (fn, ms) => window.setTimeout(fn, ms),
       clearTimeout: (handle) => { window.clearTimeout(handle as number); },
     });
-    mount.current = { nonce, guard, watcher, downloads };
+    // Links belong to the mount too.
+    const links = createLinkController({
+      isActive: viewerJustClicked,
+      declared: () => declaredLinks(latest.current.context),
+      open: (url) => { openInNewTab(url, { document }); },
+      onPrompt: (pending) => { setPendingLink(pending); },
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (handle) => { window.clearTimeout(handle as number); },
+    });
+    mount.current = { nonce, guard, watcher, downloads, links };
   }
-  const { guard, watcher, downloads } = mount.current;
+  const { guard, watcher, downloads, links } = mount.current;
   const srcdoc = useMemo(() => buildSrcdoc(props.source, __KYOUBE_APP_SDK__, mount.current!.nonce), [props.source]);
 
   useEffect(() => {
@@ -160,6 +173,8 @@ function AppFrame(props: AppRunnerProps) {
         onTaskOpen: (id) => latest.current.onTaskOpen ? latest.current.onTaskOpen(id) : Promise.reject(new Error("disabled: app tasks are not available here")),
         onWatch: (id, on) => { if (on) watcher.start(id); else watcher.stop(id); },
         onDownload: (file) => downloads.request(file),
+        pageOrigin: window.location.origin,
+        onOpenLink: (link) => links.request(link),
         isLive: () => live.current,
         guard,
       });
@@ -171,8 +186,9 @@ function AppFrame(props: AppRunnerProps) {
       // Unmount and stop both land here: no watch outlives the listener.
       watcher.stopAll();
       downloads.dispose();
+      links.dispose();
     };
-  }, [stopped, guard, watcher, downloads]);
+  }, [stopped, guard, watcher, downloads, links]);
 
   // The frame's height is measured, not styled — `frame-height.ts` says why
   // neither `h-full` nor a `min-h-[…]` class can size it under upstream's
@@ -223,16 +239,47 @@ function AppFrame(props: AppRunnerProps) {
   return (
     <>
       {pendingSave && <SaveBar pending={pendingSave} appName={appName} />}
+      {pendingLink && <LinkBar pending={pendingLink} appName={appName} />}
       <iframe ref={frame} onLoad={onLoad} title="Kyoube app" sandbox="allow-scripts allow-forms allow-modals allow-downloads" srcDoc={srcdoc} className="w-full rounded border bg-background" style={{ display: "block", boxSizing: "border-box" }} />
-      <div aria-live="polite" style={VISUALLY_HIDDEN}>{pendingSave ? saveSentence(appName, pendingSave) : ""}</div>
+      <div aria-live="polite" style={VISUALLY_HIDDEN}>{[pendingSave ? saveSentence(appName, pendingSave) : "", pendingLink ? linkSentence(appName, pendingLink) : ""].filter(Boolean).join(" ")}</div>
     </>
   );
+}
+
+/** With User Activation v2 a click inside the frame also activates the host page (download.ts). */
+const viewerJustClicked = (): boolean => (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
+
+/** The published manifest's `links` from the runtime context (`apps.runtime`); none from an older worker. */
+function declaredLinks(context: unknown): string[] {
+  const links = (context as { links?: unknown } | null)?.links;
+  return Array.isArray(links) ? links.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
 /** The usual clip pattern, inline because the plugin ships no stylesheet. */
 const VISUALLY_HIDDEN = { position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 } as const;
 
 const saveSentence = (appName: string, pending: PendingSave): string => `${appName} wants to save ${pending.filename} (${formatSize(pending.size)}).`;
+
+const linkSentence = (appName: string, pending: PendingLink): string => `${appName} wants to open ${pending.url} in a new tab.`;
+
+/**
+ * Shown above the frame when an app asks to open an address the viewer has to see first (see
+ * `link.ts`). The address is shown whole, wrapped rather than cut: what it carries is the point of
+ * asking. Focus never moves here, as with the Save bar.
+ */
+export function LinkBar(props: { pending: PendingLink; appName: string }) {
+  return (
+    <div role="region" aria-label="Open a link" data-kyoube-link-bar="" className="rounded border text-sm" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 8 }}>
+      <span style={{ flex: "1 1 16rem", minWidth: 0, overflowWrap: "anywhere" }}>
+        <strong>{props.appName}</strong> wants to open <strong dir="ltr">{props.pending.url}</strong> in a new tab.
+      </span>
+      <span style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
+        <button type="button" className={button} onClick={props.pending.open}>Open</button>
+        <button type="button" className={button} onClick={props.pending.dismiss}>Dismiss</button>
+      </span>
+    </div>
+  );
+}
 
 /**
  * Shown above the frame when an app asks to save a file and the viewer has not just clicked (see

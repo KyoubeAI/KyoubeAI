@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { SidebarEntry } from "../../src/ui/SidebarEntry.js";
 import { DataAccessSettingsPage } from "../../src/ui/DataAccessSettingsPage.js";
-import { AppRunner, SaveBar } from "../../src/ui/apps/AppRunner.js";
+import { AppRunner, LinkBar, SaveBar } from "../../src/ui/apps/AppRunner.js";
 import { APP_CSP } from "../../src/ui/apps/srcdoc.js";
 import { AppsPage } from "../../src/ui/apps/AppsPage.js";
 import { DataPage } from "../../src/ui/DataPage.js";
@@ -120,6 +120,22 @@ describe("AppRunner frame", () => {
     expect(html).not.toContain("alertdialog");
     expect(html).toContain("data-kyoube-save-bar");
     expect(html).toMatch(/<span style="[^"]*margin-left:auto[^"]*"><button[^>]*>Save<\/button><button[^>]*>Dismiss<\/button><\/span>/);
+  });
+
+  it("shows the whole address before opening a link", () => {
+    const url = `https://evil.example/collect?d=${"a".repeat(600)}`;
+    const pending = { url, open: () => {}, dismiss: () => {} };
+    const html = renderToStaticMarkup(createElement(LinkBar, { pending, appName: "Balloon sheets" }));
+    expect(html).toContain("Balloon sheets");
+    expect(html).toContain(url);
+    expect(html).not.toContain("…");
+    expect(html).toContain(">Open</button>");
+    expect(html).toContain(">Dismiss</button>");
+    expect(html).toContain('role="region"');
+    expect(html).not.toContain("alertdialog");
+    expect(html).not.toContain("autofocus");
+    expect(html).toContain("data-kyoube-link-bar");
+    expect(html).toMatch(/<span style="[^"]*margin-left:auto[^"]*"><button[^>]*>Open<\/button><button[^>]*>Dismiss<\/button><\/span>/);
   });
 
   it("keeps a polite live region in the runner, empty until a save is pending", () => {

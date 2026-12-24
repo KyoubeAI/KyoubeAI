@@ -3,6 +3,7 @@ import { APP_SLUG_RE, CONNECTION_NAME_RE, MAX_TASK_INPUT_TEXT, MAX_TASK_INPUTS, 
 import { isPlainObject } from "@kyoube/plugin-kit/ui";
 import { appErrorPayload } from "./app-errors.js";
 import { cleanDownloadName, MAX_DOWNLOAD_BYTES, type DownloadFile } from "./download-rules.js";
+import { cleanLink, type CleanLink } from "./link-rules.js";
 
 export type RoutedRequest =
   | { kind: "hello" }
@@ -10,6 +11,7 @@ export type RoutedRequest =
   | { kind: "toast"; title: string; tone: string }
   | { kind: "openApp"; slug: string }
   | { kind: "download"; filename: string; mime: string; bytes: Uint8Array }
+  | { kind: "openLink"; link: CleanLink }
   | { kind: "decide"; set: string; input: Record<string, unknown> }
   | { kind: "connection"; name: string; request: Record<string, unknown> }
   | { kind: "outcome"; decisionId: string; question: string; value: string | boolean }
@@ -154,7 +156,8 @@ function routeTaskRequest(method: string, params: Record<string, unknown>): Rout
   }
 }
 
-export function routeAppRequest(request: KyoubeRequest): RoutedRequest {
+/** `pageOrigin` is the host page's own origin, which `ui.openLink` reads a path against; without it only full addresses pass. */
+export function routeAppRequest(request: KyoubeRequest, pageOrigin = ""): RoutedRequest {
   // Before the method is even looked at: whatever this turns out to be, these
   // params are not going anywhere.
   const unsafe = unsafeParams(request.params, 0);
@@ -180,6 +183,11 @@ export function routeAppRequest(request: KyoubeRequest): RoutedRequest {
     const name = cleanDownloadName(filename);
     if (!name.ok) return { kind: "reject", code: "invalid", message: name.message };
     return { kind: "download", filename: name.filename, mime: name.mime, bytes };
+  }
+  if (request.method === "ui.openLink") {
+    const link = cleanLink(request.params.url, pageOrigin);
+    if (!link.ok) return { kind: "reject", code: "invalid", message: link.message };
+    return { kind: "openLink", link: { url: link.url, host: link.host, sameOrigin: link.sameOrigin } };
   }
   if (request.method === "decisions.decide") {
     const { set, input } = request.params;
@@ -249,6 +257,7 @@ const MAX_NONCE_MISMATCHES = 3;
  * opens — each takes the person's whole window somewhere else.
  * `downloads` is a sixth rate: each one puts a file on the viewer's disk (or a Save bar on their
  * screen), so three per window, on top of the 60.
+ * `links` is a seventh: each one opens a tab (or a bar asking to), so five per window, on top of the 60.
  *
  * The numbers are deliberately far above what a hand-written UI does and far
  * below what a loop does: 60 requests in 10 s is six a second — more than any
@@ -257,9 +266,9 @@ const MAX_NONCE_MISMATCHES = 3;
  * patience: an app that keeps hitting the ceiling for three windows running is
  * not busy, it is looping, and is stopped rather than served forever.
  */
-export const APP_BUDGET = { windowMs: 10_000, requests: 60, toasts: 5, decisions: 10, connections: 30, taskStarts: 5, downloads: 3, watches: 10, openMs: 10_000, limitedWindows: 3 } as const;
+export const APP_BUDGET = { windowMs: 10_000, requests: 60, toasts: 5, decisions: 10, connections: 30, taskStarts: 5, downloads: 3, links: 5, watches: 10, openMs: 10_000, limitedWindows: 3 } as const;
 
-type SpendKind = "request" | "toast" | "decision" | "connection" | "taskStart" | "download";
+type SpendKind = "request" | "toast" | "decision" | "connection" | "taskStart" | "download" | "link";
 
 /** Each spend kind's ceiling per window. */
 const SPEND_MAX: Readonly<Record<SpendKind, number>> = {
@@ -269,11 +278,13 @@ const SPEND_MAX: Readonly<Record<SpendKind, number>> = {
   connection: APP_BUDGET.connections,
   taskStart: APP_BUDGET.taskStarts,
   download: APP_BUDGET.downloads,
+  link: APP_BUDGET.links,
 };
 
 /** What a call its own budget refuses is told (`answer` in `handleAppMessage`); a toast over its budget is dropped instead. */
 const OVER_BUDGET = {
   download: "limit: too many downloads",
+  link: "limit: too many links",
   decision: "limit: too many decisions",
   connection: "limit: too many connection calls",
   taskStart: "limit: too many task starts",
@@ -312,7 +323,7 @@ export function createAppGuard(nonce: string, opts: { onStop: (reason: StopReaso
   let reason: StopReason | null = null;
   // The calls still inside the window, oldest first; never longer than the
   // budget itself, because a call over the ceiling is refused rather than kept.
-  const spent: Record<SpendKind, number[]> = { request: [], toast: [], decision: [], connection: [], taskStart: [], download: [] };
+  const spent: Record<SpendKind, number[]> = { request: [], toast: [], decision: [], connection: [], taskStart: [], download: [], link: [] };
   const disabledSeen = new Set<string>();
   const watched = new Set<string>();
   let lastOpen: number | null = null;
@@ -421,6 +432,10 @@ export interface AppBridgeCallbacks {
   onWatch?: (id: string, on: boolean) => void;
   /** Saves a file the router accepted (`ui.download`); `AppRunner` saves at once or asks the viewer first. Absent, the app is told downloads are not available here. */
   onDownload?: (file: DownloadFile) => Promise<void>;
+  /** The host page's own origin, which `ui.openLink` reads a path against (`link-rules.ts`). */
+  pageOrigin?: string;
+  /** Opens an address the router accepted (`ui.openLink`); `AppRunner` opens it at once or asks the viewer first. Absent, the app is told links are not available here. */
+  onOpenLink?: (link: CleanLink) => Promise<void>;
   /** False once the runner has torn down, or once the app navigated its frame — nothing runs after that. */
   isLive: () => boolean;
   /** This mount's nonce and strike count (ruling P4-R18). */
@@ -544,7 +559,7 @@ export async function handleAppMessage(event: AppMessageEvent, target: AppMessag
       reply({ error: payload });
     }
   };
-  const routed = routeAppRequest(request);
+  const routed = routeAppRequest(request, callbacks.pageOrigin);
   switch (routed.kind) {
     case "hello":
       if (callbacks.isLive()) postAppReady(target, callbacks.context());
@@ -571,6 +586,13 @@ export async function handleAppMessage(event: AppMessageEvent, target: AppMessag
         await onDownload({ filename: routed.filename, mime: routed.mime, bytes: routed.bytes });
         return null;
       }), "downloads");
+    }
+    case "openLink": {
+      const onOpenLink = callbacks.onOpenLink;
+      return answer("link", onOpenLink && (async () => {
+        await onOpenLink(routed.link);
+        return null;
+      }), "links");
     }
     case "decide": {
       const onDecide = callbacks.onDecide;

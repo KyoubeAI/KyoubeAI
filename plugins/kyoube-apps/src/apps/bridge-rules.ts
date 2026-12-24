@@ -27,3 +27,11 @@ export const DATA_ERROR_CODES = [
   "disabled", "budget_exceeded", "too_large", "provider_rejected", "provider_unavailable", "timeout",
   "held", "rejected_by_person", "guardrail_context_required",
 ] as const;
+/**
+ * Whether a manifest's `links` take in `site`: a link's host name (the page, deciding whether to ask
+ * the viewer), or another entry of `links` (the worker, deciding whether a version names a new site).
+ * An entry is a host name, `*.example.com` (its subdomains, never the bare name) or `*` (any site).
+ */
+export function isSiteCovered(site: string, links: readonly string[]): boolean {
+  return links.some((entry) => entry === "*" || entry === site || (entry.startsWith("*.") && site.endsWith(entry.slice(1))));
+}
