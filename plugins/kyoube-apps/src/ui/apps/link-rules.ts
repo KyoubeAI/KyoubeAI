@@ -1,6 +1,6 @@
 import { isSiteCovered } from "../../apps/bridge-rules.js";
 
-/** The longest address `ui.openLink` takes. */
+/** The longest address `ui.openLink` takes, as given and as it would open (a character outside ASCII becomes up to nine). */
 export const MAX_LINK_LENGTH = 2048;
 
 /** An address the host is willing to open: normalised, so what the viewer is shown is what opens. */
@@ -8,7 +8,7 @@ export interface CleanLink {
   url: string;
   /** The host name alone, without a port: what a manifest's `links` names. */
   host: string;
-  /** True when it is a page of this KyoubeAI. */
+  /** True when it is an address of this KyoubeAI: a page, a file or one of the server's own routes (`isUnaskedPage`). */
   sameOrigin: boolean;
 }
 
@@ -37,7 +37,33 @@ export function cleanLink(url: unknown, pageOrigin: string): ({ ok: true } & Cle
   const web = parsed.protocol === "https:" || (sameOrigin && parsed.protocol === "http:");
   if (!web) return refused("only https addresses can be opened");
   if (parsed.username !== "" || parsed.password !== "") return refused("an address must not carry a username or password");
+  if (parsed.href.length > MAX_LINK_LENGTH) return refused(`an address can be at most ${MAX_LINK_LENGTH} characters once it is encoded`);
   return { ok: true, url: parsed.href, host: parsed.hostname, sameOrigin };
+}
+
+/** What the server answers itself under a name a company's prefix could also be: routes match in either case. */
+const SERVER_ROOTS = new Set(["api", "mcp"]);
+
+/** Pages of a company that set something up, some from what their address holds: connections, settings, import. */
+const SETUP_PAGES = new Set(["apps", "company", "onboarding", "plugins", "settings", "tools"]);
+
+const UPLOADED_FILE_RE = /^\/api\/attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/content$/i;
+
+/**
+ * Which addresses of this KyoubeAI may open without asking: a page of the company the app runs in
+ * (`company` is its prefix, null when not known) and an uploaded file, which the server only reads
+ * out. Every other address here is the server's own. Opening one can act with the viewer's sign-in:
+ * the assistant sign-in at `/mcp/oauth/authorize`, for one, fetches an address given in its query
+ * and then shows a consent page. So those are always shown first, whatever the manifest names.
+ */
+export function isUnaskedPage(url: string, company: string | null): boolean {
+  const { pathname } = new URL(url);
+  if (UPLOADED_FILE_RE.test(pathname)) return true;
+  if (company === null || SERVER_ROOTS.has(company.toLowerCase())) return false;
+  // An encoded dot, slash, backslash or percent sign, or an empty segment, can be another path to a proxy.
+  if (/%(?:2e|2f|5c|25)/i.test(pathname) || pathname.includes("//")) return false;
+  const [, prefix = "", page = ""] = pathname.toLowerCase().split("/");
+  return prefix === company.toLowerCase() && /^[a-z0-9_-]*$/.test(page) && !SETUP_PAGES.has(page);
 }
 
 /** True when the manifest's `links` name this address's host, so it may open without asking. */

@@ -443,13 +443,15 @@ document.addEventListener("click", async (event) => {
 
 - `url` is a full `https://` address, or a path starting with one `/` for a page of this KyoubeAI. No
   `mailto:`, `data:`, `blob:` or `javascript:`, no `//` at the start, no username or password, at most
-  2,048 characters; anything else is `invalid`.
+  2,048 characters once encoded; anything else is `invalid`.
 - Declare the sites the app links to in the manifest, at most 20: `"links": ["kyoubeai.com",
   "*.example.com"]`. A host name, `*.name` for its subdomains only, or `*` for any website (use it only
   when the addresses really are unknown, such as ones people type into rows). No protocol, port or path.
-- A declared site, or a page of this KyoubeAI, opens at once when the person has just clicked. Otherwise
-  the person sees the full address with Open and Dismiss; after Dismiss or 25 seconds the call rejects
-  with `declined`: don't retry it.
+- A declared site, a page of this company (`/<company>/…`) or an uploaded file
+  (`/api/attachments/<id>/content`) opens at once when the person has just clicked in the app. Otherwise,
+  and always for settings, connections and the server's other addresses, the person sees the full
+  address with Open and Dismiss; after Dismiss or 25 seconds the call rejects with `declined`: don't
+  retry it.
 - At most 5 links per 10 seconds, counted inside the 60 requests (`limit` over that).
 - A version that names a new site in `links` needs a person to publish it (`linksConfirmed: true`). You
   cannot publish or roll back to such a version: save the draft with `apps_update` and ask the person who

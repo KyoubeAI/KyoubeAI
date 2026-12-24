@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanLink, MAX_LINK_LENGTH } from "../../src/ui/apps/link-rules.js";
+import { cleanLink, isUnaskedPage, MAX_LINK_LENGTH } from "../../src/ui/apps/link-rules.js";
 
 const ORIGIN = "https://kyoube.acme.test";
 
@@ -46,6 +46,13 @@ describe("cleanLink", () => {
     expect(cleanLink(`${longest}a`, ORIGIN)).toMatchObject({ ok: false });
   });
 
+  it("counts the length of the address that would open too, where one character can become nine", () => {
+    const grows = `https://example.com/${"\u4f60".repeat(300)}`;
+    expect(grows.length).toBeLessThan(MAX_LINK_LENGTH);
+    expect(cleanLink(grows, ORIGIN)).toMatchObject({ ok: false });
+    expect(cleanLink(`https://example.com/${"\u4f60".repeat(200)}`, ORIGIN)).toMatchObject({ ok: true });
+  });
+
   it("refuses a path when the page's origin is not known", () => {
     expect(cleanLink("/acme", "")).toMatchObject({ ok: false });
     expect(cleanLink("/acme", "null")).toMatchObject({ ok: false });
@@ -53,5 +60,43 @@ describe("cleanLink", () => {
 
   it("says why", () => {
     expect(cleanLink("mailto:a@example.com", ORIGIN)).toEqual({ ok: false, message: "only https addresses can be opened" });
+  });
+});
+
+describe("isUnaskedPage", () => {
+  const opens = (path: string, company: string | null = "ACM") => {
+    const link = cleanLink(path, ORIGIN);
+    if (!link.ok) throw new Error(link.message);
+    return isUnaskedPage(link.url, company);
+  };
+
+  it("takes the pages of the company the app runs in", () => {
+    for (const path of ["/ACM", "/ACM/", "/ACM/data?table=deals", "/ACM/issues/ACM-12#comments", "/ACM/app-artifact/sales-crm", "/ACM/agents/head-of-sales/runs"]) expect(opens(path), path).toBe(true);
+  });
+
+  it("takes an uploaded file", () => {
+    expect(opens("/api/attachments/4053d17a-634d-4a8c-86e0-47a3072267a5/content")).toBe(true);
+    expect(opens("/api/attachments/4053d17a-634d-4a8c-86e0-47a3072267a5/content?download=1", null)).toBe(true);
+    for (const path of ["/api/attachments/4053d17a-634d-4a8c-86e0-47a3072267a5", "/api/attachments/x/content", "/api/attachments/4053d17a-634d-4a8c-86e0-47a3072267a5/content/x"]) expect(opens(path), path).toBe(false);
+  });
+
+  it("does not take the server's own addresses, whatever the company is called", () => {
+    for (const path of ["/", "/api/auth/sign-out", "/mcp/oauth/authorize?client_id=https://evil.example/", "/MCP/oauth/authorize", "/dot-connect", "/cli-auth/x", "/board-claim/x", "/invite/x", "/auth", "/_plugins/x/ui/index.js", "/.well-known/oauth-authorization-server", "/assets/index.js"]) expect(opens(path), path).toBe(false);
+    expect(opens("/MCP/oauth/authorize", "MCP")).toBe(false);
+    expect(opens("/API/health", "API")).toBe(false);
+  });
+
+  it("does not take another company's pages, or any when the app's own is not known", () => {
+    expect(opens("/acm/data")).toBe(true); // the router reads a prefix in either case
+    for (const path of ["/OTH/data", "/ACMA/data", "/AC"]) expect(opens(path), path).toBe(false);
+    expect(opens("/ACM/data", null)).toBe(false);
+  });
+
+  it("does not take the pages that set up connections, settings and the company", () => {
+    for (const path of ["/ACM/apps/connect?appKey=x", "/ACM/Apps/chat/1", "/ACM/company/import?url=https://evil.example/", "/ACM/company/settings/secrets", "/ACM/settings/x", "/ACM/tools", "/ACM/onboarding", "/ACM/%61pps/connect"]) expect(opens(path), path).toBe(false);
+  });
+
+  it("does not take a path a proxy or the server could read as another", () => {
+    for (const path of ["/ACM/%2e%2e/mcp/x", "/ACM/..%2fmcp/x", "/ACM/x%5c..", "/ACM/x/%252e%252e/mcp", "/ACM//mcp/x", "/ACM/../mcp/x"]) expect(opens(path), path).toBe(false);
   });
 });

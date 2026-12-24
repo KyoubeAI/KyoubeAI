@@ -2119,7 +2119,7 @@ on the Data page.
 Each mount also has a **call budget** (60 requests per rolling 10 seconds, of which at most 5 may be
 toasts; every non-handshake request counts, including one the host refuses as invalid — a message
 that is not a well-formed request, or carries the wrong nonce, is dropped without being charged).
-Seven residuals are known and accepted, documented in full in `docs/apps.md`:
+Eight residuals are known and accepted, documented in full in `docs/apps.md`:
 
 - **DNS prefetch and preconnect are not governed by CSP.** `<link rel="dns-prefetch">` /
   `<link rel="preconnect">` ask the browser to resolve a hostname and open a socket, not to fetch a
@@ -2154,13 +2154,18 @@ Seven residuals are known and accepted, documented in full in `docs/apps.md`:
   self-navigation residual above, since it needs the viewer to open the file. Forbidden by the
   authoring rules; every version's source is stored and reviewable.
 - **An app can open a link, and the address can carry data.** `kyoube.ui.openLink` asks the host
-  page to open an `https` address, or a page of this KyoubeAI, in a new tab (`noopener noreferrer`);
+  page to open an `https` address, or an address of this KyoubeAI, in a new tab (`noopener noreferrer`);
   the sandbox still has no `allow-popups` and the frame cannot open anything itself. The host refuses
   every other scheme and any username or password, and allows 5 links per 10 seconds. It shows the
-  viewer the address in full, with Open and Dismiss, unless they have just clicked and it is a page of
-  this KyoubeAI or its host is in the published manifest's `links`; a person confirms each new entry
-  at publish (`linksConfirmed`), and agents cannot publish or roll back to such a version. The
-  residual: a declared site receives whatever the app puts in the address, including data its viewer
+  viewer the address in full, with Open and Dismiss, and Open does nothing for the first second, so a
+  double click meant for the app cannot land on it. Two kinds of address skip that, and only just
+  after a click in the app (one the host page saw itself in the last 6 seconds does not count): one
+  whose host is in the published manifest's `links`, and, on this KyoubeAI, a page of the company the
+  app runs in or an uploaded file. The server's own addresses here (`/api`, `/mcp`, sign-in, invites),
+  other companies' pages and the pages that set up connections, settings or the company are always
+  shown first, whatever `links` says, because opening one can act with the viewer's sign-in. A person
+  confirms each new entry of `links` at publish (`linksConfirmed`), and agents cannot publish or roll
+  back to such a version. The residual: a declared site receives whatever the app puts in the address, including data its viewer
   can read (`*` makes that any website), and on a click that looked like something else. The check is
   on the address opened, not on where it ends up: a declared site, or a page here that redirects, can
   send the browser on. Every version's source is stored and reviewable.

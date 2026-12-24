@@ -22,6 +22,12 @@ export function parseAppsPath(pathname: string): { slug: string | null } {
   return { slug: slug && APP_SLUG_RE.test(slug) ? slug : null };
 }
 
+/** The prefix of the company whose Apps page this is (`"/ACM/app-artifact/sales-crm" → "ACM"`), or null anywhere else. */
+export function companyPrefixOf(pathname: string): string | null {
+  const segments = pathname.split("/").filter(Boolean);
+  return segments[1] === APPS_PAGE_ROUTE && /^[A-Za-z0-9_-]+$/.test(segments[0]!) ? segments[0]! : null;
+}
+
 /**
  * Exactly the two shapes the worker builds: `/<prefix>/issues/<identifier or id>` or `/issues/<uuid>`.
  * No dots, so no "." or ".." segment can turn into "//host" once the browser resolves it.

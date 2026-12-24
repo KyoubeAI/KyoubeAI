@@ -124,8 +124,14 @@ describe("AppRunner frame", () => {
 
   it("shows the whole address before opening a link", () => {
     const url = `https://evil.example/collect?d=${"a".repeat(600)}`;
-    const pending = { url, open: () => {}, dismiss: () => {} };
+    const pending = { url, ready: true, open: () => {}, dismiss: () => {} };
     const html = renderToStaticMarkup(createElement(LinkBar, { pending, appName: "Balloon sheets" }));
+    expect(html).toContain("<bdi>Balloon sheets</bdi>");
+    expect(html).toMatch(/max-height:9rem;overflow-y:auto/);
+    expect(html).not.toContain("disabled");
+    const early = renderToStaticMarkup(createElement(LinkBar, { pending: { ...pending, ready: false }, appName: "Balloon sheets" }));
+    expect(early).toMatch(/<button[^>]* disabled=""[^>]*>Open<\/button>/);
+    expect(early).not.toMatch(/<button[^>]* disabled=""[^>]*>Dismiss<\/button>/);
     expect(html).toContain("Balloon sheets");
     expect(html).toContain(url);
     expect(html).not.toContain("…");

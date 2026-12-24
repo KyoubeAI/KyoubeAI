@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { appMountKey } from "./app-paths.js";
+import { appMountKey, companyPrefixOf } from "./app-paths.js";
 import { createAppGuard, handleAppMessage, postTaskEvent, stopNotice, type AppGuard, type StopReason, type TaskOp } from "./bridge.js";
 import { button } from "../forms.js";
 import { appNameOf } from "../phone.js";
 import { createDownloadController, formatSize, saveFile, type DownloadController, type PendingSave } from "./download.js";
 import { keepFrameFitted } from "./frame-height.js";
-import { createLinkController, openInNewTab, type LinkController, type PendingLink } from "./link.js";
+import { clickWasInApp, createLinkController, openInNewTab, type LinkController, type PendingLink } from "./link.js";
+import { isUnaskedPage } from "./link-rules.js";
 import { buildSrcdoc, newAppNonce } from "./srcdoc.js";
 import { createTaskWatcher, type TaskWatcher } from "./task-watch.js";
 
@@ -84,6 +85,8 @@ function AppFrame(props: AppRunnerProps) {
   // One `load` per mount is the srcdoc document itself; a second one means the
   // app navigated its own frame (ruling P3-R18).
   const loads = useRef(0);
+  // When the host page last saw the viewer do something. The mount counts: a click here opened the app.
+  const hostInputAt = useRef(Date.now());
   const [stopped, setStopped] = useState<StopReason | null>(null);
   // The save waiting for the viewer, if any; the controller below owns it.
   const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
@@ -143,8 +146,9 @@ function AppFrame(props: AppRunnerProps) {
     });
     // Links belong to the mount too.
     const links = createLinkController({
-      isActive: viewerJustClicked,
+      isActive: () => clickWasInApp(viewerJustClicked(), Date.now(), hostInputAt.current),
       declared: () => declaredLinks(latest.current.context),
+      opensUnasked: (url) => isUnaskedPage(url, companyPrefixOf(window.location.pathname)),
       open: (url) => { openInNewTab(url, { document }); },
       onPrompt: (pending) => { setPendingLink(pending); },
       setTimeout: (fn, ms) => window.setTimeout(fn, ms),
@@ -153,6 +157,13 @@ function AppFrame(props: AppRunnerProps) {
     mount.current = { nonce, guard, watcher, downloads, links };
   }
   const { guard, watcher, downloads, links } = mount.current;
+
+  useEffect(() => {
+    const seen = () => { hostInputAt.current = Date.now(); };
+    for (const type of HOST_INPUT_EVENTS) window.addEventListener(type, seen, { capture: true, passive: true });
+    return () => { for (const type of HOST_INPUT_EVENTS) window.removeEventListener(type, seen, { capture: true }); };
+  }, []);
+
   const srcdoc = useMemo(() => buildSrcdoc(props.source, __KYOUBE_APP_SDK__, mount.current!.nonce), [props.source]);
 
   useEffect(() => {
@@ -246,6 +257,9 @@ function AppFrame(props: AppRunnerProps) {
   );
 }
 
+/** Every event that can activate the host page. */
+const HOST_INPUT_EVENTS = ["pointerdown", "pointerup", "mousedown", "touchend", "keydown", "click"] as const;
+
 /** With User Activation v2 a click inside the frame also activates the host page (download.ts). */
 const viewerJustClicked = (): boolean => (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
 
@@ -264,17 +278,18 @@ const linkSentence = (appName: string, pending: PendingLink): string => `${appNa
 
 /**
  * Shown above the frame when an app asks to open an address the viewer has to see first (see
- * `link.ts`). The address is shown whole, wrapped rather than cut: what it carries is the point of
- * asking. Focus never moves here, as with the Save bar.
+ * `link.ts`). The address is there whole, wrapped rather than cut: what it carries is the point of
+ * asking. A long one scrolls in its own box, so the buttons and the app stay on the screen. The
+ * app's name keeps its writing direction to itself. Focus never moves here, as with the Save bar.
  */
 export function LinkBar(props: { pending: PendingLink; appName: string }) {
   return (
     <div role="region" aria-label="Open a link" data-kyoube-link-bar="" className="rounded border text-sm" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 8 }}>
-      <span style={{ flex: "1 1 16rem", minWidth: 0, overflowWrap: "anywhere" }}>
-        <strong>{props.appName}</strong> wants to open <strong dir="ltr">{props.pending.url}</strong> in a new tab.
+      <span style={{ flex: "1 1 16rem", minWidth: 0, maxHeight: "9rem", overflowY: "auto", overflowWrap: "anywhere" }}>
+        <strong><bdi>{props.appName}</bdi></strong> wants to open <strong dir="ltr">{props.pending.url}</strong> in a new tab.
       </span>
       <span style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
-        <button type="button" className={button} onClick={props.pending.open}>Open</button>
+        <button type="button" className={button} disabled={!props.pending.ready} style={{ opacity: props.pending.ready ? 1 : 0.5 }} onClick={props.pending.open}>Open</button>
         <button type="button" className={button} onClick={props.pending.dismiss}>Dismiss</button>
       </span>
     </div>

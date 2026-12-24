@@ -3,6 +3,20 @@ import { isLinkDeclared, type CleanLink } from "./link-rules.js";
 /** How long a link the viewer has to confirm waits before it is answered `declined`: inside the SDK's own 30 s call timeout, as for a save (download.ts). */
 export const LINK_PROMPT_MS = 25_000;
 
+/** How long Open does nothing after an address appears: the bar takes the place of the app's top edge, so a second click meant for the app would land on it. */
+export const OPEN_DELAY_MS = 1_000;
+
+/** Longer than a browser lets a click count as "just now" (5 s in Chrome). */
+export const HOST_INPUT_MS = 6_000;
+
+/**
+ * True when the viewer just clicked in the app. A click inside the frame activates the host page
+ * too, and so does a click on the host page itself, on Dismiss or on what opened the app. The host
+ * cannot see the first kind, but it sees every one of its own, so an activation soon after one of
+ * those is taken to be that one.
+ */
+export const clickWasInApp = (active: boolean, now: number, hostInputAt: number): boolean => active && now - hostInputAt >= HOST_INPUT_MS;
+
 /** The host page's own document, passed in so the open is testable without a DOM. */
 export interface OpenEnv {
   document: { createElement(tag: "a"): HTMLAnchorElement; body: { appendChild(node: Node): unknown } };
@@ -28,10 +42,16 @@ export function openInNewTab(url: string, env: OpenEnv): void {
 }
 
 /** The link waiting for the viewer, as the link bar shows it. */
-export interface PendingLink { url: string; open(): void; dismiss(): void }
+export interface PendingLink {
+  url: string;
+  /** False for the first second (`OPEN_DELAY_MS`), while `open` does nothing. */
+  ready: boolean;
+  open(): void;
+  dismiss(): void;
+}
 
 export interface LinkController {
-  /** Opens now when the viewer just clicked and the address is this KyoubeAI's or declared; otherwise asks through `onPrompt`. Rejects as `Error("<code>: …")` with `declined`, `limit` or `disabled`. */
+  /** Opens now when the viewer just clicked in the app and the address is declared or a page of the company; otherwise asks through `onPrompt`. Rejects as `Error("<code>: …")` with `declined`, `limit` or `disabled`. */
   request(link: CleanLink): Promise<void>;
   /** Rejects a waiting link as `disabled` and clears the bar. Not terminal, as for downloads. */
   dispose(): void;
@@ -39,20 +59,23 @@ export interface LinkController {
 
 /**
  * Decides, per link, whether it opens at once or the viewer is shown the address first. An address
- * can carry data out of the app, so only a site the person who published the app was shown, or this
- * KyoubeAI itself, skips the question; and then only just after a click, without which the browser
- * would block the new tab anyway.
+ * can carry data out of the app, so only a site the person who published the app was shown, or a page
+ * of the company the app runs in, skips the question; and then only just after a click in the app.
+ * An address of this KyoubeAI is judged by `opensUnasked` alone: the manifest's `links`, `*`
+ * included, are about other sites.
  */
 export function createLinkController(opts: {
   isActive: () => boolean;
   /** The published manifest's `links`, read late. */
   declared: () => readonly string[];
+  /** Which addresses of this KyoubeAI skip the question (`isUnaskedPage`). */
+  opensUnasked: (url: string) => boolean;
   open: (url: string) => void;
   onPrompt: (pending: PendingLink | null) => void;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
 }): LinkController {
-  type Waiting = { resolve: () => void; reject: (error: Error) => void; timer: unknown };
+  type Waiting = { resolve: () => void; reject: (error: Error) => void; timer: unknown; delay: unknown };
   let waiting: Waiting | null = null;
 
   /** Ends `entry` once: a later Open, Dismiss, timeout or dispose for it finds it gone and does nothing. */
@@ -60,6 +83,7 @@ export function createLinkController(opts: {
     if (waiting !== entry) return;
     waiting = null;
     opts.clearTimeout(entry.timer);
+    opts.clearTimeout(entry.delay);
     opts.onPrompt(null);
     if (outcome) entry.reject(outcome);
     else entry.resolve();
@@ -68,23 +92,28 @@ export function createLinkController(opts: {
   return {
     request(link) {
       if (waiting) return Promise.reject(new Error("limit: a link is already waiting for the viewer"));
-      if (opts.isActive() && (link.sameOrigin || isLinkDeclared(link, opts.declared()))) {
+      if (opts.isActive() && (link.sameOrigin ? opts.opensUnasked(link.url) : isLinkDeclared(link, opts.declared()))) {
         opts.open(link.url);
         return Promise.resolve();
       }
       return new Promise<void>((resolve, reject) => {
-        const entry: Waiting = { resolve, reject, timer: null };
+        const entry: Waiting = { resolve, reject, timer: null, delay: null };
         waiting = entry;
+        const show = (ready: boolean): void => {
+          opts.onPrompt({
+            url: link.url,
+            ready,
+            open: () => {
+              if (waiting !== entry || !ready) return;
+              opts.open(link.url);
+              settle(entry, null);
+            },
+            dismiss: () => { settle(entry, new Error("declined: the viewer dismissed the link")); },
+          });
+        };
+        entry.delay = opts.setTimeout(() => { if (waiting === entry) show(true); }, OPEN_DELAY_MS);
         entry.timer = opts.setTimeout(() => { settle(entry, new Error("declined: the viewer did not open the link")); }, LINK_PROMPT_MS);
-        opts.onPrompt({
-          url: link.url,
-          open: () => {
-            if (waiting !== entry) return;
-            opts.open(link.url);
-            settle(entry, null);
-          },
-          dismiss: () => { settle(entry, new Error("declined: the viewer dismissed the link")); },
-        });
+        show(false);
       });
     },
     dispose() {

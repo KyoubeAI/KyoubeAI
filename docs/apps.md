@@ -515,15 +515,23 @@ document.addEventListener("click", async (event) => {
 </script>
 ```
 
-- `url` is a full `https://` address, or a path that starts with a single `/`, which is a page of the
-  KyoubeAI the app runs in (`/acme/data`). Only that KyoubeAI's own address may be `http`, when the
-  instance itself is served that way. At most 2,048 characters. Anything else is refused with
+- `url` is a full `https://` address, or a path that starts with a single `/`, which is an address of
+  the KyoubeAI the app runs in (`/acme/data`). Only that KyoubeAI's own address may be `http`, when the
+  instance itself is served that way. At most 2,048 characters, also once it is encoded (a character
+  outside ASCII becomes up to nine). Anything else is refused with
   `invalid`: other schemes (`javascript:`, `data:`, `blob:`, `http:` elsewhere, `mailto:`), an address
   starting with `//`, one with a username or password, control characters or backslashes.
-- The host opens it in a new tab at once when the person has just clicked **and** the address is a page
-  of this KyoubeAI or its host is named in the manifest's `links`. Otherwise it shows
+- The host opens it in a new tab at once when the person has just clicked in the app **and** the address
+  is on a site named in the manifest's `links`, a page of the company the app runs in, or an uploaded
+  file (`/api/attachments/<id>/content`). Otherwise it shows
   "*App* wants to open **address** in a new tab. Open / Dismiss" above the app, with the address in
-  full, and answers `declined` after Dismiss or 25 seconds. Don't retry a `declined`. One link can
+  full, and answers `declined` after Dismiss or 25 seconds. Don't retry a `declined`. Open can be
+  pressed a second after the bar appears.
+- A click elsewhere in KyoubeAI, such as the one that opened the app or Dismiss, is not a click in the
+  app. For six seconds after one, the bar is shown for any address.
+- Other addresses of this KyoubeAI always show the bar, also with `"links": ["*"]`: the server's own
+  (`/api`, `/mcp` and so on), other companies' pages, and the company's `apps`, `company`,
+  `onboarding`, `plugins`, `settings` and `tools` pages. One link can
   wait at a time; a second call meanwhile gets `limit`.
 - At most 5 links per 10 seconds, counted inside the 60 requests (`limit` over that).
 - The call resolves once the host has opened the tab. The app gets no handle on the tab, and the site
@@ -539,7 +547,7 @@ document.addEventListener("click", async (event) => {
 An entry is a host name (`kyoubeai.com`, which does not take in `docs.kyoubeai.com`), `*.example.com`
 (every subdomain of `example.com`, not `example.com` itself) or `*` (any website). No protocol, port
 or path; a host named here is matched on any port. Write a name in another script in its `xn--` form.
-Pages of this KyoubeAI need no entry.
+Pages of the company and uploaded files need no entry.
 
 The person who publishes sees the sites in plain words, and that what the app puts in an address goes
 to that site. A version that names a site the published version's `links` do not take in needs a
@@ -690,8 +698,9 @@ is not a restriction you can work around, only one you can trip over.
 `ui.openLink(url)` is how an app's link reaches a new tab: the host page checks the address and opens
 it from its own document, so the frame still cannot open anything itself (`window.open` and
 `target="_blank"` stay blocked). An address can carry data out of the app, so the viewer is shown it
-in full first unless its site is one the person who published the app confirmed (`links`) or it is a
-page of this KyoubeAI. What remains: a declared site receives whatever the app puts in the address,
+in full first unless its site is one the person who published the app confirmed (`links`), or it is a
+page of the company or an uploaded file. This KyoubeAI's other addresses are always shown first, since
+opening one can act with the viewer's sign-in. What remains: a declared site receives whatever the app puts in the address,
 and can send the browser on to another; see [SECURITY.md](../SECURITY.md#apps).
 
 `allow-downloads` is there so an app can save a file. `kyoube.ui.download` is the checked route: the

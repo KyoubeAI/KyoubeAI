@@ -21,11 +21,12 @@ KyoubeAI 1.24.0 lets apps open links in a new tab, on the same core, Paperclip 2
 ### Added
 
 - **Apps can open links in a new tab.** `kyoube.ui.openLink(url)` asks the host page to check an
-  address (`https`, or a page of this KyoubeAI) and open it; before, a link in an app could only be
-  copied and pasted. The viewer sees the full address first unless they have just clicked and the
-  site is named in the manifest's new `links` list, or is this KyoubeAI. Publishing a version that
-  names a new site needs a person (`linksConfirmed: true`). The sandbox and the app policy are
-  unchanged.
+  address (`https`, or one of this KyoubeAI) and open it; before, a link in an app could only be
+  copied and pasted. The viewer sees the full address first, with Open and Dismiss, unless they have
+  just clicked in the app and the site is named in the manifest's new `links` list, or the address is a
+  page of the company or an uploaded file. The server's own addresses, settings and connection pages are
+  always shown first. Publishing a version that names a new site needs a person
+  (`linksConfirmed: true`). The sandbox and the app policy are unchanged.
 
 ## 1.23.1 - 2026-12-24
 

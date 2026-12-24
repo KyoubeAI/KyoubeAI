@@ -2,7 +2,7 @@ import type { KyoubeRequest } from "@kyoube/app-sdk";
 import { describe, expect, it } from "vitest";
 import { APPS_PAGE_ROUTE, appsPagePath } from "../../src/apps/page-route.js";
 import { appErrorPayload } from "../../src/ui/apps/app-errors.js";
-import { appMountKey, parseAppsPath } from "../../src/ui/apps/app-paths.js";
+import { appMountKey, companyPrefixOf, parseAppsPath } from "../../src/ui/apps/app-paths.js";
 import { APP_BUDGET, createAppGuard, handleAppMessage, routeAppRequest, stopNotice, type AppBridgeCallbacks, type StopReason } from "../../src/ui/apps/bridge.js";
 import { newAppNonce } from "../../src/ui/apps/srcdoc.js";
 
@@ -460,6 +460,14 @@ describe("appMountKey", () => {
       expect(typeof appMountKey(value), String(value)).toBe("string");
     }
     expect(appMountKey(null)).toBe(appMountKey(undefined));
+  });
+});
+
+describe("companyPrefixOf", () => {
+  it("reads the prefix off an Apps page only", () => {
+    expect(companyPrefixOf("/ACM/app-artifact/sales-crm")).toBe("ACM");
+    expect(companyPrefixOf("/ACM/app-artifact")).toBe("ACM");
+    for (const path of ["/", "/ACM", "/ACM/issues/ACM-1", "/app-artifact/sales-crm", "/A%2FB/app-artifact/x"]) expect(companyPrefixOf(path), path).toBeNull();
   });
 });
 

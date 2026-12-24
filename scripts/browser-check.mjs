@@ -181,7 +181,9 @@ var steps = [
   function () { var opened = null; try { opened = window.open("https://popup.invalid/"); } catch (e) {} kyoube.ui.toast(opened ? "window.open worked" : "window.open blocked"); },
   function () { ask("https://declared.invalid/docs?a=1"); },
   function () { ask("https://undeclared.invalid/collect?d=secret"); },
-  function () { ask("/a-page-here?x=1"); },
+  function () { ask("/acme/data?x=1"); },
+  function () { ask("/acme/data?x=2"); },
+  function () { ask("/mcp/oauth/authorize?client_id=https://undeclared.invalid/"); },
 ];
 // Not named open: that would replace window.open, which the first step is there to try.
 function ask(url) { kyoube.ui.openLink(url).then(function () { kyoube.ui.toast("opened " + url); }, function (e) { kyoube.ui.toast(e.code + " " + url); }); }
@@ -222,23 +224,25 @@ async function linkProblems(chrome) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
+  // An Apps page's own address: the runner reads the company off it.
+  const home = `${origin}/acme/app-artifact/links`;
   try {
     return await withBrowser(chrome, async (cdp) => {
       const page = await Page.open(cdp);
-      await page.goto(`${origin}/`, { settleMs: 0 });
+      await page.goto(home, { settleMs: 0 });
       const problems = [];
       const settle = () => new Promise((resolve) => setTimeout(resolve, 750));
       const said = (title) => page.waitForFunction(`window.toasts.includes(${JSON.stringify(title)})`, { timeoutMs: 10_000 });
       /** The addresses of the tabs other than the harness's own. */
       const tabs = async () => (await cdp.send("Target.getTargets")).targetInfos
-        .filter((target) => target.type === "page" && target.url !== "about:blank" && target.url !== `${origin}/`)
+        .filter((target) => target.type === "page" && target.url !== "about:blank" && target.url !== home)
         .map((target) => target.url).sort();
       const barShown = () => page.evaluate("!!document.querySelector('[data-kyoube-link-bar]')");
       /** A real click in the middle of what `selector` finds, so the browser counts it as the viewer's. */
-      const click = async (selector) => {
+      const click = async (selector, times = 1) => {
         await page.send("Page.bringToFront");
         const { x, y } = await page.evaluate(`(function () { var r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + Math.min(r.height, 100) / 2 }; })()`);
-        for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        for (let count = 1; count <= times; count += 1) for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: count });
       };
       const expectTabs = async (expected, when) => {
         await settle();
@@ -254,6 +258,13 @@ async function linkProblems(chrome) {
       if (!(await page.evaluate("window.toasts.includes('window.open blocked')"))) problems.push("window.open inside the app frame was not blocked");
       await expectTabs([], "after window.open in the frame");
 
+      // A click on the host page, or on what opened the app, is not a click in the app for six seconds.
+      const hostClickPasses = () => new Promise((resolve) => setTimeout(resolve, 6_200));
+      const openIsOff = () => page.evaluate("document.querySelector('[data-kyoube-link-bar] button').disabled");
+      const openIsOn = () => page.waitForFunction("!document.querySelector('[data-kyoube-link-bar] button').disabled", { timeoutMs: 5_000 });
+      const barAsks = () => page.waitForFunction("!!document.querySelector('[data-kyoube-link-bar]')", { timeoutMs: 10_000 });
+      await hostClickPasses();
+
       const declared = "https://declared.invalid/docs?a=1";
       await click("iframe");
       await said(`opened ${declared}`)
@@ -262,18 +273,36 @@ async function linkProblems(chrome) {
 
       const undeclared = "https://undeclared.invalid/collect?d=secret";
       await click("iframe");
-      await page.waitForFunction("!!document.querySelector('[data-kyoube-link-bar]')", { timeoutMs: 10_000 });
+      await barAsks();
+      if (!(await openIsOff())) problems.push("Open worked the moment the bar appeared");
+      await click("[data-kyoube-link-bar] button", 2);
       if (!(await page.evaluate(`document.querySelector('[data-kyoube-link-bar]').textContent.includes(${JSON.stringify(undeclared)})`))) problems.push("the bar does not show the whole address");
       await expectTabs([declared], "while the bar waits");
+      await openIsOn();
       await click("[data-kyoube-link-bar] button");
       await said(`opened ${undeclared}`);
       await expectTabs([declared, undeclared], "after Open");
       if (await barShown()) problems.push("the bar stayed after Open");
 
+      // Open was a click on the host page: the app cannot use it for a page that would open at once.
+      const page1 = `${origin}/acme/data?x=1`, page2 = `${origin}/acme/data?x=2`;
       await click("iframe");
-      await said("opened /a-page-here?x=1");
-      await expectTabs([declared, undeclared, `${origin}/a-page-here?x=1`], "after a click on a path");
-      console.log(problems.length === 0 ? "  links: declared opens at once, undeclared waits for Open, a path stays on this origin, window.open stays blocked" : "  links: failed");
+      await barAsks();
+      await openIsOn();
+      await click("[data-kyoube-link-bar] button");
+      await said("opened /acme/data?x=1");
+      await expectTabs([declared, undeclared, page1], "after Open on a page of the company");
+      await hostClickPasses();
+
+      await click("iframe");
+      await said("opened /acme/data?x=2");
+      if (await barShown()) problems.push("a page of the company showed the bar");
+      await expectTabs([declared, undeclared, page1, page2], "after a click on a page of the company");
+
+      await click("iframe");
+      await barAsks();
+      await expectTabs([declared, undeclared, page1, page2], "while one of the server's own addresses waits");
+      console.log(problems.length === 0 ? "  links: declared and company pages open at once, everything else waits for Open, Open waits a second, window.open stays blocked" : "  links: failed");
       return problems;
     });
   } finally {
