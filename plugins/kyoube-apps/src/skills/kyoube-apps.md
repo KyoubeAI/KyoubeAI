@@ -27,7 +27,7 @@ or `"companyId"` in every `POST` body.
 | Create (draft v1) | `POST /apps` | `manifest`, `source`, `notes?`, `category?` |
 | Update (new draft) | `POST /apps/{slug}` | `manifest`, `source`, `notes?` |
 | Set category | `POST /apps/{slug}/category` | `category` (a string, or `null` to remove it) |
-| Publish | `POST /apps/{slug}/publish` | `version?` (default: latest draft); a version that adds or changes decision sets, adds or widens a connection, or adds or changes a task template, needs a person to publish it |
+| Publish | `POST /apps/{slug}/publish` | `version?` (default: latest draft); a version that adds or changes decision sets, adds or widens a connection, adds or changes a task template, or names a new site in `links`, needs a person to publish it |
 | Roll back | `POST /apps/{slug}/rollback` | `version` |
 | Archive | `POST /apps/{slug}/archive` | — |
 
@@ -379,7 +379,7 @@ has happened.
 ## window.kyoube (injected before your code runs)
 
 ```ts
-await kyoube.ready()                       // → { companyId, viewer: { id, name, level }, app: { slug, name, version }, tables, decisions, connections: [{ name, access, available }], tasks: { available, templates } }
+await kyoube.ready()                       // → { companyId, viewer: { id, name, level }, app: { slug, name, version }, tables, decisions, connections: [{ name, access, available }], links, tasks: { available, templates } }
 kyoube.data.query(table, { where?, orderBy?, limit?, offset?, fields? })   // → { rows, limit, offset }
 kyoube.data.get(table, id)                 // → row | null
 kyoube.data.count(table, where?)           // → { count }
@@ -389,6 +389,7 @@ kyoube.data.update(table, { ids } | { where }, patch)   // → { affected, rows 
 kyoube.data.delete(table, { ids } | { where })          // → { affected }
 kyoube.ui.toast(title, "info" | "success" | "warn" | "error")
 kyoube.ui.openApp(slug)
+kyoube.ui.openLink(url)                    // opens a web address in a new tab (see Opening links)
 kyoube.ui.download(filename, data)         // saves a file on the viewer's computer (see Saving files)
 kyoube.connections.call(name, { method?, path?, query?, headers?, body? })   // → { status, headers, body }
 kyoube.tasks.start(template, { rowId?, inputs? })   // → task; also get, list, cancel, open, watch (see Tasks)
@@ -423,6 +424,38 @@ exportButton.addEventListener("click", async () => {
 - Don't build `<a download>` links or `blob:` URLs yourself: they skip the host's checks, may not work
   in every browser, and the person gets no Save bar when it's needed.
 
+## Opening links
+
+A link in an app cannot open a new tab by itself, and following it inside the frame stops the app.
+`preventDefault()` the click and ask the host:
+
+```js
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("a[href]");
+  if (!link || link.getAttribute("href").startsWith("#")) return;
+  event.preventDefault();
+  const url = link.getAttribute("href");
+  if (typeof kyoube.ui.openLink !== "function") return kyoube.ui.toast("Copy this address: " + url);  // older KyoubeAI
+  try { await kyoube.ui.openLink(url); }
+  catch (err) { if (err.code !== "declined") kyoube.ui.toast(err.message, "error"); }
+});
+```
+
+- `url` is a full `https://` address, or a path starting with one `/` for a page of this KyoubeAI. No
+  `mailto:`, `data:`, `blob:` or `javascript:`, no `//` at the start, no username or password, at most
+  2,048 characters; anything else is `invalid`.
+- Declare the sites the app links to in the manifest, at most 20: `"links": ["kyoubeai.com",
+  "*.example.com"]`. A host name, `*.name` for its subdomains only, or `*` for any website (use it only
+  when the addresses really are unknown, such as ones people type into rows). No protocol, port or path.
+- A declared site, or a page of this KyoubeAI, opens at once when the person has just clicked. Otherwise
+  the person sees the full address with Open and Dismiss; after Dismiss or 25 seconds the call rejects
+  with `declined`: don't retry it.
+- At most 5 links per 10 seconds, counted inside the 60 requests (`limit` over that).
+- A version that names a new site in `links` needs a person to publish it (`linksConfirmed: true`). You
+  cannot publish or roll back to such a version: save the draft with `apps_update` and ask the person who
+  started the task to publish it from the Apps page. Removing or narrowing entries needs no confirmation.
+- Put nothing in an address that the site should not receive.
+
 ## Rules for the source
 
 - Start with `<!doctype html>`; put CSS in `<style>` and JS in `<script>` — no `src=`, `href=` to the network, no `fetch`.
@@ -431,8 +464,9 @@ exportButton.addEventListener("click", async () => {
 - Use semantic HTML and plain CSS; it must be readable on a 1024px-wide panel, on a 375px-wide phone, and in dark mode (`prefers-color-scheme`). On a phone: forms wrap (`flex-wrap: wrap`), wide tables scroll inside their own box (`overflow-x: auto`) or become one card per row, and every button and input is at least 44px tall.
 - **Never navigate the frame.** Assigning `location`, linking to another document, or submitting a form
   stops the app: a second page load is treated as the app navigating away, the `window.kyoube` bridge
-  dies, and the frame is replaced with a notice. Use `kyoube.ui.openApp(slug)` to open another app, keep
-  links in-page (`href="#…"`), and `preventDefault()` on every form submit.
+  dies, and the frame is replaced with a notice. Use `kyoube.ui.openApp(slug)` to open another app and
+  `kyoube.ui.openLink(url)` to open a web address in a new tab (see Opening links), keep other links
+  in-page (`href="#…"`), and `preventDefault()` on every form submit.
 - **Stay inside the call budget:** 60 requests per rolling 10 seconds per app frame, of which at
   most 5 may be toasts. Every call counts, including ones the host rejects. Over the ceiling a call
   throws `kyoube.Error` with `code: "limit"`; an over-quota toast is dropped; three limited windows

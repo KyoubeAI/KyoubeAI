@@ -39,7 +39,8 @@ level still applies: a `viewer` can never write, whatever the app declares.
 
 An optional `decisions` key declares typed-decision sets; see [Typed decisions](#typed-decisions). An
 optional `connections` key declares the outside services the app may call; see [Connections](#connections). An optional `tasks` key declares task templates for agents; see
-[Tasks](#tasks).
+[Tasks](#tasks). An optional `links` key names the sites the app may open in a new tab without asking
+first; see [Opening links](#opening-links).
 
 ## Categories and opens
 
@@ -82,7 +83,7 @@ and an app's days from before the last 30 are deleted the next time it is opened
 ## window.kyoube (injected before your code runs)
 
 ```ts
-await kyoube.ready()                       // → { companyId, viewer: { id, name, level }, app: { slug, name, version }, tables, decisions: { available, sets }, connections: [{ name, access, available }], tasks: { available, templates } }
+await kyoube.ready()                       // → { companyId, viewer: { id, name, level }, app: { slug, name, version }, tables, decisions: { available, sets }, connections: [{ name, access, available }], links, tasks: { available, templates } }
 kyoube.data.query(table, { where?, orderBy?, limit?, offset?, fields? })   // → { rows, limit, offset }
 kyoube.data.get(table, id)                 // → row | null
 kyoube.data.count(table, where?)           // → { count }
@@ -92,6 +93,7 @@ kyoube.data.update(table, { ids } | { where }, patch)   // → { affected, rows 
 kyoube.data.delete(table, { ids } | { where })          // → { affected }
 kyoube.ui.toast(title, "info" | "success" | "warn" | "error")
 kyoube.ui.openApp(slug)
+kyoube.ui.openLink(url)                             // → opens a web address in a new tab (see Opening links)
 kyoube.ui.download(filename, data)                 // → saves a file on the viewer's computer (see Saving files)
 kyoube.decide(set, { rowId } | { values })                 // → { decisionId, model, answers: { [q]: { type, value, confidence, status } } }
 kyoube.decideOutcome(decisionId, question, value)          // → { outcome: "human_confirmed" | "human_changed" }
@@ -100,7 +102,7 @@ kyoube.tasks.start(template, { rowId?, inputs? })          // → task; also get
 ```
 `where` grammar: `{ field, op, value }` with `eq neq gt gte lt lte in contains starts_with is_null is_not_null`,
 combined with `{ and: [...] }`, `{ or: [...] }`, `{ not: {...} }`. Errors are thrown as `kyoube.Error` with
-`code` (`forbidden`, `invalid`, `not_found`, `conflict`, `limit`, `disabled`, `budget_exceeded`, `too_large`, `provider_rejected`, `provider_unavailable`, `timeout`, `declined`; connection calls use `forbidden`, `invalid`, `disabled`, `too_large`, `timeout`, `provider_unavailable` and `limit`; task calls use `forbidden`, `invalid`, `not_found`, `disabled`, `limit` and `conflict`, and `tasks.get` and `tasks.list` also `provider_unavailable` when the visibility policy or the person's role cannot be read just then (retry; `watch` waits it out); downloads use `invalid`, `too_large`, `limit`, `declined` and `disabled`). Every row has `id`, `created_at`, `updated_at`.
+`code` (`forbidden`, `invalid`, `not_found`, `conflict`, `limit`, `disabled`, `budget_exceeded`, `too_large`, `provider_rejected`, `provider_unavailable`, `timeout`, `declined`; connection calls use `forbidden`, `invalid`, `disabled`, `too_large`, `timeout`, `provider_unavailable` and `limit`; task calls use `forbidden`, `invalid`, `not_found`, `disabled`, `limit` and `conflict`, and `tasks.get` and `tasks.list` also `provider_unavailable` when the visibility policy or the person's role cannot be read just then (retry; `watch` waits it out); downloads use `invalid`, `too_large`, `limit`, `declined` and `disabled`; links use `invalid`, `limit`, `declined` and `disabled`). Every row has `id`, `created_at`, `updated_at`.
 
 `viewer.name` is always `""` in v1 — the host gives the worker ids, not display names — so greet the
 viewer with `viewer.id` or with nothing at all, and never print `viewer.name` expecting a person's name.
@@ -490,6 +492,60 @@ clicked inside the app in the last few seconds, the save happens at once; otherw
 "*App* wants to save **name** (size). Save / Dismiss" above the app, and answers `declined` after
 Dismiss or 25 seconds. One save can wait at a time; a second call meanwhile gets `limit`.
 
+## Opening links
+
+A link in an app cannot open a new tab by itself: the frame's sandbox has no `allow-popups`, and
+following the link inside the frame stops the app. Ask the host instead, from the click:
+
+```html
+<a href="https://kyoubeai.com/docs">Documentation</a>
+<script>
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("a[href]");
+  if (!link || link.getAttribute("href").startsWith("#")) return;
+  event.preventDefault();                          // never let the frame follow it
+  const url = link.getAttribute("href");
+  if (typeof kyoube.ui.openLink !== "function") {  // an older KyoubeAI
+    kyoube.ui.toast("Copy this address: " + url);
+    return;
+  }
+  try { await kyoube.ui.openLink(url); }
+  catch (err) { if (err.code !== "declined") kyoube.ui.toast(err.message, "error"); }
+});
+</script>
+```
+
+- `url` is a full `https://` address, or a path that starts with a single `/`, which is a page of the
+  KyoubeAI the app runs in (`/acme/data`). Only that KyoubeAI's own address may be `http`, when the
+  instance itself is served that way. At most 2,048 characters. Anything else is refused with
+  `invalid`: other schemes (`javascript:`, `data:`, `blob:`, `http:` elsewhere, `mailto:`), an address
+  starting with `//`, one with a username or password, control characters or backslashes.
+- The host opens it in a new tab at once when the person has just clicked **and** the address is a page
+  of this KyoubeAI or its host is named in the manifest's `links`. Otherwise it shows
+  "*App* wants to open **address** in a new tab. Open / Dismiss" above the app, with the address in
+  full, and answers `declined` after Dismiss or 25 seconds. Don't retry a `declined`. One link can
+  wait at a time; a second call meanwhile gets `limit`.
+- At most 5 links per 10 seconds, counted inside the 60 requests (`limit` over that).
+- The call resolves once the host has opened the tab. The app gets no handle on the tab, and the site
+  is not told which page it was opened from. A browser set to block pop-ups may still block it.
+- `typeof kyoube.ui.openLink === "function"` is false on a KyoubeAI older than this method.
+
+**`links` in the manifest.** Name the sites the app opens without asking, at most 20:
+
+```json
+"links": ["kyoubeai.com", "*.example.com"]
+```
+
+An entry is a host name (`kyoubeai.com`, which does not take in `docs.kyoubeai.com`), `*.example.com`
+(every subdomain of `example.com`, not `example.com` itself) or `*` (any website). No protocol, port
+or path; a host named here is matched on any port. Write a name in another script in its `xn--` form.
+Pages of this KyoubeAI need no entry.
+
+The person who publishes sees the sites in plain words, and that what the app puts in an address goes
+to that site. A version that names a site the published version's `links` do not take in needs a
+person to publish it (`linksConfirmed: true`; without it the publish fails with `invalid`), and so does
+rolling back to one; an agent cannot. Removing or narrowing entries needs no confirmation.
+
 ## Rules for the source
 
 - Start with `<!doctype html>`; put CSS in `<style>` and JS in `<script>` — no `src=`, `href=` to the network, no `fetch`.
@@ -501,7 +557,8 @@ Dismiss or 25 seconds. One save can wait at a time; a second call meanwhile gets
   a form stops the app: the runner treats a second page load as the app navigating away, kills the bridge,
   and replaces the frame with a notice. Use `kyoube.ui.openApp(slug)` to go to another app, keep links
   in-page (`href="#…"`), and `preventDefault()` every form submit (`form-action 'none'` blocks the
-  submission itself, but the attempt is still a navigation).
+  submission itself, but the attempt is still a navigation). To open a web address, `preventDefault()`
+  the click and call `kyoube.ui.openLink(url)` ([Opening links](#opening-links)).
 - **Stay inside the call budget.** One frame may make **60 requests per rolling 10 seconds**, of
   which at most **5 may be toasts**. Every call counts — a data call, a `ui.openApp`, and a call the
   host rejects as invalid all cost the same one — and over the ceiling a call comes back with
@@ -509,7 +566,8 @@ Dismiss or 25 seconds. One save can wait at a time; a second call meanwhile gets
   dropped. Keep hitting any of these ceilings for three windows running and the app is stopped with a
   notice. Batch instead of looping: one `query` with a `limit` beats sixty `get`s, and `insert` takes
   an array of rows. Connection calls have a smaller ceiling of **30 per 10 seconds**, counted inside
-  the 60, and downloads one of **3 per 10 seconds**, also counted inside the 60.
+  the 60, downloads one of **3 per 10 seconds** and links one of **5 per 10 seconds**, both also
+  counted inside the 60.
 - No `<link rel="dns-prefetch">` or `<link rel="preconnect">`. They are the one network-shaped thing
   the policy does not govern (see the security model below), so treat them as forbidden rather than
   as a loophole; they cannot fetch anything for you in any case.
@@ -562,7 +620,7 @@ company as `?companyId=…` on `GET` or `"companyId"` in every `POST` body. Ever
 | Create (draft v1) | `POST /apps` | `manifest`, `source`, `notes?`, `category?` |
 | Update (new draft) | `POST /apps/{slug}` | `manifest`, `source`, `notes?` |
 | Set category | `POST /apps/{slug}/category` | `category` (string or null) |
-| Publish | `POST /apps/{slug}/publish` | `version?` (default: latest draft), `decisionsConfirmed?`, `connectionsConfirmed?`, `tasksConfirmed?` |
+| Publish | `POST /apps/{slug}/publish` | `version?` (default: latest draft), `decisionsConfirmed?`, `connectionsConfirmed?`, `tasksConfirmed?`, `linksConfirmed?` |
 | Roll back | `POST /apps/{slug}/rollback` | `version` |
 | Archive | `POST /apps/{slug}/archive` | — |
 
@@ -573,7 +631,8 @@ to a run through an MCP gateway, which it creates only for agents that already h
 ## Security model
 
 Apps run in an iframe with `sandbox="allow-scripts allow-forms allow-modals allow-downloads"` — no `allow-same-origin`,
-and deliberately no `allow-popups` (apps navigate between each other through `ui.openApp`, not a popup)
+and deliberately no `allow-popups` (apps navigate between each other through `ui.openApp`, and ask the
+host to open a web address with `ui.openLink`, not a popup)
 — so they have an opaque origin: no cookies, no core API, no storage, and no access to the host
 document.
 
@@ -610,7 +669,7 @@ rules above), and the source of every version is stored and reviewable.
 
 The only channel in or out of the frame is `postMessage` to the host page, which validates that the
 message came from the exact iframe window it rendered, restricts accepted methods to the
-`window.kyoube` surface (`data.*`, `ui.toast`, `ui.openApp`, `ui.download`, and the decision, connection and task calls), and forwards data calls to the plugin
+`window.kyoube` surface (`data.*`, `ui.toast`, `ui.openApp`, `ui.openLink`, `ui.download`, and the decision, connection and task calls), and forwards data calls to the plugin
 worker tagged with **the viewer's own identity** — never the app's. The worker re-authorises every call
 against the viewer's access level and the app manifest's declared tables before touching the database:
 a manifest can only narrow what the viewer could already do on the Data page, never widen it. `ui.toast`
@@ -627,6 +686,13 @@ the app's working bridge. So the runner counts loads and stops the app on the se
 answers nothing further, the viewer's context is not re-announced, and the frame is replaced with
 "This app navigated away and was stopped." That is why an app must never navigate its own frame; it
 is not a restriction you can work around, only one you can trip over.
+
+`ui.openLink(url)` is how an app's link reaches a new tab: the host page checks the address and opens
+it from its own document, so the frame still cannot open anything itself (`window.open` and
+`target="_blank"` stay blocked). An address can carry data out of the app, so the viewer is shown it
+in full first unless its site is one the person who published the app confirmed (`links`) or it is a
+page of this KyoubeAI. What remains: a declared site receives whatever the app puts in the address,
+and can send the browser on to another; see [SECURITY.md](../SECURITY.md#apps).
 
 `allow-downloads` is there so an app can save a file. `kyoube.ui.download` is the checked route: the
 host saves the file from its own page after the checks in [Saving files](#saving-files). The token

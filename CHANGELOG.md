@@ -6,6 +6,15 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+### Added
+
+- **Apps can open links in a new tab.** `kyoube.ui.openLink(url)` asks the host page to check an
+  address (`https`, or a page of this KyoubeAI) and open it; before, a link in an app could only be
+  copied and pasted. The viewer sees the full address first unless they have just clicked and the
+  site is named in the manifest's new `links` list, or is this KyoubeAI. Publishing a version that
+  names a new site needs a person (`linksConfirmed: true`). The sandbox and the app policy are
+  unchanged.
+
 ## 1.23.1 - 2026-12-24
 
 KyoubeAI 1.23.1 stops agents from being told that a Kyoube tool call failed when it had worked, and

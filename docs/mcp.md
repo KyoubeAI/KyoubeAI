@@ -227,9 +227,9 @@ run the agent has already begun may finish its current step.
 ### Publishing an app that changes what it sends
 
 On the Apps page, publishing or rolling back a version that adds or changes decision sets, connections
-or task templates needs a person to confirm what changed, and an agent can never do it. Over an
+or task templates, or names a new site in `links`, needs a person to confirm what changed, and an agent can never do it. Over an
 assistant connection the call counts as you, so it is allowed. The assistant must send
-`decisionsConfirmed`, `connectionsConfirmed` or `tasksConfirmed`, and the tool tells it to show you
+`decisionsConfirmed`, `connectionsConfirmed`, `tasksConfirmed` or `linksConfirmed`, and the tool tells it to show you
 what changed and get your agreement first.
 
 The trade-off: the assistant writes that call, and the only check left is the one your assistant
