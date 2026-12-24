@@ -879,8 +879,10 @@ async function writeFullCore(root) {
   await writeFile(path.join(root, "server/dist/services/company-portability.js"), await readFile(path.join(HERE, "fixtures", "operator-import-portability-2026.1117.0.js"), "utf8"));
   // The plugin tool route tool-execute-agents-only changes, verbatim (tests/tool-execute.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/plugins.js"), await readFile(path.join(HERE, "fixtures", "tool-execute-route-2026.1117.0.js"), "utf8"));
-  // The tool gateway session route tool-session-agents-only changes, verbatim (tests/tool-session.spec.mjs).
-  await writeFile(path.join(root, "server/dist/routes/tool-gateway.js"), await readFile(path.join(HERE, "fixtures", "tool-session-route-2026.1117.0.js"), "utf8"));
+  // The agents' MCP gateway call mcp-tool-result-structured-content changes, then the tool gateway session
+  // route tool-session-agents-only changes, both verbatim (tests/tool-result.spec.mjs, tests/tool-session.spec.mjs).
+  await writeFile(path.join(root, "server/dist/routes/tool-gateway.js"),
+    await readFile(path.join(HERE, "fixtures", "tool-result-call-2026.1207.0.js"), "utf8") + (await readFile(path.join(HERE, "fixtures", "tool-session-route-2026.1117.0.js"), "utf8")));
   // The skills mutation check skill-changes-need-skills-create changes, verbatim (tests/operator-skills.spec.mjs).
   await writeFile(path.join(root, "server/dist/routes/company-skills.js"), await readFile(path.join(HERE, "fixtures", "operator-skills-route-2026.1117.0.js"), "utf8"));
   // The connected apps' skill review mcp-skill-review-needs-skills-create changes, verbatim (tests/operator-skills.spec.mjs).

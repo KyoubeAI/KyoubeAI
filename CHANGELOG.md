@@ -4,6 +4,16 @@ All notable changes to KyoubeAI are recorded here, in terms of what changed for 
 building on it. The format is loosely [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **Agents' data, app and file tools no longer report a failed call that worked.** For a tool that
+  answers no structured data, which is every KyoubeAI tool, the core sent an empty `structuredContent`
+  field. MCP allows only an object there, and newer Claude Code versions check it (seen on 2.1.354), so
+  the agent was told the call had failed after its change had been saved, and could make it twice. The
+  field is now left out (`mcp-tool-result-structured-content`, same change as upstream PR #23577).
+
 ## 1.23.0 - 2026-12-14
 
 KyoubeAI 1.23.0 moves to Paperclip core 2026.1207.0, past 2026.1202.0. Antigravity becomes one of the

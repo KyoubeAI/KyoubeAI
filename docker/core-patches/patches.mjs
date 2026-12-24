@@ -646,6 +646,23 @@ export const PATCHES = [
     expect: 1,
     upstreamFix: /\n *fcntl\.ioctl\(0, termios\.TIOCSWINSZ, struct\.pack\("HHHH", \d+, \d+, 0, 0\)\)\n/g,
   },
+  // An agent calls KyoubeAI's data, app and file tools through the core's MCP gateway. For a tool that
+  // answered no structured data, which is every plugin tool (the registry wraps its answer in an
+  // envelope without a `data` of its own), the gateway sent `structuredContent: null`. MCP allows an
+  // object there or no field at all, and Claude Code checks it (2.1.354 does): it reports the call as
+  // failed after the tool has run, so an agent may repeat a change that was already saved. The field is
+  // now sent only when there is an object. Upstream issue #15253, PR #23577 (open).
+  {
+    id: "mcp-tool-result-structured-content",
+    title: "Agents' tools: a tool that answers no structured data no longer reports a failed call",
+    upstream: "https://github.com/paperclipai/paperclip/pull/23577",
+    files: ["server/dist/routes/tool-gateway.js"],
+    pattern: /\n( *)structuredContent: resultRecord\?\.data \?\? null,\n/g,
+    replacement:
+      '\n$1...(resultRecord?.data && typeof resultRecord.data === "object" && !Array.isArray(resultRecord.data) ? { structuredContent: resultRecord.data } : {}),\n',
+    expect: 1,
+    upstreamFix: /\n *\.\.\.\(structuredContent \? \{ structuredContent \} : \{\}\),\n/g,
+  },
   // The Hermes transcript parser made every stdout line its own agent
   // message, so a reply's paragraphs, list items and table rows became
   // separate bubbles (a wrapped line starting "6." even became a numbered
