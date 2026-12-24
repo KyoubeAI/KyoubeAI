@@ -99,10 +99,10 @@ describe("the MCP catalogue", () => {
       expect(entry.description).not.toContain("your task");
     }
     expect(entries.find((entry) => entry.name === "kyoubeai_apps_publish")!.description).toBe(
-      "Publish a version (default: latest) so company members can open it. Declared tables must exist. Requires schema access. If the version adds or changes decision sets, connections or task templates, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed or tasksConfirmed set to true.",
+      "Publish a version (default: latest) so company members can open it. Declared tables must exist. Requires schema access. If the version adds or changes decision sets, connections, task templates or new sites in links, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed, tasksConfirmed or linksConfirmed set to true.",
     );
     expect(entries.find((entry) => entry.name === "kyoubeai_apps_rollback")!.description).toBe(
-      "Point the published app at an earlier version. Requires schema access. If that version has different decision sets, connections or task templates, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed or tasksConfirmed set to true.",
+      "Point the published app at an earlier version. Requires schema access. If that version has different decision sets, connections or task templates, or new sites in links, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed, tasksConfirmed or linksConfirmed set to true.",
     );
     expect(entries.find((entry) => entry.name === "kyoubeai_data_drop_table")!.description).toBe("Drop a table. Recoverable for 30 days unless the company enabled hard deletes. Requires schema access.");
   });
@@ -124,6 +124,7 @@ describe("the MCP catalogue", () => {
       expect(properties.decisionsConfirmed!.description).toBe("set true only after you showed the person what the version's new or changed decision sets send and they agreed");
       expect(properties.connectionsConfirmed!.description).toBe("set true only after you showed the person which outside services the version's new or changed connections reach and they agreed");
       expect(properties.tasksConfirmed!.description).toBe("set true only after you showed the person which agent each new or changed task template reaches and what it is told, and they agreed");
+      expect(properties.linksConfirmed!.description).toBe("set true only after you showed the person which new sites the version's links can open and they agreed");
       expect(properties.decisionsConfirmed).toMatchObject({ type: "boolean" });
     }
     // The agent tools keep their own text.

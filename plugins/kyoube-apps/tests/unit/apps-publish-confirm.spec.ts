@@ -56,4 +56,20 @@ describe("publishing with the decisions confirmation", () => {
     await harness.executeTool("apps_rollback", { slug: "crm", version: 3, tasksConfirmed: true }, run);
     expect(calls.at(-1)!.args.slice(2)).toEqual(["crm", 3, { decisionsConfirmed: false, tasksConfirmed: true }]);
   });
+
+  it("passes linksConfirmed from the REST body and the tools only when it is true", async () => {
+    const { service, calls } = createStubService();
+    await handleAppsApiRequest(service as unknown as AppService, request("apps.publish", { linksConfirmed: true }));
+    expect(calls.at(-1)!.args.slice(2)).toEqual(["crm", undefined, { decisionsConfirmed: false, linksConfirmed: true }]);
+    await handleAppsApiRequest(service as unknown as AppService, request("apps.rollback", { version: 2, linksConfirmed: false }));
+    expect(calls.at(-1)!.args.slice(2)).toEqual(["crm", 2, { decisionsConfirmed: false }]);
+    const bad = await handleAppsApiRequest(service as unknown as AppService, request("apps.publish", { linksConfirmed: "yes" }));
+    expect(bad!.status).toBe(400);
+
+    expect(APP_TOOL_DEFINITIONS.find((tool) => tool.name === "apps_publish")!.description).toContain("new sites in links");
+    const harness = createTestHarness({ manifest });
+    registerAppTools(harness.ctx, service as unknown as AppService);
+    await harness.executeTool("apps_publish", { slug: "crm", linksConfirmed: true }, { agentId: "a1", runId: "r1", companyId: COMPANY, projectId: "p1" } as never);
+    expect(calls.at(-1)!.args.slice(2)).toEqual(["crm", undefined, { decisionsConfirmed: false, linksConfirmed: true }]);
+  });
 });

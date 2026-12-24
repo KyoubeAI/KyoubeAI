@@ -29,6 +29,7 @@ const CONFIRMATIONS = {
   decisionsConfirmed: "set true only after you showed the person what the version's new or changed decision sets send and they agreed",
   connectionsConfirmed: "set true only after you showed the person which outside services the version's new or changed connections reach and they agreed",
   tasksConfirmed: "set true only after you showed the person which agent each new or changed task template reaches and what it is told, and they agreed",
+  linksConfirmed: "set true only after you showed the person which new sites the version's links can open and they agreed",
 };
 
 /**
@@ -79,12 +80,12 @@ export const MCP_SETTINGS: Record<string, { tier: McpTier; destructive?: true; d
   data_create_index: { tier: "configure" },
   apps_publish: {
     tier: "configure",
-    description: "Publish a version (default: latest) so company members can open it. Declared tables must exist. Requires schema access. If the version adds or changes decision sets, connections or task templates, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed or tasksConfirmed set to true.",
+    description: "Publish a version (default: latest) so company members can open it. Declared tables must exist. Requires schema access. If the version adds or changes decision sets, connections, task templates or new sites in links, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed, tasksConfirmed or linksConfirmed set to true.",
     properties: CONFIRMATIONS,
   },
   apps_rollback: {
     tier: "configure",
-    description: "Point the published app at an earlier version. Requires schema access. If that version has different decision sets, connections or task templates, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed or tasksConfirmed set to true.",
+    description: "Point the published app at an earlier version. Requires schema access. If that version has different decision sets, connections or task templates, or new sites in links, the call is refused until you show the person what changed and they agree; then send it again with a new requestId and decisionsConfirmed, connectionsConfirmed, tasksConfirmed or linksConfirmed set to true.",
     properties: CONFIRMATIONS,
   },
   apps_archive: { tier: "configure", destructive: true },

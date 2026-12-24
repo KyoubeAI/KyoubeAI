@@ -12,9 +12,27 @@ export interface PublishPreviewData {
   available: boolean;
   /** Absent from an older worker; treated as no connections. */
   connections?: { changed: boolean; list: PublishConnection[] };
+  /** Absent from an older worker; treated as no links. */
+  links?: { changed: boolean; list: PublishLink[] };
   /** Absent from an older worker; treated as no task templates. */
   tasks?: { changed: boolean; list: PublishTask[] };
   sets: Array<{ key: string; table: string; fields: string[]; advisory: boolean; questions: Array<{ key: string; type: string; text: string }> }>;
+}
+
+export interface PublishLink {
+  /** A host name, `*.example.com` or `*`. */
+  site: string;
+  /** The published version's links do not take it in. */
+  added: boolean;
+}
+
+export const linksOf = (preview: PublishPreviewData): PublishLink[] => preview.links?.list ?? [];
+export const linksChanged = (preview: PublishPreviewData): boolean => linksOf(preview).length > 0 && preview.links?.changed === true;
+
+/** One entry of `links` as the person reads it. */
+export function siteLabel(site: string): string {
+  if (site === "*") return "any website";
+  return site.startsWith("*.") ? `any subdomain of ${site.slice(2)}` : site;
 }
 
 export type PublishTaskInput = { type: "choice"; options: string[] } | { type: "number"; min: number | null; max: number | null } | { type: "text"; maxLength: number };
@@ -97,8 +115,10 @@ export function sentFields(set: PublishPreviewData["sets"][number]): string[] {
  * set decides anything about people's lives unless it is advisory. Pure, so the unit suite can
  * render it without a host.
  */
-export function PublishDisclosure(props: { preview: PublishPreviewData; appName: string; confirmed: boolean; onConfirmedChange: (next: boolean) => void; connectionsConfirmed?: boolean; onConnectionsConfirmedChange?: (next: boolean) => void; tasksConfirmed?: boolean; onTasksConfirmedChange?: (next: boolean) => void }) {
+export function PublishDisclosure(props: { preview: PublishPreviewData; appName: string; confirmed: boolean; onConfirmedChange: (next: boolean) => void; connectionsConfirmed?: boolean; onConnectionsConfirmedChange?: (next: boolean) => void; tasksConfirmed?: boolean; onTasksConfirmedChange?: (next: boolean) => void; linksConfirmed?: boolean; onLinksConfirmedChange?: (next: boolean) => void }) {
   const { preview, appName } = props;
+  const links = linksOf(preview);
+  const anySite = links.some((entry) => entry.site === "*");
   const tasks = tasksOf(preview);
   const connections = connectionsOf(preview);
   const provider = providerName(preview.provider);
@@ -141,6 +161,30 @@ export function PublishDisclosure(props: { preview: PublishPreviewData; appName:
               <label className="flex items-start gap-2" data-kyoube-confirm="">
                 <input type="checkbox" checked={props.connectionsConfirmed === true} onChange={(event) => props.onConnectionsConfirmedChange?.(event.target.checked)} />
                 <span>This app may call these services with the company's credentials</span>
+              </label>
+            </>
+          )}
+        </section>
+      )}
+      {links.length > 0 && (
+        <section className="rounded border p-2" data-kyoube-links="">
+          <div className="font-medium">Sites it can open</div>
+          <p>{appName} can open these in a new tab when someone clicks, without showing the address first:</p>
+          <ul className="list-disc pl-5">
+            {links.map((entry) => (
+              <li key={entry.site} data-kyoube-link={entry.site} {...(entry.added ? { "data-kyoube-changed": "added", className: "font-medium" } : {})}>
+                <span className="break-all" data-kyoube-break="">{siteLabel(entry.site)}</span>
+                {entry.added && <span className="text-amber-700"> (new in this version)</span>}
+              </li>
+            ))}
+          </ul>
+          <p>What {appName} puts in the address goes to that site.</p>
+          {preview.links?.changed && (
+            <>
+              <p className="text-foreground/70">This version adds sites, so it needs a person to publish it. Agents cannot.</p>
+              <label className="flex items-start gap-2" data-kyoube-confirm="">
+                <input type="checkbox" checked={props.linksConfirmed === true} onChange={(event) => props.onLinksConfirmedChange?.(event.target.checked)} />
+                <span>{appName} may open {anySite ? "any website" : "these sites"}</span>
               </label>
             </>
           )}
@@ -212,11 +256,14 @@ export function PublishDialog(props: { slug: string; appName: string; mode: "pub
   const [tasksFor, setTasksFor] = useState<string | null>(null);
   const tasksConfirmed = tasksFor === shown;
   const needsTasks = tasksChanged(props.preview);
+  const [linksFor, setLinksFor] = useState<string | null>(null);
+  const linksConfirmed = linksFor === shown;
+  const needsLinks = linksChanged(props.preview);
   const [busy, setBusy] = useState(false);
-  const ready = (!props.preview.changed || confirmed) && (!needsConnections || connectionsConfirmed) && (!needsTasks || tasksConfirmed);
+  const ready = (!props.preview.changed || confirmed) && (!needsConnections || connectionsConfirmed) && (!needsTasks || tasksConfirmed) && (!needsLinks || linksConfirmed);
   const go = () => {
     setBusy(true);
-    const params = { slug: props.slug, version: props.preview.version, decisionsConfirmed: props.preview.changed && confirmed, ...(needsConnections && connectionsConfirmed ? { connectionsConfirmed: true } : {}), ...(needsTasks && tasksConfirmed ? { tasksConfirmed: true } : {}) };
+    const params = { slug: props.slug, version: props.preview.version, decisionsConfirmed: props.preview.changed && confirmed, ...(needsConnections && connectionsConfirmed ? { connectionsConfirmed: true } : {}), ...(needsTasks && tasksConfirmed ? { tasksConfirmed: true } : {}), ...(needsLinks && linksConfirmed ? { linksConfirmed: true } : {}) };
     (props.mode === "publish" ? publish(params) : rollback(params))
       .then(() => { toast({ title: props.mode === "publish" ? `Published v${props.preview.version}` : "Rolled back", tone: "success" }); props.onDone(); })
       .catch((err: unknown) => { toast({ title: errorText(err), tone: "error" }); })
@@ -225,7 +272,7 @@ export function PublishDialog(props: { slug: string; appName: string; mode: "pub
   return (
     <div className="flex flex-col gap-2 rounded border p-3 text-sm">
       <div className="font-medium">{props.mode === "publish" ? `Publish version ${props.preview.version}?` : `Roll back to version ${props.preview.version}?`}</div>
-      <PublishDisclosure preview={props.preview} appName={props.appName} confirmed={confirmed} onConfirmedChange={(next) => setConfirmedFor(next ? shown : null)} connectionsConfirmed={connectionsConfirmed} onConnectionsConfirmedChange={(next) => setConnectionsFor(next ? shown : null)} tasksConfirmed={tasksConfirmed} onTasksConfirmedChange={(next) => setTasksFor(next ? shown : null)} />
+      <PublishDisclosure preview={props.preview} appName={props.appName} confirmed={confirmed} onConfirmedChange={(next) => setConfirmedFor(next ? shown : null)} connectionsConfirmed={connectionsConfirmed} onConnectionsConfirmedChange={(next) => setConnectionsFor(next ? shown : null)} tasksConfirmed={tasksConfirmed} onTasksConfirmedChange={(next) => setTasksFor(next ? shown : null)} linksConfirmed={linksConfirmed} onLinksConfirmedChange={(next) => setLinksFor(next ? shown : null)} />
       <div className="flex gap-2">
         <button type="button" className={button} disabled={!ready || busy} onClick={go}>{props.mode === "publish" ? "Publish" : "Roll back"}</button>
         <button type="button" className={button} onClick={props.onCancel}>Cancel</button>

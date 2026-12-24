@@ -42,7 +42,7 @@ const writeFields = { manifest: APP_MANIFEST_SCHEMA, source: z.string().min(1), 
 const createBody = z.object({ ...writeFields, category: z.string().nullable().optional() });
 const updateBody = z.object({ ...writeFields, category: z.never({ error: CATEGORY_NOT_IN_UPDATE }).optional() });
 const categoryBody = z.object({ category: z.string().nullable() });
-const confirmFields = { decisionsConfirmed: z.boolean().optional(), connectionsConfirmed: z.boolean().optional(), tasksConfirmed: z.boolean().optional() };
+const confirmFields = { decisionsConfirmed: z.boolean().optional(), connectionsConfirmed: z.boolean().optional(), tasksConfirmed: z.boolean().optional(), linksConfirmed: z.boolean().optional() };
 const publishBody = z.object({ version: z.number().int().optional(), ...confirmFields, ...guardToolParams });
 const rollbackBody = z.object({ version: z.number().int(), ...confirmFields, ...guardToolParams });
 

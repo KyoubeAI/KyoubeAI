@@ -3,7 +3,7 @@ import { DataError } from "../data/errors.js";
 import { assertIdentifier } from "../data/identifiers.js";
 import { canonical, questionKeySchema, questionsSchema, type Question } from "../decisions/contract.js";
 import { formatIssues } from "../zod-issues.js";
-import { APP_SLUG_RE, CONNECTION_NAME_RE, MAX_TASK_INPUT_TEXT, MAX_TASK_INPUTS, TASK_KEY_RE } from "./bridge-rules.js";
+import { APP_SLUG_RE, CONNECTION_NAME_RE, isSiteCovered, MAX_TASK_INPUT_TEXT, MAX_TASK_INPUTS, TASK_KEY_RE } from "./bridge-rules.js";
 import { CATEGORY_IN_MANIFEST } from "./category.js";
 
 export const MAX_APP_SOURCE_BYTES = 2 * 1024 * 1024;
@@ -15,6 +15,16 @@ export const MAX_DECISION_SETS = 10;
 export const MAX_DECISION_FIELDS = 20;
 /** How many external API connections one app may declare. */
 export const MAX_APP_CONNECTIONS = 10;
+/** How many sites one app may name in `links` (docs/apps.md, "Opening links"). */
+export const MAX_APP_LINKS = 20;
+/**
+ * One entry of `links`: `*`, a host name, or `*.` before a name of two labels or more (so `*.com` is
+ * not a way to write "nearly any site"). No protocol, port or path. ASCII only, so a name in another
+ * script is written in its `xn--` form, which is what a browser compares. Any case; stored lower case.
+ */
+const LINK_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const LINK_SITE_RE = new RegExp(`^(?:\\*|\\*\\.${LINK_LABEL}(?:\\.${LINK_LABEL})+|${LINK_LABEL}(?:\\.${LINK_LABEL})*)$`, "i");
+const MAX_HOST_NAME = 253;
 /** Task templates an app may hand to agents (docs/app-tasks.md): how many and how large; how a key or input name is spelled, and how many inputs one takes, are in bridge-rules.ts. */
 export const MAX_TASK_TEMPLATES = 10;
 export const MAX_TASK_FIELDS = 20;
@@ -70,6 +80,8 @@ export interface AppManifest {
   decisions?: Record<string, AppDecisionSet>;
   /** Present only when the manifest declares at least one connection (docs/connections.md). */
   connections?: Array<{ name: string; access: "read" | "read-write" }>;
+  /** Present only when the manifest names at least one site the app opens without asking (docs/apps.md, "Opening links"). */
+  links?: string[];
   /** Present only when the manifest declares at least one task template. */
   tasks?: Record<string, AppTaskTemplate>;
 }
@@ -109,6 +121,8 @@ export const APP_MANIFEST_SCHEMA = z.object({
   connections: z.array(z.object({ name: z.string().regex(CONNECTION_NAME_RE), access: z.enum(["read", "read-write"]).optional() }).strict())
     .max(MAX_APP_CONNECTIONS).optional()
     .describe("external API connections the app calls (docs/connections.md); a person confirms them at publish"),
+  links: z.array(z.string()).max(MAX_APP_LINKS).optional()
+    .describe("sites the app opens in a new tab without asking (docs/apps.md): host names, *.example.com for subdomains, or * for any site; no protocol, port or path; a person confirms new ones at publish"),
   tasks: z.record(z.string().regex(TASK_KEY_RE), z.object({
     agent: z.string().trim().min(1).max(120),
     title: z.string().trim().min(1).max(MAX_TASK_TITLE),
@@ -146,11 +160,21 @@ export function validateAppManifest(raw: unknown): AppManifest {
     connSeen.add(entry.name);
     return { name: entry.name, access: entry.access ?? ("read" as const) };
   });
+  const links: string[] = [];
+  for (const entry of parsed.data.links ?? []) {
+    if (!LINK_SITE_RE.test(entry) || entry.replace(/^\*\./, "").length > MAX_HOST_NAME) {
+      throw new DataError("invalid", `invalid app manifest: links entry "${entry.slice(0, 80)}" must be a host name, *.example.com or *, with no protocol, port or path`);
+    }
+    const site = entry.toLowerCase();
+    if (links.includes(site)) throw new DataError("invalid", `duplicate link "${site}" in app manifest`);
+    links.push(site);
+  }
   return {
     name: parsed.data.name, slug: parsed.data.slug, description: parsed.data.description ?? null, icon: parsed.data.icon ?? null,
     tables, surfaces: parsed.data.surfaces?.length ? parsed.data.surfaces : ["page"],
     ...(decisions ? { decisions } : {}),
     ...(connections.length > 0 ? { connections } : {}),
+    ...(links.length > 0 ? { links } : {}),
     ...(tasks ? { tasks } : {}),
   };
 }
@@ -288,6 +312,23 @@ export function connectionChanges(current: AppManifest | null, target: AppManife
 /** Whether publishing `target` over `current` needs a person's confirmation for its connections. */
 export function connectionsChanged(current: AppManifest | null, target: AppManifest): boolean {
   return connectionChanges(current, target).some((c) => c.added || c.widened);
+}
+
+export interface LinkChange { site: string; added: boolean }
+
+/**
+ * Per entry of `target`'s `links`: `added` when the current published version's links do not take it
+ * in. Removing or narrowing (`*.example.com` to `docs.example.com`) never counts, and neither does a
+ * reorder, as for connections.
+ */
+export function linkChanges(current: AppManifest | null, target: AppManifest): LinkChange[] {
+  const before = current?.links ?? [];
+  return (target.links ?? []).map((site) => ({ site, added: !isSiteCovered(site, before) }));
+}
+
+/** Whether publishing `target` over `current` needs a person's confirmation for its links. */
+export function linksChanged(current: AppManifest | null, target: AppManifest): boolean {
+  return linkChanges(current, target).some((c) => c.added);
 }
 
 export function assertAppSource(source: unknown): string {

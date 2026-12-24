@@ -19,7 +19,7 @@ import type { ConnectionResponse, ConnectionService } from "../connections/servi
 import type { AppTask, TaskService } from "../tasks/service.js";
 import type { AppTaskStore } from "../tasks/store.js";
 import { canonicalCategory, cleanCategory } from "./category.js";
-import { assertAppSource, connectionChanges, connectionsChanged, decisionSetsChanged, taskTemplatesChanged, templateChanges, validateAppManifest, type AppManifest, type TaskInput } from "./manifest.js";
+import { assertAppSource, connectionChanges, connectionsChanged, decisionSetsChanged, linkChanges, linksChanged, taskTemplatesChanged, templateChanges, validateAppManifest, type AppManifest, type TaskInput } from "./manifest.js";
 import { AppStore, type AppRecord, type AppVersion, type AppVersionMeta, type CurrentManifest } from "./store.js";
 
 /** What a running app is told about itself, its viewer, and the tables it may touch. */
@@ -32,6 +32,8 @@ export interface AppContext {
   decisions: { available: boolean; sets: string[] };
   /** The connections this version declares, and whether each can be called right now. */
   connections: Array<{ name: string; access: "read" | "read-write"; available: boolean }>;
+  /** The sites this version names in `links`: the runner opens them without asking (docs/apps.md, "Opening links"). */
+  links: string[];
   /**
    * The task templates this version declares (docs/app-tasks.md), and whether the installation can
    * start tasks. Never the instructions or the agent: those are fixed at publish and stay server-side.
@@ -89,6 +91,8 @@ export interface PublishOptions {
   decisionsConfirmed?: boolean;
   /** The publisher reviewed the version's new or changed connections and the services they reach. */
   connectionsConfirmed?: boolean;
+  /** The publisher reviewed the new sites the version's links can open. */
+  linksConfirmed?: boolean;
   /** The publisher reviewed the version's new or changed task templates: which agent each reaches and what it is told. */
   tasksConfirmed?: boolean;
   /** The guardrail's task and confirmation ids; only an agent's call carries them. */
@@ -99,11 +103,12 @@ export interface PublishOptions {
  * The confirmations a publish or rollback request carries, for every entry point (action, tool, REST).
  * Only a literal `true` confirms anything; the flags besides `decisionsConfirmed` appear only when set.
  */
-export function confirmations(raw: { decisionsConfirmed?: unknown; connectionsConfirmed?: unknown; tasksConfirmed?: unknown }): Pick<PublishOptions, "decisionsConfirmed" | "connectionsConfirmed" | "tasksConfirmed"> {
+export function confirmations(raw: { decisionsConfirmed?: unknown; connectionsConfirmed?: unknown; tasksConfirmed?: unknown; linksConfirmed?: unknown }): Pick<PublishOptions, "decisionsConfirmed" | "connectionsConfirmed" | "tasksConfirmed" | "linksConfirmed"> {
   return {
     decisionsConfirmed: raw.decisionsConfirmed === true,
     ...(raw.connectionsConfirmed === true ? { connectionsConfirmed: true } : {}),
     ...(raw.tasksConfirmed === true ? { tasksConfirmed: true } : {}),
+    ...(raw.linksConfirmed === true ? { linksConfirmed: true } : {}),
   };
 }
 
@@ -141,6 +146,12 @@ export interface PublishPreview {
      * exactly when one of them is.
      */
     list: Array<{ name: string; access: "read" | "read-write"; baseUrl: string | null; auth: string | null; methods: string | null; available: boolean; missing: boolean; added: boolean; widened: boolean }>;
+  };
+  links: {
+    /** The version names a site the published one does not: a person must publish it, with `linksConfirmed`. */
+    changed: boolean;
+    /** Each entry of the version's `links`; `added` marks those the confirmation is about. */
+    list: Array<{ site: string; added: boolean }>;
   };
   tasks: {
     /** The version adds or changes task templates: a person must publish it, with `tasksConfirmed`. */
@@ -463,6 +474,7 @@ export class AppService {
         tables: version.manifest.tables.map((table) => table.name),
         decisions: { available, sets },
         connections: declaredConnections.map((entry) => ({ name: entry.name, access: entry.access, available: connectionRows.find((row) => row.name === entry.name)?.available === true })),
+        links: version.manifest.links ?? [],
         tasks: {
           available: this.tasks !== undefined && templates.length > 0,
           templates: templates.map(([key, template]) => ({ key, table: template.table, inputs: template.inputs, writes: template.writes })),
@@ -674,6 +686,7 @@ export class AppService {
     return {
       version: target.version,
       changed: decisionSetsChanged(current, target.manifest),
+      links: { changed: linksChanged(current, target.manifest), list: linkChanges(current, target.manifest) },
       tasks: { changed: taskList.some((entry) => entry.added || entry.changed), list: taskList },
       connections: {
         changed: declared.some((entry) => entry.added || entry.widened),
@@ -754,6 +767,15 @@ export class AppService {
       throw new DataError("invalid", "this version adds or changes connections; review which services it calls, then publish with connectionsConfirmed: true");
     }
     await this.assertDeclaredConnections(companyId, target.manifest);
+    // A site named in `links` is opened without showing the viewer the address, and an address can
+    // carry data out of the app, so a new one is held to the same rule.
+    const linksChange = linksChanged(currentManifest, target.manifest);
+    if (linksChange && actor.kind !== "user") {
+      throw new DataError("forbidden", "this version adds new sites to links, which need a person to publish; save the draft and ask a company admin to publish it from the Apps page");
+    }
+    if (linksChange && opts.linksConfirmed !== true) {
+      throw new DataError("invalid", "this version adds new sites to links; review which sites the app can open, then publish with linksConfirmed: true");
+    }
     // Task templates hand work to an agent in every viewer's name, with instructions fixed here, so
     // they too need a person who has read them — a change to the instructions alone included, and so
     // does a template whose text is the same but whose agent would change (a rollback to a version
@@ -779,6 +801,7 @@ export class AppService {
     const sets = Object.keys(target.manifest.decisions ?? {});
     const connectionNames = (target.manifest.connections ?? []).map((entry) => entry.name);
     const taskKeys = Object.keys(target.manifest.tasks ?? {});
+    const links = target.manifest.links ?? [];
     // The agent mapping is written in the same transaction as the publish: a version is never current
     // without the agents a person confirmed for it.
     const app = await this.store.setCurrent(companyId, slug, target.version,
@@ -787,6 +810,7 @@ export class AppService {
         ...(sets.length > 0 ? { decisionSets: sets, decisionsConfirmed: changed } : {}),
         ...(connectionNames.length > 0 ? { connections: connectionNames, connectionsConfirmed: connectionsChange } : {}),
         ...(taskKeys.length > 0 ? { tasks: taskKeys, tasksConfirmed: tasksChange } : {}),
+        ...(links.length > 0 ? { links, linksConfirmed: linksChange } : {}),
       }),
       this.taskStore ? taskAgents : undefined);
     return { app, version: target.version };

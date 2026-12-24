@@ -7,7 +7,7 @@ import { button, input } from "../forms.js";
 import { AppRunner } from "./AppRunner.js";
 import { Gallery } from "./Gallery.js";
 import { ensureGalleryStyles } from "./gallery-styles.js";
-import { PublishDialog, connectionsOf, tasksChanged, type PublishPreviewData } from "./PublishDisclosure.js";
+import { PublishDialog, connectionsOf, linksOf, tasksChanged, type PublishPreviewData } from "./PublishDisclosure.js";
 import { appNameOf, ensurePhoneStyles } from "../phone.js";
 import { useBusy } from "@kyoube/plugin-kit/ui";
 import { appErrorPayload } from "./app-errors.js";
@@ -206,7 +206,7 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
       return reload();
     })
     .catch((err: unknown) => { toast({ title: errorText(err), tone: "error" }); });
-  // Spec §5: anything with decision sets or connections, or with task templates that changed (or
+  // Spec §5: anything with decision sets, connections or links, or with task templates that changed (or
   // whose agent would), goes through the disclosure dialog; anything else publishes in one click.
   // Either way the request names the version the preview resolved, never "latest".
   const start = (mode: "publish" | "rollback", version: number | "latest") => {
@@ -214,7 +214,7 @@ function SourcePanel(props: { companyId: string; userId: string | null; slug: st
     setPreviewing(true);
     preview({ slug: props.slug, version }).then((result) => {
       const data = result as PublishPreviewData;
-      if (data.sets.length === 0 && connectionsOf(data).length === 0 && !tasksChanged(data)) {
+      if (data.sets.length === 0 && connectionsOf(data).length === 0 && linksOf(data).length === 0 && !tasksChanged(data)) {
         const params = { slug: props.slug, version: data.version };
         return act(mode === "publish" ? publish(params) : rollback(params), mode === "publish" ? `Published v${data.version}` : "Rolled back");
       }

@@ -85,3 +85,15 @@ describe("PublishDialog", () => {
     expect(calls).toEqual([{ action: "apps.rollback", params: { slug: "triage", version: 2, decisionsConfirmed: true } }]);
   });
 });
+
+describe("PublishDialog with links", () => {
+  const links = (version: number): PublishPreviewData => ({ version, changed: false, provider: null, available: true, sets: [], links: { changed: true, list: [{ site: "kyoubeai.com", added: true }] } });
+
+  it("sends linksConfirmed only once the person has ticked it", async () => {
+    render({ preview: links(4) });
+    expect(submit().disabled).toBe(true);
+    await click(checkbox());
+    await click(submit());
+    expect(calls).toEqual([{ action: "apps.publish", params: { slug: "triage", version: 4, decisionsConfirmed: false, linksConfirmed: true } }]);
+  });
+});
