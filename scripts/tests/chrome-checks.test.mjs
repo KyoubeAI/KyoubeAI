@@ -252,19 +252,21 @@ test("terminal-fit-check against the fake: a DOM with no verdict fails every sha
   assert.equal(lines.at(-1), `terminal-fit-check: ${failed} of ${failed} shapes failed`);
 });
 
-test("browser-check against the fake: a DOM with no verdict fails every shape, and a Chrome that never serves fails the WebRTC probe", BOUNDED, async () => {
+test("browser-check against the fake: a DOM with no verdict fails every shape, and a Chrome that never serves fails the WebRTC and links probes", BOUNDED, async () => {
   const dom = path.join(work, "no-verdict.html");
   await writeFile(dom, "<html><body>nothing ran</body></html>");
   const result = await runWithFakeChrome("browser-check.mjs", [], "dump", { FAKE_CHROME_DOM: dom });
   const lines = result.stdout.trimEnd().split("\n");
   assert.equal(result.status, 1, result.stderr);
   assert.equal(lines[0], `browser-check: ${fakeChrome}`);
-  const shapeLines = lines.slice(1, -3);
+  const shapeLines = lines.slice(1, -5);
   const failed = assertEveryShapeFailed(shapeLines, "the checker script did not run (no data-kyoube-check attribute in the dumped DOM)");
   assert.ok(failed >= 5);
-  assert.equal(lines.at(-3), "  FAIL  webrtc probe");
-  assert.match(lines.at(-2), /^ {10}the WebRTC probe could not run: Chrome exited 0 before it was ready/);
-  assert.equal(lines.at(-1), `browser-check: ${failed + 1} check(s) failed (${failed} shapes and the WebRTC probe)`);
+  assert.equal(lines.at(-5), "  FAIL  webrtc probe");
+  assert.match(lines.at(-4), /^ {10}the WebRTC probe could not run: Chrome exited 0 before it was ready/);
+  assert.equal(lines.at(-3), "  FAIL  links probe");
+  assert.match(lines.at(-2), /^ {10}the links probe could not run: Chrome exited 0 before it was ready/);
+  assert.equal(lines.at(-1), `browser-check: ${failed + 2} check(s) failed (${failed} shapes and the WebRTC and links probes)`);
 });
 
 test("app-frame-check against the fake: a page that cannot be loaded fails every shape, in the CI log's lines", BOUNDED, async () => {
