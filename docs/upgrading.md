@@ -121,16 +121,16 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 update](#before-you-update) first.
 
 **Update with the `update.sh` of 1.23.** An update runs the `update.sh` of the release you are updating
-from, and the checks below are in the script of 1.23. From 1.22 or earlier, check out 1.23.0 first and
+from, and the checks below are in the script of 1.23. From 1.22 or earlier, check out 1.23.1 first and
 run its script:
 
 ```bash
 git fetch --tags
-git checkout v1.23.0
+git checkout v1.23.1
 ./update.sh
 ```
 
-It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.23.0, backing up
+It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.23.1, backing up
 first, and `./update.sh --rollback` returns to that release. On a source build, run `git pull` before
 `./update.sh --edge`. A plain `./update.sh` on 1.22 runs the script of 1.22, which neither checks the
 sign-in accounts before the backup nor shows the notice below, so run the query below by hand before
@@ -228,6 +228,15 @@ update.
   chosen as a managed connection on the agent's Harness / Runtime page, then **Retry now**. It no
   longer offers to install `agy`: KyoubeAI installs the runtime the core's Antigravity pins in the
   background when an agent needs it.
+- **1.23.1: agents are no longer told that a tool call failed when it worked.** For a tool that answers
+  no structured data, which is every Kyoube tool, core 2026.1207.0 sent an empty `structuredContent`
+  field. MCP allows only an object there, and newer Claude Code versions check it (seen on 2.1.354), so
+  an agent was told that its call had failed after the change had been saved, and could make the change
+  twice. 1.23.1 leaves the field out (temporary core patch
+  `mcp-tool-result-structured-content`). Changes made twice before the update stay as they are: check
+  the tables agents wrote to. 1.23.1 also keeps the native runner on offer after a slow start (temporary
+  core patch `runner-start-probe-waits`); new agents stay on the CLI adapters. From 1.23.0, run `./update.sh`; `./update.sh --rollback` returns to
+  1.23.0. The plugins are unchanged, and nothing migrates.
 - **1.23.0 is not a rollback floor.** `./update.sh --rollback` returns to 1.22 by restoring the backup
   the update took, which holds both databases and the home volume. The core's migrations, the agents'
   move to the core's Antigravity and the runner setting go back with it, so the runner is off again

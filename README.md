@@ -95,7 +95,7 @@ It downloads the newest release's image before it changes anything, then:
 5. offers to install any harness your agents use that is not installed;
 6. runs `kyoube doctor`.
 
-From 1.22 or earlier, update to 1.23 with its own script: `git fetch --tags`, `git checkout v1.23.0`, then
+From 1.22 or earlier, update to 1.23 with its own script: `git fetch --tags`, `git checkout v1.23.1`, then
 `./update.sh` ([Moving to 1.23](docs/upgrading.md#moving-to-123)).
 
 `--version <x.y.z>` picks a release (not one older than the release you are on), and `--yes` answers every

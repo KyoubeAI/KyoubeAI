@@ -6,6 +6,18 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## 1.23.1 - 2026-12-24
+
+KyoubeAI 1.23.1 stops agents from being told that a Kyoube tool call failed when it had worked, and
+keeps the native runner on offer after a slow start, on the same core, Paperclip 2026.1207.0.
+
+### Upgrading
+
+- **From 1.23.0, run `./update.sh`**; `./update.sh --rollback` returns to 1.23.0. The core and the
+  plugins are unchanged, and nothing migrates. From 1.22 or earlier, update with the script of 1.23:
+  `git fetch --tags`, `git checkout v1.23.1`, `./update.sh`
+  ([Moving to 1.23](docs/upgrading.md#moving-to-123)).
+
 ### Fixed
 
 - **Agents' data, app and file tools no longer report a failed call that worked.** For a tool that
@@ -13,6 +25,11 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
   field. MCP allows only an object there, and newer Claude Code versions check it (seen on 2.1.354), so
   the agent was told the call had failed after its change had been saved, and could make it twice. The
   field is now left out (`mcp-tool-result-structured-content`, same change as upstream PR #23577).
+- **A slow start no longer hides the native runner.** As it starts, the core asks the system once
+  whether its native runner supports the machine, and waited one second. On a busy machine the answer
+  was lost, and until the next restart Claude Code, Codex and Cursor Cloud agents were not offered the
+  runner and choosing it was refused (`agent_runner_unavailable`). It now waits ten seconds
+  (`runner-start-probe-waits`, same change as upstream PR #22176). New agents stay on the CLI adapters.
 
 ## 1.23.0 - 2026-12-14
 
