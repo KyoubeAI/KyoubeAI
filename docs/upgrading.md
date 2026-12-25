@@ -119,13 +119,16 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 
 1.24 keeps the core at 2026.1207.0, and there is nothing to change before you update. From 1.23, run
 `./update.sh`; `./update.sh --rollback` returns to the release you were on. From 1.22 or earlier, read
-[Moving to 1.23](#moving-to-123) first and update with the script of 1.24.0, as it says.
+[Moving to 1.23](#moving-to-123) first and update with the script of 1.24.1, as it says.
 
 - **Apps can open links in a new tab.** `kyoube.apps` moves to 0.19.0 on the next start, and nothing
   migrates. The apps you have keep working as they are. To let one open links, publish a version that
   calls `kyoube.ui.openLink` and, for sites it should open without asking, names them in the
   manifest's `links`; a person confirms new sites when publishing
   ([Opening links](apps.md#opening-links)).
+- **1.24.1 refuses an oversized request by its size**, so that one request can't use up the server's
+  memory. Requests of an ordinary size work as before. `kyoube.apps` moves to 0.19.1 and `kyoube.files` to
+  0.6.2 ([Oversized requests](../SECURITY.md#oversized-requests)).
 - **An app made for 1.24 on an older KyoubeAI.** 1.23 and earlier refuse a manifest that has `links`,
   and have no `kyoube.ui.openLink`, so an app shared between instances should check for it and leave
   `links` out until they are all on 1.24.
@@ -138,16 +141,16 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 update](#before-you-update) first.
 
 **Update with the `update.sh` of 1.23 or later.** An update runs the `update.sh` of the release you are updating
-from, and the checks below are in the scripts of 1.23 and later. From 1.22 or earlier, check out 1.24.0 first and
+from, and the checks below are in the scripts of 1.23 and later. From 1.22 or earlier, check out 1.24.1 first and
 run its script:
 
 ```bash
 git fetch --tags
-git checkout v1.24.0
+git checkout v1.24.1
 ./update.sh
 ```
 
-It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.24.0, backing up
+It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.24.1, backing up
 first, and `./update.sh --rollback` returns to that release. On a source build, run `git pull` before
 `./update.sh --edge`. A plain `./update.sh` on 1.22 runs the script of 1.22, which neither checks the
 sign-in accounts before the backup nor shows the notice below, so run the query below by hand before

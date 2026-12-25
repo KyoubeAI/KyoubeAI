@@ -6,6 +6,40 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## 1.24.1 - 2026-12-25
+
+KyoubeAI 1.24.1 stops one oversized request from using up the server's memory, and gives a link its full
+time on the screen, on the same core, Paperclip 2026.1207.0.
+
+### Upgrading
+
+- **From 1.23 or 1.24.0, run `./update.sh`**; `./update.sh --rollback` returns to the release you were
+  on. The core is unchanged, nothing migrates, and `kyoube.apps` moves to 0.19.1 and `kyoube.files` to
+  0.6.2 on the next start. From 1.22 or earlier, update with this release's script: `git fetch --tags`,
+  `git checkout v1.24.1`, `./update.sh` ([Moving to 1.24](docs/upgrading.md#moving-to-124)).
+
+### Security
+
+- **An oversized request is refused by its size.** A signed-in person or an agent could send the data
+  tools, the Apps or the connections a list of millions of wrong entries, and the check kept a problem
+  for each: 5.3 GB for one 10 MB request, which could slow or stop the data tools and apps for every
+  company, most of all on a small server. The apps and files plugins now use zod 4.6.7 (GHSA-mrhx-c7xc-m3w5), and the lists
+  and named sets it doesn't cover state their own limit, so each is refused as one problem before its
+  entries are looked at. The limits are the ones that applied already, or far above what works: at most
+  1,664 fields in a query or its order, which is Postgres's own limit for the columns of a query.
+- **A core update keeps it so.** `scripts/check-pins.sh`, which `scripts/bump-core.sh` runs, fails for an
+  older zod in the lockfile, `scripts/smoke.sh` for one in the image, and a unit test for a list or set
+  that states no limit.
+
+### Fixed
+
+- **A link behind a Save bar gets its full 25 seconds.** They counted from when the app asked, so a link
+  that waited for a Save bar could be answered `declined` before anyone saw it. They now count from when
+  its own bar appears, and `kyoube.ui.openLink` waits up to a minute for the answer.
+- **The docs say more exactly which links open without asking.** Opening one of the company's listed
+  pages changes nothing by itself, but an app's page starts that app; and the same KyoubeAI under another
+  name or port counts as another site.
+
 ## 1.24.0 - 2026-12-25
 
 KyoubeAI 1.24.0 lets apps open links in a new tab, on the same core, Paperclip 2026.1207.0.
