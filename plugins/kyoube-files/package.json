@@ -1,6 +1,6 @@
 {
   "name": "@kyoube/plugin-files",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Browse and manage the files in a project's working folder from the project page (Paperclip plugin)",
   "license": "BUSL-1.1",
   "type": "module",
@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@paperclipai/plugin-sdk": "2026.1207.0",
-    "zod": "^4.5.4"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "react": ">=18"

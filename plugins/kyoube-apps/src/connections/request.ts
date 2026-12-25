@@ -22,7 +22,9 @@ export interface ParsedCall {
 }
 
 const MAX_PATH_CHARS = 2000;
-const MAX_QUERY_KEYS = 100;
+export const MAX_QUERY_KEYS = 100;
+/** Far more than `APP_HEADERS` allows, so that a header which cannot be set is still named in the answer. */
+export const MAX_HEADERS = 100;
 const MAX_HEADER_VALUE_CHARS = 1000;
 const APP_HEADERS: ReadonlySet<string> = new Set(["accept", "content-type", "if-match", "if-none-match", "idempotency-key", "x-request-id"]);
 const RESPONSE_HEADERS: ReadonlySet<string> = new Set(["content-type", "content-length", "etag", "last-modified", "location", "retry-after", "x-request-id"]);

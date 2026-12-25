@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { AppService } from "../apps/service.js";
+import { MAX_TASK_INPUTS } from "../apps/bridge-rules.js";
 import { slug } from "../apps/tools.js";
+import { boundedRecord } from "../bounded-record.js";
 import type { ToolDefinition } from "../tool-runtime.js";
 
 /**
@@ -30,7 +32,7 @@ export const MCP_TASK_DEFINITIONS: ToolDefinition<AppService>[] = [
     name: "apps_task_start",
     displayName: "Start app task",
     description: "Start one of an app's task templates for the person, as pressing the app's button would: the template's agent gets a task with the row's declared fields and the inputs. The app's templates are under tasks in its manifest (apps_get); every input a template declares is required.",
-    schema: z.object({ app: slug, template, rowId: z.string().min(1).optional(), inputs: z.record(z.string(), z.union([z.string(), z.number()])).optional() }),
+    schema: z.object({ app: slug, template, rowId: z.string().min(1).optional(), inputs: boundedRecord(z.string(), z.union([z.string(), z.number()]), MAX_TASK_INPUTS, `a task takes at most ${MAX_TASK_INPUTS} inputs`).optional() }),
     run: (s, c, a, p) => s.runtimeTaskStart(c, a, p.app, p.template, { rowId: p.rowId, inputs: p.inputs }),
   },
   {

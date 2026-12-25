@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { QUESTION_KEY_RE } from "../apps/bridge-rules.js";
+import { boundedRecord } from "../bounded-record.js";
 import { DataError } from "../data/errors.js";
 
 /**
@@ -29,7 +30,8 @@ const instructions = z.string().trim().min(1).max(MAX_INSTRUCTIONS);
 export const choiceQuestionSchema = z.object({
   type: z.literal("choice"),
   instructions,
-  options: z.record(questionKeySchema, z.string().max(MAX_OPTION_DESCRIPTION).nullable())
+  // One more than the limit, for `unsure`; the refinement below counts without it.
+  options: boundedRecord(questionKeySchema, z.string().max(MAX_OPTION_DESCRIPTION).nullable(), MAX_CHOICE_OPTIONS + 1, `a choice takes at most ${MAX_CHOICE_OPTIONS} options besides unsure`)
     .refine((options) => Object.keys(options).filter((key) => key !== UNSURE).length >= 2, "a choice needs at least 2 options besides unsure")
     .refine((options) => Object.keys(options).filter((key) => key !== UNSURE).length <= MAX_CHOICE_OPTIONS, `a choice takes at most ${MAX_CHOICE_OPTIONS} options besides unsure`),
   review,
@@ -46,9 +48,8 @@ export const scoreQuestionSchema = z.object({
 export const checkQuestionSchema = z.object({ type: z.literal("check"), statement: instructions, review }).strict();
 
 export const questionSchema = z.discriminatedUnion("type", [choiceQuestionSchema, scoreQuestionSchema, checkQuestionSchema]);
-export const questionsSchema = z.record(questionKeySchema, questionSchema)
-  .refine((questions) => Object.keys(questions).length >= 1, "ask at least one question")
-  .refine((questions) => Object.keys(questions).length <= MAX_QUESTIONS, `ask at most ${MAX_QUESTIONS} questions per request`);
+export const questionsSchema = boundedRecord(questionKeySchema, questionSchema, MAX_QUESTIONS, `ask at most ${MAX_QUESTIONS} questions per request`)
+  .refine((questions) => Object.keys(questions).length >= 1, "ask at least one question");
 export const stateSchema = z.union([z.string().min(1), z.record(z.string(), z.unknown())]);
 export const decideRequestSchema = z.object({ state: stateSchema, questions: questionsSchema }).strict();
 

@@ -1,6 +1,6 @@
 {
   "name": "@kyoube/plugin-apps",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "KyoubeAI organisation database and apps (Paperclip plugin)",
   "license": "BUSL-1.1",
   "type": "module",
@@ -25,7 +25,7 @@
     "@paperclipai/plugin-sdk": "2026.1207.0",
     "pg": "^8.23.0",
     "pgsql-ast-parser": "^12.0.2",
-    "zod": "^4.5.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@kyoube/app-sdk": "workspace:*",

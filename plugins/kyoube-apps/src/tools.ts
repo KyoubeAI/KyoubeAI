@@ -1,12 +1,15 @@
 import type { PluginContext, PluginToolDeclaration } from "@paperclipai/plugin-sdk";
 import { z } from "zod";
-import { FIELD_KINDS } from "./data/field-kinds.js";
+import { FIELD_KINDS, MAX_CHOICES } from "./data/field-kinds.js";
 import { ACCESS_LEVELS } from "./data/permissions.js";
 import type { DataService } from "./data/service.js";
 import { GUARD_NOTE, guardFrom, guardToolParams } from "./decisions/guardrail.js";
 import { declarationsFor, registerToolHandlers, type ToolDefinition } from "./tool-runtime.js";
 
 const identifier = z.string().min(1).max(63).describe("lowercase snake_case name, e.g. contacts");
+/** Postgres returns at most this many columns from one query. */
+const MAX_QUERY_COLUMNS = 1664;
+
 const fieldSpec = z.object({
   name: identifier,
   kind: z.enum(FIELD_KINDS).describe("text | long_text | integer | decimal | boolean | date | datetime | json | select | multi_select | relation | email | url"),
@@ -14,7 +17,7 @@ const fieldSpec = z.object({
   description: z.string().optional(),
   required: z.boolean().optional(),
   options: z.object({
-    choices: z.array(z.string()).optional().describe("for select / multi_select"),
+    choices: z.array(z.string()).max(MAX_CHOICES).optional().describe("for select / multi_select"),
     decision: z.unknown().optional().describe("for an AI column: { question: {type: choice|score|check, …}, sourceFields: [field names], advisory?: true } (see the kyoube-decisions skill); kind must be select for choice/score and boolean for check"),
     relationTable: identifier.optional().describe("for relation: the table the field points to"),
   }).optional(),
@@ -34,7 +37,7 @@ export const DATA_TOOL_PARAMS = {
   listReview: z.object({ table: identifier, field: identifier.optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional() }),
   createTable: z.object({ name: identifier, displayName: z.string().optional(), description: z.string().optional(), fields: z.array(fieldSpec).max(100) }),
   addField: z.object({ table: identifier, field: fieldSpec }),
-  updateField: z.object({ table: identifier, field: identifier, displayName: z.string().optional(), description: z.string().nullable().optional(), required: z.boolean().optional(), choices: z.array(z.string()).optional(), decision: z.unknown().optional().describe("an AI column's new question and sources") }),
+  updateField: z.object({ table: identifier, field: identifier, displayName: z.string().optional(), description: z.string().nullable().optional(), required: z.boolean().optional(), choices: z.array(z.string()).max(MAX_CHOICES).optional(), decision: z.unknown().optional().describe("an AI column's new question and sources") }),
   removeField: z.object({ table: identifier, field: identifier, ...guardToolParams }),
   dropTable: z.object({ table: identifier, ...guardToolParams }),
   renameTable: z.object({ table: identifier, newName: identifier, ...guardToolParams }),
@@ -43,7 +46,7 @@ export const DATA_TOOL_PARAMS = {
   update: z.object({ table: identifier, ...rowTarget, patch: z.record(z.string(), z.unknown()), ...guardToolParams }),
   delete: z.object({ table: identifier, ...rowTarget, ...guardToolParams }),
   get: z.object({ table: identifier, id: z.string() }),
-  query: z.object({ table: identifier, where: where.optional(), orderBy: z.array(z.object({ field: z.string(), direction: z.enum(["asc", "desc"]).optional() })).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), fields: z.array(z.string()).optional() }),
+  query: z.object({ table: identifier, where: where.optional(), orderBy: z.array(z.object({ field: z.string(), direction: z.enum(["asc", "desc"]).optional() })).max(MAX_QUERY_COLUMNS).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), fields: z.array(z.string()).max(MAX_QUERY_COLUMNS).optional() }),
 };
 
 /** A data tool's parameter schema, by the tool's name. */

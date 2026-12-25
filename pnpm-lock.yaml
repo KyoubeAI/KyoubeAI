@@ -70,8 +70,8 @@ importers:
         specifier: ^5.0.0
         version: 5.0.0(@types/node@24.13.3)(happy-dom@20.14.5)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2))
       zod:
-        specifier: ^4.5.4
-        version: 4.5.4
+        specifier: ^4.6.7
+        version: 4.6.7
 
   docker/pwa:
     devDependencies:
@@ -200,8 +200,8 @@ importers:
         specifier: ^12.0.2
         version: 12.0.2
       zod:
-        specifier: ^4.5.4
-        version: 4.5.4
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@kyoube/app-sdk':
         specifier: workspace:*
@@ -252,8 +252,8 @@ importers:
         specifier: 2026.1207.0
         version: 2026.1207.0(react@19.2.8)
       zod:
-        specifier: ^4.5.4
-        version: 4.5.4
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@kyoube/plugin-kit':
         specifier: workspace:*
@@ -1395,9 +1395,6 @@ packages:
     resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==}
     engines: {node: '>=0.4'}
 
-  zod@4.5.4:
-    resolution: {integrity: sha512-sC95tT5iHHH9gtpj6A81kh+NEaRAUFN+qlUPDUbRfOMvNf5QCBqsb3WgvnpVtK5Y+4UfA6KqufotuTvMGiTlsA==}
-
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
@@ -2069,7 +2066,5 @@ snapshots:
   ws@8.22.0: {}
 
   xtend@4.0.2: {}
-
-  zod@4.5.4: {}
 
   zod@4.6.7: {}

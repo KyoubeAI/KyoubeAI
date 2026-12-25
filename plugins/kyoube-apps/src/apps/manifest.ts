@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { boundedRecord } from "../bounded-record.js";
 import { DataError } from "../data/errors.js";
 import { assertIdentifier } from "../data/identifiers.js";
 import { canonical, questionKeySchema, questionsSchema, type Question } from "../decisions/contract.js";
@@ -10,6 +11,8 @@ export const MAX_APP_SOURCE_BYTES = 2 * 1024 * 1024;
 /** Version notes are a short human record of a change, not a place to park text; every entry point caps them here. */
 export const MAX_APP_NOTES = 2000;
 
+/** Only `page` exists; a version that says it more than once is still accepted. */
+const MAX_SURFACES = 10;
 /** How many decision sets one app may declare, and how many fields one set may send. */
 export const MAX_DECISION_SETS = 10;
 export const MAX_DECISION_FIELDS = 20;
@@ -108,14 +111,13 @@ export const APP_MANIFEST_SCHEMA = z.object({
   // key (a typo, or a field from a future manifest version) must be rejected
   // rather than silently dropped.
   tables: z.array(z.object({ name: z.string(), access: z.enum(["read", "readwrite"]).optional() }).strict()).max(50),
-  surfaces: z.array(z.enum(["page"])).optional(),
-  decisions: z.record(questionKeySchema, z.object({
+  surfaces: z.array(z.enum(["page"])).max(MAX_SURFACES).optional(),
+  decisions: boundedRecord(questionKeySchema, z.object({
     table: z.string(),
     fields: z.array(z.string()).min(1).max(MAX_DECISION_FIELDS),
     advisory: z.boolean().optional(),
     questions: questionsSchema,
-  }).strict())
-    .refine((sets) => Object.keys(sets).length <= MAX_DECISION_SETS, `at most ${MAX_DECISION_SETS} decision sets`)
+  }).strict(), MAX_DECISION_SETS, `at most ${MAX_DECISION_SETS} decision sets`)
     .optional()
     .describe("named sets of typed questions (docs/decisions.md): each names one declared table, the fields it may send, and its questions"),
   connections: z.array(z.object({ name: z.string().regex(CONNECTION_NAME_RE), access: z.enum(["read", "read-write"]).optional() }).strict())
@@ -123,16 +125,15 @@ export const APP_MANIFEST_SCHEMA = z.object({
     .describe("external API connections the app calls (docs/connections.md); a person confirms them at publish"),
   links: z.array(z.string()).max(MAX_APP_LINKS).optional()
     .describe("sites the app opens in a new tab without asking (docs/apps.md): host names, *.example.com for subdomains, or * for any site; no protocol, port or path; a person confirms new ones at publish"),
-  tasks: z.record(z.string().regex(TASK_KEY_RE), z.object({
+  tasks: boundedRecord(z.string().regex(TASK_KEY_RE), z.object({
     agent: z.string().trim().min(1).max(120),
     title: z.string().trim().min(1).max(MAX_TASK_TITLE),
     instructions: z.string().trim().min(1).max(MAX_TASK_INSTRUCTIONS),
     table: z.string().optional(),
     fields: z.array(z.string()).min(1).max(MAX_TASK_FIELDS).optional(),
-    inputs: z.record(z.string().regex(TASK_KEY_RE), taskInputSchema).optional(),
-    writes: z.array(z.string()).optional(),
-  }).strict())
-    .refine((t) => Object.keys(t).length <= MAX_TASK_TEMPLATES, `at most ${MAX_TASK_TEMPLATES} task templates`)
+    inputs: boundedRecord(z.string().regex(TASK_KEY_RE), taskInputSchema, MAX_TASK_INPUTS, `at most ${MAX_TASK_INPUTS} inputs`).optional(),
+    writes: z.array(z.string()).max(MAX_TASK_FIELDS).optional(),
+  }).strict(), MAX_TASK_TEMPLATES, `at most ${MAX_TASK_TEMPLATES} task templates`)
     .optional()
     .describe("named task templates an app may hand to an agent (docs/app-tasks.md); a person confirms them at publish"),
 }, {

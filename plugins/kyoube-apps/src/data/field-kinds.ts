@@ -31,7 +31,10 @@ export interface FieldSpec {
 }
 
 /** A select field's choices, as a new field takes them and as a change to its choices takes them. */
-const choicesSchema = z.array(z.string().trim().min(1).max(120)).max(200);
+/** The most choices a select field can have. */
+export const MAX_CHOICES = 200;
+
+const choicesSchema = z.array(z.string().trim().min(1).max(120)).max(MAX_CHOICES);
 
 const fieldSchema = z.object({
   name: z.string(),

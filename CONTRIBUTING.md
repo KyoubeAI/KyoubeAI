@@ -361,8 +361,10 @@ update:
    they give operators (see the tenth part above); the operator list in `grantsForHumanRole`; the MCP
    connector's `requestId` contract (still `z.uuid()`, and `mcp_mutation_receipts.request_id` still a
    uuid); whether every way of making an agent that names no runner still takes its default from
-   `agentRunnerAvailability` (see the eleventh part above); and whatever the theme, branding and mobile
-   sections in step 3 ask.
+   `agentRunnerAvailability` (see the eleventh part above); whether opening one of the pages in
+   `READ_PAGES` (`plugins/kyoube-apps/src/ui/apps/link-rules.ts`) still changes nothing, whatever its
+   address carries, and whether each is still at that path, since an app opens them without asking; and
+   whatever the theme, branding and mobile sections in step 3 ask.
 7. Run `scripts/smoke.sh` with `KYOUBE_SMOKE_LICENSE` set: it must end `skipped: none`, and every smoke
    step the lock names must pass.
 8. Where a feature behaves differently on the new core, the release notes say so.
@@ -376,7 +378,9 @@ follows the same shape:
 1. **Add the definition.** Append a `ToolDefinition` to `TOOL_DEFINITIONS` (data) or
    `APP_TOOL_DEFINITIONS` (apps): a `name`, `displayName`, `description`, a Zod `schema` for its
    parameters, and a `run(service, companyId, actor, params)` that calls the corresponding method on
-   `DataService`/`AppService`. Both `toolDeclarations()`/`appToolDeclarations()` and the plugin manifest
+   `DataService`/`AppService`. Every list in the schema states its size (`z.array(…).max(n)`), and a named
+   set whose entries are checked is a `boundedRecord`, so an oversized request is refused before its
+   entries are looked at. Both `toolDeclarations()`/`appToolDeclarations()` and the plugin manifest
    (`src/manifest.ts`) derive from these arrays automatically — there is no separate manifest list to
    keep in sync by hand.
 2. **Add a unit test.** `tests/unit/tools.spec.ts` and `tests/unit/apps-tools.spec.ts` each assert the

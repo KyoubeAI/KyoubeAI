@@ -3,6 +3,8 @@ import { z } from "zod";
 import { GUARD_NOTE, guardFrom, guardToolParams } from "../decisions/guardrail.js";
 import { declarationsFor, registerToolHandlers, type ToolDefinition } from "../tool-runtime.js";
 import { CONNECTION_NAME_RE } from "../apps/bridge-rules.js";
+import { boundedRecord } from "../bounded-record.js";
+import { MAX_HEADERS, MAX_QUERY_KEYS } from "./request.js";
 import type { ConnectionService } from "./service.js";
 
 const name = z.string().regex(CONNECTION_NAME_RE, "name must match ^[a-z][a-z0-9_-]{0,39}$").describe("the connection's name, from connections_list");
@@ -17,8 +19,8 @@ export const CONNECTION_TOOL_DEFINITIONS: ToolDefinition<ConnectionService>[] = 
       name,
       method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
       path: z.string().optional().describe("relative path under the connection's base URL, no leading slash, e.g. v1/items"),
-      query: z.record(z.string(), z.string()).optional(),
-      headers: z.record(z.string(), z.string()).optional(),
+      query: boundedRecord(z.string(), z.string(), MAX_QUERY_KEYS, `query has more than ${MAX_QUERY_KEYS} keys`).optional(),
+      headers: boundedRecord(z.string(), z.string(), MAX_HEADERS, `more than ${MAX_HEADERS} headers`).optional(),
       body: z.unknown().optional().describe("request body; objects are sent as JSON"),
       ...guardToolParams,
     }),

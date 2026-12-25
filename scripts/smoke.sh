@@ -399,6 +399,20 @@ wait_for_plugin kyoube.license "$LICENSE_SHIPPED"
 wait_for_plugin kyoube.notify "$NOTIFY_SHIPPED"
 echo "    kyoube.terminal ${TERMINAL_SHIPPED}, kyoube.apps ${APPS_SHIPPED}, kyoube.files ${FILES_SHIPPED}, kyoube.studio ${STUDIO_SHIPPED}, kyoube.agent-rules ${AGENT_RULES_SHIPPED}, kyoube.license ${LICENSE_SHIPPED} and kyoube.notify ${NOTIFY_SHIPPED} are installed and ready"
 
+step "the core server and KyoubeAI's plugins refuse an oversized list by its length"
+# zod before 4.6.6 looks at every entry first, which took gigabytes for one request (SECURITY.md,
+# "Oversized requests"). Asked of the copies this image loads, so an older one that a new core or an
+# install step brings in is seen here.
+compose exec -T -u node app node - <<'JS'
+const { createRequire } = require("node:module");
+for (const dir of ["/app/server", "/app/packages/shared", "/opt/kyoube/plugins/apps", "/opt/kyoube/plugins/files"]) {
+  const { z } = createRequire(`${dir}/package.json`)("zod");
+  let looked = 0;
+  const parsed = z.array(z.any().refine(() => { looked += 1; return false; })).max(2).safeParse([1, 2, 3]);
+  if (parsed.success || looked > 0) { console.error(`zod in ${dir} looked at ${looked} entries of a list that is too long`); process.exit(1); }
+}
+JS
+
 step "kyoube setup (real browser-approval onboarding)"
 # Run setup detached inside the container; it prints an approval URL and then
 # polls until a signed-in instance admin approves the challenge.

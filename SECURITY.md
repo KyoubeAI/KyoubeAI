@@ -1064,6 +1064,28 @@ the plugin's own SQL.
   recorded in `kyoube_meta.audit` with their identity — and the window closes on its own. Revoking a
   company's data access entirely (rather than one member's) takes effect at once.
 
+### Oversized requests
+
+The core accepts a body of up to 1 MB on the plugins' API routes, and up to 10 MB on the ones the Data
+and Apps pages and the tool calls use: enough for half a million list entries, or five million. zod,
+which checks the parameters, keeps a problem for each entry that is wrong, and before 4.6.6 it did so
+even for a list whose maximum was 500 (GHSA-mrhx-c7xc-m3w5). On 1.24.0 one 1 MB request took the apps
+plugin's worker to 0.8 GB, and one of 10 MB to 5.3 GB with no answer. The worker is shared by every
+company, so a member or an agent could slow or stop the data tools and apps for everyone; the check
+alone ran out of memory with a 2 GB heap.
+
+Since 1.24.1 a list or a named set with more entries than its limit is refused by its size, as one
+problem, before its entries are looked at: lists by zod 4.6.6 or later, named sets by `boundedRecord`
+(`plugins/kyoube-apps/src/bounded-record.ts`). A test fails for a list or set in a plugin's checks that
+states no limit (`plugins/kyoube-apps/tests/unit/bounded-input.spec.ts`), `scripts/check-pins.sh` for an
+older zod in the lockfile, which `scripts/bump-core.sh` runs too, and `scripts/smoke.sh` for one in the
+image.
+
+What remains: a value KyoubeAI stores as it is (a JSON field, a page's source) is held in memory at the
+size it was sent. Parameters a check doesn't know are refused as one problem that names each of them, so
+the answer to a very large request of that kind is large too. The coding agents' own bridges in the core
+image carry older zod copies, which check only messages from the agent on the same machine.
+
 ### Read-only SQL: known limits
 
 What read-only SQL still allows, as measured on Postgres 16.15 and 17.11 with the database's cap at
@@ -2162,8 +2184,8 @@ Eight residuals are known and accepted, documented in full in `docs/apps.md`:
   something else does not open it. Two kinds of address skip that, and only just
   after a click in the app (a click the host page saw itself in the last 6 seconds does not count): one
   whose host is in the published manifest's `links`, and, on this KyoubeAI, an uploaded file or one of
-  the pages that only show something (apps, artifacts, data, goals, issues, projects) in the company the
-  app runs in. Every other address here is shown first, whatever `links` says, because opening one can
+  the pages whose opening changes nothing by itself (apps, artifacts, data, goals, issues, projects) in
+  the company the app runs in; an app's page starts that app, as opening it from Apps does. Every other address here is shown first, whatever `links` says, because opening one can
   act with the viewer's sign-in: the New agent page makes an agent from what its address holds, and the
   assistant sign-in at `/mcp/oauth/authorize` fetches an address given in its query. That goes by the
   address the viewer has open: this KyoubeAI under another name or port counts as another site. A person
