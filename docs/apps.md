@@ -523,17 +523,19 @@ document.addEventListener("click", async (event) => {
   starting with `//`, one with a username or password, control characters or backslashes.
 - The host opens it in a new tab at once when the person has just clicked in the app **and** the address
   is on a site named in the manifest's `links`, or an uploaded file (`/api/attachments/<id>/content`),
-  or a page of the company the app runs in that only shows something: `/<company>/` followed by
-  `app-artifact`, `artifacts`, `data`, `goals`, `issues` or `projects`. Otherwise it shows
+  or one of these pages of the company the app runs in: `/<company>/` followed by `app-artifact`,
+  `artifacts`, `data`, `goals`, `issues` or `projects`. Opening one changes nothing by itself; an
+  `app-artifact` page starts that app, as opening it from Apps does. Otherwise it shows
   "*App* wants to open **address** in a new tab. Open / Dismiss" above the app, with the address in
-  full, and answers `declined` after Dismiss or 25 seconds. Don't retry a `declined`. Open
-  can be pressed a second after the bar appears; a press before that starts the second again. While
-  a Save bar is up, the link waits behind it.
+  full, and answers `declined` after Dismiss, or 25 seconds after the bar appeared. Don't retry a
+  `declined`. Open can be pressed a second after the bar appears; a press before that starts the second
+  again. While a Save bar is up, the link waits behind it, 55 seconds in all at most.
 - A click elsewhere in KyoubeAI, such as the one that opened the app or Dismiss, is not a click in the
   app. For six seconds after one, the bar is shown for any address.
 - Every other address of this KyoubeAI shows the bar, also with `"links": ["*"]`: opening one can do
-  something with the person's sign-in. One link can
-  wait at a time; a second call meanwhile gets `limit`.
+  something with the person's sign-in. This goes by the address the person has open. The same KyoubeAI
+  under another name or port counts as another site, so `*`, or an entry with that name, takes it in.
+- One link can wait at a time; a second call meanwhile gets `limit`.
 - At most 5 links per 10 seconds, counted inside the 60 requests (`limit` over that).
 - The call resolves once the host has opened the tab. The app gets no handle on the tab, and the site
   is not told which page it was opened from. A browser set to block pop-ups may still block it.
@@ -699,8 +701,8 @@ is not a restriction you can work around, only one you can trip over.
 `ui.openLink(url)` is how an app's link reaches a new tab: the host page checks the address and opens
 it from its own document, so the frame still cannot open anything itself (`window.open` and
 `target="_blank"` stay blocked). An address can carry data out of the app, so the viewer is shown it
-in full first unless its site is one the person who published the app confirmed (`links`), or it is a
-page of the company that only shows something, or an uploaded file. This KyoubeAI's other addresses are
+in full first unless its site is one the person who published the app confirmed (`links`), or it is an
+uploaded file or one of the company's pages listed there. This KyoubeAI's other addresses are
 always shown first, since opening one can act with the viewer's sign-in. What remains: a declared site receives whatever the app puts in the address,
 and can send the browser on to another; see [SECURITY.md](../SECURITY.md#apps).
 

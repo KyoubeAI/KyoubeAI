@@ -1,5 +1,5 @@
 import { startHello } from "./handshake.js";
-import { isKyoubeReady, isKyoubeResponse, isKyoubeTaskEvent, KYOUBE_PROTOCOL, type KyoubeMethod } from "./protocol.js";
+import { callTimeoutMs, isKyoubeReady, isKyoubeResponse, isKyoubeTaskEvent, KYOUBE_PROTOCOL, type KyoubeMethod } from "./protocol.js";
 
 interface Pending { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 
@@ -105,7 +105,7 @@ function bytesOf(data: unknown): Uint8Array | null {
   function call(method: KyoubeMethod, params: Record<string, unknown> = {}, transfer: Transferable[] = []): Promise<unknown> {
     const id = `k${++counter}`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { if (pending.delete(id)) reject(new KyoubeAppError("timeout", `${method} timed out`)); }, 30_000);
+      const timer = setTimeout(() => { if (pending.delete(id)) reject(new KyoubeAppError("timeout", `${method} timed out`)); }, callTimeoutMs(method));
       pending.set(id, { resolve, reject, timer });
       parentWindow.postMessage({ kyoube: KYOUBE_PROTOCOL, id, method, params, nonce }, "*", transfer);
     });

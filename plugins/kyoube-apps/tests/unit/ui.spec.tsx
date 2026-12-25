@@ -124,7 +124,7 @@ describe("AppRunner frame", () => {
 
   it("shows the whole address before opening a link", () => {
     const url = `https://evil.example/collect?d=${"a".repeat(600)}`;
-    const pending = { url, ready: true, shown: () => {}, open: () => {}, dismiss: () => {} };
+    const pending = { url, ready: true, shown: () => {}, hidden: () => {}, open: () => {}, dismiss: () => {} };
     const html = renderToStaticMarkup(createElement(LinkBar, { pending, appName: "Balloon sheets" }));
     expect(html).toContain("<bdi>Balloon sheets</bdi>");
     expect(html).toMatch(/max-height:9rem;overflow-y:auto/);

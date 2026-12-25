@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { CleanLink } from "../../src/ui/apps/link-rules.js";
-import { clickWasInApp, createLinkController, HOST_INPUT_MS, LINK_PROMPT_MS, OPEN_DELAY_MS, openInNewTab, type OpenEnv, type PendingLink } from "../../src/ui/apps/link.js";
+import { callTimeoutMs } from "@kyoube/app-sdk";
+import { DOWNLOAD_PROMPT_MS } from "../../src/ui/apps/download.js";
+import { clickWasInApp, createLinkController, HOST_INPUT_MS, LINK_PROMPT_MS, LINK_WAIT_MS, OPEN_DELAY_MS, openInNewTab, type OpenEnv, type PendingLink } from "../../src/ui/apps/link.js";
 
 const link = (url: string, sameOrigin = false): CleanLink => ({ url, host: new URL(url).hostname, sameOrigin });
 const declared = link("https://kyoubeai.com/docs");
@@ -108,6 +110,7 @@ describe("createLinkController", () => {
     expect(k.current()).toMatchObject({ ready: false });
     k.current()!.open();
     expect(k.opened).toEqual([]);
+    k.current()!.shown();
     k.timers.find((t) => t.ms === LINK_PROMPT_MS)!.fn(); // 25 seconds pass, and the app asks again at once
     await expect(first).rejects.toThrow(/^declined:/);
     const lookalike = link("https://evi1.example/?d=secret");
@@ -163,11 +166,56 @@ describe("createLinkController", () => {
     k.current()!.dismiss();
     await expect(dismissed).rejects.toThrow(/^declined:/);
     const timedOut = k.c.request(other);
-    expect(k.timers.at(-1)!.ms).toBe(LINK_PROMPT_MS);
+    k.current()!.shown();
     expect(LINK_PROMPT_MS).toBe(25_000);
-    k.timers.at(-1)!.fn();
+    k.timers.find((t) => t.ms === LINK_PROMPT_MS)!.fn();
     await expect(timedOut).rejects.toThrow(/^declined:/);
     expect(k.opened).toEqual([]);
+  });
+
+  it("counts the 25 seconds from when the bar appears, so a link behind a Save bar has them all", async () => {
+    const k = controller(true);
+    const done = k.c.request(other);
+    const prompts = () => k.timers.filter((t) => t.ms === LINK_PROMPT_MS);
+    expect(prompts()).toHaveLength(0); // the Save bar is up, and nobody can see the link yet
+    k.current()!.shown();
+    expect(prompts().map((t) => t.cleared)).toEqual([false]);
+    k.current()!.hidden(); // another Save bar covers it: no time passes for a link nobody can see
+    expect(k.timers.filter((t) => !t.cleared).map((t) => t.ms)).toEqual([LINK_WAIT_MS]);
+    k.current()!.shown();
+    expect(prompts().map((t) => t.cleared)).toEqual([true, false]);
+    k.wait();
+    k.current()!.open();
+    await done;
+    expect(k.opened).toEqual([other.url]);
+    expect(k.timers.every((t) => t.cleared || t.ms === OPEN_DELAY_MS)).toBe(true);
+  });
+
+  it("answers declined for a link whose bar never gets its turn, after a Save bar's time and its own, and before the SDK gives up", async () => {
+    const k = controller(true);
+    const done = k.c.request(other);
+    expect(LINK_WAIT_MS).toBeGreaterThan(DOWNLOAD_PROMPT_MS + LINK_PROMPT_MS);
+    expect(LINK_WAIT_MS).toBeLessThan(callTimeoutMs("ui.openLink"));
+    expect(LINK_PROMPT_MS).toBeLessThan(callTimeoutMs("data.query"));
+    k.timers.find((t) => t.ms === LINK_WAIT_MS)!.fn();
+    await expect(done).rejects.toThrow(/^declined:/);
+    expect(k.opened).toEqual([]);
+    expect(k.current()).toBeNull();
+  });
+
+  it("does nothing when a settled link's bar goes away, which is what hides it", async () => {
+    const k = controller(true);
+    const done = k.c.request(other);
+    const first = k.current()!;
+    k.wait();
+    k.current()!.open();
+    await done;
+    const next = k.c.request(other);
+    k.wait();
+    first.hidden();
+    expect(k.timers.filter((t) => !t.cleared && t.ms === LINK_PROMPT_MS)).toHaveLength(1);
+    k.current()!.dismiss();
+    await expect(next).rejects.toThrow(/^declined:/);
   });
 
   it("holds one link at a time, and a stale Open does nothing", async () => {

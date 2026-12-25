@@ -1,7 +1,10 @@
 import { isLinkDeclared, type CleanLink } from "./link-rules.js";
 
-/** How long a link the viewer has to confirm waits before it is answered `declined`: inside the SDK's own 30 s call timeout, as for a save (download.ts). */
+/** How long the viewer has to confirm a link, from when its bar appears, before it is answered `declined`. */
 export const LINK_PROMPT_MS = 25_000;
+
+/** The longest a link waits in all: the 25 s a Save bar may be up before it (download.ts) and its own. Inside the SDK's 60 s for `ui.openLink`, so the host always answers first. */
+export const LINK_WAIT_MS = 55_000;
 
 /** How long Open does nothing after the bar appears, or after a press in that time: the bar takes the place of what was there, so a second click meant for that would land on it. */
 export const OPEN_DELAY_MS = 1_000;
@@ -46,8 +49,10 @@ export interface PendingLink {
   url: string;
   /** False until the bar has been there for a second (`OPEN_DELAY_MS`), while `open` only starts that second again. */
   ready: boolean;
-  /** The bar calls this whenever it appears: the second counts from then, not from when the app asked. */
+  /** The bar calls this whenever it appears: Open's second and the viewer's 25 count from then, not from when the app asked. */
   shown(): void;
+  /** The bar calls this when it goes away: a Save bar covers it, and the 25 seconds start again when it is back. */
+  hidden(): void;
   open(): void;
   dismiss(): void;
 }
@@ -77,7 +82,7 @@ export function createLinkController(opts: {
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
 }): LinkController {
-  type Waiting = { resolve: () => void; reject: (error: Error) => void; timer: unknown; delay: unknown };
+  type Waiting = { resolve: () => void; reject: (error: Error) => void; timer: unknown; prompt: unknown; delay: unknown };
   let waiting: Waiting | null = null;
 
   /** Ends `entry` once: a later Open, Dismiss, timeout or dispose for it finds it gone and does nothing. */
@@ -85,6 +90,7 @@ export function createLinkController(opts: {
     if (waiting !== entry) return;
     waiting = null;
     opts.clearTimeout(entry.timer);
+    opts.clearTimeout(entry.prompt);
     opts.clearTimeout(entry.delay);
     opts.onPrompt(null);
     if (outcome) entry.reject(outcome);
@@ -99,8 +105,9 @@ export function createLinkController(opts: {
         return Promise.resolve();
       }
       return new Promise<void>((resolve, reject) => {
-        const entry: Waiting = { resolve, reject, timer: null, delay: null };
+        const entry: Waiting = { resolve, reject, timer: null, prompt: null, delay: null };
         waiting = entry;
+        const unopened = (): void => { settle(entry, new Error("declined: the viewer did not open the link")); };
         const wait = (): void => {
           opts.clearTimeout(entry.delay);
           entry.delay = opts.setTimeout(() => { if (waiting === entry) show(true); }, OPEN_DELAY_MS);
@@ -109,12 +116,20 @@ export function createLinkController(opts: {
           if (waiting !== entry) return;
           show(false);
           wait();
+          opts.clearTimeout(entry.prompt);
+          entry.prompt = opts.setTimeout(unopened, LINK_PROMPT_MS);
+        };
+        const hidden = (): void => {
+          if (waiting !== entry) return;
+          opts.clearTimeout(entry.prompt);
+          opts.clearTimeout(entry.delay);
         };
         const show = (ready: boolean): void => {
           opts.onPrompt({
             url: link.url,
             ready,
             shown,
+            hidden,
             open: () => {
               if (waiting !== entry) return;
               if (!ready) { wait(); return; }
@@ -124,7 +139,7 @@ export function createLinkController(opts: {
             dismiss: () => { settle(entry, new Error("declined: the viewer dismissed the link")); },
           });
         };
-        entry.timer = opts.setTimeout(() => { settle(entry, new Error("declined: the viewer did not open the link")); }, LINK_PROMPT_MS);
+        entry.timer = opts.setTimeout(unopened, LINK_WAIT_MS);
         show(false);
       });
     },

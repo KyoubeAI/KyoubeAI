@@ -287,13 +287,13 @@ const linkSentence = (appName: string, pending: PendingLink): string => `${appNa
  * Open is `aria-disabled` while it is off, so that a press then is seen and starts the wait again.
  */
 export function LinkBar(props: { pending: PendingLink; appName: string }) {
-  const { shown } = props.pending;
+  const { shown, hidden } = props.pending;
   // Before the first paint, so Open is never drawn as ready, and again once the bar has been painted.
   useLayoutEffect(() => {
     shown();
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(shown); });
-    return () => { cancelAnimationFrame(frame); };
-  }, [shown]);
+    return () => { cancelAnimationFrame(frame); hidden(); };
+  }, [shown, hidden]);
   return (
     <div role="region" aria-label="Open a link" data-kyoube-link-bar="" className="rounded border text-sm" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 8 }}>
       <span style={{ flex: "1 1 16rem", minWidth: 0, maxHeight: "9rem", overflowY: "auto", overflowWrap: "anywhere" }}>

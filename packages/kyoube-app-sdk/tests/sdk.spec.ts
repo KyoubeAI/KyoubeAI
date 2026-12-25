@@ -234,6 +234,23 @@ type DownloadApi = { download(filename: unknown, data: unknown): Promise<unknown
 const uiOf = (env: Awaited<ReturnType<typeof install>>) => (env.sdk() as unknown as { ui: DownloadApi }).ui;
 const downloadsIn = (env: Awaited<ReturnType<typeof install>>) => env.posts.filter((post) => post.message.method === "ui.download").map((post) => post.message);
 
+describe("how long a call waits for its answer", () => {
+  it("gives a link a minute, since it may wait behind a Save bar first, and every other call 30 seconds", async () => {
+    vi.useFakeTimers();
+    const env = await install("nonce-abcdefghijklmnop");
+    const outcome: Record<string, string> = {};
+    const settle = (name: string, call: Promise<unknown>) => { outcome[name] = "waiting"; call.catch((error: { code: string }) => { outcome[name] = error.code; }); };
+    settle("query", env.sdk().data.query("contacts"));
+    settle("link", (uiOf(env) as unknown as { openLink(url: string): Promise<void> }).openLink("https://example.com"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(outcome).toEqual({ query: "timeout", link: "waiting" });
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(outcome.link).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome.link).toBe("timeout");
+  });
+});
+
 describe("ui.download", () => {
   it("sends a string as UTF-8 bytes and resolves to undefined", async () => {
     vi.useFakeTimers();

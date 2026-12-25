@@ -534,7 +534,7 @@ export async function handleAppMessage(event: AppMessageEvent, target: AppMessag
    * absent: `disabled`, naming `unavailable`), then the call, whose value is the reply's result and
    * whose throw is the app's error (`appErrorPayload`, handed to `onError` first). Nothing a callback
    * throws goes unanswered: a reply the app never gets would hang its promise until the SDK's own
-   * 30 s timeout. `reply` no-ops if the runner unmounted while a call was in flight, so a late
+   * timeout (`callTimeoutMs`). `reply` no-ops if the runner unmounted while a call was in flight, so a late
    * resolution cannot post into a discarded frame.
    */
   const answer = async (
