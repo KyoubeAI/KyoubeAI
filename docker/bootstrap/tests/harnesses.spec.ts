@@ -12,7 +12,7 @@ const fakeProbe = (paths: Record<string, string>, versions: Record<string, strin
 describe("the harness catalogue", () => {
   it("installs each harness with its official installer", () => {
     expect(findHarness("claude")?.install).toBe("curl -fsSL https://claude.ai/install.sh | bash");
-    expect(findHarness("codex")?.install).toBe("curl -fsSL https://chatgpt.com/codex/install.sh | sh");
+    expect(findHarness("codex")?.install).toBeNull();
     expect(findHarness("hermes")?.install).toBe("curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash -s -- --non-interactive");
     expect(findHarness("pi")?.install).toBe("npm install -g @earendil-works/pi-coding-agent");
     expect(findHarness("gemini")?.install).toBe("npm install -g @google/gemini-cli");

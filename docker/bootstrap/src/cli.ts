@@ -61,7 +61,7 @@ Commands:
   users remove <email>  Delete a user's account to free a seat (--yes skips the question)
   doctor                Check config, databases, plugins, harnesses and kept system packages
   harness list          Show the agent harness CLIs on PATH, their versions and where they come from
-  harness install <name>  Install a harness with its official installer (claude, codex, hermes, pi, gemini, opencode, kimi)
+  harness install <name>  Install a harness with its official installer (claude, hermes, pi, gemini, opencode, kimi)
   harness which <name>  Print where a harness CLI is (exit 1 when it is not installed)
   harness missing <adapterType...>  Print the harnesses those adapter types need that are not installed
   write-config          (internal) Render /kyoubeai/kyoube/config.json from the environment

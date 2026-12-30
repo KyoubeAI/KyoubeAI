@@ -1,7 +1,7 @@
 import type { PaperclipPluginManifestV1, PluginApiRouteDeclaration } from "@paperclipai/plugin-sdk";
 
 export const PLUGIN_ID = "kyoube.studio";
-export const PLUGIN_VERSION = "0.9.1";
+export const PLUGIN_VERSION = "0.10.0";
 /** The Workspace page's route under a company: `/<prefix>/workspace`. */
 export const WORKSPACE_ROUTE = "workspace";
 /** The team and agent profiles: `/<prefix>/team` and `/<prefix>/team/<agent>[/tasks]`. */
@@ -38,6 +38,7 @@ const manifest: PaperclipPluginManifestV1 = {
   author: "KyoubeAI",
   categories: ["ui"],
   capabilities: [
+    "instance.settings.register",
     "ui.sidebar.register",
     "ui.page.register",
     "ui.dashboardWidget.register",
@@ -61,11 +62,13 @@ const manifest: PaperclipPluginManifestV1 = {
   apiRoutes: API_ROUTES,
   ui: {
     slots: [
+      { type: "settingsPage", id: "harnesses", displayName: "Harnesses", exportName: "HarnessSettingsPage" },
       { type: "sidebar", id: "studio-build", displayName: "Build", exportName: "StudioBuildLabel", order: SIDEBAR_ORDER.build },
       { type: "sidebar", id: "studio-routines", displayName: "Routines", exportName: "StudioRoutinesLink", order: SIDEBAR_ORDER.routines },
       { type: "sidebar", id: "studio-team", displayName: "Team", exportName: "StudioTeam", order: SIDEBAR_ORDER.team },
       { type: "sidebarPanel", id: "studio-footer", displayName: "Workspace", exportName: "StudioFooter" },
       { type: "dashboardWidget", id: "studio-home", displayName: "Home", exportName: "StudioHome", order: 0 },
+      { type: "page", id: "studio-harnesses", displayName: "Harnesses", exportName: "HarnessSettingsPage", routePath: "harnesses" },
       { type: "page", id: "studio-workspace", displayName: "Workspace", exportName: "WorkspacePage", routePath: WORKSPACE_ROUTE },
       { type: "page", id: "studio-profiles", displayName: "Team", exportName: "AgentProfilePage", routePath: TEAM_ROUTE },
     ],

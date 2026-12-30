@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { watchHarnesses } from "../harness-updates.js";
 import {
   HARNESSES, describeHarness, findHarness, harnessesForAdapterTypes, missingHarnesses,
   probeHarness, probeHarnesses, systemProbe, type ProbeDeps,
@@ -29,6 +30,7 @@ export async function runHarness(positionals: string[], env: NodeJS.ProcessEnv, 
   const [sub, ...rest] = positionals;
   const home = env.PAPERCLIP_HOME?.trim() || "/kyoubeai";
   switch (sub) {
+    case "watch": return watchHarnesses(env);
     case "list": {
       for (const status of await probeHarnesses(home, deps.probe)) deps.log(`${status.spec.name.padEnd(9)} ${describeHarness(status)}`);
       return 0;
@@ -49,6 +51,10 @@ export async function runHarness(positionals: string[], env: NodeJS.ProcessEnv, 
     case "install": {
       const spec = findHarness(rest[0] ?? "");
       if (!spec) { deps.log(`usage: kyoube harness install <name>   (known: ${NAMES})`); return 2; }
+      if (spec.name === "codex") {
+        deps.log("Codex comes with the core image. Manage updates in Workspace → Harnesses.");
+        return 2;
+      }
       if (!spec.install) {
         deps.log(`KyoubeAI has no installer for ${spec.label}; install it from its own instructions so that '${spec.name}' lands in ${home}/.local/bin`);
         return 2;

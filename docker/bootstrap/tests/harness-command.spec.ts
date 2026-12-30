@@ -62,13 +62,14 @@ describe("kyoube harness", () => {
     const failed = setup({}, { installExit: 3 });
     expect(await runHarness(["install", "hermes"], env, failed.deps)).toBe(3);
     const nothing = setup({});
-    expect(await runHarness(["install", "codex"], env, nothing.deps)).toBe(1);
+    expect(await runHarness(["install", "gemini"], env, nothing.deps)).toBe(1);
   });
 
   it("install refuses an unknown harness and one without an installer", async () => {
     const { deps, installs } = setup({});
     expect(await runHarness(["install", "nope"], env, deps)).toBe(2);
     expect(await runHarness(["install", "grok"], env, deps)).toBe(2);
+    expect(await runHarness(["install", "codex"], env, deps)).toBe(2);
     expect(installs).toEqual([]);
   });
 

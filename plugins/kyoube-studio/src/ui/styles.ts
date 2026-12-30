@@ -10,6 +10,17 @@ import { ensureStyles as addStyles } from "@kyoube/plugin-kit/ui";
  * `kyoube-sidebar` container the theme declares on the sidebar.
  */
 const CSS = String.raw`
+.ks-harness { max-width: 920px; margin: 12px auto; font-size: 14px; color: var(--foreground, #18181b); }
+.ks-harness header button { float: right; margin-left: 12px; }
+.ks-harness > p { margin: 16px 0; line-height: 1.55; }
+.ks-harness-list { border: 1px solid var(--border, #e8e8eb); border-radius: 14px; background: var(--card, #fff); }
+.ks-harness-row { display: grid; grid-template-columns: 1fr 1.45fr 1.15fr; gap: 12px; padding: 16px; align-items: center; overflow-wrap: anywhere; }
+.ks-harness-row + .ks-harness-row { border-top: 1px solid var(--border, #e8e8eb); }
+.ks-harness-row code { font-size: 13px; }
+.ks-harness-row small { display: block; margin-top: 4px; color: var(--muted-foreground, #71717a); font-size: 12px; }
+.ks-harness-row select { width: 100%; appearance: auto; cursor: pointer; border: 1px solid var(--border, #e8e8eb); background: var(--background, #fff); color: var(--foreground, #18181b); border-radius: 8px; font-size: 13px; padding: 7px; }
+.ks-harness [data-error=true], .ks-harness [role=alert] { color: var(--kyoube-danger, #dc2626); }
+@media (max-width: 720px) { .ks-harness-row { grid-template-columns: 1fr; gap: 6px; } }
 .ks-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 14px 12px 4px 20px; min-height: 24px; }
 .ks-label-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: color-mix(in oklab, var(--muted-foreground, #71717a) 70%, transparent); white-space: nowrap; }
 .ks-label-actions { display: flex; align-items: center; gap: 2px; }

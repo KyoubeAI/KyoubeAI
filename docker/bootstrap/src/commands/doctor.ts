@@ -271,7 +271,10 @@ export function harnessesInUseCheck(statuses: HarnessStatus[], inUse: Map<string
   const needed = new Set(harnessesForAdapterTypes(inUse.keys()).map((spec) => spec.name));
   const broken = statuses.filter((status) => needed.has(status.spec.name) && status.path && status.version === null).map((status) => status.spec);
   if (missing.length === 0 && broken.length === 0) return { name: "harnesses in use", ok: true, detail: used };
-  const fix = (spec: HarnessSpec) => (spec.install ? `kyoube harness install ${spec.name}` : `install ${spec.label}`);
+  const fix = (spec: HarnessSpec) => {
+    if (spec.name === "codex") return "restore the core image";
+    return spec.install ? `kyoube harness install ${spec.name}` : `install ${spec.label}`;
+  };
   const problems: string[] = [];
   if (missing.length > 0) problems.push(`not installed: ${missing.map((spec) => spec.name).join(", ")} (${missing.map(fix).join("; ")})`);
   if (broken.length > 0) problems.push(`does not run: ${broken.map((spec) => spec.name).join(", ")} (${broken.map(fix).join("; ")})`);

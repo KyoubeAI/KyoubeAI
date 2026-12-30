@@ -2619,8 +2619,11 @@ stops the core's upload of feedback votes; standing core patches do, as
 | **node-pty** | terminal plugin dependency | Spawns local processes; it has no network path of its own. |
 
 Two more things an operator should know. The core image also carries Codex, OpenCode, Gemini CLI and
-Kimi Code, and `kyoube harness install` or your own installer can add newer copies of those and
-others (pi, Hermes Agent) under `/kyoubeai/.local`. They are third-party software this project
+Kimi Code. The Harnesses dashboard lets instance admins opt into automatic npm updates to image
+CLIs. The watcher downloads and runs third-party packages, including their install scripts, as
+the same `node` user as agents. This grants them the same container trust as a Terminal installation.
+It uses a fixed package list. **Follow core** avoids those downloads. Other than Codex, commands
+installed under `/kyoubeai/.local` take precedence. They are third-party software this project
 neither builds nor inspects; the two switches above are set for them like everything else, but
 whether they honour them is not verified here. And telemetry is not the same thing as an agent's own
 traffic: a harness you authenticate talks to its model provider by design, and no environment

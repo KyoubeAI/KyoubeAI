@@ -60,7 +60,10 @@ if [ -z "${PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST+set}" ]; then
   esac
 fi
 
+# Retire the old user CLI before any agent starts. Keep the home and logins.
+run_as_node "$NODE" /usr/local/lib/kyoube/retire-codex.mjs
 run_as_node "$NODE" "$BOOTSTRAP" write-config
+( run_as_node /usr/bin/flock -n /opt/kyoube/harnesses/codex/watch.lock "$NODE" "$BOOTSTRAP" harness watch & )
 
 # KyoubeAI's default for the core's native agent runner (docs/operations.md): on.
 # Where KyoubeAI 1.19 to 1.22 turned it off, this turns it back on once and

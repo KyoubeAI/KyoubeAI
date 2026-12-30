@@ -115,15 +115,21 @@ fast-forwards the current branch and rebuilds. [docs/upgrading.md](docs/upgradin
 
 ## Harnesses
 
-Agents work through an agent harness: Claude Code, Codex, Hermes Agent, pi, Gemini CLI, OpenCode or Kimi
-Code, which you install from the **Terminal** (the **Workspace** page, then **Terminal**, for company owners
-and admins) the same way you would on your own machine, or Google Antigravity, which the core runs itself
-([Antigravity](#antigravity)).
+The core image supplies Codex, Claude Code, Gemini CLI, OpenCode and Kimi Code. It also manages
+[Antigravity](#antigravity) separately. Install pi or Hermes from **Workspace → Terminal**.
 
-What you install stays:
+Instance admins can open **Workspace → Harnesses** or **Settings → System plugins → Kyoube Studio**
+to see the active local commands and choose an update policy for each image CLI.
 
-- Harnesses land in `/kyoubeai/.local`, on the `kyoubeai-home` volume, which comes first on the `PATH` of
-  every agent and every Terminal shell.
+- **Follow core** is the default. The CLI changes with the KyoubeAI image. Choosing it again restores the image version.
+- **Automatic · stable** checks npm daily and applies newer stable versions when local agents are idle.
+  The choice survives image updates. A recreated container starts on its own core version and checks again.
+  See [how updates work](docs/operations.md#harness-updates).
+
+Other installs and data persist on the home volume.
+
+- Tools installed in the Terminal go in `/kyoubeai/.local`. These take precedence over the image and
+  are managed separately. Codex uses one shared command, `/usr/local/bin/codex`, for Terminal, checks and local agents.
 - Their logins (`~/.claude`, `~/.codex`, `~/.hermes`, `~/.pi`, `~/.gemini`, and so on) live on the same
   volume.
 - System packages you add with `sudo apt install` are put back automatically after a restart, an update or
@@ -134,14 +140,12 @@ carries it to a new machine. The Terminal runs as the same user as your agents a
 Terminal access as root on the container ([SECURITY.md](SECURITY.md#terminal)).
 
 ```bash
-kyoube harness install claude   # also: codex, hermes, pi, gemini, opencode, kimi
+kyoube harness install claude   # also: hermes, pi, gemini, opencode, kimi
 kyoube harness list             # what is installed, which version, and whether it is yours
 ```
 
-`kyoube harness install` runs the harness's official installer. The core image carries its own copies of
-Claude Code, Codex, Gemini CLI, Kimi Code and OpenCode as fallbacks; yours take precedence. **Hermes and pi
-are not in the image:** they can be chosen on an agent's **Harness / Runtime** page straight away, but the
-agent's runs fail until you install them.
+`kyoube harness install` runs the harness's official installer. Hermes and pi can be chosen
+on an agent's **Harness / Runtime** page straight away, but runs fail until you install them.
 `kyoube doctor` flags any harness your agents use that is not installed or no longer runs. KyoubeAI has
 no installer for Grok: install it from its own instructions so that `grok` lands in
 `/kyoubeai/.local/bin`.
@@ -181,7 +185,7 @@ once, as above. `kyoube connect claude`, the Terminal step of 1.1–1.14, is gon
 
 ### Codex
 
-1. `kyoube harness install codex`.
+1. Codex is ready in the image. Check its active version under **Workspace → Harnesses**.
 2. Add an OpenAI subscription (the page shows a device sign-in) or an OpenAI API key as an AI connection,
    or run `codex login` in the Terminal for agents without one.
 3. Choose Codex on the agent's **Harness / Runtime** page. Keep **Bypass sandbox** on: Codex's own sandbox

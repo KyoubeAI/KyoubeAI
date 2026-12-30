@@ -20,7 +20,7 @@ export const AS_NODE_ENV = "KYOUBE_AS_NODE";
  * background loop, both node, read and rewrite.
  */
 export function writesAsNode(command: string | null, positionals: string[]): boolean {
-  return command === "connect" || command === "agent-rules" || command === "license" || command === "layout" || command === "runner-default" || command === "users" || (command === "harness" && positionals[0] === "install");
+  return command === "connect" || command === "agent-rules" || command === "license" || command === "layout" || command === "runner-default" || command === "users" || (command === "harness" && (positionals[0] === "install" || positionals[0] === "watch"));
 }
 
 export type NodeUserPlan =
@@ -48,7 +48,7 @@ export interface NodeUserInput {
 /** Decides whether this run continues as is, re-executes itself as `node` through gosu, or refuses. */
 export function planNodeUser(input: NodeUserInput): NodeUserPlan {
   if (input.uid !== 0 || !writesAsNode(input.command, input.positionals)) return { kind: "run" };
-  const what = input.command === "harness" ? "kyoube harness install" : `kyoube ${input.command}`;
+  const what = input.command === "harness" ? `kyoube harness ${input.positionals[0]}` : `kyoube ${input.command}`;
   if (input.reexeced) {
     return { kind: "refuse", message: `${what} is still running as root after switching to the node user; nothing was changed. Run it from the Terminal page, or with docker compose exec -u node app kyoube ...` };
   }

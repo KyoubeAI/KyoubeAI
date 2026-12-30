@@ -372,6 +372,8 @@ describe("Workspace", () => {
     expect(html).not.toContain('href="/BAP/terminal"');
     installBridge({ workspace: { agents: 1, people: 1, projects: 0, isAdmin: true } });
     const admin = render(WorkspacePage);
+    expect(html).not.toContain('href="/BAP/harnesses"');
+    expect(admin).toContain('href="/BAP/harnesses"');
     expect(admin).toContain('href="/BAP/terminal"');
     expect(admin).toContain("1 agent<");
   });

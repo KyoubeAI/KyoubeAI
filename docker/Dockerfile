@@ -54,13 +54,8 @@ RUN pnpm -r build \
 # ---------------------------------------------------------------------------
 # Stage 2: the runtime image = the upstream core image + KyoubeAI.
 #
-# No agent harness is baked in. People install the ones they want from the
-# Terminal page (`kyoube harness install <name>`, or any installer) into
-# /kyoubeai/.local on the home volume. That directory is first on PATH for the
-# server, every agent run and every shell, so an install survives down/up,
-# image updates and core bumps. The core image's own CLIs (claude, codex,
-# gemini, kimi, opencode in /usr/local/bin) stay as fallbacks a user install
-# shadows. See README.md, "Harnesses", and SECURITY.md, "Terminal".
+# The core image supplies the default harnesses. Codex has one entry point
+# for CLI and ACP. Instance admins may opt in to independent updates.
 # ---------------------------------------------------------------------------
 FROM ghcr.io/paperclipai/paperclip:${KYOUBE_CORE_VERSION}
 USER root
@@ -115,7 +110,14 @@ RUN chmod 0440 /etc/sudoers.d/kyoube \
  && ldconfig -p | grep -q 'libatomic\.so\.1 ' \
  && ! command -v pi && ! command -v hermes \
  && test -z "$(ls -A /kyoubeai)"
-ENV PATH=/kyoubeai/.local/bin:${PATH} \
+COPY docker/system/retire-codex.mjs /usr/local/lib/kyoube/
+RUN --mount=type=bind,source=docker/system/core-harnesses.mjs,target=/tmp/core-harnesses.mjs \
+    HOME=/tmp /usr/local/bin/node /tmp/core-harnesses.mjs \
+ && test -x /usr/bin/flock \
+ && chown -R node:node /opt/kyoube/harnesses
+ENV CODEX_PATH=/usr/local/bin/codex \
+    CLAUDE_CODE_EXECUTABLE=claude \
+    PATH=/kyoubeai/.local/bin:${PATH} \
     NPM_CONFIG_PREFIX=/kyoubeai/.local
 
 # Everything the compose healthcheck, the entrypoints and CMD start by absolute path must still be in the core image

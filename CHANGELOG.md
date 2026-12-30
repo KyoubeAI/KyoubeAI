@@ -6,6 +6,12 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+- **Workspace → Harnesses** shows the local CLI versions. Instance admins can follow the core image
+  or opt individual image commands into daily stable updates. [How updates work](docs/operations.md#harness-updates).
+- The Terminal, local agent bridge and compatibility checks share the core Codex command. The next
+  deployment removes the previous standalone or npm installation linked from `~/.local/bin/codex`
+  and keeps sign-ins, skills and sessions. A custom wrapper is saved alongside the old path.
+
 ## 1.24.1 - 2026-12-25
 
 KyoubeAI 1.24.1 stops one oversized request from using up the server's memory, and gives a link its full

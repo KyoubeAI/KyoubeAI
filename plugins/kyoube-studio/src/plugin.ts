@@ -1,4 +1,5 @@
 import { definePlugin, type PaperclipPlugin, type PluginContext } from "@paperclipai/plugin-sdk";
+import { registerHarnessActions, type HarnessDeps } from "./harnesses.js";
 import type { ProfileAgentLike } from "./profile.js";
 import { CLI_OR_ADMIN_FORBIDDEN_MESSAGE, createSerialized, isBuiltInAgent, isUnscoped, requireCliOrAdmin, rulesTokenMatches, RULES_TOKEN_PATH } from "@kyoube/plugin-kit/worker";
 import { ASK_LEVELS_STATE_KEY, levelOf, parseAskLevel, parseAskLevels, pruneAskLevels, withAskLevel, type AskLevels } from "./ask-levels.js";
@@ -10,6 +11,7 @@ type HostAgent = Awaited<ReturnType<PluginContext["agents"]["list"]>>[number];
 export interface StudioPluginDeps {
   /** Where the kyoube CLI's rules token lives; tests point it at a temporary file. */
   rulesTokenPath?: string;
+  harnesses?: HarnessDeps;
 }
 
 /**
@@ -105,6 +107,7 @@ export function createStudioPlugin(deps: StudioPluginDeps = {}): PaperclipPlugin
 
   return definePlugin({
     async setup(ctx: PluginContext) {
+      registerHarnessActions(ctx, deps.harnesses);
       /** The company's agents that are not terminated, read fresh: pausing or hiring shows on the next refresh. */
       const liveAgents = async (companyId: string): Promise<ProfileAgentLike[]> =>
         (await ctx.agents.list({ companyId })).filter((agent) => agent.status !== "terminated").map(studioAgent);

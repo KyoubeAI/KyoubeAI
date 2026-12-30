@@ -372,10 +372,10 @@ them. A line can also read `WARN`: the licence needs attention (a key close to e
 user limit reached). A `WARN` doesn't fail `kyoube doctor`. The `licence enforcement` line fails when the
 user limit isn't being enforced.
 
-The image carries no harness of its own, so the harness checks look at what is on the `PATH`:
+The harness checks look at the default commands on `PATH`.
 
 - **Harnesses.** One line per harness found, with its `--version` and where it comes from: `yours` (in
-  `/kyoubeai/.local/bin`), `core image` (`/usr/local/bin`) or `other`. One that is found but does not
+  `/kyoubeai/.local/bin`), `core image`, `independent release` or `other`. One that is found but does not
   run says so and gives its reinstall command. These lines are informational.
 - **`harnesses in use`.** It reads the agents from the core and fails when an agent that is not
   terminated uses a harness that is not installed or does not run. The line names the fix, for example
@@ -1487,3 +1487,28 @@ that filesystem, not the repository's.
 docker system df -v | grep -E 'kyoubeai-home|pgdata'
 docker compose exec app du -sh /kyoubeai/instances/default/projects /kyoubeai/instances/default/workspaces
 ```
+
+## Harness updates
+
+Open **Workspace → Harnesses** as an instance admin. The same dashboard is in **Settings → System
+plugins → Kyoube Studio**. Refresh reads the local commands again. It shows the instance defaults.
+An agent with an explicit command, a remote host or a native runner can use a different version.
+
+**Follow core** uses the image version. The background watcher makes no registry requests for that
+policy. **Automatic · stable** opts an image CLI into an independent update check on the next pass
+(roughly every minute), then daily. Only Codex, Claude Code, Gemini CLI, Kimi Code and OpenCode shipped
+in the image have these controls. A Terminal installation that takes precedence has its own lifecycle.
+
+The watcher runs as `node`. It stages an exact newer stable npm release under
+`/opt/kyoube/harnesses/<name>`, checks the version and, for Codex, checks the app-server command.
+It checks the board API for running agents before installation and again before changing the active
+link. It needs the board key from `kyoube setup`. A failed version check after activation switches back.
+The watcher retries a failed automatic check in an hour. To return to the image version, choose
+**Follow core** and wait for the harness to be idle. A container recreation discards independent
+packages. It retains the policies under `/kyoubeai/kyoube/harnesses` and rechecks automatic releases.
+Agent models, reasoning effort and saved connections are separate from this selection.
+
+On upgrade, local Codex ACP and Terminal use the same `/usr/local/bin/codex`. Before starting the
+server the entrypoint removes the old `~/.local/bin/codex` link and its known standalone or npm package.
+It saves an unrecognised wrapper as `codex.before-core`. Other Codex data, including sign-in state,
+sessions, settings and skills, stays in place. Do not reinstall Codex in the Terminal.

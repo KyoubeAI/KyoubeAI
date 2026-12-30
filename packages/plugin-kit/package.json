@@ -7,6 +7,10 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./harnesses": {
+      "types": "./src/harnesses.ts",
+      "import": "./src/harnesses.ts"
+    },
     "./worker": {
       "types": "./src/worker/index.ts",
       "import": "./src/worker/index.ts"

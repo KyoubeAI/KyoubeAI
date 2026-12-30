@@ -40,7 +40,7 @@ docker compose
 │   │    │     └─ worker  kyoube.notify     — Web Push (docs/mobile.md); reads events, never writes core data
 │   │    └─ plugin API routes  ◀── agent runs (Claude Code, pi, Hermes) over REST
 │   │
-│   ├─ CLIs on PATH: yours in /kyoubeai/.local/bin, then the core image's claude, codex, gemini, kimi, opencode
+│   ├─ CLIs on PATH: one core Codex for CLI and ACP, other image CLIs and optional user installs
 │   ├─ kyoube-entrypoint.sh → background: `kyoube ensure-plugins --watch`
 │   │                                     `kyoube agent-rules --watch` (docs/agent-rules.md)
 │   │                                     `kyoube license --watch` (docs/licensing.md)

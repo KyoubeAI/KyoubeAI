@@ -22,7 +22,7 @@ const WAIT_TIMEOUT_MS = 10_000;
 const OPEN_FORBIDDEN_HINT = "Your company role cannot open a terminal.";
 
 const HELP: Array<[string, string]> = [
-  ["kyoube harness install claude", "Install Claude Code (or codex, hermes, pi, gemini, opencode, kimi). Installs land in ~/.local and survive restarts and updates"],
+  ["kyoube harness install claude", "Install Claude Code (or hermes, pi, gemini, opencode, kimi). Installs land in ~/.local and survive restarts and updates"],
   ["kyoube harness list", "Which harness CLIs are installed, their versions, and whether each is yours or the core image's copy"],
   ["sudo apt install <package>", "System packages are kept too: they come back after every restart and update"],
   ["kyoube doctor", "KyoubeAI health checks (config, databases, plugins, harnesses, kept packages)"],
