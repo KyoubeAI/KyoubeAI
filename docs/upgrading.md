@@ -115,6 +115,20 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 - **For maintainers:** adding a major version is a code change with its own tests
   (`plugins/kyoube-apps/scripts/sql-node-inventory.mjs` says how).
 
+## Moving to 1.25
+
+From 1.23 or 1.24 run `./update.sh`. From 1.22 or earlier, read [Moving to 1.23](#moving-to-123)
+first and use the 1.25.0 update script. The core remains at 2026.1207.0.
+
+- **Codex uses one command.** On startup KyoubeAI removes the old user-level standalone or npm
+  installation linked from `~/.local/bin/codex`. It saves an unrecognised command as
+  `codex.before-core`. Account data, skills, sessions and agent settings stay in place.
+  The Terminal, the default local agent bridge and version checks use `/usr/local/bin/codex`.
+  If you set an agent's command explicitly to the retired path, change it to the default.
+- **Image CLIs follow core by default.** Instance admins can enable independent stable updates in
+  **Workspace → Harnesses**. See [Harness updates](operations.md#harness-updates). Studio moves
+  to 0.10.0 and Terminal to 0.3.1.
+
 ## Moving to 1.24
 
 1.24 keeps the core at 2026.1207.0, and there is nothing to change before you update. From 1.23, run
@@ -141,16 +155,16 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 update](#before-you-update) first.
 
 **Update with the `update.sh` of 1.23 or later.** An update runs the `update.sh` of the release you are updating
-from, and the checks below are in the scripts of 1.23 and later. From 1.22 or earlier, check out 1.24.1 first and
+from, and the checks below are in the scripts of 1.23 and later. From 1.22 or earlier, check out 1.25.0 first and
 run its script:
 
 ```bash
 git fetch --tags
-git checkout v1.24.1
+git checkout v1.25.0
 ./update.sh
 ```
 
-It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.24.1, backing up
+It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.25.0, backing up
 first, and `./update.sh --rollback` returns to that release. On a source build, run `git pull` before
 `./update.sh --edge`. A plain `./update.sh` on 1.22 runs the script of 1.22, which neither checks the
 sign-in accounts before the backup nor shows the notice below, so run the query below by hand before

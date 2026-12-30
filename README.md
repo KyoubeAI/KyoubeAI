@@ -95,12 +95,12 @@ It downloads the newest release's image before it changes anything, then:
 5. offers to install any harness your agents use that is not installed;
 6. runs `kyoube doctor`.
 
-From 1.22 or earlier, update with the newest release's own script: `git fetch --tags`, `git checkout v1.24.1`,
+From 1.22 or earlier, update with the newest release's own script: `git fetch --tags`, `git checkout v1.25.0`,
 then `./update.sh` ([Moving to 1.23](docs/upgrading.md#moving-to-123)).
 
 `--version <x.y.z>` picks a release (not one older than the release you are on), and `--yes` answers every
 question. An update that stops part way continues when you run `./update.sh` again, without a second
-backup. Harnesses, their logins and kept system packages carry over ([Harnesses](#harnesses)).
+backup. Harness logins and kept system packages carry over. [Moving to 1.25](docs/upgrading.md#moving-to-125) explains the change to Codex.
 
 If an update goes wrong, `./update.sh --rollback` goes back to the previous release and restores the
 backup taken just before the update. Anything written since then is replaced, because databases only

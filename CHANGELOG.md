@@ -6,6 +6,11 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## 1.25.0 - 2026-12-31
+
+From 1.23 or 1.24 run `./update.sh`. The core stays at 2026.1207.0. Studio moves to 0.10.0
+and Terminal to 0.3.1. See [Moving to 1.25](docs/upgrading.md#moving-to-125) before upgrading.
+
 - **Workspace → Harnesses** shows the local CLI versions. Instance admins can follow the core image
   or opt individual image commands into daily stable updates. [How updates work](docs/operations.md#harness-updates).
 - The Terminal, local agent bridge and compatibility checks share the core Codex command. The next
