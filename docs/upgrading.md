@@ -117,9 +117,13 @@ major versions. Each KyoubeAI release knows it for the major versions it was bui
 
 ## Moving to 1.25
 
-From 1.23 or 1.24 run `./update.sh`. From 1.22 or earlier, read [Moving to 1.23](#moving-to-123)
-first and use the 1.25.0 update script. The core remains at 2026.1207.0.
+From 1.23, 1.24 or 1.25.0 run `./update.sh`. From 1.22 or earlier, read [Moving to 1.23](#moving-to-123)
+first and use the 1.25.1 update script. The core remains at 2026.1207.0.
 
+- **The model picker follows the active Codex CLI in 1.25.1.** For GPT-6.3 Astra, use a CLI that
+  lists it, such as 0.180.0. The default image stays on 0.174.0. Choose Automatic under
+  **Workspace → Harnesses** to get newer stable versions, then reload the agent settings.
+  Existing models and reasoning settings are preserved.
 - **Codex uses one command.** On startup KyoubeAI removes the old user-level standalone or npm
   installation linked from `~/.local/bin/codex`. It saves an unrecognised command as
   `codex.before-core`. Account data, skills, sessions and agent settings stay in place.
@@ -155,16 +159,16 @@ first and use the 1.25.0 update script. The core remains at 2026.1207.0.
 update](#before-you-update) first.
 
 **Update with the `update.sh` of 1.23 or later.** An update runs the `update.sh` of the release you are updating
-from, and the checks below are in the scripts of 1.23 and later. From 1.22 or earlier, check out 1.25.0 first and
+from, and the checks below are in the scripts of 1.23 and later. From 1.22 or earlier, check out 1.25.1 first and
 run its script:
 
 ```bash
 git fetch --tags
-git checkout v1.25.0
+git checkout v1.25.1
 ./update.sh
 ```
 
-It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.25.0, backing up
+It updates the stack from the release the stack runs (`KYOUBE_VERSION` in `.env`) to 1.25.1, backing up
 first, and `./update.sh --rollback` returns to that release. On a source build, run `git pull` before
 `./update.sh --edge`. A plain `./update.sh` on 1.22 runs the script of 1.22, which neither checks the
 sign-in accounts before the backup nor shows the notice below, so run the query below by hand before

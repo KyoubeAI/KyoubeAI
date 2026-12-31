@@ -6,6 +6,14 @@ building on it. The format is loosely [Keep a Changelog](https://keepachangelog.
 
 ## Unreleased
 
+## 1.25.1 - 2026-12-31
+
+From 1.23 through 1.25.0, run `./update.sh`. The core and default CLI versions are unchanged.
+
+- The local Codex model picker includes the visible models bundled with the active CLI. When the
+  CLI updates or returns to core, reopen the agent settings to see its models. Existing agent
+  choices and explicit operator model lists stay in place.
+
 ## 1.25.0 - 2026-12-31
 
 From 1.23 or 1.24 run `./update.sh`. The core stays at 2026.1207.0. Studio moves to 0.10.0

@@ -95,7 +95,7 @@ It downloads the newest release's image before it changes anything, then:
 5. offers to install any harness your agents use that is not installed;
 6. runs `kyoube doctor`.
 
-From 1.22 or earlier, update with the newest release's own script: `git fetch --tags`, `git checkout v1.25.0`,
+From 1.22 or earlier, update with the newest release's own script: `git fetch --tags`, `git checkout v1.25.1`,
 then `./update.sh` ([Moving to 1.23](docs/upgrading.md#moving-to-123)).
 
 `--version <x.y.z>` picks a release (not one older than the release you are on), and `--yes` answers every
@@ -125,6 +125,9 @@ to see the active local commands and choose an update policy for each image CLI.
 - **Automatic · stable** checks npm daily and applies newer stable versions when local agents are idle.
   The choice survives image updates. A recreated container starts on its own core version and checks again.
   See [how updates work](docs/operations.md#harness-updates).
+
+The local Codex model picker follows the active CLI. After an update, reload the agent settings
+to see newly available models. [How the picker works](docs/operations.md#local-codex-model-picker).
 
 Other installs and data persist on the home volume.
 
