@@ -1512,3 +1512,13 @@ On upgrade, local Codex ACP and Terminal use the same `/usr/local/bin/codex`. Be
 server the entrypoint removes the old `~/.local/bin/codex` link and its known standalone or npm package.
 It saves an unrecognised wrapper as `codex.before-core`. Other Codex data, including sign-in state,
 sessions, settings and skills, stays in place. Do not reinstall Codex in the Terminal.
+
+### Local Codex model picker
+
+The server reads `codex debug models --bundled` from the active CLI and adds visible model IDs
+to the core adapter list through `PAPERCLIP_ADAPTER_MODELS`. It checks the executable path every
+15 seconds and reads the catalog again only when the path changes or a previous read failed.
+Reopen an agent’s settings or reload the page after an update. If discovery fails, the core list
+remains available. Setting an explicit `codex_local` list in `PAPERCLIP_ADAPTER_MODELS` overrides
+automatic discovery. An entry in the picker does not guarantee access on a particular subscription.
+Use the agent’s connection test before switching models.

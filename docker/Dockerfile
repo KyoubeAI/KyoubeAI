@@ -110,7 +110,7 @@ RUN chmod 0440 /etc/sudoers.d/kyoube \
  && ldconfig -p | grep -q 'libatomic\.so\.1 ' \
  && ! command -v pi && ! command -v hermes \
  && test -z "$(ls -A /kyoubeai)"
-COPY docker/system/retire-codex.mjs /usr/local/lib/kyoube/
+COPY docker/system/retire-codex.mjs docker/system/codex-catalog.mjs docker/system/codex-catalog-preload.mjs /usr/local/lib/kyoube/
 RUN --mount=type=bind,source=docker/system/core-harnesses.mjs,target=/tmp/core-harnesses.mjs \
     HOME=/tmp /usr/local/bin/node /tmp/core-harnesses.mjs \
  && test -x /usr/bin/flock \
@@ -486,7 +486,7 @@ ENV KYOUBE_VERSION=${KYOUBE_VERSION} \
 # server's own and stop it starting. docker/entrypoint.sh does the same for
 # everything it runs before the server.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/kyoube-entrypoint.sh"]
-CMD ["/usr/local/bin/node", "--import", "./server/node_modules/tsx/dist/loader.mjs", "server/dist/index.js"]
+CMD ["/usr/local/bin/node", "--import", "./server/node_modules/tsx/dist/loader.mjs", "--import", "/usr/local/lib/kyoube/codex-catalog-preload.mjs", "server/dist/index.js"]
 
 # Decision 1 of the core 2026.1117 bump plan: keep starting the server from
 # server/dist/index.js through tsx. Upstream's own image now starts its

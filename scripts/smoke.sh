@@ -666,6 +666,13 @@ for ADAPTER in claude_local pi_local hermes_local; do
   echo "    created agent for $ADAPTER"
 done
 
+step "the local Codex model picker includes the active CLI's visible models"
+compose exec -T -u node app /usr/local/bin/codex debug models --bundled \
+  | jq -e '[.models[] | select(.visibility == "list") | .slug] | select(length > 0)' >"$TMP/visible-codex.json"
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/companies/$COMPANY_ID/adapters/codex_local/models?refresh=true" \
+  | jq -e --slurpfile visible "$TMP/visible-codex.json" '([.[].id]) as $ids | ($visible[0] - $ids == []) and (($ids|unique|length) == ($ids|length))' >/dev/null \
+  || { echo "the Codex picker is missing a CLI model or lists a model twice" >&2; exit 1; }
+
 step "new Claude agents get the CLI adapter with the core's native runner on"
 # Core 2026.1207.0 creates a new Claude or Codex agent (and on x64 a Pi, OpenCode or Grok one) on its
 # native runner (paperclip_runner) whenever that adapter is on: agentRunnerAvailability answers
